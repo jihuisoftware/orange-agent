@@ -1,0 +1,11 @@
+node_modules/
+/.local/
+dist/
+.cache/
+.env
+.env.*
+!.env.example
+playwright-report/
+test-results/
+.DS_Store
+**/test-results-identity/

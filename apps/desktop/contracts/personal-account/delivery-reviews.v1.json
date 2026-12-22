@@ -1,0 +1,495 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Personal delivery reviews",
+    "version": "1.0.0",
+    "description": "Private development credit trials. No payment, refund, device or content access."
+  },
+  "paths": {
+    "/api/v1/auth/desktop-delivery-review": {
+      "get": {
+        "operationId": "beginDeliveryReviewPairing",
+        "parameters": [
+          {
+            "in": "query",
+            "required": true,
+            "name": "grant",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            }
+          },
+          {
+            "in": "query",
+            "required": true,
+            "name": "verifier",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "description": "Launch in the system browser. The registered OIDC callback returns a short plain-text pairing proof. Never place a credential or proof in this URL.",
+        "responses": {
+          "303": {
+            "description": "Redirect to the configured issuer with PKCE"
+          },
+          "422": {
+            "description": "Invalid challenge"
+          }
+        }
+      }
+    },
+    "/api/v1/automation/delivery-review-pairing": {
+      "post": {
+        "operationId": "confirmDeliveryReviewPairing",
+        "security": [
+          {
+            "DeliveryReviewBearer": []
+          }
+        ],
+        "description": "Native clients supply the proposed od1 key as bearer and a single-use proof. Browser cookies and Origin are refused.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeliveryReviewConfirmation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authorized until the indicated timestamp",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryReviewApproval"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unavailable or expired proof"
+          },
+          "409": {
+            "description": "Grant identifier conflict"
+          },
+          "422": {
+            "description": "Invalid request"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "disconnectDeliveryReviewPairing",
+        "security": [
+          {
+            "DeliveryReviewBearer": []
+          }
+        ],
+        "description": "Cancel a pending pairing or invalidate only the dedicated desktop session. Ordinary grants and sign-ins are not affected.",
+        "responses": {
+          "204": {
+            "description": "Disconnected or already absent"
+          },
+          "401": {
+            "description": "Invalid native request"
+          }
+        }
+      }
+    },
+    "/api/v1/automation/delivery-reviews": {
+      "get": {
+        "operationId": "readDeliveryReviews",
+        "security": [
+          {
+            "DeliveryReviewBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            },
+            "description": "Last visible ticket in previous page"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Private personal trial receipt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Grant unavailable or expired"
+          },
+          "403": {
+            "description": "Incorrect party, environment or scope"
+          },
+          "404": {
+            "description": "No visible ticket"
+          },
+          "409": {
+            "description": "Stale evidence, decision conflict or ticket closed"
+          },
+          "422": {
+            "description": "Invalid payload or confirmation"
+          }
+        }
+      },
+      "post": {
+        "operationId": "submitDeliveryPosition",
+        "security": [
+          {
+            "DeliveryReviewBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            },
+            "required": true,
+            "description": "Must equal ticket in body. Each party can post one immutable position."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Position"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Private personal trial receipt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Grant unavailable or expired"
+          },
+          "403": {
+            "description": "Incorrect party, environment or scope"
+          },
+          "404": {
+            "description": "No visible ticket"
+          },
+          "409": {
+            "description": "Stale evidence, decision conflict or ticket closed"
+          },
+          "422": {
+            "description": "Invalid payload or confirmation"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "DeliveryReviewBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "od1.<uuid-v4>.<64-lowercase-hex>"
+      }
+    },
+    "schemas": {
+      "DeliveryReviewConfirmation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "proof"
+        ],
+        "properties": {
+          "scope": {
+            "const": "delivery:review"
+          },
+          "proof": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$"
+          }
+        }
+      },
+      "DeliveryReviewApproval": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "grant_id",
+          "expires_unix"
+        ],
+        "properties": {
+          "scope": {
+            "const": "delivery:review"
+          },
+          "grant_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+          },
+          "expires_unix": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        }
+      },
+      "Evidence": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ticket",
+          "basis",
+          "party",
+          "category",
+          "state",
+          "opened",
+          "answered",
+          "decided",
+          "input_units",
+          "output_units",
+          "input_price",
+          "output_price",
+          "maximum",
+          "charge",
+          "provider_pending",
+          "platform_fee",
+          "price_version",
+          "verified",
+          "supplier_position",
+          "requester_position"
+        ],
+        "properties": {
+          "ticket": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+          },
+          "basis": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "party": {
+            "enum": [
+              "requester",
+              "supplier"
+            ]
+          },
+          "category": {
+            "enum": [
+              "quality",
+              "delivery",
+              "charge"
+            ]
+          },
+          "state": {
+            "enum": [
+              "awaiting_supplier",
+              "answered",
+              "contested",
+              "resolved",
+              "withdrawn"
+            ]
+          },
+          "opened": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "answered": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{0,18}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "decided": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{0,18}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "input_units": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$"
+          },
+          "output_units": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$"
+          },
+          "input_price": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$"
+          },
+          "output_price": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$"
+          },
+          "maximum": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$"
+          },
+          "charge": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$"
+          },
+          "provider_pending": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$"
+          },
+          "platform_fee": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$"
+          },
+          "price_version": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9_.:-]{1,128}$"
+          },
+          "verified": {
+            "type": "boolean"
+          },
+          "supplier_position": {
+            "enum": [
+              null,
+              "stand_by_delivery",
+              "acknowledge_issue"
+            ]
+          },
+          "requester_position": {
+            "enum": [
+              null,
+              "agree",
+              "contest"
+            ]
+          }
+        }
+      },
+      "Page": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "scope",
+          "user_id",
+          "owner_id",
+          "items",
+          "next"
+        ],
+        "properties": {
+          "version": {
+            "const": 1
+          },
+          "scope": {
+            "const": "delivery:review"
+          },
+          "user_id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9_.:-]{1,128}$"
+          },
+          "owner_id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9_.:-]{1,128}$"
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 12,
+            "items": {
+              "$ref": "#/components/schemas/Evidence"
+            }
+          },
+          "next": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "Position": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ticket",
+          "basis",
+          "position",
+          "confirmed"
+        ],
+        "properties": {
+          "ticket": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+          },
+          "basis": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "position": {
+            "enum": [
+              "stand_by_delivery",
+              "acknowledge_issue",
+              "agree",
+              "contest"
+            ]
+          },
+          "confirmed": {
+            "const": true
+          }
+        }
+      },
+      "Result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "item"
+        ],
+        "properties": {
+          "version": {
+            "const": 1
+          },
+          "item": {
+            "$ref": "#/components/schemas/Evidence"
+          }
+        }
+      }
+    }
+  }
+}

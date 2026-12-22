@@ -1,0 +1,106 @@
+{
+  "format": 1,
+  "releases": [
+    {
+      "archive_sha256": "6965bde63df10c91a7e1ed0eb4a7f0c19dd160ae79b0d8ad2de40761f1c9d891",
+      "bytes": 28463251,
+      "label": "build-6",
+      "schema": 137,
+      "source": "d311dde7d40e9ce731b7c28b883da4a5078d7189",
+      "tree_sha256": "f86883ecbe0df725928dd706e0ffec2ed69ffa72477efabb0ae75fab3bef591a",
+      "verification": {
+        "app_bundle_id": "dev.orangeagent.orangeDesktop",
+        "app_minimum_macos": "12.0",
+        "architectures": [
+          "arm64"
+        ],
+        "bridge_probe": {
+          "bridge_content_hash": 1264623378,
+          "bundle_id": "dev.orangeagent.orangeDesktop"
+        },
+        "local_signature_verified": true,
+        "model_backend_minimum_macos": "27.2",
+        "runtime_commit": "7b08ebf1dff408b5c0c74b604e0f595182099bb2",
+        "sandboxed": true,
+        "update_probe": {
+          "appCompatible": "yes",
+          "build": "6",
+          "channel": "unconfigured",
+          "identity": "f766b7c5d14bbf41850e2df926fd452a742fd852",
+          "minimumOS": "12.0",
+          "modelCompatible": "yes",
+          "modelOS": "27.2",
+          "platform": "macos-arm64",
+          "protocol": "1",
+          "runtime": "7b08ebf1dff408b5c0c74b604e0f595182099bb2",
+          "signature": "local",
+          "state": "current",
+          "system": "27.2.1",
+          "version": "0.1.0",
+          "worker": "7b08ebf1dff408b5c0c74b604e0f595182099bb2"
+        },
+        "version": "0.1.0",
+        "worker_pin": {
+          "archive_sha256": "680281025e5c515098aed8ad517b032005ca4e24f4b60f8b4c803fe474b2453f",
+          "bytes": 13932720,
+          "cdhash": "65eb5e801565107b7ef89bffcacab8b84a4cbe48",
+          "revision": "7b08ebf1dff408b5c0c74b604e0f595182099bb2",
+          "schema": "orange-personal-worker-v1",
+          "sha256": "de9e5a0d0439de7b26e80d831e737ecf46dd1126eba5991e9c24ba53deed18d2",
+          "target": "aarch64-apple-darwin"
+        }
+      }
+    },
+    {
+      "archive_sha256": "f2842fee27b393b51a0d226ca4ec97b251f92958d0e889b3edbdd7b86669682b",
+      "bytes": 28464464,
+      "label": "build-7",
+      "schema": 137,
+      "source": "43de2773712f15a57fe466b76e1d1b5a3fc51ba2",
+      "tree_sha256": "dc1f75c8806bca3135fbad11655f5ab5b8bd1dd1aa1333f65c34dba134478257",
+      "verification": {
+        "app_bundle_id": "dev.orangeagent.orangeDesktop",
+        "app_minimum_macos": "12.0",
+        "architectures": [
+          "arm64"
+        ],
+        "bridge_probe": {
+          "bridge_content_hash": 1264623378,
+          "bundle_id": "dev.orangeagent.orangeDesktop"
+        },
+        "local_signature_verified": true,
+        "model_backend_minimum_macos": "27.2",
+        "runtime_commit": "7b08ebf1dff408b5c0c74b604e0f595182099bb2",
+        "sandboxed": true,
+        "update_probe": {
+          "appCompatible": "yes",
+          "build": "7",
+          "channel": "unconfigured",
+          "identity": "47132006f9e4391864c97d6199a2eb99229f0c78",
+          "minimumOS": "12.0",
+          "modelCompatible": "yes",
+          "modelOS": "27.2",
+          "platform": "macos-arm64",
+          "protocol": "1",
+          "runtime": "7b08ebf1dff408b5c0c74b604e0f595182099bb2",
+          "signature": "local",
+          "state": "current",
+          "system": "27.2.1",
+          "version": "0.1.0",
+          "worker": "7b08ebf1dff408b5c0c74b604e0f595182099bb2"
+        },
+        "version": "0.1.0",
+        "worker_pin": {
+          "archive_sha256": "680281025e5c515098aed8ad517b032005ca4e24f4b60f8b4c803fe474b2453f",
+          "bytes": 13932720,
+          "cdhash": "65eb5e801565107b7ef89bffcacab8b84a4cbe48",
+          "revision": "7b08ebf1dff408b5c0c74b604e0f595182099bb2",
+          "schema": "orange-personal-worker-v1",
+          "sha256": "de9e5a0d0439de7b26e80d831e737ecf46dd1126eba5991e9c24ba53deed18d2",
+          "target": "aarch64-apple-darwin"
+        }
+      }
+    }
+  ],
+  "scope": "local-macos-arm64-rehearsal"
+}

@@ -1,0 +1,8 @@
+{
+  "repository": "orange-agent-server",
+  "source": "b734d1c3be33a473e868b243ce6cdb797a02ca26",
+  "sha256": {
+    "contracts/registry/pricing-units.v1.json": "6b2e0a22505459d29d6cb962aa8f48d372a95883879c27427ba8fb043746d420",
+    "contracts/fixtures/pricing-unit-examples.v1.json": "04cbf0020a1e47b5641c2f540d481567fb9a431fe59bf1e45c14a5f9f084cccb"
+  }
+}

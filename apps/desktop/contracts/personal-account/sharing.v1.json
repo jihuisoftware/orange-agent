@@ -1,0 +1,640 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Orange personal supply sharing",
+    "version": "0.1.0",
+    "description": "Development-only grant to create and retire individual authorizations and public listings. No other supply, payment or execution scope is interchangeable."
+  },
+  "paths": {
+    "/api/v1/auth/desktop-supply-sharing": {
+      "get": {
+        "operationId": "beginOwnerSharingPairing",
+        "parameters": [
+          {
+            "in": "query",
+            "required": true,
+            "name": "grant",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            }
+          },
+          {
+            "in": "query",
+            "required": true,
+            "name": "verifier",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "description": "Launch in the system browser. The registered OIDC callback returns a short plain-text pairing proof. Never place a credential or proof in this URL.",
+        "responses": {
+          "303": {
+            "description": "Redirect to the configured issuer with PKCE"
+          },
+          "422": {
+            "description": "Invalid challenge"
+          }
+        }
+      }
+    },
+    "/api/v1/automation/supply-sharing-pairing": {
+      "post": {
+        "operationId": "confirmOwnerSharingPairing",
+        "security": [
+          {
+            "OwnerSharingBearer": []
+          }
+        ],
+        "description": "Native clients supply the proposed ox1 key as bearer and a single-use proof. Browser cookies and Origin are refused.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnerSharingConfirmation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authorized until the indicated timestamp",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnerSharingApproval"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unavailable or expired proof"
+          },
+          "409": {
+            "description": "Grant identifier conflict"
+          },
+          "422": {
+            "description": "Invalid request"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "disconnectOwnerSharingPairing",
+        "security": [
+          {
+            "OwnerSharingBearer": []
+          }
+        ],
+        "description": "Cancel a pending pairing or invalidate only the dedicated desktop session. Ordinary grants and sign-ins are not affected.",
+        "responses": {
+          "204": {
+            "description": "Disconnected or already absent"
+          },
+          "401": {
+            "description": "Invalid native request"
+          }
+        }
+      }
+    },
+    "/network/v1/supply": {
+      "get": {
+        "operationId": "readOwnerSharing",
+        "description": "Only the authenticated personal supplier. Historical invitation-derived purchases never count as friends.",
+        "security": [
+          {
+            "OwnerSharingBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Private response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Inventory"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Unauthorized, stale, unavailable or rejected"
+          }
+        },
+        "parameters": [
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "changeOwnerSharing",
+        "description": "Review the exact rate, node, scope, recipient, quotas and expiry before confirming. A free rate requires two zero prices, zero credit cap and affirmative approve_free. An identical duplicate returns the historical receipt. Read inventory to determine current visibility.",
+        "security": [
+          {
+            "OwnerSharingBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Private response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Unauthorized, stale, unavailable or rejected"
+          }
+        },
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Change"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "OwnerSharingBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "ox1.<uuid-v4>.<64-lowercase-hex>"
+      }
+    },
+    "schemas": {
+      "OwnerSharingConfirmation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "proof"
+        ],
+        "properties": {
+          "scope": {
+            "const": "supply:sharing"
+          },
+          "proof": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$"
+          }
+        }
+      },
+      "OwnerSharingApproval": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "grant_id",
+          "expires_unix"
+        ],
+        "properties": {
+          "scope": {
+            "const": "supply:sharing"
+          },
+          "grant_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+          },
+          "expires_unix": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        }
+      },
+      "Rate": {
+        "type": "object",
+        "required": [
+          "node_id",
+          "region",
+          "model_version",
+          "model_sha256",
+          "price_version",
+          "input_price",
+          "output_price",
+          "fee_bps",
+          "output_limit",
+          "basis",
+          "rate_group"
+        ],
+        "properties": {
+          "node_id": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "region": {
+            "enum": [
+              "us",
+              "jp",
+              "hk",
+              "cn"
+            ]
+          },
+          "model_version": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "model_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "price_version": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "input_price": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$"
+          },
+          "output_price": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$"
+          },
+          "fee_bps": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "output_limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4096
+          },
+          "basis": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "rate_group": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "Source": {
+        "type": "object",
+        "required": [
+          "source",
+          "source_id",
+          "node_id",
+          "buyer",
+          "price_version",
+          "free",
+          "jobs_left",
+          "amount_left",
+          "ends_unix",
+          "peak_price"
+        ],
+        "properties": {
+          "source": {
+            "enum": [
+              "friend_grant",
+              "public_listing"
+            ]
+          },
+          "source_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "node_id": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "buyer": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "price_version": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "free": {
+            "type": "boolean"
+          },
+          "jobs_left": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000
+          },
+          "amount_left": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,11}|1000000000000)$"
+          },
+          "ends_unix": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4294967295
+          },
+          "peak_price": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "Inventory": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "owner_id",
+          "rates",
+          "sources",
+          "next",
+          "more_rates",
+          "observed_unix",
+          "trial_until"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "owner_id": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "rates": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/Rate"
+            }
+          },
+          "sources": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+              "$ref": "#/components/schemas/Source"
+            }
+          },
+          "next": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "more_rates": {
+            "type": "boolean"
+          },
+          "observed_unix": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4294967295
+          },
+          "trial_until": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 4294967295
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "Terms": {
+        "type": "object",
+        "required": [
+          "rate",
+          "max_jobs",
+          "max_credits",
+          "approve_free",
+          "ends_unix"
+        ],
+        "properties": {
+          "rate": {
+            "$ref": "#/components/schemas/Rate"
+          },
+          "max_jobs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "max_credits": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,11}|1000000000000)$"
+          },
+          "approve_free": {
+            "type": "boolean"
+          },
+          "ends_unix": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4294967295
+          },
+          "peak_rate": {
+            "$ref": "#/components/schemas/Rate"
+          }
+        },
+        "additionalProperties": false
+      },
+      "Change": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "owner_id",
+          "node_id",
+          "confirmed",
+          "operation"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "owner_id": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "node_id": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "confirmed": {
+            "const": true
+          },
+          "operation": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "action",
+                  "buyer",
+                  "terms"
+                ],
+                "properties": {
+                  "action": {
+                    "const": "grant"
+                  },
+                  "buyer": {
+                    "type": "string",
+                    "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+                  },
+                  "terms": {
+                    "$ref": "#/components/schemas/Terms"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "required": [
+                  "action",
+                  "terms"
+                ],
+                "properties": {
+                  "action": {
+                    "const": "publish"
+                  },
+                  "terms": {
+                    "$ref": "#/components/schemas/Terms"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "required": [
+                  "action",
+                  "source_id"
+                ],
+                "properties": {
+                  "action": {
+                    "const": "withdraw"
+                  },
+                  "source_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "required": [
+                  "action",
+                  "source_id"
+                ],
+                "properties": {
+                  "action": {
+                    "const": "unlist"
+                  },
+                  "source_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+                  }
+                },
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "Receipt": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "owner_id",
+          "request_id",
+          "action",
+          "source_id"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "owner_id": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "request_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "action": {
+            "enum": [
+              "grant",
+              "publish",
+              "withdraw",
+              "unlist"
+            ]
+          },
+          "source_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}

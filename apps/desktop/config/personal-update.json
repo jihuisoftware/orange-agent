@@ -1,0 +1,16 @@
+{
+  "format": 1,
+  "platform": "macos-arm64",
+  "protocol": 1,
+  "feed": null,
+  "local": [
+    {
+      "label": "checkout",
+      "cdhash": "784fca725a6f9861d80460ecfffc999a962f2812"
+    },
+    {
+      "label": "wallet",
+      "cdhash": "8b156189020910fe71b464e3433a01f27430dcc5"
+    }
+  ]
+}

@@ -1,0 +1,181 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
+    show ExternalLibrary;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orange_desktop/personal_order_panel.dart';
+import 'package:orange_desktop/src/rust/api/host.dart' as host;
+import 'package:orange_desktop/src/rust/frb_generated.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  final tmp = Directory(Platform.environment['ORANGE_FUNDS_WORK']!);
+  late host.HostView session;
+  setUpAll(() async {
+    await RustLib.init(
+      externalLibrary: ExternalLibrary.open(
+        Platform.environment['ORANGE_FUNDS_BRIDGE']!,
+      ),
+    );
+    session = await host.initializeHost(
+      applicationDataDirectory: '${tmp.path}/host',
+    );
+  });
+  tearDownAll(() async {
+    await host.closeHost(handle: session.handle);
+    RustLib.dispose();
+  });
+  testWidgets(
+    'two valid offers on separate budgets compete for a single personal balance',
+    (t) async {
+      t.view.physicalSize = const Size(1100, 1700);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      const channel = MethodChannel('orange_agent/platform');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'openPersonalJobLogin');
+        final launch = call.arguments as String;
+        expect(launch.contains('ot1.'), isFalse);
+        final pending = File('${tmp.path}/url.pending')
+          ..writeAsStringSync(launch, flush: true);
+        pending.renameSync('${tmp.path}/url');
+        return true;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      Finder key(String k) => find.byKey(ValueKey(k));
+      Future<void> waitFor(Finder finder) async {
+        final end = DateTime.now().add(const Duration(seconds: 24));
+        while (finder.evaluate().isEmpty) {
+          if (DateTime.now().isAfter(end)) {
+            fail('Missing order control $finder');
+          }
+          await t.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 40)),
+          );
+          await t.pump(const Duration(milliseconds: 40));
+        }
+      }
+
+      Future<void> tap(String label) async {
+        final f = find.text(label);
+        await waitFor(f);
+        await t.ensureVisible(f);
+        await t.tap(f);
+        await t.pump();
+      }
+
+      Future<File> file(String name) async {
+        final f = File('${tmp.path}/$name');
+        await t.runAsync(() async {
+          final end = DateTime.now().add(const Duration(seconds: 70));
+          while (!f.existsSync()) {
+            if (DateTime.now().isAfter(end)) {
+              fail('Local driver did not respond');
+            }
+            await Future<void>.delayed(const Duration(milliseconds: 35));
+          }
+        });
+        return f;
+      }
+
+      Future<void> signedIn() async {
+        await waitFor(key('order-ca'));
+        await t.pumpAndSettle();
+        await t.enterText(
+          key('order-ca'),
+          File('${tmp.path}/ca.pem').readAsStringSync(),
+        );
+        await t.pump();
+        await tap('登录并授权个人下单');
+        await waitFor(key('order-proof'));
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        await t.pump();
+        final confirmation = await file('confirmation');
+        final data = jsonDecode(confirmation.readAsStringSync());
+        confirmation.deleteSync();
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await waitFor(key('order-proof'));
+        expect(
+          find.byWidgetPredicate(
+            (w) =>
+                w is SelectableText &&
+                (w.data ?? '').contains(data['grant'] as String),
+          ),
+          findsOneWidget,
+        );
+        await t.enterText(key('order-proof'), data['proof'] as String);
+        await t.pump();
+        await tap('完成下单配对');
+        await waitFor(key('order-prompt'));
+        await waitFor(find.textContaining('qwen-05b'));
+        await t.pumpAndSettle();
+      }
+
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: PersonalOrderPanel(handle: session.handle),
+            ),
+          ),
+        ),
+      );
+      await tap('个人远程文本任务');
+      await signedIn();
+      await tap('推理设备地区');
+      await t.pumpAndSettle();
+      await t.tap(find.text('美国').last);
+      await t.pumpAndSettle();
+      await t.enterText(key('order-prompt'), 'Say a short greeting.');
+      await t.enterText(key('order-limit'), '32');
+      await t.enterText(key('order-ceiling'), '990');
+      await tap('核对上传内容');
+      await waitFor(key('order-upload'));
+      expect(key('order-submit'), findsNothing);
+      File('${tmp.path}/before-upload').createSync();
+      await file('no-upload');
+      await tap('同意上传并询价');
+      await waitFor(key('order-submit'));
+      File('${tmp.path}/reviewed').createSync();
+      final reviewed = jsonDecode((await file('terms')).readAsStringSync());
+      expect(find.text('最高冻结 ${reviewed["max"]} 开发微积分'), findsOneWidget);
+      expect(
+        find.text('赠送 100  ·  供给收益 80  ·  购买 ${reviewed["purchased"]}'),
+        findsOneWidget,
+      );
+
+      await t.ensureVisible(key('order-submit'));
+      await t.tap(key('order-submit'));
+      await t.tap(key('order-submit'));
+      await t.pump();
+      await waitFor(find.text('个人可用余额不足，未冻结额度。'));
+      await waitFor(key('order-prompt'));
+      expect(find.text('服务端订单回执'), findsNothing);
+      expect(find.textContaining('待核对'), findsNothing);
+      expect(key('order-submit'), findsNothing);
+      expect(
+        t.widget<TextField>(key('order-prompt')).controller!.text,
+        isEmpty,
+      );
+      File('${tmp.path}/declined').createSync();
+      await file('settled');
+      await tap('断开下单授权');
+      await waitFor(key('order-ca'));
+      await file('session-ended');
+      await signedIn();
+      expect(find.text('只读查询'), findsNothing);
+      expect(find.text('服务端订单回执'), findsNothing);
+      await tap('断开下单授权');
+      await t.pumpWidget(const SizedBox.shrink());
+      await t.pumpAndSettle();
+    },
+    timeout: const Timeout(Duration(minutes: 4)),
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+}

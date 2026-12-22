@@ -1,0 +1,7 @@
+{
+  "producer_commit": "424489b3f9c1bb564ea16bcb21b42c6a1572b2f6",
+  "producer_repository": "orange-agent-server",
+  "source": "contracts/openapi/personal-refunds.v1.json",
+  "snapshot": "contracts/personal-account/refunds.v1.json",
+  "sha256": "118a298e86b6787787eb66a95ab21e5df42c1999fd3e42e27f65cd5359d56f18"
+}

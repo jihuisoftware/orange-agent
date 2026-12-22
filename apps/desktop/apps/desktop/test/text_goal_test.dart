@@ -1,0 +1,123 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orange_desktop/chat_gateway.dart';
+import 'package:orange_desktop/src/rust/api/host.dart';
+import 'package:orange_desktop/text_goal.dart';
+import 'package:orange_desktop/text_goal_panel.dart';
+
+class TestGateway extends ChatGateway {
+  TestGateway() : super('test');
+  String model = 'one';
+  int sequence = 0;
+  final calls = <ChatInput>[];
+  final cancelled = <String>[];
+  final waiting = Completer<String>();
+  bool blockSecond = false;
+  @override
+  Future<ModelConnectionView> localModel() async => ModelConnectionView(
+    modelId: model,
+    displayName: 'test',
+    contextTokens: 4096,
+    verification: 'test',
+  );
+  @override
+  Future<String> prepareLocal() async => 'id${++sequence}';
+  @override
+  Future<void> cancelLocal(String id) async {
+    cancelled.add(id);
+  }
+
+  @override
+  Future<String> local(String id, String model, ChatInput input) async {
+    calls.add(input);
+    if (blockSecond && calls.length == 2) return waiting.future;
+    return calls.length == 1 ? 'first output' : 'final output';
+  }
+}
+
+void main() {
+  test('plan is inert and a failed keyword check cannot be accepted', () async {
+    final api = TestGateway();
+    final g = TextGoal(api);
+    addTearDown(g.dispose);
+    await g.plan('goal', 'must appear');
+    expect(api.calls, hasLength(1));
+    expect(g.phase, GoalPhase.review);
+    expect(g.outputs, isEmpty);
+    await g.run('1. draft\n2. revise');
+    expect(api.calls, hasLength(3));
+    expect(g.verified, isFalse);
+    g.accept();
+    expect(g.phase, GoalPhase.check);
+    await g.run('again');
+    expect(api.calls, hasLength(3));
+  });
+  test(
+    'resume never repeats completed steps and ignores stale completions',
+    () async {
+      final api = TestGateway()..blockSecond = true;
+      final g = TextGoal(api);
+      addTearDown(g.dispose);
+      await g.plan('goal', 'final', manual: true);
+      final running = g.run('outline\nwrite');
+      await Future<void>.delayed(Duration.zero);
+      expect(api.calls, hasLength(2));
+      expect(api.calls.last.question, contains('first output'));
+      g.pause();
+      expect(api.cancelled, ['id2']);
+      api.waiting.complete('stale');
+      await running;
+      expect(g.phase, GoalPhase.paused);
+      expect(g.outputs, ['first output']);
+      await g.run();
+      expect(api.calls, hasLength(3));
+      expect(api.calls.last.question, api.calls[1].question);
+      expect(g.outputs, ['first output', 'final output']);
+      g.accept();
+      expect(g.phase, GoalPhase.accepted);
+    },
+  );
+  test('model changes and invalid plans block dispatch', () async {
+    final api = TestGateway();
+    final g = TextGoal(api);
+    addTearDown(g.dispose);
+    await g.plan('goal', '');
+    for (final p in ['', 'a\na', 'a\nb\nc\nd\ne\nf', '超' * 141]) {
+      await g.run(p);
+      expect(g.phase, GoalPhase.review);
+    }
+    api.model = 'another';
+    await g.run('new step');
+    expect(g.phase, GoalPhase.paused);
+    expect(api.calls, hasLength(1));
+  });
+  testWidgets('manual goal requires explicit approval and final review', (
+    t,
+  ) async {
+    final api = TestGateway();
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(child: TextGoalPanel(gateway: api)),
+        ),
+      ),
+    );
+    await t.enterText(find.byType(TextField).first, 'Write greeting');
+    await t.tap(find.text('自己写步骤'));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField), 'draft\nrevise');
+    expect(api.calls, isEmpty);
+    await t.tap(find.text('批准并依次执行'));
+    await t.pumpAndSettle();
+    expect(find.text('已确认完成'), findsNothing);
+    await t.tap(find.text('确认结果符合目标'));
+    await t.pumpAndSettle();
+    expect(find.text('已确认完成'), findsOneWidget);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await t.pump();
+    expect(find.text('final output'), findsNothing);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  });
+}

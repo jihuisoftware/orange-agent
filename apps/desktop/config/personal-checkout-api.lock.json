@@ -1,0 +1,7 @@
+{
+  "producer_repository": "orange-agent-server",
+  "producer_commit": "d41dcdf95340687e68fe6066522a4552454f05f2",
+  "source": "contracts/openapi/personal-checkout.v1.json",
+  "snapshot": "contracts/personal-account/checkout.v1.json",
+  "sha256": "32e8132fa2309633a1a2fa7bc892ff7968c4b187d69d22da95366f1447fa0ebd"
+}

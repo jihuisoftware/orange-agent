@@ -1,0 +1,6 @@
+[package]
+name="review"
+version.workspace=true
+edition.workspace=true
+[dependencies]
+labels={path="../labels"}

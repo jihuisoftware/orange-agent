@@ -1,0 +1,2446 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'chat_gateway.dart';
+import 'chat_reference.dart';
+import 'extensions_panel.dart';
+import 'studio_sources.dart';
+import 'owned_model.dart';
+import 'src/rust/api/owned_node.dart';
+import 'model_controller.dart';
+import 'agent_controller.dart';
+import 'studio_activity.dart';
+import 'studio_lookup.dart';
+import 'text_goal_session.dart';
+import 'mission_driver.dart';
+import 'personal_navigation.dart';
+import 'personal_identity.dart' show PersonalDraft, SharedTaskSource;
+import 'project_progress.dart';
+import 'run_phase.dart';
+import 'src/rust/api/host.dart';
+import 'src/rust/api/studio.dart';
+import 'studio_controller.dart';
+import 'studio_context.dart';
+import 'studio_attachment.dart';
+import 'vision_dialog.dart';
+import 'studio_markdown.dart';
+import 'studio_model_picker.dart';
+
+/// Persistent local chats are deliberately separate from device and tool sessions.
+class StudioPanel extends StatefulWidget {
+  const StudioPanel({
+    super.key,
+    required this.gateway,
+    required this.workspaces,
+    this.modelReady = true,
+    this.localModel,
+    this.memoryReference,
+    this.knowledgeReference,
+    this.modelInstance,
+    this.coder = false,
+    this.onTask,
+    this.onProjectDesk,
+    this.projectDesk,
+    this.chooseFolder,
+    this.onProjectDraft,
+    this.onSharedTask,
+    this.agent,
+    this.goalSession,
+    this.toWorkspaceDraft,
+    this.missions,
+  });
+  final ChatGateway gateway;
+  final AgentController? agent;
+  final TextGoalSession? goalSession;
+  final bool Function(String)? toWorkspaceDraft;
+  final MissionDriver? missions;
+  final List<WorkspaceView> workspaces;
+  final bool modelReady;
+  final ModelController? localModel;
+  final ChatReference? Function()? memoryReference, knowledgeReference;
+  final String? modelInstance;
+  final bool coder;
+  final bool Function(WorkspaceView)? onTask;
+  final ValueChanged<WorkspaceView>? onProjectDesk;
+  final Widget? projectDesk;
+  final Future<({WorkspaceView? folder, String? error})> Function()?
+  chooseFolder;
+  final ValueChanged<ProjectDraft>? onProjectDraft;
+  final ValueChanged<SharedTaskSource>? onSharedTask;
+  @override
+  State<StudioPanel> createState() => StudioPanelState();
+}
+
+class StudioPanelState extends State<StudioPanel> {
+  late final c = StudioController(widget.gateway);
+  final search = TextEditingController(), draft = TextEditingController();
+  final editor = FocusNode(), finder = FocusNode();
+  final scroll = ScrollController();
+  Timer? debounce;
+  bool showList = false, activity = false;
+  bool visitedBackups = false;
+  bool _pickingFolder = false;
+  bool choosing = false;
+  ModelConnectionView? connection;
+  String? editingModel;
+  int identityTicket = 0;
+  bool inspecting = false;
+  String? get sourceModel => c.room?.modelId ?? editingModel;
+  bool get differentModel =>
+      remote == null &&
+      connection != null &&
+      !(sourceModel?.startsWith("owned:") ?? false) &&
+      sourceModel != null &&
+      sourceModel != connection!.modelId;
+  bool get canSend =>
+      !_unavailable &&
+      !_wrongProfile &&
+      (remote != null || (connection != null && !differentModel));
+  String get modelLabel => widget.coder ? '代码 0.5B' : '通用 0.5B';
+
+  OwnedDevice? remote;
+  Timer? _saveTimer;
+  int _observedWrites = 0;
+  bool _dispatching = false;
+  String _preferredLocal = 'current';
+  String get _localProfile =>
+      widget.localModel == null || widget.localModel?.view == null
+      ? 'current'
+      : widget.coder
+      ? 'coder'
+      : 'general';
+  bool get _wrongProfile =>
+      remote == null &&
+      _preferredLocal != 'current' &&
+      _localProfile != 'current' &&
+      _localProfile != _preferredLocal;
+  bool get _unavailable => remote != null && remote!.state != 'ready';
+  StudioPreferences get _preferences => StudioPreferences(
+    device: remote,
+    localProfile: remote == null
+        ? (_preferredLocal == 'current' && !differentModel
+              ? _localProfile
+              : _preferredLocal)
+        : 'current',
+    protocol: choices.protocol,
+    outputLimit: choices.outputLimit,
+    recentDevice: remote != null && choices.recentDevice,
+  );
+
+  void _toggleActivity() {
+    final opening = !activity;
+    setState(() => activity = opening);
+    // Saving a new session changes the project revision. Start that write
+    // before presenting a hand-off tied to the previous revision.
+    if (opening &&
+        dirty &&
+        !c.busy &&
+        !c.hidden &&
+        !_dispatching &&
+        (!draft.value.composing.isValid || draft.value.composing.isCollapsed)) {
+      unawaited(_saveEditor());
+    }
+  }
+
+  void _scheduleSave() {
+    _saveTimer?.cancel();
+    if (c.hidden || c.sending || _dispatching) return;
+    _saveTimer = Timer(const Duration(milliseconds: 650), () {
+      if (!mounted || c.hidden || c.sending || _dispatching) return;
+      if (c.busy ||
+          ModalRoute.of(context)?.isCurrent == false ||
+          draft.value.composing.isValid && !draft.value.composing.isCollapsed) {
+        _scheduleSave();
+        return;
+      }
+      unawaited(_saveEditor());
+    });
+  }
+
+  Future<bool> _saveEditor() async {
+    _saveTimer?.cancel();
+    if (c.busy ||
+        c.hidden ||
+        c.project?.locked != false ||
+        c.room?.head.unconfirmed == true ||
+        c.room?.head.archived == true) {
+      return false;
+    }
+    final prefs = _preferences;
+    if (!dirty &&
+        (c.room == null ||
+            !choices.preferencesChanged(
+              c.room?.preferences,
+              prefs,
+              selectedLocal: _preferredLocal,
+            ))) {
+      return true;
+    }
+    if (_wrongProfile || differentModel && c.room?.modelId == null) {
+      return false;
+    }
+    return c.checkpoint(draft.text, prefs);
+  }
+
+  void _restoreDefaults(StudioPreferences? saved) {
+    remote = saved?.device;
+    _preferredLocal = saved?.localProfile ?? 'current';
+    choices = TurnChoices();
+    choosing = false;
+    if (saved != null) {
+      choices.outputLimit = saved.outputLimit;
+      choices.protocol = saved.protocol;
+    }
+    final d = remote;
+    if (d != null) {
+      choices.recentSource = 'owned:${d.peer}:${d.modelSha256}';
+      choices.useRecentDevice(saved?.recentDevice == true);
+    }
+  }
+
+  void _updateChoices() {
+    setState(() {});
+    _scheduleSave();
+  }
+
+  String get deviceName {
+    final d = remote;
+    if (d == null) return '';
+    if (_unavailable) return '原设备不可用';
+    return '${d.backend == 'nvidia-llama.cpp' ? 'GPU' : 'CPU'} · ${ownedModelLabel(d.modelSha256)}';
+  }
+
+  String get pickerLabel => remote == null
+      ? (connection == null ? '选择模型' : '本机 · $modelLabel')
+      : deviceName;
+
+  bool selectDevice(OwnedDevice? device) {
+    if (!mounted || c.busy || c.hidden || c.room?.head.unconfirmed == true) {
+      return false;
+    }
+    setState(() {
+      remote = device;
+      _preferredLocal = device == null ? _localProfile : 'current';
+      resetChoices();
+      _scheduleSave();
+      showList = false;
+      activity = false;
+    });
+    return true;
+  }
+
+  Future<void> projectTools() async {
+    if (c.busy || c.hidden || c.project?.locked != false) return;
+    if (dirty && !await _saveEditor()) return;
+    if (!mounted || c.busy || c.hidden || c.project?.locked != false) return;
+    _saveTimer?.cancel();
+    final project = c.project!, handle = c.handle, generation = c.generation;
+    final workspace = scopes
+        .where((w) => w.workspaceId == project.workspaceId)
+        .firstOrNull;
+    final head = c.room?.head;
+    bool current() =>
+        mounted &&
+        !c.hidden &&
+        !c.busy &&
+        c.generation == generation &&
+        c.handle == handle &&
+        c.project == project &&
+        c.room?.head == head &&
+        (project.workspaceId == null ||
+            (workspace != null && scopes.contains(workspace)));
+    Future<bool> verify() async {
+      if (!current()) return false;
+      try {
+        final projects = await studioProjects(handle: handle);
+        return current() && projects.contains(project);
+      } catch (_) {
+        return false;
+      }
+    }
+
+    if (!await verify() || !mounted || !current()) return;
+    final gateway = widget.gateway;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => Dialog(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 780, maxHeight: 760),
+          child: Column(
+            children: [
+              ListTile(
+                title: Text(
+                  '项目工具 · ${project.title}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: const Text('不自动填入会话或文件。工具参数须单独批准，引用仅在本机使用。'),
+                trailing: IconButton(
+                  key: const ValueKey('studio-tools-close'),
+                  onPressed: () => Navigator.pop(ctx),
+                  icon: const Icon(Icons.close),
+                  tooltip: '关闭项目工具',
+                ),
+              ),
+              Expanded(
+                child: SingleChildScrollView(
+                  child: ExtensionsPanel(
+                    gateway: gateway,
+                    project: (
+                      current: current,
+                      verify: verify,
+                      cite: (ref) async {
+                        if (current() && await verify() && current()) {
+                          await openSources(tool: ref);
+                        }
+                      },
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> openSources({ChatReference? tool}) async {
+    if (c.busy || c.hidden || c.project?.locked != false) return;
+    if (dirty && !await _saveEditor()) return;
+    if (!mounted || c.busy || c.hidden || c.project?.locked != false) return;
+    _saveTimer?.cancel();
+    final project = c.project!;
+    final workspace = scopes
+        .where((w) => w.workspaceId == project.workspaceId)
+        .firstOrNull;
+    final identity =
+        remote == null && !widget.coder && !differentModel && !_wrongProfile
+        ? connection?.modelId
+        : null;
+    final id = await showDialog<String>(
+      context: context,
+      builder: (_) => StudioSources(
+        gateway: widget.gateway,
+        project: project,
+        tool: tool,
+        scope: workspace == null
+            ? null
+            : HostWorkspaceRef(
+                workspaceId: workspace.workspaceId,
+                permissionVersion: workspace.permissionVersion,
+                sessionToken: workspace.sessionToken!,
+              ),
+        isCurrent: () =>
+            mounted &&
+            !c.hidden &&
+            c.project == project &&
+            (workspace == null || scopes.contains(workspace)) &&
+            (identity == null || connection?.modelId == identity),
+        localIdentity: identity,
+        protocol: choices.protocol,
+        memory: widget.memoryReference,
+        knowledge: widget.knowledgeReference,
+      ),
+    );
+    if (tool != null ||
+        !mounted ||
+        c.hidden ||
+        c.busy ||
+        id == null ||
+        c.project != project) {
+      return;
+    }
+    setState(() {
+      choosing = false;
+      activity = false;
+    });
+    await open(id);
+  }
+
+  PersonalDraft? shareableDraft() {
+    final text = draft.text,
+        owner = c.handle,
+        room = c.room?.head.id,
+        project = c.projectId;
+    final folder = c.project?.workspaceId;
+    final access = folder == null
+        ? null
+        : scopes.where((w) => w.workspaceId == folder).firstOrNull;
+    bool current() =>
+        mounted &&
+        c.handle == owner &&
+        !c.hidden &&
+        !c.busy &&
+        !_dispatching &&
+        c.projectId == project &&
+        c.room?.head.id == room &&
+        c.project?.locked == false &&
+        c.room?.head.unconfirmed != true &&
+        c.room?.head.archived != true &&
+        c.project?.workspaceId == folder &&
+        (folder == null ||
+            access != null &&
+                scopes.any(
+                  (w) =>
+                      w.workspaceId == folder &&
+                      w.permissionVersion == access.permissionVersion &&
+                      w.sessionToken == access.sessionToken,
+                )) &&
+        draft.text == text;
+    return text.trim().isNotEmpty && current()
+        ? (text: text, current: current)
+        : null;
+  }
+
+  Future<void> chooseModel() async {
+    if (c.busy ||
+        c.hidden ||
+        _dispatching ||
+        c.room?.head.unconfirmed == true) {
+      return;
+    }
+    final origin = c.room?.head, project = c.projectId, local = connection;
+    final before = remote, handle = c.handle;
+    final compatible = !differentModel && !_wrongProfile;
+    final choice = await showDialog<Object>(
+      context: context,
+      builder: (_) => StudioModelPicker(
+        selected: before,
+        sharedTasks: widget.onSharedTask != null,
+        localName: modelLabel,
+        localSettings: widget.localModel != null,
+        localConnected: local != null,
+        localCompatible: compatible,
+        load: (includeOwned) => studioModelDirectory(
+          handle: handle,
+          localModelId: compatible ? local?.modelId : null,
+          includeOwned: includeOwned,
+        ),
+      ),
+    );
+    if (!mounted ||
+        c.hidden ||
+        c.busy ||
+        choice == null ||
+        c.handle != handle ||
+        c.room?.head != origin ||
+        c.projectId != project ||
+        remote != before) {
+      return;
+    }
+    if (choice is StudioModelOption) {
+      if (choice.device == null &&
+          (local == null ||
+              connection != local ||
+              choice.localModelId != local.modelId)) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('本机模型已变化，请重新选择。')));
+        return;
+      }
+      selectDevice(choice.device);
+    } else if (choice == ModelSetup.sharedTask ||
+        choice == ModelSetup.publicTask) {
+      // Keep the local/owned model and draft untouched. An order is a
+      // separate intent that requires its own pairing, selection and consent.
+      widget.onSharedTask?.call(
+        choice == ModelSetup.publicTask
+            ? SharedTaskSource.public
+            : SharedTaskSource.friends,
+      );
+    } else if (choice == ModelSetup.local) {
+      selectDevice(null);
+    } else if (choice == ModelSetup.devices || choice == ModelSetup.settings) {
+      PersonalNavigation.jumpTo(
+        context,
+        choice == ModelSetup.devices
+            ? PersonalSection.devices
+            : PersonalSection.models,
+      );
+    }
+  }
+
+  Future<void> inspectModel() async {
+    final ticket = ++identityTicket;
+    connection = null;
+    inspecting = widget.modelReady;
+    if (!inspecting) return;
+    try {
+      final actual = await widget.gateway.localModel();
+      if (!mounted || ticket != identityTicket) return;
+      if ((actual.displayName == 'orange-local-qwen-coder-v1') ==
+          widget.coder) {
+        connection = actual;
+      }
+    } catch (_) {
+      // Keep the draft available. Only a verified connection enables sending.
+    } finally {
+      if (mounted && ticket == identityTicket) {
+        setState(() => inspecting = false);
+      }
+    }
+  }
+
+  TurnChoices choices = TurnChoices();
+  void resetChoices() {
+    choosing = false;
+    choices = TurnChoices();
+    if (remote case final d?) {
+      choices.recentSource = 'owned:${d.peer}:${d.modelSha256}';
+      choices.useRecentDevice(false);
+    }
+  }
+
+  List<StudioTurn> get turns => c.room?.turns ?? const <StudioTurn>[];
+  String? displayed;
+  int count = 0;
+  ColorScheme get colors => Theme.of(context).colorScheme;
+  bool get dirty => draft.text != (c.room?.draft ?? '');
+  List<WorkspaceView> get scopes => widget.workspaces
+      .where(
+        (w) => w.sessionAccess && w.permissionActive && w.sessionToken != null,
+      )
+      .toList();
+
+  @override
+  void initState() {
+    super.initState();
+
+    HardwareKeyboard.instance.addHandler(shortcuts);
+    c.addListener(sync);
+    unawaited(inspectModel());
+    unawaited(c.refresh());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Returning to the workbench must never revive a deleted goal snapshot.
+    final active = PersonalNavigation.current(context);
+    if (active == PersonalSection.resources) {
+      visitedBackups = true;
+    }
+    if (active == PersonalSection.studio && visitedBackups) {
+      visitedBackups = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !c.busy && !c.hidden) {
+          unawaited(c.refresh());
+        }
+      });
+    }
+    if (active != PersonalSection.studio) {
+      activity = false;
+    }
+  }
+
+  @override
+  void didUpdateWidget(StudioPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.modelReady != oldWidget.modelReady ||
+        widget.modelInstance != oldWidget.modelInstance ||
+        widget.coder != oldWidget.coder) {
+      if (remote == null) {
+        choices.manual = null;
+        choosing = false;
+      }
+      unawaited(inspectModel());
+    }
+    final id = c.project?.workspaceId;
+    if (id != null &&
+        oldWidget.workspaces.where((w) => w.workspaceId == id).firstOrNull !=
+            widget.workspaces.where((w) => w.workspaceId == id).firstOrNull) {
+      hide();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && c.hidden) unawaited(c.refresh());
+      });
+    } else if (!_pickingFolder &&
+        !c.busy &&
+        !c.hidden &&
+        !identical(oldWidget.workspaces, widget.workspaces)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !c.hidden && !c.busy) unawaited(c.refresh());
+      });
+    }
+  }
+
+  void sync() {
+    if (!mounted) return;
+    final room = c.room;
+    if (c.sending &&
+        (!scroll.hasClients || scroll.position.extentAfter < 100)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && scroll.hasClients && c.sending) {
+          scroll.jumpTo(scroll.position.maxScrollExtent);
+        }
+      });
+    }
+    if (!c.busy && _observedWrites != c.editorWrites && room != null) {
+      // A user may still be typing while the checkpoint is in flight.
+      // Only update the saved baseline. Never replace the live editor here.
+      _observedWrites = c.editorWrites;
+      displayed = room.head.id;
+      count = room.turns.length;
+      if (dirty) _scheduleSave();
+    } else if (!c.busy &&
+        (displayed != room?.head.id ||
+            count != (room?.turns.length ?? 0) ||
+            room?.head.unconfirmed == true)) {
+      _saveTimer?.cancel();
+      _restoreDefaults(room?.preferences);
+      displayed = room?.head.id;
+      count = room?.turns.length ?? 0;
+      editingModel = null;
+      draft.text = room?.draft ?? '';
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && scroll.hasClients) {
+          scroll.jumpTo(scroll.position.maxScrollExtent);
+        }
+      });
+    }
+    setState(() {});
+  }
+
+  void hide() {
+    _saveTimer?.cancel();
+    debounce?.cancel();
+    c.suspend();
+    _observedWrites = c.editorWrites;
+    editingModel = null;
+    _restoreDefaults(null);
+    activity = false;
+    displayed = null;
+    count = 0;
+    draft.clear();
+    search.clear();
+    showList = false;
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(shortcuts);
+
+    debounce?.cancel();
+    _saveTimer?.cancel();
+    c.removeListener(sync);
+    c.dispose();
+    search.dispose();
+    draft.dispose();
+    editor.dispose();
+    finder.dispose();
+    scroll.dispose();
+    super.dispose();
+  }
+
+  Future<bool> confirm(String title, String body, String button) async {
+    final generation = c.generation;
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: Text(body),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(button),
+          ),
+        ],
+      ),
+    );
+    return yes == true && mounted && c.live(generation);
+  }
+
+  Future<bool> leave() async {
+    if (c.room?.head.unconfirmed == true || c.room?.head.archived == true) {
+      return true;
+    }
+    if (await _saveEditor() && !dirty) return true;
+    if (!mounted || c.hidden || c.busy) return false;
+    return !dirty || await confirm('舍弃未保存的草稿？', '保存未完成，切换后会丢失当前编辑内容。', '舍弃草稿');
+  }
+
+  void cleanEditor() {
+    _saveTimer?.cancel();
+    editingModel = null;
+    _restoreDefaults(null);
+    draft.clear();
+    displayed = null;
+    count = 0;
+  }
+
+  void clearSearch() {
+    debounce?.cancel();
+    search.clear();
+    c.query = '';
+  }
+
+  Future<void> create() async {
+    if (c.busy || !await leave() || !mounted || c.hidden) return;
+    cleanEditor();
+    clearSearch();
+    showList = false;
+    await c.newSession();
+    if (mounted && !c.hidden) editor.requestFocus();
+  }
+
+  Future<void> open(String id) async {
+    if (c.busy) return;
+    if (id == displayed) {
+      setState(() => showList = false);
+      return;
+    }
+    if (!await leave() || !mounted || c.hidden) return;
+    cleanEditor();
+    showList = false;
+    await c.open(id);
+  }
+
+  Future<void> locate(WorkspaceView folder) async {
+    final project = c.projectId, text = draft.text, target = remote;
+    if (target == null || !validProjectInput(text) || _dispatching || c.busy) {
+      return;
+    }
+    final roots = await showDialog<StudioLookupScope>(
+      context: context,
+      builder: (_) => LookupRoots(project: project, folder: folder),
+    );
+    if (!mounted ||
+        roots == null ||
+        c.hidden ||
+        c.projectId != project ||
+        remote != target ||
+        !scopes.contains(folder) ||
+        draft.text != text) {
+      return;
+    }
+    await compose(true, lookup: roots);
+  }
+
+  Future<void> compose(bool send, {StudioLookupScope? lookup}) async {
+    if (c.busy ||
+        c.hidden ||
+        c.project == null ||
+        c.project!.locked ||
+        (!send && differentModel && c.room?.modelId == null) ||
+        (send && (!canSend || draft.text.trim().isEmpty))) {
+      return;
+    }
+    final before = draft.text;
+    if (!send) {
+      await _saveEditor();
+      return;
+    }
+    if (_dispatching) return;
+    if (lookup == null && !choices.plan(turns, before).valid) {
+      setState(() => choosing = true);
+      return;
+    }
+    final target = remote;
+    final localId = connection?.modelId;
+    final options = choices;
+    StudioLookupResult? lookupResult;
+    bool authorized() =>
+        mounted &&
+        !c.hidden &&
+        target != null &&
+        remote == target &&
+        lookup != null &&
+        c.projectId == lookup.project &&
+        c.project?.locked == false &&
+        scopes.any(
+          (w) =>
+              w.workspaceId == lookup.workspace.workspaceId &&
+              w.permissionVersion == lookup.workspace.permissionVersion &&
+              w.sessionToken == lookup.workspace.sessionToken,
+        );
+    if (lookup != null && !authorized()) return;
+    setState(() {
+      choosing = false;
+      _dispatching = true;
+    });
+    try {
+      if (!await _saveEditor() ||
+          !mounted ||
+          c.hidden ||
+          c.busy ||
+          draft.text != before ||
+          remote != target ||
+          !identical(choices, options) ||
+          !canSend) {
+        return;
+      }
+      if (target != null) {
+        await c.sendToDevice(
+          target,
+          before,
+          options,
+          lookup: lookup,
+          approveLookup: (review) async {
+            if (!authorized() || draft.text != before) return false;
+            final yes = await showDialog<bool>(
+              context: context,
+              builder: (_) => LookupApproval(review: review, roots: lookup!),
+            );
+            return yes == true && authorized() && draft.text == before;
+          },
+          onLookup: (value) => lookupResult = value,
+        );
+      } else {
+        if (connection?.modelId != localId) return;
+        await c.compose(
+          before,
+          send: true,
+          choices: options,
+          expectedModel: localId,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _dispatching = false);
+    }
+    if (!mounted || c.hidden) return;
+    if (c.query.isEmpty) clearSearch();
+    if (lookup != null && lookupResult != null && authorized()) {
+      final head = c.room?.head;
+      final project = c.project!;
+      final input = projectInputFor(project.id, c.room, draft.text);
+      final folder = scopes
+          .where((w) => w.workspaceId == lookup.workspace.workspaceId)
+          .firstOrNull;
+      final allow =
+          widget.onProjectDraft != null &&
+          input?.origin != null &&
+          input!.text == before.trim() &&
+          validProjectInput(input.text);
+      final tests = await showDialog<List<String>>(
+        context: context,
+        builder: (_) => LookupResults(
+          offerTests: allow,
+          response: lookupResult!,
+          handle: c.handle,
+          roots: lookup,
+          authorized: () =>
+              authorized() && head != null && c.room?.head == head,
+        ),
+      );
+      if (allow &&
+          folder != null &&
+          tests != null &&
+          tests.isNotEmpty &&
+          authorized() &&
+          head == c.room?.head &&
+          !c.busy &&
+          scopes.contains(folder) &&
+          project.revision == c.project?.revision &&
+          projectInputFor(project.id, c.room, draft.text) == input) {
+        widget.onProjectDraft!((
+          handle: c.handle,
+          project: project.id,
+          revision: project.revision,
+          workspace: folder,
+          text: input.text,
+          origin: input.origin,
+          checkpoint: null,
+          tests: tests,
+        ));
+        return;
+      }
+    }
+    if (mounted && !c.hidden && c.room?.head.unconfirmed != true) {
+      editor.requestFocus();
+    }
+  }
+
+  Future<({String title, HostWorkspaceRef? scope})?> askTitle(
+    String caption, {
+    String initial = '',
+    bool project = false,
+  }) async {
+    final n = c.generation;
+    var value = initial;
+    WorkspaceView? chosen;
+    final choices = scopes;
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, update) => AlertDialog(
+          title: Text(caption),
+          content: SizedBox(
+            width: 380,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  TextFormField(
+                    key: const ValueKey('studio-name'),
+                    initialValue: initial,
+                    maxLength: 80,
+                    autofocus: true,
+                    onChanged: (text) => update(() => value = text),
+                    onFieldSubmitted: (text) {
+                      if (text.trim().isNotEmpty) Navigator.pop(ctx, true);
+                    },
+                    decoration: const InputDecoration(
+                      labelText: '名称',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  if (project) ...[
+                    const SizedBox(height: 10),
+                    DropdownButtonFormField<String>(
+                      isExpanded: true,
+                      initialValue: '',
+                      decoration: const InputDecoration(
+                        labelText: '关联已授权的工作区（可选）',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: [
+                        const DropdownMenuItem(value: '', child: Text('仅整理会话')),
+                        for (final w in choices)
+                          DropdownMenuItem(
+                            value: w.workspaceId,
+                            child: Text(
+                              w.displayPath,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                      ],
+                      onChanged: (id) => update(
+                        () => chosen = choices
+                            .where((w) => w.workspaceId == id)
+                            .firstOrNull,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      chosen == null
+                          ? '项目保存在这台设备上。需要关联目录时，请先在工作区授权。'
+                          : '打开项目时会核对原目录权限。对话不会自动读取目录内容，撤销授权后项目会锁定。',
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              key: const ValueKey('studio-name-ok'),
+              onPressed: value.trim().isEmpty
+                  ? null
+                  : () => Navigator.pop(ctx, true),
+              child: const Text('确定'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (result != true || !mounted || !c.live(n)) return null;
+    final w = chosen;
+    return (
+      title: value.trim(),
+      scope: w == null
+          ? null
+          : HostWorkspaceRef(
+              workspaceId: w.workspaceId,
+              permissionVersion: w.permissionVersion,
+              sessionToken: w.sessionToken!,
+            ),
+    );
+  }
+
+  ProjectInputRef? savedProjectInput(ProjectDraft request) {
+    final room = c.room;
+    if (!mounted ||
+        room == null ||
+        c.busy ||
+        c.hidden ||
+        dirty ||
+        c.handle != request.handle ||
+        c.projectId != request.project ||
+        c.project?.revision != request.revision ||
+        linkedFolder != request.workspace ||
+        projectInputFor(request.project, room, draft.text) !=
+            (text: request.text, origin: request.origin)) {
+      return null;
+    }
+    return (
+      project: request.project,
+      revision: request.revision,
+      session: (id: room.head.id, revision: room.head.revision),
+      question: request.origin != null,
+    );
+  }
+
+  Future<void> enterDesk(WorkspaceView folder) async {
+    if (c.busy || c.hidden || !scopes.contains(folder)) return;
+    final text = draft.text;
+    if (text.isNotEmpty &&
+        validProjectInput(text) &&
+        widget.onProjectDraft != null &&
+        c.room?.head.unconfirmed != true &&
+        c.room?.head.archived != true) {
+      final original = c.projectId;
+      if (!await _saveEditor() ||
+          !mounted ||
+          c.hidden ||
+          c.busy ||
+          original != c.projectId ||
+          draft.text != text ||
+          dirty ||
+          folder != linkedFolder ||
+          PersonalNavigation.current(context) != PersonalSection.studio) {
+        return;
+      }
+      final project = c.project;
+      if (project == null || project.locked) return;
+      widget.onProjectDraft!((
+        handle: c.handle,
+        project: project.id,
+        revision: project.revision,
+        workspace: folder,
+        origin: null,
+        text: text,
+        checkpoint: null,
+        tests: const [],
+      ));
+      return;
+    }
+    widget.onProjectDesk?.call(folder);
+  }
+
+  Future<void> openFolder() async {
+    final choose = widget.chooseFolder;
+    if (choose == null ||
+        _pickingFolder ||
+        c.busy ||
+        !await leave() ||
+        !mounted ||
+        c.hidden) {
+      return;
+    }
+    final original = c.projectId;
+    setState(() => _pickingFolder = true);
+    try {
+      final result = await choose();
+      if (!mounted) return;
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted ||
+          c.hidden ||
+          c.busy ||
+          c.projectId != original ||
+          PersonalNavigation.current(context) != PersonalSection.studio) {
+        return;
+      }
+      if (result.error case final message?) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(message)));
+        return;
+      }
+      final folder = result.folder;
+      if (folder == null || !scopes.contains(folder) || dirty) return;
+      if (linkedFolder == folder &&
+          c.projects
+                  .where(
+                    (p) => p.workspaceId == folder.workspaceId && !p.locked,
+                  )
+                  .length ==
+              1) {
+        setState(() => showList = false);
+        return;
+      }
+      await c.refresh();
+      if (!mounted ||
+          c.hidden ||
+          c.busy ||
+          c.projectId != original ||
+          dirty ||
+          c.notice != null ||
+          !scopes.contains(folder) ||
+          PersonalNavigation.current(context) != PersonalSection.studio) {
+        return;
+      }
+      final existing = c.projects
+          .where((p) => p.workspaceId == folder.workspaceId && !p.locked)
+          .toList();
+      if (existing.length > 1) {
+        final id = await showDialog<String>(
+          context: context,
+          builder: (context) => SimpleDialog(
+            title: const Text('打开这个目录中的项目'),
+            children: [
+              for (final p in existing)
+                SimpleDialogOption(
+                  onPressed: () => Navigator.pop(context, p.id),
+                  child: Text(p.title),
+                ),
+            ],
+          ),
+        );
+        if (id == null ||
+            !mounted ||
+            c.hidden ||
+            c.busy ||
+            !scopes.contains(folder) ||
+            c.projectId != original ||
+            dirty) {
+          return;
+        }
+        existing.removeWhere((p) => p.id != id);
+      }
+      if (existing.isNotEmpty && existing.first.id == c.projectId) {
+        setState(() => showList = false);
+        return;
+      }
+      final title =
+          folder.displayPath.split('/').where((s) => s.isNotEmpty).lastOrNull ??
+          '项目';
+      cleanEditor();
+      clearSearch();
+      showList = false;
+      activity = false;
+      if (existing.isNotEmpty) {
+        await c.choose(existing.first.id);
+      } else {
+        await c.addProject(
+          String.fromCharCodes(title.runes.take(60)),
+          HostWorkspaceRef(
+            workspaceId: folder.workspaceId,
+            permissionVersion: folder.permissionVersion,
+            sessionToken: folder.sessionToken!,
+          ),
+        );
+      }
+      if (mounted && !c.hidden) editor.requestFocus();
+    } finally {
+      if (mounted) setState(() => _pickingFolder = false);
+    }
+  }
+
+  Future<void> projectAction(String action) async {
+    final p = c.project;
+    if (c.busy || p == null) return;
+    if (action == 'new') {
+      if (!await leave() || !mounted) return;
+      final result = await askTitle('新建项目', project: true);
+      if (result == null) return;
+      cleanEditor();
+      clearSearch();
+      showList = false;
+      await c.addProject(result.title, result.scope);
+    } else if (action == 'rename') {
+      final result = await askTitle('重命名项目', initial: p.title);
+      if (result != null) await c.editProject(p, action, result.title);
+    } else if (action == 'delete') {
+      if (!await confirm(
+        '删除本机项目？',
+        '此项目的全部会话、草稿和备份密钥将永久删除。无法再恢复这些备份。不会改动目录文件。',
+        '删除项目',
+      )) {
+        return;
+      }
+      cleanEditor();
+      clearSearch();
+      await c.editProject(p, action);
+    } else {
+      await c.editProject(p, action);
+    }
+  }
+
+  Future<void> sessionAction(String action) async {
+    final h = c.room?.head;
+    if (c.busy || h == null) return;
+    if (action == 'rename') {
+      final result = await askTitle('重命名会话', initial: h.title);
+      if (result != null) await c.change(h, action, result.title);
+      return;
+    }
+    if (action == 'clear_pending') {
+      if (!await confirm(
+        '保留问题并解除待核对状态？',
+        '原请求未取得完整回答。本次只恢复可编辑草稿，不会自动发送。',
+        '恢复草稿',
+      )) {
+        return;
+      }
+    }
+    if (action == 'delete') {
+      if (!await confirm(
+        '永久删除这条会话？',
+        '会话、草稿和备份密钥将永久删除。已创建的独立分支和恢复副本仍保留。',
+        '删除会话',
+      )) {
+        return;
+      }
+      cleanEditor();
+    }
+    if ((action == 'archive' || action == 'restore') &&
+        (!await leave() || !mounted)) {
+      return;
+    }
+    await c.change(h, action);
+    if (mounted && c.room == null) setState(() => showList = true);
+  }
+
+  Future<void> editBranch(int index, String text) async {
+    if (c.busy || !await leave() || !mounted || c.hidden) return;
+    final old = c.room!.head.id;
+    clearSearch();
+    await c.branch(index);
+    if (!mounted || c.hidden || c.room == null || c.room!.head.id == old) {
+      return;
+    }
+    setState(() {
+      draft.text = text;
+      draft.selection = TextSelection.collapsed(offset: text.length);
+    });
+    editor.requestFocus();
+  }
+
+  void focusSearch() {
+    if (c.busy || c.hidden) return;
+    setState(() {
+      showList = true;
+      activity = false;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) finder.requestFocus();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (c.hidden) return const SizedBox.shrink();
+    if (widget.projectDesk case final desk?) {
+      return SingleChildScrollView(
+        primary: false,
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 980),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.folder_open_rounded, color: colors.primary),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        c.project?.title ?? '当前项目',
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                SelectableText(
+                  scopes
+                          .where((w) => w.workspaceId == c.project?.workspaceId)
+                          .firstOrNull
+                          ?.displayPath ??
+                      '',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+                const Divider(height: 26),
+                desk,
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+    return Focus(
+      skipTraversal: true,
+      child: LayoutBuilder(
+        builder: (context, size) {
+          final split =
+              size.maxWidth >= 640 &&
+              MediaQuery.textScalerOf(context).scale(14) <= 19;
+          final wide =
+              size.maxWidth >= 930 &&
+              MediaQuery.textScalerOf(context).scale(14) <= 19;
+          ProjectInput? currentInput() => c.busy || c.hidden
+              ? null
+              : projectInputFor(c.projectId, c.room, draft.text);
+          Widget details() => StudioActivity(
+            workspace: scopes
+                .where((w) => w.workspaceId == c.project?.workspaceId)
+                .firstOrNull,
+            onProjectDesk: widget.onProjectDesk,
+            projectInput: currentInput(),
+            onProjectDraft: widget.onProjectDraft == null
+                ? null
+                : (request) {
+                    if (!mounted ||
+                        c.busy ||
+                        c.hidden ||
+                        request.handle != c.handle ||
+                        c.projectId != request.project ||
+                        c.project?.revision != request.revision ||
+                        c.project?.locked != false ||
+                        !scopes.contains(request.workspace) ||
+                        (request.text.isNotEmpty &&
+                            currentInput() !=
+                                (text: request.text, origin: request.origin))) {
+                      return;
+                    }
+                    widget.onProjectDraft!(request);
+                  },
+            toWorkspaceDraft: widget.toWorkspaceDraft,
+            key: ValueKey((c.handle, c.projectId)),
+            goalSession: widget.goalSession,
+            missions: widget.missions,
+            studio: c,
+            agent: widget.agent,
+            ready: connection != null,
+            deviceLabel: remote == null ? null : deviceName,
+            onTools: c.project?.locked == false ? projectTools : null,
+            onSources: (!c.busy || c.savingEditor) && c.project?.locked == false
+                ? openSources
+                : null,
+            coder: widget.coder,
+            close: () => setState(() => activity = false),
+          );
+          if (activity && !wide) return details();
+          return DecoratedBox(
+            decoration: BoxDecoration(
+              color: colors.surface,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: colors.outlineVariant),
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(18),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (split || showList)
+                    SizedBox(
+                      width: split
+                          ? (size.maxWidth * 0.31).clamp(222, 285)
+                          : size.maxWidth,
+                      child: library(!split),
+                    ),
+                  if (split) const VerticalDivider(width: 1),
+                  if (split || !showList)
+                    Expanded(
+                      key: const ValueKey('studio-main'),
+                      child: conversation(!split),
+                    ),
+                  if (activity) ...[
+                    const VerticalDivider(width: 1),
+                    SizedBox(width: 238, child: details()),
+                  ],
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  bool shortcuts(KeyEvent event) {
+    final keyboard = HardwareKeyboard.instance;
+    if (!mounted ||
+        c.hidden ||
+        c.busy ||
+        widget.projectDesk != null ||
+        _pickingFolder ||
+        event is! KeyDownEvent ||
+        PersonalNavigation.current(context) != PersonalSection.studio ||
+        ModalRoute.of(context)?.isCurrent != true ||
+        !(keyboard.isControlPressed || keyboard.isMetaPressed) ||
+        keyboard.isAltPressed ||
+        keyboard.isShiftPressed) {
+      return false;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.keyF) {
+      focusSearch();
+      return true;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.keyN) {
+      unawaited(create());
+      return true;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.enter && editor.hasFocus) {
+      unawaited(compose(true));
+      return true;
+    }
+    return false;
+  }
+
+  Widget library(bool compact) {
+    final p = c.project;
+    return ColoredBox(
+      color: colors.surfaceContainerLow,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 14, 12, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: PopupMenuButton<String>(
+                    key: const ValueKey('studio-projects'),
+                    tooltip: '切换项目',
+                    enabled: !c.busy && p != null,
+                    onSelected: (id) async {
+                      if (id == 'folder') {
+                        await openFolder();
+                        return;
+                      }
+                      if (id == 'new') {
+                        await projectAction(id);
+                        return;
+                      }
+                      if (id == c.projectId ||
+                          !await leave() ||
+                          !mounted ||
+                          c.hidden) {
+                        return;
+                      }
+                      cleanEditor();
+                      clearSearch();
+                      await c.choose(id);
+                    },
+                    itemBuilder: (_) => [
+                      for (final item in c.projects)
+                        PopupMenuItem(
+                          value: item.id,
+                          child: Row(
+                            children: [
+                              Icon(
+                                item.locked
+                                    ? Icons.lock_outline
+                                    : item.pinned
+                                    ? Icons.push_pin_outlined
+                                    : Icons.folder_outlined,
+                                size: 18,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  item.locked
+                                      ? '${item.title} · ${item.id.substring(0, 6)}'
+                                      : item.title,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              if (!item.locked) Text('${item.sessions}'),
+                            ],
+                          ),
+                        ),
+                      const PopupMenuDivider(),
+                      if (widget.chooseFolder != null)
+                        const PopupMenuItem(
+                          value: 'folder',
+                          child: Text('打开文件夹'),
+                        ),
+                      const PopupMenuItem(value: 'new', child: Text('＋ 新建项目')),
+                    ],
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      child: Row(
+                        children: [
+                          Icon(
+                            p?.locked == true
+                                ? Icons.lock_outline
+                                : Icons.folder_open_rounded,
+                            color: colors.primary,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              p?.title ?? '项目',
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
+                          ),
+                          const Icon(Icons.expand_more, size: 18),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                if (p != null && p.id != 'personal')
+                  PopupMenuButton<String>(
+                    tooltip: '管理项目',
+                    enabled: !c.busy,
+                    onSelected: projectAction,
+                    itemBuilder: (_) => [
+                      if (!p.locked) ...[
+                        const PopupMenuItem(
+                          value: 'rename',
+                          child: Text('重命名项目'),
+                        ),
+                        PopupMenuItem(
+                          value: p.pinned ? 'unpin' : 'pin',
+                          child: Text(p.pinned ? '取消置顶' : '置顶项目'),
+                        ),
+                      ],
+                      const PopupMenuItem(value: 'delete', child: Text('删除项目')),
+                    ],
+                  )
+                else
+                  IconButton(
+                    key: const ValueKey('studio-add-project'),
+                    tooltip: '新建项目',
+                    onPressed: c.busy ? null : () => projectAction('new'),
+                    icon: const Icon(
+                      Icons.create_new_folder_outlined,
+                      size: 20,
+                    ),
+                  ),
+              ],
+            ),
+            if (p?.locked == true) ...[
+              const Text('请在工作区重新授权原目录。已撤销的目录无法恢复原会话。'),
+              TextButton(
+                onPressed: () => PersonalNavigation.jumpTo(
+                  context,
+                  PersonalSection.workspace,
+                ),
+                child: const Text('管理授权'),
+              ),
+            ] else ...[
+              const SizedBox(height: 6),
+              FilledButton.icon(
+                key: const ValueKey('studio-new'),
+                onPressed: c.busy || p == null ? null : create,
+                icon: const Icon(Icons.add, size: 19),
+                label: const Text('新建会话'),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                key: const ValueKey('studio-search'),
+                controller: search,
+                focusNode: finder,
+                enabled: !c.busy,
+                decoration: InputDecoration(
+                  hintText: '搜索标题和消息',
+                  isDense: true,
+                  filled: true,
+                  fillColor: colors.surface,
+                  prefixIcon: const Icon(Icons.search, size: 19),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(11),
+                    borderSide: BorderSide.none,
+                  ),
+                ),
+                onChanged: (s) {
+                  debounce?.cancel();
+                  debounce = Timer(
+                    const Duration(milliseconds: 180),
+                    () => c.search(s),
+                  );
+                },
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      c.archived ? '归档会话' : '最近会话',
+                      style: Theme.of(context).textTheme.labelLarge,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: c.archived ? '返回最近会话' : '查看归档',
+                    onPressed: c.busy
+                        ? null
+                        : () => c.archiveFilter(!c.archived),
+                    icon: Icon(
+                      c.archived ? Icons.history : Icons.inventory_2_outlined,
+                      size: 18,
+                    ),
+                  ),
+                ],
+              ),
+              Expanded(
+                child: c.sessions.isEmpty
+                    ? Padding(
+                        padding: const EdgeInsets.only(top: 16),
+                        child: Text(
+                          c.query.isEmpty ? '暂无会话' : '没有匹配的会话',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: colors.onSurfaceVariant),
+                        ),
+                      )
+                    : ListView.builder(
+                        itemCount: c.sessions.length,
+                        itemBuilder: (context, index) {
+                          final item = c.sessions[index];
+                          final active = item.id == c.room?.head.id;
+                          final date = DateTime.fromMillisecondsSinceEpoch(
+                            int.parse(item.updatedUnix) * 1000,
+                          );
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: Material(
+                              borderRadius: BorderRadius.circular(12),
+                              color: active
+                                  ? colors.primaryContainer
+                                  : Colors.transparent,
+                              child: InkWell(
+                                key: ValueKey('studio-row-${item.id}'),
+                                borderRadius: BorderRadius.circular(12),
+                                onTap: c.busy ? null : () => open(item.id),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(11),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          if (item.pinned)
+                                            const Icon(
+                                              Icons.push_pin,
+                                              size: 14,
+                                            ),
+                                          Expanded(
+                                            child: Text(
+                                              item.title,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontWeight: active
+                                                    ? FontWeight.w600
+                                                    : FontWeight.w500,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 5),
+                                      Text(
+                                        '${date.month}/${date.day}  ·  ${item.turnCount} 轮${item.unconfirmed
+                                            ? "  ·  待核对"
+                                            : item.hasDraft
+                                            ? "  ·  草稿"
+                                            : ""}',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodySmall,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+              ),
+            ],
+            if (compact)
+              TextButton(
+                onPressed: () => setState(() => showList = false),
+                child: const Text('返回对话'),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget conversation(bool compact) {
+    final h = c.room?.head;
+    final rows = c.room?.turns ?? const <StudioTurn>[];
+    final locked = c.project?.locked == true;
+    final linked = scopes
+        .where((w) => w.workspaceId == c.project?.workspaceId)
+        .firstOrNull;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+          child: Row(
+            children: [
+              if (compact)
+                IconButton(
+                  tooltip: '项目与会话列表',
+                  onPressed: () => setState(() => showList = true),
+                  icon: const Icon(Icons.view_sidebar_outlined),
+                ),
+              Expanded(
+                child: Text(
+                  h?.title ?? (compact ? c.project?.title : null) ?? '新会话',
+                  style: Theme.of(context).textTheme.titleMedium,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (compact)
+                IconButton(
+                  tooltip: '新建会话',
+                  icon: const Icon(Icons.add_comment_outlined),
+                  onPressed: c.busy || locked ? null : create,
+                ),
+              if (linked != null && !locked && widget.onProjectDesk != null)
+                headerAction(
+                  'studio-project-desk',
+                  validProjectInput(draft.text) && widget.onProjectDraft != null
+                      ? '带入编程'
+                      : '测试与编程',
+                  Icons.code,
+                  compact,
+                  c.busy ? null : () => enterDesk(linked),
+                ),
+              headerAction(
+                'studio-activity',
+                activity ? '收起进度' : '任务进度',
+                activity
+                    ? Icons.view_sidebar_rounded
+                    : Icons.view_sidebar_outlined,
+                compact,
+                _toggleActivity,
+              ),
+              if (h != null)
+                PopupMenuButton<String>(
+                  key: const ValueKey('studio-more'),
+                  enabled: !c.busy,
+                  tooltip: '会话操作',
+                  onSelected: sessionAction,
+                  itemBuilder: (_) => [
+                    const PopupMenuItem(value: 'rename', child: Text('重命名会话')),
+                    PopupMenuItem(
+                      value: h.pinned ? 'unpin' : 'pin',
+                      child: Text(h.pinned ? '取消置顶' : '置顶会话'),
+                    ),
+                    PopupMenuItem(
+                      value: h.archived ? 'restore' : 'archive',
+                      child: Text(h.archived ? '移出归档' : '归档会话'),
+                    ),
+                    const PopupMenuItem(value: 'delete', child: Text('删除会话')),
+                  ],
+                ),
+            ],
+          ),
+        ),
+        const Divider(height: 1),
+        if (!activity && linked != null && !locked && widget.agent != null)
+          ListenableBuilder(
+            listenable: widget.agent!,
+            builder: (context, _) {
+              final run = widget.agent!.view;
+              if (run == null ||
+                  run.workspaceId != linked.workspaceId ||
+                  c.hidden ||
+                  !scopes.contains(linked) ||
+                  (run.pending.isEmpty &&
+                      const {'completed', 'cancelled'}.contains(run.phase))) {
+                return const SizedBox.shrink();
+              }
+              return Material(
+                color: colors.surfaceContainerLow,
+                child: ListTile(
+                  dense: true,
+                  key: const ValueKey('studio-active-task'),
+                  leading: Icon(
+                    run.pending.isEmpty
+                        ? Icons.pending_actions
+                        : Icons.fact_check_outlined,
+                  ),
+                  title: Text(
+                    '工作区任务 · ${phaseLabel(run.phase)} · ${run.steps} 步',
+                  ),
+                  subtitle: run.pending.isEmpty
+                      ? null
+                      : Text('待批准 ${run.pending.length} 项'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: _toggleActivity,
+                ),
+              );
+            },
+          ),
+        if (c.busy && !c.savingEditor)
+          const LinearProgressIndicator(minHeight: 2),
+        Expanded(
+          child: locked
+              ? const Center(child: Text('项目已锁定'))
+              : choosing &&
+                    (!c.busy || c.savingEditor) &&
+                    h?.archived != true &&
+                    h?.unconfirmed != true
+              ? Material(
+                  type: MaterialType.transparency,
+                  child: ContextPicker(
+                    turns: rows,
+                    draft: draft.text,
+                    options: choices,
+                    remote: remote != null,
+                    onUpdate: _updateChoices,
+                    onSources: c.busy ? null : openSources,
+                    onClose: () => setState(() => choosing = false),
+                  ),
+                )
+              : rows.isEmpty && !c.sending
+              ? welcome()
+              : ListView.builder(
+                  key: ValueKey(h?.id),
+                  controller: scroll,
+                  padding: const EdgeInsets.symmetric(
+                    vertical: 14,
+                    horizontal: 18,
+                  ),
+                  itemCount: rows.length + (c.sending ? 1 : 0),
+                  itemBuilder: (context, index) {
+                    if (index == rows.length) {
+                      return Column(
+                        key: const ValueKey('studio-generating'),
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (c.pendingQuestion.isNotEmpty)
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: Container(
+                                margin: const EdgeInsets.only(
+                                  left: 26,
+                                  bottom: 16,
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 15,
+                                  vertical: 11,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: colors.primaryContainer,
+                                  borderRadius: BorderRadius.circular(16),
+                                ),
+                                child: Text(c.pendingQuestion),
+                              ),
+                            ),
+                          Row(
+                            children: [
+                              Icon(
+                                Icons.auto_awesome_rounded,
+                                color: colors.primary,
+                                size: 17,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  c.stopping
+                                      ? '正在停止…'
+                                      : c.preview.isEmpty
+                                      ? (c.deviceTurn
+                                            ? (c.waitingForGpu
+                                                  ? '等待显卡释放，最多 30 秒…'
+                                                  : '正在等待设备回答…')
+                                            : '正在等待本机模型…')
+                                      : '生成中 · 未保存',
+                                  style: Theme.of(context).textTheme.labelLarge,
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (c.preview.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              child: Text(
+                                c.preview,
+                                key: const ValueKey('studio-live-prefix'),
+                                style: Theme.of(context).textTheme.bodyLarge
+                                    ?.copyWith(height: 1.55),
+                              ),
+                            ),
+                        ],
+                      );
+                    }
+                    final t = rows[index];
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: Container(
+                            margin: const EdgeInsets.only(left: 26, bottom: 16),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 15,
+                              vertical: 11,
+                            ),
+                            decoration: BoxDecoration(
+                              color: colors.primaryContainer,
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                            child: SelectableText(t.question),
+                          ),
+                        ),
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.auto_awesome_rounded,
+                              color: colors.primary,
+                              size: 17,
+                            ),
+                            const SizedBox(width: 7),
+                            const Expanded(
+                              child: Text(
+                                'Orange',
+                                style: TextStyle(fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: '编辑问题并另开会话',
+                              onPressed: c.busy
+                                  ? null
+                                  : () => editBranch(index, t.question),
+                              icon: const Icon(Icons.edit_outlined, size: 17),
+                            ),
+                            IconButton(
+                              tooltip: '复制回答',
+                              icon: const Icon(Icons.copy_outlined, size: 17),
+                              onPressed: () => copyText(context, t.answer),
+                            ),
+                            IconButton(
+                              tooltip: '从此处新建分支',
+                              icon: const Icon(
+                                Icons.call_split_rounded,
+                                size: 18,
+                              ),
+                              onPressed: c.busy
+                                  ? null
+                                  : () async {
+                                      if (await leave() &&
+                                          mounted &&
+                                          !c.hidden) {
+                                        clearSearch();
+                                        await c.branch(index + 1);
+                                      }
+                                    },
+                            ),
+                          ],
+                        ),
+                        StudioMarkdown(t.answer),
+                        if (t.usage case final usage?) TurnUsage(usage),
+                        const SizedBox(height: 18),
+                      ],
+                    );
+                  },
+                ),
+        ),
+        if (c.notice != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            child: Text(
+              c.notice!,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: colors.primary),
+            ),
+          ),
+        if (differentModel && !locked)
+          TextButton.icon(
+            key: const ValueKey('studio-new-model-session'),
+            onPressed: c.busy ? null : create,
+            icon: const Icon(Icons.add_comment_outlined),
+            label: Text('此会话绑定其他模型。用$modelLabel 新建空白会话'),
+          ),
+        if (c.room?.pendingPeer != null && !c.sending && !locked)
+          FilledButton.tonalIcon(
+            onPressed: c.busy ? null : c.resumeDevice,
+            icon: const Icon(Icons.sync),
+            label: const Text('查询原设备回答'),
+          ),
+        if (h?.unconfirmed == true && !c.sending)
+          TextButton(
+            onPressed: c.busy ? null : () => sessionAction('clear_pending'),
+            child: const Text('上次结果未确认 · 恢复草稿'),
+          )
+        else if (h?.archived == true)
+          TextButton(
+            onPressed: c.busy ? null : () => sessionAction('restore'),
+            child: const Text('移出归档后继续'),
+          )
+        else if (!locked) ...[
+          if ((_unavailable || _wrongProfile) && !c.sending)
+            TextButton.icon(
+              icon: const Icon(Icons.link_off),
+              onPressed: c.busy ? null : chooseModel,
+              label: Text(
+                _unavailable ? '原设备已断开，请重新选择模型' : '此会话使用其他本机模型，请切回原模型',
+              ),
+            )
+          else if (remote != null && !c.sending)
+            Text(
+              '${choices.plan(turns, draft.text).selection.ordinals.isEmpty ? "仅发送本条" : "包含已选历史"} · ${remote!.endpoint}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall,
+            )
+          else if (connection == null &&
+              !c.sending &&
+              widget.localModel != null)
+            modelPrompt(widget.localModel!),
+          if (!c.sending &&
+              (draft.text.isNotEmpty ||
+                  c.savingEditor ||
+                  (remote == null && turns.isNotEmpty)))
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 2),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      c.savingEditor
+                          ? '正在保存…'
+                          : dirty
+                          ? '草稿未保存'
+                          : draft.text.isNotEmpty
+                          ? '草稿已保存在本机'
+                          : '引用 ${choices.plan(turns, draft.text).selection.ordinals.length} 轮 · 本机会话',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                  if (remote == null &&
+                      draft.text.isNotEmpty &&
+                      turns.isNotEmpty)
+                    Text(
+                      '引用 ${choices.plan(turns, draft.text).selection.ordinals.length} 轮',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  if (dirty && !c.savingEditor)
+                    TextButton(
+                      key: const ValueKey('studio-save'),
+                      onPressed:
+                          c.busy || (differentModel && c.room?.modelId == null)
+                          ? null
+                          : () => compose(false),
+                      style: TextButton.styleFrom(
+                        minimumSize: const Size(40, 26),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
+                      child: const Text('保存'),
+                    ),
+                ],
+              ),
+            ),
+          composer(),
+        ],
+      ],
+    );
+  }
+
+  Widget modelPrompt(ModelController model) {
+    final view = model.view;
+    final file = view?.modelName;
+    final known =
+        file == ModelController.generalFile ||
+        file == ModelController.coderFile;
+    final uncertain =
+        model.error != null || view?.failure != null || model.startUnconfirmed;
+    final canStart =
+        !uncertain && known && model.canStart && view?.phase != 'ready';
+    final retry = !inspecting && model.readyForStudio;
+    final (message, action) = switch (model) {
+      ModelController(stopping: true) => ('正在停止本地模型…', null),
+      ModelController(starting: true) => ('正在启动$modelLabel…', null),
+      ModelController(importing: true) => ('正在导入$modelLabel…', '查看进度'),
+      ModelController(downloading: true) => ('正在下载$modelLabel…', '查看进度'),
+      _ when model.busy || inspecting => ('正在核对本地模型…', null),
+      _ when retry => ('未能连接$modelLabel', '重新连接'),
+      _ when uncertain => ('本地模型状态待确认', '检查模型'),
+      _ when model.canInstall => ('$modelLabel 尚未导入', '配置模型'),
+      _ when canStart => ('$modelLabel 未启动', '启动本地模型'),
+      _ => ('本地模型暂不可用', '检查模型'),
+    };
+    Future<void> act() async {
+      if (c.busy || c.hidden || model != widget.localModel) return;
+      if (canStart) {
+        // Bind this click to the displayed local file. Never submit a draft.
+        if (!model.canStart ||
+            model.view?.modelName != file ||
+            model.startUnconfirmed ||
+            model.error != null ||
+            model.view?.failure != null) {
+          return;
+        }
+        try {
+          await model.start();
+        } catch (_) {
+          // The controller publishes failure details on the model page.
+          if (mounted && !c.hidden) {
+            ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+              const SnackBar(content: Text('启动未成功，请在模型设置中核对状态。')),
+            );
+          }
+        }
+      } else if (retry) {
+        if (!model.readyForStudio || inspecting) return;
+        setState(() => inspecting = true);
+        await inspectModel();
+      } else {
+        PersonalNavigation.jumpTo(context, PersonalSection.models);
+      }
+    }
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Row(
+        children: [
+          Icon(Icons.memory_outlined, size: 18, color: colors.onSurfaceVariant),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              message,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+          ),
+          if (action != null)
+            TextButton(
+              key: const ValueKey('studio-model-action'),
+              onPressed: c.busy ? null : act,
+              child: Text(action),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget headerAction(
+    String id,
+    String title,
+    IconData icon,
+    bool compact,
+    VoidCallback? action,
+  ) {
+    final narrow =
+        compact ||
+        MediaQuery.sizeOf(context).width < 920 ||
+        MediaQuery.textScalerOf(context).scale(14) > 18;
+    if (narrow) {
+      return IconButton(
+        key: ValueKey(id),
+        tooltip: title,
+        icon: Icon(icon, size: 20),
+        onPressed: action,
+      );
+    }
+    return TextButton.icon(
+      key: ValueKey(id),
+      icon: Icon(icon, size: 18),
+      label: Text(title),
+      onPressed: action,
+    );
+  }
+
+  WorkspaceView? get linkedFolder => c.project?.locked == false
+      ? scopes.where((w) => w.workspaceId == c.project?.workspaceId).firstOrNull
+      : null;
+
+  Widget welcome() {
+    final linked = linkedFolder;
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              linked == null
+                  ? Icons.bubble_chart_rounded
+                  : Icons.folder_open_rounded,
+              color: const Color(0xffec7131),
+              size: 48,
+            ),
+            const SizedBox(height: 16),
+            Text(
+              linked == null ? '今天想一起做什么？' : '在 ${c.project!.title} 中开始',
+              textAlign: TextAlign.center,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.headlineSmall
+                  ?.copyWith(fontWeight: FontWeight.w600, letterSpacing: -.6),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              linked == null ? '直接提问，或打开文件夹开始项目。' : '可以提问、查看项目文件，或在本机测试修改。',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: colors.onSurfaceVariant),
+            ),
+            const SizedBox(height: 20),
+            Wrap(
+              spacing: 9,
+              runSpacing: 7,
+              alignment: WrapAlignment.center,
+              children: [
+                if (linked == null && widget.chooseFolder != null)
+                  ActionChip(
+                    key: const ValueKey('studio-folder'),
+                    avatar: const Icon(
+                      Icons.create_new_folder_outlined,
+                      size: 18,
+                    ),
+                    label: Text(_pickingFolder ? '正在打开…' : '打开文件夹'),
+                    onPressed: c.busy || _pickingFolder ? null : openFolder,
+                  ),
+                if (linked != null)
+                  ActionChip(
+                    avatar: const Icon(Icons.folder_outlined, size: 18),
+                    label: const Text('查看项目文件'),
+                    onPressed: c.busy ? null : openSources,
+                  ),
+                ActionChip(
+                  avatar: const Icon(Icons.forum_outlined, size: 18),
+                  label: const Text('临时对话'),
+                  onPressed: c.busy
+                      ? null
+                      : () => PersonalNavigation.jumpTo(
+                          context,
+                          PersonalSection.chat,
+                        ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> extra(String action) async {
+    if (c.busy || c.hidden || !mounted) return;
+    final folder = linkedFolder;
+    switch (action) {
+      case 'sources':
+        await openSources();
+      case 'tools':
+        await projectTools();
+      case 'goal':
+        PersonalNavigation.jumpTo(context, PersonalSection.goal);
+      case 'folder':
+        await openFolder();
+      case 'task':
+        if (folder != null && widget.onTask != null) {
+          if (!widget.onTask!(folder)) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('请先处理任务页中的草稿或正在运行的任务。')),
+            );
+          }
+        } else {
+          PersonalNavigation.jumpTo(context, PersonalSection.task);
+        }
+      case 'vision':
+        if (remote == null) {
+          await showDialog<void>(
+            context: context,
+            barrierDismissible: false,
+            builder: (_) => VisionDialog(handle: widget.gateway.handle),
+          );
+        }
+      case 'file':
+        if (folder == null || remote != null || widget.coder) return;
+        await showDialog<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => StudioAttachmentDialog(
+            gateway: widget.gateway,
+            projectId: c.projectId,
+            scope: HostWorkspaceRef(
+              workspaceId: folder.workspaceId,
+              permissionVersion: folder.permissionVersion,
+              sessionToken: folder.sessionToken!,
+            ),
+          ),
+        );
+    }
+  }
+
+  Widget extras() {
+    final linked = linkedFolder;
+    return PopupMenuButton<String>(
+      key: const ValueKey('studio-add'),
+      tooltip: '文件与更多操作',
+      icon: const Icon(Icons.add_rounded),
+      enabled: !c.busy && !_pickingFolder,
+      onSelected: extra,
+      itemBuilder: (_) => [
+        for (final (id, title, icon) in [
+          if (widget.chooseFolder != null)
+            ('folder', '打开文件夹', Icons.folder_open_outlined),
+          if (remote == null && !widget.coder && linked != null)
+            ('file', '引用项目文件', Icons.attach_file_rounded),
+          if (remote == null) ('vision', '本机图片问答', Icons.image_outlined),
+          ('sources', '项目摘要与引用', Icons.library_books_outlined),
+          ('task', '工作区任务', Icons.task_alt_outlined),
+          ('goal', '规划目标', Icons.flag_outlined),
+          ('tools', '工具与扩展', Icons.handyman_outlined),
+        ])
+          PopupMenuItem(
+            key: ValueKey(id == 'file' ? 'studio-attach' : 'studio-extra-$id'),
+            value: id,
+            child: Row(
+              children: [
+                Icon(icon, size: 19),
+                const SizedBox(width: 12),
+                Expanded(child: Text(title)),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget modelPicker() => Tooltip(
+    message: pickerLabel,
+    child: TextButton(
+      key: const ValueKey('studio-model'),
+      onPressed: c.busy || c.room?.head.unconfirmed == true
+          ? null
+          : chooseModel,
+      style: TextButton.styleFrom(
+        minimumSize: const Size(0, 40),
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        foregroundColor: colors.onSurface,
+        backgroundColor: colors.surface,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            remote == null ? Icons.laptop_mac_outlined : Icons.dns_outlined,
+            size: 16,
+          ),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              pickerLabel,
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          const Icon(Icons.keyboard_arrow_down_rounded, size: 17),
+        ],
+      ),
+    ),
+  );
+
+  Widget composer() => Padding(
+    padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+    child: DecoratedBox(
+      decoration: BoxDecoration(
+        border: Border.all(color: colors.outlineVariant),
+        color: colors.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(
+        children: [
+          if (!c.sending)
+            TextField(
+              key: const ValueKey('studio-input'),
+              controller: draft,
+              focusNode: editor,
+              readOnly: _dispatching || (c.busy && !c.savingEditor),
+              minLines: 2,
+              maxLines: 5,
+              decoration: InputDecoration(
+                contentPadding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+                border: InputBorder.none,
+                hintText: linkedFolder == null ? '输入问题或描述任务…' : '描述你想在项目中完成的事…',
+              ),
+              onChanged: (text) => setState(() {
+                _scheduleSave();
+                if (text.isEmpty) {
+                  editingModel = null;
+                } else {
+                  if (remote == null) editingModel ??= connection?.modelId;
+                }
+              }),
+            ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+            child: Row(
+              children: [
+                if (!c.sending) ...[
+                  extras(),
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: modelPicker(),
+                    ),
+                  ),
+                  if (remote != null && linkedFolder != null)
+                    Tooltip(
+                      message: '预览需求后在本机查找源码',
+                      child: TextButton(
+                        key: const ValueKey('studio-locate'),
+                        onPressed:
+                            c.busy ||
+                                _dispatching ||
+                                !canSend ||
+                                !validProjectInput(draft.text)
+                            ? null
+                            : () => locate(linkedFolder!),
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 5),
+                          minimumSize: const Size(40, 40),
+                        ),
+                        child: const Text('查源码'),
+                      ),
+                    ),
+                  IconButton(
+                    key: const ValueKey('studio-context'),
+                    tooltip: '本轮上下文与输出上限',
+                    icon: Icon(
+                      choosing ? Icons.chat_outlined : Icons.tune_rounded,
+                      size: 19,
+                    ),
+                    onPressed: c.busy
+                        ? null
+                        : () => setState(() => choosing = !choosing),
+                  ),
+                ] else
+                  Expanded(
+                    child: Text(
+                      c.waitingForGpu
+                          ? '等待显卡释放…'
+                          : c.deviceTurn
+                          ? '设备正在回答…'
+                          : '本机正在回答…',
+                    ),
+                  ),
+                if (c.sending)
+                  IconButton.filled(
+                    tooltip: '停止回答',
+                    onPressed: c.stopping ? null : c.stop,
+                    icon: const Icon(Icons.stop_rounded),
+                  )
+                else
+                  IconButton.filled(
+                    key: const ValueKey('studio-send'),
+                    tooltip: remote == null ? '发送' : '发送到 $deviceName',
+                    onPressed:
+                        c.busy ||
+                            !canSend ||
+                            c.project == null ||
+                            draft.text.trim().isEmpty
+                        ? null
+                        : () => compose(true),
+                    icon: const Icon(Icons.arrow_upward_rounded),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}

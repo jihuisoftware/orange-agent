@@ -1,0 +1,362 @@
+// Real Flutter bindings + local TLS. Only the browser sign-in and external
+// merchant are fixtures. No raw bearer token or response is written to disk.
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
+    show ExternalLibrary;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orange_desktop/src/rust/api/host.dart' as host;
+import 'package:orange_desktop/src/rust/api/personal_jobs.dart' show JobLogin;
+import 'package:orange_desktop/src/rust/api/personal_order.dart';
+import 'package:orange_desktop/src/rust/api/personal_supply.dart';
+import 'package:orange_desktop/src/rust/api/personal_checkout.dart';
+import 'package:orange_desktop/src/rust/api/personal_result.dart';
+import 'package:orange_desktop/src/rust/frb_generated.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  final tmp = Directory(Platform.environment['ORANGE_DIALOGUE_DIR']!);
+  final pem = File('${tmp.path}/tls/ca.pem').readAsStringSync();
+  Future<String> readSignal(String name) async {
+    final f = File('${tmp.path}/$name');
+    final deadline = DateTime.now().add(const Duration(seconds: 130));
+    while (!f.existsSync()) {
+      if (DateTime.now().isAfter(deadline)) fail('Missing test barrier $name');
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    return f.readAsStringSync();
+  }
+
+  void signal(String name, Object content) {
+    final pending = File('${tmp.path}/$name.pending');
+    pending.writeAsStringSync(jsonEncode(content), flush: true);
+    pending.renameSync('${tmp.path}/$name');
+  }
+
+  Future<String> proof(JobLogin login, String operation) async {
+    final uri = Uri.parse(login.loginUrl);
+    expect(uri.origin, 'https://127.0.0.1:43122');
+    expect(
+      uri.path,
+      operation == 'owner'
+          ? '/api/v1/auth/desktop-supply-sharing'
+          : operation == 'refund'
+          ? '/api/v1/auth/desktop-test-refund'
+          : operation == 'checkout'
+          ? '/api/v1/auth/desktop-test-checkout'
+          : '/api/v1/auth/desktop-text-$operation',
+    );
+    expect(uri.queryParameters.keys, unorderedEquals(['grant', 'verifier']));
+    signal('$operation.json', uri.queryParameters);
+    return readSignal('$operation.proof');
+  }
+
+  test('paired desktop selects a reviewed source, spends only the test purchase and reads original output', () async {
+    await RustLib.init(
+      externalLibrary: ExternalLibrary.open(
+        Platform.environment['ORANGE_DIALOGUE_LIB']!,
+      ),
+    );
+    final provider = await host.initializeHost(
+      applicationDataDirectory: (Directory(
+        '${tmp.path}/provider',
+      )..createSync()).path,
+    );
+    try {
+      const auth = SupplyAuthorization.sharing;
+      final login = await beginSupplyLogin(
+        handle: provider.handle,
+        authorization: auth,
+        localCertificatePem: pem,
+      );
+      await confirmSupplyLogin(
+        handle: provider.handle,
+        authorization: auth,
+        pairingHandle: login.pairingHandle,
+        proof: await proof(login, 'owner'),
+      );
+      Future<OwnerSharing> page() => readOwnerSharing(
+        handle: provider.handle,
+        pairingHandle: login.pairingHandle,
+      );
+      final before = await page();
+      final friend = before.sources.single;
+      final rate = before.rates.singleWhere(
+        (r) => r.priceVersion == friend.priceVersion,
+      );
+      final upper = before.rates.singleWhere(
+        (r) => r.priceVersion == friend.peakPrice,
+      );
+      expect(rate.rateGroup, upper.rateGroup);
+      expect(friend.source, 'friend_grant');
+      Future<String> write(String? id) => changePricedSharing(
+        handle: provider.handle,
+        pairingHandle: login.pairingHandle,
+        intent: SharingIntent(
+          ownerId: before.ownerId,
+          userId: before.userId,
+          nodeId: rate.nodeId,
+          action: id == null ? 'publish' : 'unlist',
+          rate: id == null ? rate : null,
+          peakRate: id == null ? upper : null,
+          sourceId: id,
+          maxJobs: id == null ? 1 : 0,
+          maxCredits: id == null ? '900' : '0',
+          endsUnix: id == null ? before.observedUnix + 600 : 0,
+          approveFree: false,
+          confirmed: true,
+        ),
+      );
+      final listed = await write(null);
+      expect(
+        (await page()).sources
+            .singleWhere((s) => s.sourceId == listed)
+            .peakPrice,
+        upper.priceVersion,
+      );
+      expect(
+        (await page()).sources.map((s) => s.sourceId),
+        unorderedEquals([friend.sourceId, listed]),
+      );
+      expect(await write(listed), listed);
+      expect((await page()).sources.single.sourceId, friend.sourceId);
+      await disconnectSupplyLogin(
+        handle: provider.handle,
+        authorization: auth,
+        pairingHandle: login.pairingHandle,
+      );
+    } finally {
+      await host.closeHost(handle: provider.handle);
+    }
+    final storage = Directory('${tmp.path}/host')..createSync();
+    final session = await host.initializeHost(
+      applicationDataDirectory: storage.path,
+    );
+    final h = session.handle;
+    try {
+      final purchase = await beginCheckoutLogin(
+        handle: h,
+        localCertificatePem: pem,
+      );
+      final buyer = purchase.pairingHandle;
+      await confirmCheckoutLogin(
+        handle: h,
+        pairingHandle: buyer,
+        proof: await proof(purchase, 'checkout'),
+      );
+      final catalog = await readCheckoutStatusCatalog(
+        handle: h,
+        pairingHandle: buyer,
+      );
+      expect(catalog.orders, isEmpty);
+      final pack = catalog.offers.single;
+      expect(pack.regional?.region, 'us');
+      expect(pack.regional?.baseUsdMinor, '500');
+      expect(pack.regional?.channel, 'stripe_test');
+      expect(
+        [pack.currency, pack.amountMinor, pack.microcredits],
+        ['usd', '500', '9000'],
+      );
+      final record = await createTestCheckout(
+        handle: h,
+        pairingHandle: buyer,
+        confirmation: catalog.confirmation,
+        offer: pack,
+      );
+      expect(record.state, 'created');
+      expect(record.offer.regional, pack.regional);
+      final opened = await openTestCheckout(
+        handle: h,
+        pairingHandle: buyer,
+        orderId: record.orderId,
+      );
+      expect(opened.record.state, 'open');
+      // Check the hosted sandbox reference without navigating to any URL.
+      expect(
+        opened.checkoutUrl?.startsWith(
+          'https://checkout.stripe.com/c/pay/cs_test_',
+        ),
+        true,
+      );
+      signal('opened.json', record.orderId);
+      await readSignal('wrong-mode');
+      Future<CheckoutRecord> reconcile() => reconcileTestCheckout(
+        handle: h,
+        pairingHandle: buyer,
+        orderId: record.orderId,
+      );
+      await expectLater(
+        reconcile(),
+        throwsA(
+          isA<host.BridgeError>().having(
+            (e) => e.code,
+            'code',
+            'CHECKOUT_REJECTED',
+          ),
+        ),
+      );
+      await expectLater(
+        reconcile(),
+        throwsA(
+          isA<host.BridgeError>().having(
+            (e) => e.code,
+            'code',
+            'CHECKOUT_READ_REQUIRED',
+          ),
+        ),
+      );
+      signal('rejected.json', true);
+      await readSignal('sandbox');
+      Future<CheckoutRecord> lookup() => readTestCheckout(
+        handle: h,
+        pairingHandle: buyer,
+        orderId: record.orderId,
+      );
+      expect((await lookup()).state, 'open');
+      expect((await reconcile()).state, 'credited');
+      expect((await lookup()).state, 'credited');
+      await disconnectCheckoutLogin(handle: h, pairingHandle: buyer);
+
+      final o = await beginOrderLogin(handle: h, localCertificatePem: pem);
+      final pairing = o.pairingHandle;
+      await confirmOrderLogin(
+        handle: h,
+        pairingHandle: pairing,
+        proof: await proof(o, 'order'),
+      );
+      final user = await readOrderContext(handle: h, pairingHandle: pairing);
+      expect([user.userId, user.ownerId], [catalog.userId, catalog.ownerId]);
+      final m = (await listOrderModelsV2(
+        handle: h,
+        pairingHandle: pairing,
+      )).single;
+      expect(m.networkEnabled, true);
+      final quota = await readSharingStatusV2(
+        handle: h,
+        pairingHandle: pairing,
+      );
+      expect(quota.sandboxFunds, true);
+      expect(quota.routes.single.jobsLeft, 1);
+      OrderDraft draft({String? chosen}) => OrderDraft(
+        userId: user.userId,
+        ownerId: user.ownerId,
+        budgetId: user.budgets.single.id,
+        modelVersion: m.modelVersion,
+        modelSha256: m.modelSha256,
+        region: 'us',
+        additionalRegions: const ['hk', 'jp'],
+        preference: 'speed',
+        outputLimit: 32,
+        networkScope: 'friends',
+        prompt: 'Reply only with the word orange.',
+        ceiling: '990',
+        consentToUpload: chosen != null,
+        selectionId: chosen,
+      );
+      final offer = (await discoverScopedTextOffers(
+        handle: h,
+        pairingHandle: pairing,
+        draft: draft(),
+      )).single;
+      expect(offer.region, "jp");
+      expect(offer.source, 'friend_grant');
+      expect(offer.providerAlias, quota.routes.single.providerAlias);
+      final q = await prepareScopedTextOrder(
+        handle: h,
+        pairingHandle: pairing,
+        draft: draft(chosen: offer.selectionId),
+      );
+      expect(q.region, offer.region);
+      expect(q.nodeId, offer.nodeId);
+      expect(q.priceVersion, offer.priceVersion);
+      expect(q.nodeId, matches(RegExp(r'^offer\.[0-9a-f]{64}$')));
+      expect(q.priceVersion, matches(RegExp(r'^[0-9a-f]{64}$')));
+      expect(q.purchased, q.maximum);
+      expect(q.gift, '0');
+      expect(q.earned, '0');
+      expect(BigInt.parse(q.maximum) > BigInt.zero, true);
+      final job = await submitTextOrder(
+        handle: h,
+        pairingHandle: pairing,
+        confirmation: q.confirmation,
+        consentToHold: true,
+      );
+      expect(job.invocationId, q.invocationId);
+      expect(job.reserved, q.maximum);
+      signal('submitted.json', {
+        'invocation': job.invocationId,
+        'job': job.jobId,
+      });
+      await readSignal('settled');
+      final recovered = await recoverTextOrder(
+        handle: h,
+        pairingHandle: pairing,
+        invocationId: job.invocationId,
+      );
+      expect(recovered.jobId, job.jobId);
+      expect(recovered.settlement, 'settled');
+      final r = await beginResultLogin(handle: h, localCertificatePem: pem);
+      await confirmResultLogin(
+        handle: h,
+        pairingHandle: r.pairingHandle,
+        proof: await proof(r, 'result'),
+      );
+      final answer = await readTextAnswer(
+        handle: h,
+        pairingHandle: r.pairingHandle,
+        key: TextResultKey(
+          userId: user.userId,
+          ownerId: user.ownerId,
+          invocationId: q.invocationId,
+          jobId: job.jobId,
+        ),
+      );
+      expect(answer.text.toLowerCase().contains('orange'), true);
+      await disconnectResultLogin(handle: h, pairingHandle: r.pairingHandle);
+      await disconnectOrderLogin(handle: h, pairingHandle: pairing);
+      final refund = await beginRefundLogin(
+        handle: h,
+        localCertificatePem: pem,
+      );
+      await confirmRefundLogin(
+        handle: h,
+        pairingHandle: refund.pairingHandle,
+        proof: await proof(refund, 'refund'),
+      );
+      Future<RefundSnapshot> status([String? minor]) => readTestRefund(
+        handle: h,
+        pairingHandle: refund.pairingHandle,
+        orderId: record.orderId,
+        amountMinor: minor,
+      );
+      final lot = await status("100");
+      expect(lot.heldMicrocredits, '1800');
+      expect(int.parse(lot.maximumMinor), lessThan(500));
+      Future<RefundEntry> decide(RefundSnapshot value, {bool cancel = false}) =>
+          decideTestRefund(
+            handle: h,
+            pairingHandle: refund.pairingHandle,
+            snapshot: value,
+            confirmed: true,
+            cancel: cancel,
+          );
+      final requested = await decide(lot);
+      expect(requested.state, 'held');
+      final active = await status();
+      expect(active.maximumMinor, '0');
+      expect(active.latest?.refundId, requested.refundId);
+      expect((await decide(active, cancel: true)).state, 'cancelled');
+      final released = await status();
+      expect(released.maximumMinor, lot.maximumMinor);
+      expect(released.latest?.state, 'cancelled');
+      await disconnectRefundLogin(
+        handle: h,
+        pairingHandle: refund.pairingHandle,
+      );
+    } finally {
+      await host.closeHost(handle: h);
+      RustLib.dispose();
+    }
+  }, timeout: const Timeout(Duration(minutes: 4)));
+}

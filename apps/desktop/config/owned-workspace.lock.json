@@ -1,0 +1,13 @@
+{
+  "producer": "63b360b75401f1487f49798d1130e0274301c45f",
+  "source": "contracts/personal-node/workspace_v3.rs",
+  "snapshot": "crates/desktop-bridge/src/host/owned_node/workspace_wire.rs",
+  "sha256": "a1e89b4ae94df49caa6c9c20e0d77105fb78daa96f09c01a6faef6dfb788524f",
+  "example": "examples/personal-workspace/summary.c",
+  "module": "crates/desktop-bridge/src/host/owned_node/summary.wasm",
+  "module_sha256": "4799be8ecea8ba69611d341ac6caeb2c5099a57f4ca568e3ed828c42ac09665a",
+  "rust_vm_sha256": "489351039a52cb764b2735d63c00de8f708eb011f638500f51c30fba319770c3",
+  "producer_archive_sha256": "ffbeec8754b65cb9d51d1b64870ee0c3460bb7960c35e948462114b4794875b8",
+  "cargo_vm_sha256": "bbf92a2eca027b5a06220515484d9a1b0572879dafbb9b7ab5f81b0d40dc1f74",
+  "cargo_layout_sha256": "83df3d25d2f64155cdbc394d58a6599d64aab1e4f29241892b6b1f137ce4394d"
+}

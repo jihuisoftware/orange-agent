@@ -1,0 +1,417 @@
+//! Local conversation library with explicit, paired-device text turns.
+use super::host::{BridgeError, HostWorkspaceRef};
+use crate::host::studio;
+
+#[derive(Debug, Clone)]
+pub struct StudioProject {
+    pub id: String,
+    pub revision: String,
+    pub title: String,
+    pub pinned: bool,
+    pub workspace_id: Option<String>,
+    pub locked: bool,
+    pub sessions: u32,
+}
+
+#[derive(Debug, Clone)]
+pub struct SessionHead {
+    pub id: String,
+    pub project_id: String,
+    pub revision: String,
+    pub title: String,
+    pub pinned: bool,
+    pub archived: bool,
+    pub updated_unix: String,
+    pub turn_count: u32,
+    pub has_draft: bool,
+    pub unconfirmed: bool,
+}
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct StudioTurn {
+    pub usage: Option<StudioUsage>,
+    pub question: String,
+    pub answer: String,
+}
+/// Only existing one-based turn numbers from the specified session revision.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct StudioContext {
+    pub ordinals: Vec<u32>,
+    pub protocol: String,
+    pub output_limit: u32,
+}
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct StudioUsage {
+    pub selection: StudioContext,
+    pub input_tokens: Option<u32>,
+    pub output_tokens: Option<u32>,
+    pub elapsed_ms: u32,
+}
+
+#[derive(Debug, Clone)]
+pub struct StudioSession {
+    pub head: SessionHead,
+    pub draft: String,
+    pub turns: Vec<StudioTurn>,
+    pub model_id: Option<String>,
+    pub pending_peer: Option<String>,
+    pub preferences: Option<StudioPreferences>,
+}
+
+/// Saved editor defaults. Contains no credential, consent, or selected text.
+#[derive(Debug, Clone)]
+pub struct StudioPreferences {
+    pub device: Option<super::owned_node::OwnedDevice>,
+    pub local_profile: String,
+    pub protocol: String,
+    pub output_limit: u32,
+    pub recent_device: bool,
+}
+
+pub async fn checkpoint_studio_editor(
+    handle: String,
+    project_id: String,
+    id: Option<String>,
+    revision: Option<String>,
+    draft: String,
+    preferences: StudioPreferences,
+) -> Result<StudioSession, BridgeError> {
+    studio::editor::checkpoint(handle, project_id, id, revision, draft, preferences).await
+}
+#[derive(Debug, Clone)]
+pub struct StudioDeviceProgress {
+    pub session: StudioSession,
+    pub phase: String,
+    pub preview: Option<String>,
+}
+
+/// One concrete choice. The catalog is read-only and grants no right to send.
+#[derive(Debug, Clone)]
+pub struct StudioModelOption {
+    pub local_model_id: Option<String>,
+    pub device: Option<super::owned_node::OwnedDevice>,
+    pub model_sha256: String,
+    pub context_tokens: u32,
+    pub availability: String,
+    pub latency_ms: Option<u32>,
+    pub recommended: bool,
+}
+
+/// Without explicit opt-in the directory never touches a paired endpoint.
+pub async fn studio_model_directory(
+    handle: String,
+    local_model_id: Option<String>,
+    include_owned: bool,
+) -> Result<Vec<StudioModelOption>, BridgeError> {
+    crate::host::owned_node::directory::options(handle, local_model_id, include_owned).await
+}
+
+pub async fn studio_device_models(
+    handle: String,
+    peer: String,
+) -> Result<Vec<super::owned_node::OwnedDevice>, BridgeError> {
+    crate::host::owned_node::studio_models(handle, peer).await
+}
+/// Exact user-selected local roots. Never part of the remote question.
+#[derive(Clone, Debug)]
+pub struct StudioLookupScope {
+    pub project: String,
+    pub workspace: HostWorkspaceRef,
+    pub rust: String,
+    pub dart: String,
+}
+pub struct StudioLookupResult {
+    pub plan: String,
+    pub tool: String,
+    pub symbol: String,
+    pub index: StudioSymbolIndex,
+}
+
+pub async fn review_studio_lookup(
+    handle: String,
+    id: String,
+    revision: String,
+    peer: String,
+    model_sha256: String,
+    question: String,
+    roots: StudioLookupScope,
+) -> Result<super::owned_node::OwnedReview, BridgeError> {
+    studio::device::review_lookup(handle, id, revision, peer, model_sha256, question, roots).await
+}
+
+pub async fn run_studio_lookup(
+    handle: String,
+    id: String,
+    revision: String,
+    task: String,
+    roots: StudioLookupScope,
+) -> Result<StudioLookupResult, BridgeError> {
+    studio::lookup::run(handle, id, revision, task, roots).await
+}
+
+pub async fn review_studio_device(
+    handle: String,
+    id: String,
+    revision: String,
+    peer: String,
+    model_sha256: String,
+    question: String,
+    selection: StudioContext,
+) -> Result<super::owned_node::OwnedReview, BridgeError> {
+    studio::device::review(
+        handle,
+        id,
+        revision,
+        peer,
+        model_sha256,
+        question,
+        selection,
+    )
+    .await
+}
+
+pub async fn submit_studio_device(
+    handle: String,
+    id: String,
+    review_id: String,
+    digest: String,
+) -> Result<StudioSession, BridgeError> {
+    crate::host::owned_node::confirm_bound(handle.clone(), review_id, digest, Some(id.clone()))
+        .await?;
+    studio::open(handle, id).await
+}
+
+pub async fn sync_studio_device(
+    handle: String,
+    id: String,
+    revision: String,
+    cancel: bool,
+) -> Result<StudioDeviceProgress, BridgeError> {
+    studio::device::sync(handle, id, revision, cancel).await
+}
+
+pub async fn studio_projects(handle: String) -> Result<Vec<StudioProject>, BridgeError> {
+    studio::projects(handle).await
+}
+pub async fn create_studio_project(
+    handle: String,
+    title: String,
+    workspace: Option<HostWorkspaceRef>,
+) -> Result<String, BridgeError> {
+    studio::create_project(handle, title, workspace).await
+}
+pub async fn change_studio_project(
+    handle: String,
+    id: String,
+    revision: String,
+    action: String,
+    value: String,
+) -> Result<(), BridgeError> {
+    studio::change_project(handle, id, revision, action, value).await
+}
+pub async fn studio_sessions(
+    handle: String,
+    project_id: String,
+    query: String,
+    archived: bool,
+) -> Result<Vec<SessionHead>, BridgeError> {
+    studio::sessions(handle, project_id, query, archived).await
+}
+pub async fn create_studio_session(
+    handle: String,
+    project_id: String,
+) -> Result<StudioSession, BridgeError> {
+    studio::create_session(handle, project_id).await
+}
+pub async fn open_studio_session(handle: String, id: String) -> Result<StudioSession, BridgeError> {
+    studio::open(handle, id).await
+}
+pub async fn change_studio_session(
+    handle: String,
+    id: String,
+    revision: String,
+    action: String,
+    value: String,
+) -> Result<(), BridgeError> {
+    studio::change_session(handle, id, revision, action, value).await
+}
+pub async fn fork_studio_session(
+    handle: String,
+    id: String,
+    revision: String,
+    turns: u32,
+) -> Result<StudioSession, BridgeError> {
+    studio::fork(handle, id, revision, turns).await
+}
+pub async fn send_studio_turn(
+    handle: String,
+    id: String,
+    revision: String,
+    request_id: String,
+    model_id: String,
+    question: String,
+    selection: StudioContext,
+) -> Result<StudioSession, BridgeError> {
+    studio::send(
+        handle, id, revision, request_id, model_id, question, selection,
+    )
+    .await
+}
+
+/// Transient SSE prefix. Not a durable model result.
+pub async fn studio_preview(
+    handle: String,
+    request_id: String,
+) -> Result<Option<String>, BridgeError> {
+    crate::actor::studio_preview(&handle, &request_id)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct StudioAttachment {
+    pub path: String,
+    pub sha256: String,
+    pub text: String,
+    pub total_bytes: String,
+    pub truncated: bool,
+}
+
+/// An untrusted source location. Reread the pinned file before using the match.
+#[derive(Clone, Debug)]
+pub struct StudioMatch {
+    pub path: String,
+    pub sha256: String,
+    pub line: u32,
+    pub excerpt: String,
+    pub shortened: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct StudioSearch {
+    pub hits: Vec<StudioMatch>,
+    pub files: u32,
+    pub bytes: String,
+    pub incomplete: bool,
+}
+
+/// Per-query view of the in-memory index. Location hints grant no authority.
+pub struct StudioSymbolIndex {
+    pub matches: StudioSearch,
+    pub imports: Vec<StudioMatch>,
+    pub reused: u32,
+    pub snapshot: String,
+    pub imports_truncated: bool,
+}
+
+/// Returns candidate test paths only, never dispatches a runner.
+pub async fn suggest_studio_tests(
+    handle: String,
+    project_id: String,
+    scope: HostWorkspaceRef,
+) -> Result<Vec<String>, BridgeError> {
+    studio::index::related_tests(handle, project_id, scope).await
+}
+
+pub async fn index_studio_symbols(
+    handle: String,
+    project_id: String,
+    scope: HostWorkspaceRef,
+    directory: String,
+    language: String,
+    symbol: String,
+) -> Result<StudioSymbolIndex, BridgeError> {
+    studio::index::query(handle, project_id, scope, directory, language, symbol).await
+}
+
+pub async fn search_studio_source(
+    handle: String,
+    project_id: String,
+    scope: HostWorkspaceRef,
+    directory: String,
+    pattern: String,
+    query: String,
+    case_sensitive: bool,
+) -> Result<StudioSearch, BridgeError> {
+    studio::source::find(
+        handle,
+        project_id,
+        scope,
+        directory,
+        pattern,
+        query,
+        case_sensitive,
+    )
+    .await
+}
+
+pub async fn read_studio_source(
+    handle: String,
+    project_id: String,
+    scope: HostWorkspaceRef,
+    hit: StudioMatch,
+) -> Result<StudioAttachment, BridgeError> {
+    studio::source::excerpt(handle, project_id, scope, hit).await
+}
+
+pub async fn studio_files(
+    handle: String,
+    project_id: String,
+    scope: HostWorkspaceRef,
+    pattern: String,
+) -> Result<Vec<String>, BridgeError> {
+    studio::files(handle, project_id, scope, pattern).await
+}
+pub async fn studio_attachment(
+    handle: String,
+    project_id: String,
+    scope: HostWorkspaceRef,
+    path: String,
+) -> Result<StudioAttachment, BridgeError> {
+    studio::attachment(handle, project_id, scope, path).await
+}
+/// One approved temporary question. No transcript, draft or tool dispatch.
+pub async fn ask_studio_attachment(
+    handle: String,
+    project_id: String,
+    scope: HostWorkspaceRef,
+    attachment: StudioAttachment,
+    request_id: String,
+    model_id: String,
+    question: String,
+) -> Result<String, BridgeError> {
+    studio::ask_attachment(
+        handle, project_id, scope, attachment, request_id, model_id, question,
+    )
+    .await
+}
+
+/// Exact transient excerpts and UTF-8 byte cost of the user message before the question.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StudioReferencePlan {
+    pub files: Vec<StudioAttachment>,
+    pub fingerprint: String,
+    pub used_bytes: u32,
+    pub limit_bytes: u32,
+}
+
+pub async fn studio_references(
+    handle: String,
+    project_id: String,
+    scope: HostWorkspaceRef,
+    paths: Vec<String>,
+) -> Result<StudioReferencePlan, BridgeError> {
+    studio::references::preview(handle, project_id, scope, paths).await
+}
+
+pub async fn ask_studio_references(
+    handle: String,
+    project_id: String,
+    scope: HostWorkspaceRef,
+    plan: StudioReferencePlan,
+    request_id: String,
+    model_id: String,
+    question: String,
+) -> Result<String, BridgeError> {
+    studio::references::ask(
+        handle, project_id, scope, plan, request_id, model_id, question,
+    )
+    .await
+}

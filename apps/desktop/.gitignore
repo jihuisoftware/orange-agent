@@ -1,0 +1,12 @@
+target/
+.local/
+.cache/
+.dart_tool/
+build/
+.flutter-plugins-dependencies
+.env
+.env.*
+!.env.example
+.DS_Store
+__pycache__/
+*.pyc

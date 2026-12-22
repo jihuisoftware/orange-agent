@@ -1,0 +1,31 @@
+// Regression on production status renderers. The independent run uses
+// different measurements, including zero and an unavailable observation.
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orange_desktop/node_availability.dart';
+import 'package:orange_desktop/owned_run_dialog.dart';
+import 'package:orange_desktop/src/rust/api/owned_node.dart';
+
+PoolObservation device(int? free, String state) => PoolObservation(
+    modelSha256:'model', peer:'local', revision:'1', state:state,
+    latencyMs:0, observation:'measured', freeMib:free);
+OwnedRunWait plan(int? free, String state) => OwnedRunWait(
+    controlRevision:1, reason:state, observedUnix:'1', freeMib:free);
+void main() {
+  const values = <int?>[__CASES__];
+  test('device shows free memory when known', () {
+    for(final n in values) {
+      final reading=device(n,'memory_low');
+      expect(availabilityText(reading), reading.freeMib==null ? '可用显存不足' : '可用显存不足（可用 ${reading.freeMib} MiB）');
+    }
+  });
+  test('waiting plan shows free memory when known', () {
+    for(final n in values) {
+      final reason=plan(n,'memory_low');
+      expect(waitLabel(reason), reason.freeMib==null ? '等待显存释放' : '等待显存释放（可用 ${reason.freeMib} MiB）');
+    }
+  });
+  test('other reasons do not expose unrelated measurements', () {
+    expect(availabilityText(device(100, 'busy')), '正在推理');
+    expect(waitLabel(plan(100, 'scheduled')), '等待定时启动');
+  });
+}

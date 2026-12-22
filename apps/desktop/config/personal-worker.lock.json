@@ -1,0 +1,9 @@
+{
+  "schema": "orange-personal-worker-v1",
+  "target": "aarch64-apple-darwin",
+  "revision": "70befce293024678dc3db266b651b91e0c2385a0",
+  "archive_sha256": "d94844162110e5dccff4caa510f460907bfed2174a952c9793c8a54c41705699",
+  "bytes": 13983648,
+  "sha256": "1f1e980123924181f3638bc0402b6349f026ba58f769235142b5fc11f7800d06",
+  "cdhash": "f03155e6c63512a345ae757f64d0fc7369e7efe0"
+}

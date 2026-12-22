@@ -1,0 +1,313 @@
+//! Temporary text routing. Sessions, secrets and tool authority are never
+//! transferred across backends. Discovery is explicit and process-local.
+use super::{BridgeError, failure, local_txt, owned_node, runs};
+use crate::api::gateway::{LoopbackReview, TextReceipt, TextRoute};
+use serde_json::{Value, json};
+use std::time::{Duration, Instant};
+use tokio::sync::watch;
+use uuid::Uuid;
+mod loopback;
+type Result<T> = std::result::Result<T, BridgeError>;
+pub(super) const CHAT: &str = "chat_completions";
+pub(super) const RESPONSES: &str = "responses";
+const OLLAMA: &str = "ollama_chat";
+const MAX: u32 = 512;
+const TTL: i64 = 120;
+fn invalid() -> BridgeError {
+    failure("ROUTE_INVALID")
+}
+fn stale() -> BridgeError {
+    failure("ROUTE_CHANGED")
+}
+fn protocol_error() -> BridgeError {
+    failure("ROUTE_PROTOCOL")
+}
+pub(super) fn budget(limit: u32) -> Result<()> {
+    if matches!(limit, 64 | 128 | 256 | 512) {
+        Ok(())
+    } else {
+        Err(failure("ROUTE_BUDGET"))
+    }
+}
+fn pin(mut route: TextRoute) -> Result<TextRoute> {
+    route.id =
+        orange_protocol::request_digest("orange-text-route-v1", &route).map_err(|_| invalid())?;
+    Ok(route)
+}
+pub(super) fn managed(m: &runs::ModelConnection, protocol: &str) -> Result<TextRoute> {
+    local_route(m, protocol, false)
+}
+
+// Only an explicitly selected saved conversation may use the local Coder
+// weight. Never advertise it to temporary chat, attachments or agent tasks.
+pub(super) fn studio(m: &runs::ModelConnection, protocol: &str) -> Result<TextRoute> {
+    local_route(m, protocol, true)
+}
+
+fn text_capability(alias: &str, sha: &str, context: u32, saved: bool) -> Result<bool> {
+    let coder = alias == "orange-local-qwen-coder-v1";
+    if coder != (sha == crate::service::CODER_SHA) || (coder && context != 4096) {
+        return Err(stale());
+    }
+    if coder && !saved {
+        return Err(failure("MODEL_CAPABILITY_UNAVAILABLE"));
+    }
+    Ok(!coder)
+}
+
+fn local_route(m: &runs::ModelConnection, protocol: &str, saved: bool) -> Result<TextRoute> {
+    if !matches!(protocol, CHAT | RESPONSES) {
+        return Err(invalid());
+    }
+    let identity = m.identity.as_ref().ok_or_else(stale)?;
+    if identity.connection_id().ok().as_ref() != Some(&m.view.model_id)
+        || identity.alias != m.view.display_name
+        || identity.context_tokens != m.view.context_tokens
+    {
+        return Err(stale());
+    }
+    let permits_references = text_capability(
+        &identity.alias,
+        &identity.model_sha256,
+        identity.context_tokens,
+        saved,
+    )?;
+    pin(TextRoute {
+        id: String::new(),
+        location: "managed".into(),
+        protocol: protocol.into(),
+        model: identity.alias.clone(),
+        backend: "llama.cpp".into(),
+        endpoint: "private-ipc".into(),
+        identity: m.view.model_id.clone(),
+        context_tokens: Some(identity.context_tokens),
+        max_output: MAX,
+        needs_approval: false,
+        permits_references,
+    })
+}
+
+#[test]
+fn studio_coder_is_text_only_and_bound_to_the_approved_weight() {
+    let coder = "orange-local-qwen-coder-v1";
+    let general = "orange-local-qwen-v1";
+    let sha = crate::service::CODER_SHA;
+    assert!(!text_capability(coder, sha, 4096, true).expect("studio"));
+    assert!(text_capability(general, &"a".repeat(64), 4096, true).expect("general"));
+    assert!(text_capability(coder, sha, 4096, false).is_err());
+    assert!(text_capability(general, sha, 4096, true).is_err());
+    assert!(text_capability(coder, &"a".repeat(64), 4096, true).is_err());
+    assert!(text_capability(coder, sha, 8192, true).is_err());
+}
+
+pub(crate) async fn routes(handle: String) -> Result<Vec<TextRoute>> {
+    let local = handle.clone();
+    let mut result = crate::actor::call(handle.clone(), move |r, _| {
+        let h = r.current(&local)?;
+        let mut out = vec![];
+        if let Ok(model) = local_txt::model(h)
+            && model.view.display_name != "orange-local-qwen-coder-v1"
+        {
+            for protocol in [CHAT, RESPONSES] {
+                out.push(managed(model, protocol)?);
+            }
+        }
+        Ok(out)
+    })
+    .await?;
+    for peer in owned_node::devices(handle)
+        .await?
+        .into_iter()
+        .filter(|d| d.state == "ready")
+    {
+        result.push(pin(TextRoute {
+            id: String::new(),
+            location: "paired".into(),
+            protocol: "orange-owned-text-v1".into(),
+            model: peer.model_sha256,
+            backend: peer.backend,
+            endpoint: peer.endpoint,
+            identity: peer.device,
+            context_tokens: Some(4096),
+            max_output: MAX,
+            needs_approval: true,
+            permits_references: false,
+        })?);
+    }
+    Ok(result)
+}
+
+#[derive(Default)]
+pub(super) struct Registry {
+    nonce: Option<String>,
+    available: Vec<Loopback>,
+    pending: Option<Pending>,
+}
+#[derive(Clone)]
+struct Loopback {
+    route: TextRoute,
+    port: u16,
+}
+struct Pending {
+    view: LoopbackReview,
+    issued: Instant,
+    port: u16,
+}
+
+pub(crate) async fn discover(
+    handle: String,
+    port: u16,
+    protocol: String,
+) -> Result<Vec<TextRoute>> {
+    loopback::validate(port, &protocol)?;
+    let token = Uuid::new_v4().to_string();
+    let (key, id) = (handle.clone(), token.clone());
+    crate::actor::call(handle.clone(), move |r, _| {
+        r.current(&key)?.routes = Registry {
+            nonce: Some(id),
+            ..Registry::default()
+        };
+        Ok(())
+    })
+    .await?;
+    let routes = loopback::models(port, &protocol).await?;
+    crate::actor::call(handle.clone(), move |r, _| {
+        let registry = &mut r.current(&handle)?.routes;
+        if registry.nonce.as_ref() != Some(&token) {
+            return Err(stale());
+        }
+        registry.available = routes
+            .iter()
+            .map(|v| Loopback {
+                route: v.clone(),
+                port,
+            })
+            .collect();
+        Ok(routes)
+    })
+    .await
+}
+
+impl Registry {
+    fn preview(&mut self, id: String, question: String, limit: u32) -> Result<LoopbackReview> {
+        self.pending = None;
+        budget(limit)?;
+        if question.trim().is_empty() || question.len() > 3000 || question.contains('\0') {
+            return Err(invalid());
+        }
+        let item = self
+            .available
+            .iter()
+            .find(|r| r.route.id == id)
+            .ok_or_else(stale)?;
+        let mut view = LoopbackReview {
+            route: item.route.clone(),
+            request_id: Uuid::new_v4().to_string(),
+            question,
+            output_limit: limit,
+            expires_unix: (runs::now()? + TTL).to_string(),
+            digest: String::new(),
+        };
+        view.digest = orange_protocol::request_digest(
+            "orange-loopback-text-v1",
+            &(
+                &view.route,
+                &view.request_id,
+                &view.question,
+                limit,
+                &view.expires_unix,
+            ),
+        )
+        .map_err(|_| invalid())?;
+        self.pending = Some(Pending {
+            view: view.clone(),
+            port: item.port,
+            issued: Instant::now(),
+        });
+        Ok(view)
+    }
+    fn take(&mut self, id: &str, proof: &str) -> Result<Pending> {
+        if self
+            .pending
+            .as_ref()
+            .is_none_or(|p| p.view.request_id != id)
+        {
+            return Err(stale());
+        }
+        let p = self.pending.take().ok_or_else(stale)?;
+        if p.view.digest != proof
+            || p.issued.elapsed() >= Duration::from_secs(TTL as u64)
+            || p.view.expires_unix.parse::<i64>().map_err(|_| invalid())? <= runs::now()?
+        {
+            return Err(stale());
+        }
+        Ok(p)
+    }
+}
+pub(crate) async fn review(
+    handle: String,
+    id: String,
+    text: String,
+    limit: u32,
+) -> Result<LoopbackReview> {
+    crate::actor::call(handle.clone(), move |r, _| {
+        r.current(&handle)?.routes.preview(id, text, limit)
+    })
+    .await
+}
+
+pub(crate) async fn discard(handle: String, id: String) -> Result<()> {
+    crate::actor::call(handle.clone(), move |r, _| {
+        let pending = &mut r.current(&handle)?.routes.pending;
+        if pending.as_ref().is_some_and(|p| p.view.request_id == id) {
+            *pending = None;
+        }
+        let state = r.signals.lock().map_err(|_| failure("HOST_INTERNAL"))?;
+        if let Some((key, stop)) = &state.loopback
+            && key == &id
+        {
+            stop.send_replace(true);
+        }
+        Ok(())
+    })
+    .await
+}
+
+pub(crate) async fn confirm(handle: String, id: String, proof: String) -> Result<TextReceipt> {
+    let (host, request) = (handle.clone(), id.clone());
+    let (pending, mut cancellation) = crate::actor::call(handle.clone(), move |r, _| {
+        let pending = r.current(&host)?.routes.take(&request, &proof)?;
+        let mut state = r.signals.lock().map_err(|_| failure("HOST_INTERNAL"))?;
+        if state
+            .loopback
+            .as_ref()
+            .is_some_and(|(_, tx)| tx.receiver_count() > 0)
+        {
+            return Err(failure("ROUTE_BUSY"));
+        }
+        let (tx, rx) = watch::channel(false);
+        state.loopback = Some((request, tx));
+        Ok((pending, rx))
+    })
+    .await?;
+    let answer = tokio::select! {
+        biased;
+        _=cancellation.changed()=>Err(failure("CHAT_CANCELLED")),
+        value=loopback::send(&pending)=>value
+    };
+    crate::actor::call(handle.clone(), move |r, _| {
+        let _ = r.current(&handle)?;
+        let mut state = r.signals.lock().map_err(|_| failure("HOST_INTERNAL"))?;
+        if let Some((key, tx)) = &state.loopback
+            && key == &id
+        {
+            let cancelled = *tx.borrow();
+            state.loopback = None;
+            if !cancelled {
+                return answer;
+            }
+        }
+        Err(failure("CHAT_CANCELLED"))
+    })
+    .await
+}

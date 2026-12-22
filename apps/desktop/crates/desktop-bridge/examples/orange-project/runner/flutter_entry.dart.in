@@ -1,0 +1,57 @@
+import 'dart:io';
+
+import 'package:test_api/src/backend/invoker.dart';
+
+import 'dart:convert';
+
+import 'package:test_api/src/backend/declarer.dart';
+import 'package:test_api/src/backend/runtime.dart';
+import 'package:test_api/src/backend/state.dart';
+import 'package:test_api/src/backend/group.dart';
+import 'package:test_api/src/backend/suite.dart';
+import 'package:test_api/src/backend/test.dart';
+import 'package:test_api/src/backend/suite_platform.dart';
+
+import '__ENTRY__' as subject;
+
+Future<void> main() async {
+  final declared = Declarer(noRetry: true, allowDuplicateTestNames: false);
+  await declared.declare(() => Future.sync(subject.main));
+  final suite = Suite(declared.build(), SuitePlatform(Runtime.vm));
+  var failed = false;
+  Future<bool> run(Test test, List<Group> path, bool lifecycle) async {
+    if (test.metadata.skip) throw StateError('skipped case');
+    final live = test.load(suite, groups: path);
+    await live.run();
+    await live.close();
+    final ok = live.state.result == Result.success && live.errors.isEmpty;
+    if (!ok) {
+      failed = true;
+      for (final e in live.errors) {
+        print(e.error);
+        print(e.stackTrace);
+      }
+    }
+    if (lifecycle && !ok) throw StateError('fixture failed');
+    if (!lifecycle) print('__TOKEN__ ' + jsonEncode([test.name, ok]));
+    return ok;
+  }
+
+  Future<void> visit(Group group, List<Group> parents) async {
+    final path = [...parents, group];
+    if (group.metadata.skip) throw StateError('skipped group');
+    if (group.setUpAll != null) await run(group.setUpAll!, path, true);
+    for (final entry in group.entries) {
+      if (entry is Group) {
+        await visit(entry, path);
+      } else {
+        await run(entry as Test, path, false);
+      }
+    }
+    if (group.tearDownAll != null) await run(group.tearDownAll!, path, true);
+  }
+
+  await Invoker.guard(() => visit(suite.group, []));
+  print('__TOKEN__ ' + jsonEncode(suite.group.testCount));
+  exit(failed ? 1 : 0);
+}

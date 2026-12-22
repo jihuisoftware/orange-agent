@@ -1,0 +1,362 @@
+use super::*;
+use reqwest::{Client, Response};
+
+pub(super) fn validate(port: u16, protocol: &str) -> Result<()> {
+    if port < 1024 || !matches!(protocol, CHAT | RESPONSES | OLLAMA) {
+        return Err(invalid());
+    }
+    Ok(())
+}
+fn transport() -> Result<Client> {
+    Client::builder()
+        .no_proxy()
+        .retry(reqwest::retry::never())
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(3))
+        .timeout(Duration::from_secs(90))
+        .build()
+        .map_err(|_| failure("ROUTE_OFFLINE"))
+}
+async fn bounded(mut response: Response) -> Result<Value> {
+    if !response.status().is_success() {
+        return Err(failure(match response.status().as_u16() {
+            401 | 403 => "ROUTE_DENIED",
+            429 => "ROUTE_BUSY",
+            _ => "ROUTE_PROTOCOL",
+        }));
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| failure("ROUTE_UNCONFIRMED"))?
+    {
+        if bytes.len() + chunk.len() > 256 * 1024 {
+            return Err(protocol_error());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&bytes).map_err(|_| protocol_error())
+}
+fn parse_list(port: u16, protocol: &str, body: Value) -> Result<Vec<TextRoute>> {
+    validate(port, protocol)?;
+    let ollama = protocol == OLLAMA;
+    let rows = body[if ollama { "models" } else { "data" }]
+        .as_array()
+        .ok_or_else(protocol_error)?;
+    let mut out = Vec::new();
+    for item in rows {
+        let Some(name) = item[if ollama { "name" } else { "id" }].as_str() else {
+            continue;
+        };
+        if name.is_empty()
+            || name.len() > 160
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_.-:/".contains(&b))
+            || name.to_ascii_lowercase().contains("cloud")
+            || !item["remote_host"].is_null()
+            || !item["remote_model"].is_null()
+        {
+            continue;
+        }
+        if ollama
+            && !item["digest"]
+                .as_str()
+                .is_some_and(orange_protocol::valid_digest)
+        {
+            continue;
+        }
+        let identity = orange_protocol::request_digest(
+            "loopback-catalog-v1",
+            &json!([
+                name,
+                item["owned_by"],
+                item["digest"],
+                item["size"],
+                item["details"]
+            ]),
+        )
+        .map_err(|_| invalid())?;
+        if out.iter().any(|r: &TextRoute| r.model == name) {
+            return Err(protocol_error());
+        }
+        out.push(pin(TextRoute {
+            id: String::new(),
+            location: "loopback".into(),
+            protocol: protocol.into(),
+            model: name.into(),
+            identity,
+            backend: if ollama {
+                "Ollama"
+            } else {
+                "OpenAI-compatible"
+            }
+            .into(),
+            endpoint: format!("http://127.0.0.1:{port}"),
+            context_tokens: None,
+            max_output: MAX,
+            needs_approval: true,
+            permits_references: false,
+        })?);
+        if out.len() > 128 {
+            return Err(protocol_error());
+        }
+    }
+    if out.is_empty() {
+        return Err(failure("ROUTE_EMPTY"));
+    }
+    Ok(out)
+}
+pub(super) async fn models(port: u16, protocol: &str) -> Result<Vec<TextRoute>> {
+    validate(port, protocol)?;
+    let path = if protocol == OLLAMA {
+        "api/tags"
+    } else {
+        "v1/models"
+    };
+    let response = transport()?
+        .get(format!("http://127.0.0.1:{port}/{path}"))
+        .timeout(Duration::from_secs(6))
+        .send()
+        .await
+        .map_err(|_| failure("ROUTE_OFFLINE"))?;
+    parse_list(port, protocol, bounded(response).await?)
+}
+fn payload(v: &LoopbackReview) -> Result<(&'static str, Value)> {
+    budget(v.output_limit)?;
+    let msg = json!([{"role":"user","content":v.question}]);
+    match v.route.protocol.as_str() {
+        CHAT => Ok((
+            "v1/chat/completions",
+            json!({"model":v.route.model,"messages":msg,"max_tokens":v.output_limit,"temperature":0,"stream":false,"n":1}),
+        )),
+        RESPONSES => Ok((
+            "v1/responses",
+            json!({"model":v.route.model,"input":v.question,"max_output_tokens":v.output_limit,"temperature":0,"stream":false,"store":false}),
+        )),
+        OLLAMA => Ok((
+            "api/chat",
+            json!({"model":v.route.model,"messages":msg,"options":{"num_predict":v.output_limit,"temperature":0},"stream":false}),
+        )),
+        _ => Err(invalid()),
+    }
+}
+fn count(v: &Value) -> Result<Option<u32>> {
+    if v.is_null() {
+        return Ok(None);
+    }
+    Ok(Some(
+        u32::try_from(v.as_u64().ok_or_else(protocol_error)?).map_err(|_| protocol_error())?,
+    ))
+}
+fn single(v: &Value) -> Result<&Value> {
+    let [one] = v.as_array().ok_or_else(protocol_error)?.as_slice() else {
+        return Err(protocol_error());
+    };
+    Ok(one)
+}
+fn parse_reply(v: &LoopbackReview, json: Value, started: Instant) -> Result<TextReceipt> {
+    if json["model"] != v.route.model || !json["error"].is_null() {
+        return Err(protocol_error());
+    }
+    let (message, text, input, output) = match v.route.protocol.as_str() {
+        CHAT => {
+            let choice = single(&json["choices"])?;
+            if choice["finish_reason"] != "stop" {
+                return Err(failure("ROUTE_INCOMPLETE"));
+            }
+            let msg = &choice["message"];
+            (
+                msg,
+                &msg["content"],
+                &json["usage"]["prompt_tokens"],
+                &json["usage"]["completion_tokens"],
+            )
+        }
+        RESPONSES => {
+            let item = single(&json["output"])?;
+            let part = single(&item["content"])?;
+            if json["status"] != "completed"
+                || item["type"] != "message"
+                || item["status"] != "completed"
+                || part["type"] != "output_text"
+                || !json["incomplete_details"].is_null()
+            {
+                return Err(failure("ROUTE_INCOMPLETE"));
+            }
+            (
+                item,
+                &part["text"],
+                &json["usage"]["input_tokens"],
+                &json["usage"]["output_tokens"],
+            )
+        }
+        OLLAMA => {
+            if json["done"] != true || json["done_reason"] != "stop" {
+                return Err(failure("ROUTE_INCOMPLETE"));
+            }
+            let msg = &json["message"];
+            (
+                msg,
+                &msg["content"],
+                &json["prompt_eval_count"],
+                &json["eval_count"],
+            )
+        }
+        _ => return Err(invalid()),
+    };
+    if message["role"] != "assistant"
+        || !message["function_call"].is_null()
+        || (!message["tool_calls"].is_null()
+            && !message["tool_calls"].as_array().is_some_and(Vec::is_empty))
+        || !message["refusal"].is_null()
+    {
+        return Err(protocol_error());
+    }
+    let text = text
+        .as_str()
+        .filter(|s| !s.trim().is_empty() && s.len() <= 16384 && !s.contains('\0'))
+        .ok_or_else(protocol_error)?;
+    let used = count(output)?;
+    if used.is_some_and(|n| n > v.output_limit) {
+        return Err(failure("ROUTE_BUDGET"));
+    }
+    Ok(TextReceipt {
+        route: v.route.clone(),
+        request_id: v.request_id.clone(),
+        text: text.into(),
+        output_limit: v.output_limit,
+        elapsed_ms: started.elapsed().as_millis() as u32,
+        input_tokens: count(input)?,
+        output_tokens: used,
+    })
+}
+
+pub(super) async fn send(p: &Pending) -> Result<TextReceipt> {
+    let v = &p.view;
+    let started = Instant::now();
+    let routes = models(p.port, &v.route.protocol).await?;
+    if !routes.contains(&v.route)
+        || p.issued.elapsed() >= Duration::from_secs(TTL as u64)
+        || v.expires_unix.parse::<i64>().map_err(|_| stale())? <= runs::now()?
+    {
+        return Err(stale());
+    }
+    let (path, body) = payload(v)?;
+    let response = transport()?
+        .post(format!("http://127.0.0.1:{}/{path}", p.port))
+        .json(&body)
+        .send()
+        .await
+        .map_err(|_| failure("ROUTE_UNCONFIRMED"))?;
+    parse_reply(v, bounded(response).await?, started)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn catalog(protocol: &str) -> Vec<TextRoute> {
+        parse_list(
+            1234,
+            protocol,
+            if protocol == OLLAMA {
+                json!({"models":[{"name":"qwen:0.5b","digest":"a".repeat(64)}]})
+            } else {
+                json!({"data":[{"id":"qwen:0.5b"}]})
+            },
+        )
+        .expect("catalog")
+    }
+    fn registry(protocol: &str) -> (Registry, String) {
+        let route = catalog(protocol).remove(0);
+        let id = route.id.clone();
+        (
+            Registry {
+                available: vec![Loopback { route, port: 1234 }],
+                ..Registry::default()
+            },
+            id,
+        )
+    }
+    #[test]
+    fn scope_and_budget_are_not_silently_changed() {
+        assert!(validate(80, CHAT).is_err());
+        assert!(validate(12000, "other").is_err());
+        assert!(
+            parse_list(
+                1234,
+                OLLAMA,
+                json!({"models":[{"name":"qwen-cloud","digest":"1".repeat(64)}]})
+            )
+            .is_err()
+        );
+        assert!(parse_list(1234, CHAT, json!({"data":[{"id":"m"},{"id":"m"}]})).is_err());
+        assert_ne!(catalog(CHAT)[0].id, catalog(RESPONSES)[0].id);
+        let (mut store, id) = registry(CHAT);
+        for limit in [0, 1, 63, 513, 2048] {
+            assert!(store.preview(id.clone(), "hello".into(), limit).is_err());
+        }
+        assert!(store.preview(id.clone(), "橙".repeat(1001), 128).is_err());
+        let first = store.preview(id.clone(), "one".into(), 64).expect("review");
+        let second = store
+            .preview(id.clone(), "two".into(), 128)
+            .expect("new review");
+        assert!(store.take(&first.request_id, &first.digest).is_err());
+        assert!(store.take(&second.request_id, &first.digest).is_err());
+        assert!(store.take(&second.request_id, &second.digest).is_err());
+        let fresh = store.preview(id, "question".into(), 256).expect("fresh");
+        let pending = store.take(&fresh.request_id, &fresh.digest).expect("first");
+        assert_eq!(pending.view.output_limit, 256);
+        assert!(store.take(&fresh.request_id, &fresh.digest).is_err());
+    }
+    #[test]
+    fn wire_limits_identity_and_terminal_states() {
+        for p in [CHAT, RESPONSES, OLLAMA] {
+            let (mut store, id) = registry(p);
+            let v = store.preview(id, "hello".into(), 64).expect("review");
+            let (_, data) = payload(&v).expect("payload");
+            assert_eq!(data["stream"], false);
+            assert!(data.get("tools").is_none());
+            let count = match p {
+                CHAT => &data["max_tokens"],
+                RESPONSES => &data["max_output_tokens"],
+                _ => &data["options"]["num_predict"],
+            };
+            assert_eq!(count, 64);
+            let mut reply = match p {
+                CHAT => {
+                    json!({"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"hi"}}],"usage":{"prompt_tokens":5,"completion_tokens":3}})
+                }
+                RESPONSES => {
+                    json!({"status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"hi"}]}],"usage":{"input_tokens":5,"output_tokens":3}})
+                }
+                _ => {
+                    json!({"done":true,"done_reason":"stop","message":{"role":"assistant","content":"hi"},"prompt_eval_count":5,"eval_count":3})
+                }
+            };
+            assert!(parse_reply(&v, reply.clone(), Instant::now()).is_err());
+            reply["model"] = json!(v.route.model);
+            let ok = parse_reply(&v, reply.clone(), Instant::now()).expect("accepted");
+            assert_eq!((ok.input_tokens, ok.output_tokens), (Some(5), Some(3)));
+            let mut over = reply.clone();
+            match p {
+                CHAT => over["usage"]["completion_tokens"] = json!(65),
+                RESPONSES => over["usage"]["output_tokens"] = json!(65),
+                _ => over["eval_count"] = json!(65),
+            }
+            assert_eq!(
+                parse_reply(&v, over, Instant::now())
+                    .expect_err("overspent")
+                    .code,
+                "ROUTE_BUDGET"
+            );
+            match p {
+                CHAT => reply["choices"][0]["message"]["tool_calls"] = json!([{}]),
+                RESPONSES => reply["output"][0]["type"] = json!("function_call"),
+                _ => reply["done_reason"] = json!("length"),
+            }
+            assert!(parse_reply(&v, reply, Instant::now()).is_err());
+        }
+    }
+}

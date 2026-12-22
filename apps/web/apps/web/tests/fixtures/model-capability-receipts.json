@@ -1,0 +1,177 @@
+{
+  "multilingual-e5-small-onnx-cpu-v1": {
+    "capability_sha256": "b33572161acd3c059f388ea7d22ec415f6250d47da29ffc3d93793832947eb71",
+    "descriptor": {
+      "chat_template": null,
+      "interface": {
+        "dimensions": 384,
+        "input": "text_batch",
+        "max_batch": 32,
+        "max_tokens_per_text": 512,
+        "modality": "embedding",
+        "output": "float_vectors"
+      },
+      "manifest_sha256": "5327eef4045526cca583f9ddce36468684c17eaaf569b8923cf455b39308277f",
+      "model_version": "multilingual-e5-small-onnx-cpu-v1",
+      "protocols": [
+        {
+          "admission": "bound_local_adapter",
+          "argument_stream": "none",
+          "cancellation": "cancel_entire_batch",
+          "output": "ordered_complete_vectors",
+          "profile": "MP-03",
+          "transport": "local_http",
+          "usage": "required_batch_prompt_and_total_tokens"
+        },
+        {
+          "admission": "requires_reviewed_eligible_execution_profile",
+          "argument_stream": "none",
+          "cancellation": "request_then_confirm_at_executor",
+          "output": "versioned_job_delivery",
+          "profile": "MP-04",
+          "transport": "leased_job",
+          "usage": "versioned_meter_receipt"
+        }
+      ],
+      "runtime": {
+        "adapter_sha256": "60063ab523151665ee2d6d959a104a5da9277233cc1b890209d68c34d28d1da8",
+        "dependency_lock_sha256": "d076b0d78c2f73d2d406fc7658c34ac4c4d6a1bbd957863fb17dc5e8acb6d676",
+        "engine": "onnx_runtime"
+      },
+      "text_generation": null
+    },
+    "schema_version": 1
+  },
+  "qwen-local-test-v1": {
+    "capability_sha256": "a52e47cbc1583cddf294bf5c70db4df51e16271f8f8cf1d5ad5af1d15f7169d2",
+    "descriptor": {
+      "chat_template": {
+        "artifact_sha256": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
+        "kind": "gguf_embedded_jinja",
+        "metadata_key": "tokenizer.chat_template",
+        "template_sha256": "d5495a1e5db0611132a97e46a65dbb64a642a499421228b9c8b93229097fa9a4",
+        "utf8_bytes": 2509
+      },
+      "interface": {
+        "context_tokens": 4096,
+        "input": "chat_messages",
+        "modality": "text",
+        "output": "generated_text"
+      },
+      "manifest_sha256": "fde17d0ea57493b39ac000d98ac9e2c83dfc3d5af5a7d206962ea153afaba797",
+      "model_version": "qwen-local-test-v1",
+      "protocols": [
+        {
+          "admission": "bound_local_adapter",
+          "argument_stream": "responses_argument_delta_by_item",
+          "cancellation": "stop_request_and_discard_uncommitted_output",
+          "output": "committed_sse_response",
+          "profile": "MP-01",
+          "transport": "local_http",
+          "usage": "optional_terminal_native_totals"
+        },
+        {
+          "admission": "bound_local_adapter",
+          "argument_stream": "chat_argument_delta_by_call_index",
+          "cancellation": "stop_request_and_discard_uncommitted_output",
+          "output": "committed_sse_response",
+          "profile": "MP-02",
+          "transport": "local_http",
+          "usage": "optional_terminal_native_totals"
+        },
+        {
+          "admission": "requires_reviewed_eligible_execution_profile",
+          "argument_stream": "none",
+          "cancellation": "request_then_confirm_at_executor",
+          "output": "versioned_job_delivery",
+          "profile": "MP-04",
+          "transport": "leased_job",
+          "usage": "versioned_meter_receipt"
+        }
+      ],
+      "runtime": {
+        "build_recipe_sha256": "3eadf8f34ec36a9dc0a92af13cb4928c39b4435d330ce3b2d016f20068a8bb69",
+        "engine": "llama_cpp",
+        "source_revision": "b74298c109c107494b792c30af4bb8fa0ce1eb2f"
+      },
+      "text_generation": {
+        "context_admission": "tokenized_input_plus_reserved_output",
+        "definition_format": "json_schema_object",
+        "max_messages": 128,
+        "max_output_tokens": 4096,
+        "max_tool_definitions": 80
+      }
+    },
+    "schema_version": 1
+  },
+  "sdxl-base-1.0-euler-fp16-mps-v1": {
+    "capability_sha256": "624e1a2c9a5d18249fa4aa183f930a6ce171286da63e03ef0f9292f13b8fc050",
+    "descriptor": {
+      "chat_template": null,
+      "interface": {
+        "height": 1024,
+        "input": "text_prompt",
+        "max_prompt_utf8_bytes": 2048,
+        "modality": "image",
+        "output": "png",
+        "steps": 25,
+        "width": 1024
+      },
+      "manifest_sha256": "d760185162c988cba8d383f620176f3767a6190e1068ccee4d81784e6dea5b9c",
+      "model_version": "sdxl-base-1.0-euler-fp16-mps-v1",
+      "protocols": [
+        {
+          "admission": "requires_reviewed_eligible_execution_profile",
+          "argument_stream": "none",
+          "cancellation": "request_then_confirm_at_executor",
+          "output": "versioned_job_delivery",
+          "profile": "MP-04",
+          "transport": "leased_job",
+          "usage": "versioned_meter_receipt"
+        }
+      ],
+      "runtime": {
+        "adapter_sha256": "e29a71a7a47198ab53dbd26dd61f34e5da311f9a6934b772f2032dc40e65abfa",
+        "dependency_lock_sha256": "5710915b9b621d2cd422b974a2777060ea2e6376281d79321d7037e1c5f5bbb2",
+        "engine": "diffusers"
+      },
+      "text_generation": null
+    },
+    "schema_version": 1
+  },
+  "whisper-small-ct2-int8-cpu-v1": {
+    "capability_sha256": "b158ab938d101dd326142b8a1b6efa2d9986c5faf15fdf5343acc3860742a715",
+    "descriptor": {
+      "chat_template": null,
+      "interface": {
+        "channels": 1,
+        "input": "audio_file",
+        "max_decoded_ms": 600000,
+        "max_input_bytes": 100000000,
+        "modality": "transcription",
+        "output": "transcript",
+        "sample_rate": 16000
+      },
+      "manifest_sha256": "0c344534e1529ae725064c338059d42a98b3a5f61449edc2f2749ed64ad2e576",
+      "model_version": "whisper-small-ct2-int8-cpu-v1",
+      "protocols": [
+        {
+          "admission": "requires_reviewed_eligible_execution_profile",
+          "argument_stream": "none",
+          "cancellation": "request_then_confirm_at_executor",
+          "output": "versioned_job_delivery",
+          "profile": "MP-04",
+          "transport": "leased_job",
+          "usage": "versioned_meter_receipt"
+        }
+      ],
+      "runtime": {
+        "adapter_sha256": "5060532ee818c527e492e95c82069373ba24d85e64fb668b8ab755055779fa97",
+        "dependency_lock_sha256": "d076b0d78c2f73d2d406fc7658c34ac4c4d6a1bbd957863fb17dc5e8acb6d676",
+        "engine": "faster_whisper"
+      },
+      "text_generation": null
+    },
+    "schema_version": 1
+  }
+}

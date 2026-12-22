@@ -1,0 +1,17 @@
+// Local single-user planner and its own paired device. No jobs submitted.
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orange_desktop/mission_panel.dart';
+import 'package:orange_desktop/owned_run_dialog.dart';
+
+void main() {
+  test('local reservation explains where to verify', () {
+    expect(missionIssue('unconfirmed'), '本次预留按上限计入。不会自动重试。请核对原步骤，勿重复提交。');
+  });
+  test('device ambiguity explains where to verify', () {
+    expect(planStateLabel('unknown'), '执行结果未知，节点不会重跑。请核对原设备，勿重复提交。');
+  });
+  test('confirmed jobs are not warnings', () {
+    expect(planStateLabel('completed'), '已完成');
+    expect(missionIssue(null), isEmpty);
+  });
+}

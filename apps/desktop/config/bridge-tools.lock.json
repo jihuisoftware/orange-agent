@@ -1,0 +1,774 @@
+{
+  "rust": "1.98.1",
+  "flutter_rust_bridge": "2.13.0",
+  "cargo_expand": "1.0.126",
+  "integration_backend": "native-assets",
+  "public_classes": [
+    "AgentRunView",
+    "BridgeError",
+    "CheckpointHistoryCursorView",
+    "CheckpointHistoryPageView",
+    "CreationAccessView",
+    "EditPreviewView",
+    "EditingAccessView",
+    "ExportAccessView",
+    "ExportFileView",
+    "ExportInspectionAccessView",
+    "ExportInspectionView",
+    "ExportObservedFileView",
+    "ExportOutcomeView",
+    "ExportRestorationAccessView",
+    "ExportRestorationInspectionView",
+    "ExportRestorationOutcomeView",
+    "ExportRestorationReviewView",
+    "ExportRetirementAccessView",
+    "ExportRetirementInspectionView",
+    "ExportRetirementOutcomeView",
+    "ExportRetirementReviewView",
+    "ExportReviewView",
+    "ForkFamilyView",
+    "ForkRunRequest",
+    "HostView",
+    "HostWorkspaceRef",
+    "LocalPackageReview",
+    "LocalSkillChoice",
+    "LocalSkillSelection",
+    "LocalSourceReference",
+    "ModelCacheView",
+    "ModelConnectionView",
+    "ModelServiceView",
+    "RecoveryDecisionView",
+    "RecoveryFileStatusView",
+    "RecoveryInspectionAccessView",
+    "RecoveryInspectionView",
+    "RecoveryOutcomeView",
+    "RecoveryWriteAccessView",
+    "RetentionAccessView",
+    "RetentionInspectionView",
+    "RetentionReviewView",
+    "RunCheckpointView",
+    "RunPage",
+    "RunPermissionSelection",
+    "RunSummary",
+    "ToolApprovalView",
+    "UserQuestionGroupView",
+    "UserQuestionView",
+    "WorkspaceView"
+  ],
+  "public_functions": [
+    "advanceRun",
+    "advanceRunFromCheckpoint",
+    "answerUserQuestion",
+    "approveCreationTool",
+    "approveEditingTool",
+    "approveExport",
+    "approveExportRestoration",
+    "approveExportRetirement",
+    "approveRecoveryDecision",
+    "approveRetentionArchive",
+    "approveTool",
+    "authorizeCreationAccess",
+    "authorizeEditingAccess",
+    "authorizeExportDestination",
+    "authorizeExportInspection",
+    "authorizeExportRestoration",
+    "authorizeExportRetirement",
+    "authorizeRecoveryInspection",
+    "authorizeRecoveryWriteAccess",
+    "authorizeRetentionAccess",
+    "authorizeWorkspace",
+    "cancelModelStart",
+    "cancelRun",
+    "chooseLocalModel",
+    "closeHost",
+    "closeModelDownload",
+    "closeModelImport",
+    "configureModelService",
+    "connectLocalModel",
+    "currentModelConnection",
+    "discardModelStaging",
+    "disconnectLocalModel",
+    "downloadModel",
+    "forkRunAtCheckpoint",
+    "hostRequestV1",
+    "importModel",
+    "initializeHost",
+    "inspectExportFiles",
+    "inspectExportOutcome",
+    "inspectExportRestoration",
+    "inspectExportRetirement",
+    "inspectForkFamily",
+    "inspectHost",
+    "inspectLocalModelFile",
+    "inspectModelCache",
+    "inspectModelService",
+    "inspectRecovery",
+    "inspectRecoveryOutcome",
+    "inspectRetention",
+    "inspectRetentionOutcome",
+    "inspectRun",
+    "inspectRunCheckpoint",
+    "installLocalPackage",
+    "listCreationAccess",
+    "listEditingAccess",
+    "listExportOutcomes",
+    "listExportRestorations",
+    "listExportRetirements",
+    "listLocalSkills",
+    "listRetainedEdits",
+    "listRunCheckpoints",
+    "listRuns",
+    "listUnresolvedEdits",
+    "listWorkspaces",
+    "prepareExport",
+    "prepareExportRestoration",
+    "prepareExportRetirement",
+    "prepareRecoveryDecision",
+    "prepareRetentionArchive",
+    "previewEditingTool",
+    "readRunCheckpoint",
+    "restoreWorkspaceAccess",
+    "reviewLocalPackage",
+    "revokeCreationAccess",
+    "revokeEditingAccess",
+    "revokeWorkspace",
+    "saveRunCheckpoint",
+    "setLocalSkillEnabled",
+    "startCreationRun",
+    "startEditingRun",
+    "startInteractiveRun",
+    "startLocalSkillRun",
+    "startModelService",
+    "startRun",
+    "stopModelService",
+    "suspendCreationSelection",
+    "suspendEditingSelection",
+    "suspendExportDestination",
+    "suspendExportInspection",
+    "suspendExportRestoration",
+    "suspendExportRetirement",
+    "suspendRecoveryInspection",
+    "suspendRecoveryWriteSelection",
+    "suspendRetentionAccess",
+    "suspendWorkspaceAccess",
+    "suspendWorkspaceSelection",
+    "uninstallLocalPackage",
+    "validateAmount"
+  ],
+  "additional_public_modules": {
+    "memory": {
+      "classes": [
+        "MemoryAccessView",
+        "MemoryEdit",
+        "MemoryEntry",
+        "MemoryMemberPage",
+        "MemoryMemberView",
+        "MemoryOutcome",
+        "MemoryPage",
+        "MemoryReview",
+        "MemoryScopePage",
+        "MemoryScopeView",
+        "MemorySelection",
+        "MemorySources",
+        "MemorySummary",
+        "OwnerEntry",
+        "RemovalReview",
+        "RemovalTarget",
+        "TaskMemoryRequirement",
+        "TaskMemoryReview",
+        "TaskMemoryScope",
+        "TaskMemorySelection",
+        "UncertainMemoryWrite"
+      ],
+      "functions": [
+        "approveEdit",
+        "approveRemoval",
+        "approveRunMemory",
+        "authorizeScope",
+        "createScope",
+        "discardUserDraft",
+        "inspectEdit",
+        "inspectRemoval",
+        "listEntries",
+        "listMembers",
+        "listScopes",
+        "ownerInventory",
+        "pendingUserDrafts",
+        "prepareEdit",
+        "prepareRemoval",
+        "previewRunMemory",
+        "readEntry",
+        "reconcileTaskWrite",
+        "restoreRunMemory",
+        "reviewEdit",
+        "runMemoryRequirements",
+        "setMember",
+        "setScopeEnabled",
+        "startMemoryRun",
+        "suspendAccess",
+        "uncertainTaskWrites"
+      ]
+    },
+    "account": {
+      "classes": [
+        "PersonalApiEndpoint",
+        "RemoteBudgetClosure",
+        "RemoteBudgetPage",
+        "RemoteBudgetView",
+        "RemoteIncomePage",
+        "RemoteProviderIncome",
+        "RemoteWalletView"
+      ],
+      "functions": [
+        "personalApiEndpoint",
+        "readPersonalBudgetClosure",
+        "readPersonalBudgets",
+        "readPersonalWallet",
+        "readProviderEarnings"
+      ]
+    },
+    "knowledge": {
+      "classes": [
+        "KnowledgeHit",
+        "KnowledgePage",
+        "KnowledgePassage",
+        "KnowledgeSelection"
+      ],
+      "functions": [
+        "closeKnowledgeCollection",
+        "listSavedKnowledgeCollections",
+        "openKnowledgeCollection",
+        "openSavedKnowledgeCollection",
+        "readKnowledgeCitation",
+        "reconcileSavedKnowledgeCleanup",
+        "retireSavedKnowledgeCollection",
+        "savedKnowledgeCleanupPending",
+        "searchSelectedKnowledge"
+      ]
+    },
+    "schedules": {
+      "classes": [
+        "DailySummaryRequest",
+        "LocalSummaryEntry",
+        "LocalSummaryReceipt",
+        "LocalSummaryRow",
+        "LocalSummaryTick",
+        "ScheduleWorkspace"
+      ],
+      "functions": [
+        "activateLocalSummary",
+        "grantDailySummary",
+        "listLocalSummaries",
+        "listLocalSummaryReceipts",
+        "tickLocalSummary",
+        "withdrawLocalSummary"
+      ]
+    },
+    "personal_jobs": {
+      "classes": [
+        "JobLogin",
+        "PersonalJobStatus"
+      ],
+      "functions": [
+        "beginJobLogin",
+        "clearPersonalJobRead",
+        "confirmJobLogin",
+        "disconnectJobLogin",
+        "forgetPersonalJob",
+        "readPersonalJob"
+      ]
+    },
+    "personal_supply": {
+      "classes": [
+        "StatementEntry",
+        "SupplyChange",
+        "SupplyDevice",
+        "SupplyFloorUpdate",
+        "SupplyPage",
+        "SupplyRate",
+        "SupplyRates",
+        "SupplySettings",
+        "SupplyStatement",
+        "SupplyWindowUpdate",
+        "DeliveryReviewPage",
+        "DeliveryEvidence",
+        "SharingRate",
+        "SharedSource",
+        "OwnerSharing",
+        "SharingIntent",
+        "DeliveryPosition"
+      ],
+      "functions": [
+        "beginSupplyLogin",
+        "changePersonalSupply",
+        "confirmSupplyLogin",
+        "disconnectSupplyLogin",
+        "readPersonalSupply",
+        "readSupplyRates",
+        "readSupplyStatement",
+        "updateSupplyFloor",
+        "updateSupplyWindow",
+        "readDeliveryReviews",
+        "readOwnerSharing",
+        "changePricedSharing",
+        "submitDeliveryPosition"
+      ]
+    },
+    "personal_order": {
+      "classes": [
+        "OrderBudget",
+        "OrderContext",
+        "OrderDraft",
+        "OrderModel",
+        "OrderQuote",
+        "OrderReceipt",
+        "OrderReference",
+        "OrderHistoryPage",
+        "SharingRoute",
+        "SharingStatus",
+        "MeteredBill",
+        "ReviewTicket",
+        "DeliveryDecision",
+        "DeliveryAssessment",
+        "OrderOffer"
+      ],
+      "functions": [
+        "beginOrderLogin",
+        "confirmOrderLogin",
+        "disconnectOrderLogin",
+        "browseOrderHistory",
+        "readOrderContext",
+        "listOrderModelsV2",
+        "prepareScopedTextOrder",
+        "submitTextOrder",
+        "recoverTextOrder",
+        "discardTextQuote",
+        "readSharingStatusV2",
+        "deliveryAssessment",
+        "discoverScopedTextOffers"
+      ]
+    },
+    "personal_checkout": {
+      "classes": [
+        "RefundEntry",
+        "RefundSnapshot",
+        "CheckoutRate",
+        "CheckoutOffer",
+        "CheckoutRecord",
+        "CheckoutPage",
+        "CheckoutReply"
+      ],
+      "functions": [
+        "beginCheckoutLogin",
+        "confirmCheckoutLogin",
+        "disconnectCheckoutLogin",
+        "beginRefundLogin",
+        "confirmRefundLogin",
+        "disconnectRefundLogin",
+        "readTestRefund",
+        "decideTestRefund",
+        "readCheckoutStatusCatalog",
+        "createTestCheckout",
+        "readTestCheckout",
+        "openTestCheckout",
+        "cancelTestCheckout",
+        "reconcileTestCheckout"
+      ]
+    },
+    "personal_wallet": {
+      "classes": [
+        "ActivityBalance",
+        "ActivityChange",
+        "ActivityRefund",
+        "WalletMovement",
+        "WalletActivityPage"
+      ],
+      "functions": [
+        "beginActivityLogin",
+        "confirmActivityLogin",
+        "disconnectActivityLogin",
+        "readWalletActivity"
+      ]
+    },
+    "personal_result": {
+      "classes": [
+        "TextResultKey",
+        "TextAnswer"
+      ],
+      "functions": [
+        "beginResultLogin",
+        "confirmResultLogin",
+        "disconnectResultLogin",
+        "readTextAnswer"
+      ]
+    },
+    "personal_cancel": {
+      "classes": [
+        "CancellationReview"
+      ],
+      "functions": [
+        "beginCancellationLogin",
+        "confirmCancellationLogin",
+        "disconnectCancellationLogin",
+        "reviewTextCancellation",
+        "requestTextCancellation"
+      ]
+    },
+    "personal_stream": {
+      "classes": [
+        "LiveTextFrame"
+      ],
+      "functions": [
+        "beginStreamLogin",
+        "confirmStreamLogin",
+        "disconnectStreamLogin",
+        "observePersonalText"
+      ]
+    },
+    "personal_media": {
+      "classes": [
+        "AttachmentInfo",
+        "AttachmentPage",
+        "MediaLimits",
+        "AttachmentPreview",
+        "AttachmentDraft",
+        "DownloadedAttachment",
+        "PendingAttachment"
+      ],
+      "functions": [
+        "beginMediaLogin",
+        "confirmMediaLogin",
+        "disconnectMediaLogin",
+        "listAttachments",
+        "prepareAttachment",
+        "discardAttachment",
+        "uploadAttachment",
+        "prepareAttachmentDeletion",
+        "deleteAttachment",
+        "downloadAttachment",
+        "recoverAttachment",
+        "inspectLocalMedia"
+      ]
+    },
+    "local_txt": {
+      "classes": [
+        "TextHistory",
+        "TextReview",
+        "TextTurn"
+      ],
+      "functions": [
+        "cancelLocalTxt",
+        "confirmLocalTxt",
+        "forgetLocalTxt",
+        "inspectLocalTxt",
+        "previewLocalTxt"
+      ]
+    },
+    "owned_node": {
+      "classes": [
+        "OwnedDevice",
+        "NetworkLink",
+        "OwnedReview",
+        "OwnedTask",
+        "OwnedRunStep",
+        "OwnedGoalLink",
+        "OwnedRunReview",
+        "OwnedRun",
+        "OwnedRunWait",
+        "OwnedPlanPage",
+        "VirtualProject",
+        "VirtualInput",
+        "PoolMember",
+        "PoolObservation"
+      ],
+      "functions": [
+        "listOwnedDevices",
+        "readOwnedLink",
+        "requestOwnedLink",
+        "refreshOwnedLink",
+        "activateReviewedLink",
+        "selectOwnedPath",
+        "withdrawOwnedLink",
+        "reviewOwnedModelPair",
+        "reviewOwnedText",
+        "confirmOwnedAction",
+        "discardOwnedReview",
+        "inspectOwnedDevice",
+        "revokeOwnedDevice",
+        "listOwnedTasks",
+        "inspectOwnedTask",
+        "cancelOwnedTask",
+        "forgetOwnedTask",
+        "draftOwnedGoal",
+        "ownedPlanModels",
+        "reviewOwnedRunV2",
+        "discardOwnedRun",
+        "submitOwnedRun",
+        "listOwnedRuns",
+        "listDevicePlans",
+        "openDevicePlan",
+        "nameDevicePlan",
+        "syncOwnedRun",
+        "inspectOwnedRunProgress",
+        "setOwnedRunPaused",
+        "cancelOwnedRun",
+        "forgetOwnedRun",
+        "findVirtualInputs",
+        "reviewVirtualProject",
+        "reviewRustProject",
+        "reviewGoalCargo",
+        "reviewCargoProject",
+        "discardVirtualReview",
+        "transferVirtualProject",
+        "resumeVirtualProject",
+        "executeVirtualProject",
+        "readVirtualProject",
+        "deleteVirtualProject",
+        "listVirtualProjects",
+        "ownedPoolMembers",
+        "configurePoolMember",
+        "inspectOwnedReadiness",
+        "probeOwnedPool",
+        "reviewPoolProfile",
+        "confirmPoolTask",
+        "discardPoolTask",
+        "listPoolTasks"
+      ]
+    },
+    "workflows": {
+      "classes": [
+        "WorkflowSource",
+        "WorkflowReview",
+        "WorkflowReport",
+        "WorkflowUsage"
+      ],
+      "functions": [
+        "prepareWorkflow",
+        "runWorkflow",
+        "validateWorkflow",
+        "cancelWorkflow",
+        "workflowUsage"
+      ]
+    },
+    "chat": {
+      "classes": [],
+      "functions": [
+        "prepareLocalChat",
+        "answerLocalChat",
+        "cancelLocalChat"
+      ]
+    },
+    "repository": {
+      "classes": ["RepositoryReadRequest", "RepositoryReadReview", "RepositoryReadResult", "RepositoryRecord"],
+      "functions": ["reviewRepositoryReadV2", "confirmRepositoryRead", "discardRepositoryRead", "summarizeRepositoryRead"]
+    },
+    "extensions": {
+      "classes": [
+        "ExtensionTool",
+        "ExtensionPlugin",
+        "ExtensionReview",
+        "ExtensionAnswer",
+        "ExtensionComputeInput",
+        "ExtensionEvent"
+      ],
+      "functions": [
+        "beginExtensionPairing",
+        "connectExtensionSession",
+        "checkExtensionSession",
+        "disconnectExtensionSession",
+        "discoverExtensions",
+        "installExtension",
+        "replaceExtension",
+        "readExtensionSource",
+        "listExtensions",
+        "changeExtension",
+        "reviewExtensionCall",
+        "confirmExtensionCall",
+        "previewExtensionCompute",
+        "discardExtensionCompute",
+        "discardExtensionCall",
+        "extensionHistory",
+        "draftExtensionInput",
+        "summarizeExtensionOutput"
+      ]
+    },
+    "collaboration": {
+      "classes": [
+        "AgentAssignment",
+        "MissionPlan",
+        "AgentProgress",
+        "Mission",
+        "MissionSummary"
+      ],
+      "functions": [
+        "createMission",
+        "editMissionDraft",
+        "listMissions",
+        "loadMission",
+        "loadMissionRevision",
+        "approveMission",
+        "advanceMission",
+        "controlMission",
+        "retryMissionAssignment",
+        "deleteMission"
+      ]
+    },
+    "goals": {
+      "classes": [
+        "GoalCheckpoint",
+        "GoalSummary"
+      ],
+      "functions": [
+        "createTextGoal",
+        "listTextGoals",
+        "loadTextGoal",
+        "loadTextGoalRevision",
+        "editTextGoal",
+        "runTextGoalStep",
+        "acceptTextGoal",
+        "deleteTextGoal"
+      ]
+    },
+    "checks": {
+      "classes": [
+        "CheckReport",
+        "CheckSelection",
+        "CaseResult",
+        "RepairRequest",
+        "RepairReview",
+        "ProjectReportView",
+        "CreatedModule",
+        "ProjectCodingView",
+        "ProjectTrialView",
+        "ProjectDeskView",
+        "ProjectDeskRequest",
+        "ProjectGitView",
+        "ProjectGitFile",
+        "ProjectIndexDiff",
+        "ProjectRepairRequest",
+        "ProjectRepairStatus",
+        "ProjectGoalCommand",
+        "ProjectScheduleCommand",
+        "ProjectScheduleView",
+        "GoalRemoteView",
+        "ProjectActivityView",
+        "ProjectGoalView",
+        "ProjectReviewStep",
+        "ProjectReviewView",
+        "ProjectModelIssue"
+      ],
+      "functions": [
+        "checkWorkspaceCases",
+        "suggestWorkspaceRepair",
+        "applyWorkspaceRepair",
+        "discardWorkspaceRepair",
+        "inspectProjectReportV4",
+        "inspectProjectHead",
+        "inspectIndexedHead",
+        "reviewProjectRepair",
+        "projectRepairStatus",
+        "resolveProjectRepair",
+        "pairProjectDesk",
+        "runProjectDesk",
+        "closeProjectDesk",
+        "inspectProjectActivity",
+        "projectGoalV2",
+        "configureProjectSchedule",
+        "syncProjectSchedule",
+        "advanceProjectReview",
+        "recordReviewConflict",
+        "acknowledgeProjectIssue"
+      ]
+    },
+    "studio": {
+      "classes": [
+        "StudioProject",
+        "StudioSession",
+        "StudioTurn",
+        "StudioContext",
+        "StudioUsage",
+        "SessionHead",
+        "StudioAttachment",
+        "StudioReferencePlan",
+        "StudioMatch",
+        "StudioSearch",
+        "StudioSymbolIndex",
+        "StudioLookupScope",
+        "StudioLookupResult",
+        "StudioDeviceProgress",
+        "StudioModelOption",
+        "StudioPreferences"
+      ],
+      "functions": [
+        "studioProjects",
+        "createStudioProject",
+        "changeStudioProject",
+        "studioSessions",
+        "createStudioSession",
+        "openStudioSession",
+        "changeStudioSession",
+        "forkStudioSession",
+        "sendStudioTurn",
+        "studioPreview",
+        "checkpointStudioEditor",
+        "studioModelDirectory",
+        "studioDeviceModels",
+        "reviewStudioDevice",
+        "submitStudioDevice",
+        "syncStudioDevice",
+        "studioFiles",
+        "suggestStudioTests",
+        "indexStudioSymbols",
+        "reviewStudioLookup",
+        "runStudioLookup",
+        "searchStudioSource",
+        "readStudioSource",
+        "studioAttachment",
+        "askStudioAttachment",
+        "studioReferences",
+        "askStudioReferences"
+      ]
+    },
+    "gateway": {
+      "classes": [
+        "TextRoute",
+        "TextReceipt",
+        "LoopbackReview"
+      ],
+      "functions": [
+        "availableTextRoutes",
+        "routedLocalChat",
+        "reviewDeviceChat",
+        "discoverLoopbackModels",
+        "reviewLoopbackChat",
+        "confirmLoopbackChat",
+        "discardLoopbackChat"
+      ]
+    },
+    "vision": {
+      "classes": ["VisionAsset", "VisionPreview", "VisionReply"],
+      "functions": ["visionAssets", "downloadVisionAsset", "importVisionAsset", "reviewVision", "answerVision", "cancelVision"]
+    },
+    "resources": {
+      "classes": [
+        "LocalResources",
+        "SessionBackup",
+        "WeightCacheItem",
+        "WeightRemoval"
+      ],
+      "functions": [
+        "inspectLocalResources",
+        "inspectSessionBackups",
+        "backupSession",
+        "restoreSessionBackup",
+        "forgetSessionBackup",
+        "cleanOrphanBackups",
+        "checkLocalResources",
+        "weightCacheItems",
+        "reviewWeightRemoval",
+        "cancelWeightRemoval",
+        "confirmWeightRemoval"
+      ]
+    }
+  }
+}

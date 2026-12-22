@@ -1,0 +1,265 @@
+import 'package:flutter/material.dart';
+
+import 'owned_model.dart';
+import 'src/rust/api/owned_node.dart';
+import 'src/rust/api/studio.dart';
+
+/// Only a catalog snapshot. The native host rechecks each actual submission.
+typedef StudioDirectoryLoader = Future<List<StudioModelOption>> Function(
+  bool includeOwned,
+);
+
+enum ModelSetup { local, settings, devices, sharedTask, publicTask }
+
+class StudioModelPicker extends StatefulWidget {
+  const StudioModelPicker({
+    required this.load,
+    required this.selected,
+    required this.localName,
+    required this.localConnected,
+    required this.localSettings,
+    required this.localCompatible,
+    this.sharedTasks = false,
+    super.key,
+  });
+  final StudioDirectoryLoader load;
+  final OwnedDevice? selected;
+  final String localName;
+  final bool localConnected, localSettings, localCompatible, sharedTasks;
+
+  @override
+  State<StudioModelPicker> createState() => _PickerState();
+}
+
+class _PickerState extends State<StudioModelPicker> {
+  late bool owned = widget.selected != null;
+  late Future<List<StudioModelOption>> request = widget.load(owned);
+
+  void reload(bool includeOwned) {
+    setState(() {
+      owned = includeOwned;
+      request = widget.load(owned);
+    });
+  }
+
+  String name(StudioModelOption option) {
+    final model = ownedModelLabel(option.modelSha256);
+    return option.device == null && model == '未识别的模型'
+        ? widget.localName
+        : model;
+  }
+
+  String place(StudioModelOption option) {
+    final d = option.device;
+    if (d == null) return '本机';
+    return '${d.backend == "nvidia-llama.cpp" ? "GPU" : "CPU"} · ${d.endpoint}';
+  }
+
+  String status(StudioModelOption option) => switch (option.availability) {
+    'idle' => option.latencyMs == null ? '可用' : '可用 · ${option.latencyMs} ms',
+    'owner_wait' => '可等待显卡释放 · 最多 30 秒',
+    'busy' || 'gpu_busy' => '设备忙碌',
+    'paused' => '已暂停',
+    'memory_low' => '可用显存不足',
+    'quarantined' => '等待资源回收',
+    'scheduled' => '计划任务优先',
+    'unsupported' => '仅支持手动选择',
+    'probe_unavailable' => '显卡状态待核对',
+    'closing' => '正在关闭',
+    'unreachable' => '暂时无法连接',
+    _ => '状态异常',
+  };
+
+  Widget optionRow(StudioModelOption option, {bool nested = false}) {
+    final d = option.device;
+    final selected = d == null ? widget.selected == null : d == widget.selected;
+    final enabled =
+        option.availability == 'idle' ||
+        option.availability == 'unsupported' ||
+        (option.availability == 'owner_wait' &&
+            d?.backend == 'nvidia-llama.cpp');
+    return ListTile(
+      key: ValueKey(
+        d == null
+            ? 'studio-local-model'
+            : 'studio-device-${d.peer}-${d.modelSha256}',
+      ),
+      enabled: enabled,
+      leading: Icon(d == null ? Icons.laptop_mac_outlined : Icons.dns_outlined),
+      title: Text(nested ? place(option) : name(option)),
+      subtitle: Text(
+        nested ? status(option) : '${place(option)} · ${status(option)}',
+      ),
+      trailing: selected
+          ? const Icon(Icons.check_circle_outline, size: 19)
+          : null,
+      onTap: enabled ? () => Navigator.pop(context, option) : null,
+    );
+  }
+
+  Widget catalog(List<StudioModelOption> list) {
+    final visible = list
+        .where((e) => e.device == null ? widget.localCompatible : owned)
+        .toList();
+    final best = visible
+        .where((e) => e.recommended && e.availability == 'idle')
+        .firstOrNull;
+    final groups = <(String, int), List<StudioModelOption>>{};
+    for (final entry in visible) {
+      (groups[(entry.modelSha256, entry.contextTokens)] ??= []).add(entry);
+    }
+    final hasLocal = visible.any((e) => e.device == null);
+    final colors = Theme.of(context).colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Material(
+          color: colors.primaryContainer.withValues(alpha: .42),
+          borderRadius: BorderRadius.circular(12),
+          child: ListTile(
+            key: const ValueKey('studio-recommend'),
+            leading: const Icon(Icons.auto_awesome_outlined),
+            title: Text(best == null ? '暂无可推荐的模型' : '自动选择 · ${name(best)}'),
+            subtitle: Text(
+              best == null
+                  ? owned
+                        ? '请启动本机模型或检查设备状态'
+                        : '可启动本机模型，或查看已配对设备'
+                  : best.device == null
+                  ? '优先在本机处理 · 不计费'
+                  : '${place(best)} · 自有设备，不计费',
+            ),
+            enabled: best != null,
+            onTap: best == null ? null : () => Navigator.pop(context, best),
+          ),
+        ),
+        const SizedBox(height: 12),
+        for (final options in groups.values)
+          if (options.length == 1)
+            optionRow(options.first)
+          else
+            ExpansionTile(
+              key: ValueKey(
+                'model-group-${options.first.modelSha256}-${options.first.contextTokens}',
+              ),
+              leading: const Icon(Icons.layers_outlined),
+              title: Text(name(options.first)),
+              subtitle: Text('${options.length} 个位置 · 选择具体设备'),
+              children: [for (final e in options) optionRow(e, nested: true)],
+            ),
+        if (!hasLocal)
+          ListTile(
+            key: const ValueKey('studio-local-model'),
+            leading: const Icon(Icons.laptop_mac_outlined),
+            title: Text('本机 · ${widget.localName}'),
+            subtitle: Text(
+              !widget.localCompatible
+                  ? '当前会话绑定了其他本机模型，请另开会话'
+                  : widget.localConnected
+                  ? '请刷新确认状态'
+                  : widget.localSettings
+                  ? '选择后可配置或启动模型'
+                  : '服务未连接',
+            ),
+            onTap: () => Navigator.pop(context, ModelSetup.local),
+          ),
+        if (owned && !visible.any((e) => e.device != null))
+          const ListTile(title: Text('还没有已配对设备')),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Row(
+        children: [
+          const Expanded(child: Text('选择模型')),
+          IconButton(
+            tooltip: '刷新可用性',
+            onPressed: () => reload(owned),
+            icon: const Icon(Icons.refresh),
+          ),
+          IconButton(
+            tooltip: '关闭',
+            onPressed: () => Navigator.pop(context),
+            icon: const Icon(Icons.close),
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: 460,
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SwitchListTile(
+                key: const ValueKey('studio-owned-scope'),
+                contentPadding: EdgeInsets.zero,
+                title: const Text('查看我的其他设备'),
+                subtitle: Text(owned ? '仅查询配对设备的模型和状态，不发送对话' : '当前仅查看本机'),
+                value: owned,
+                onChanged: reload,
+              ),
+              // A key change drops any snapshot from the previous scope immediately.
+              FutureBuilder<List<StudioModelOption>>(
+                key: ObjectKey(request),
+                future: request,
+                builder: (ctx, snapshot) {
+                  if (snapshot.hasError) {
+                    return const ListTile(title: Text('设备或模型状态变化，请刷新后重新选择。'));
+                  }
+                  if (!snapshot.hasData) return const LinearProgressIndicator();
+                  return catalog(snapshot.requireData);
+                },
+              ),
+              if (widget.sharedTasks) ...[
+                const Divider(),
+                Text('使用他人的模型', style: Theme.of(context).textTheme.titleSmall),
+                const SizedBox(height: 4),
+                const Text('单条文本任务。先核对提供者与费用，不发送会话历史。'),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    OutlinedButton.icon(
+                      key: const ValueKey('studio-shared-models'),
+                      icon: const Icon(Icons.person_outline),
+                      onPressed: () =>
+                          Navigator.pop(context, ModelSetup.sharedTask),
+                      label: const Text('好友授权'),
+                    ),
+                    OutlinedButton.icon(
+                      key: const ValueKey('studio-public-models'),
+                      icon: const Icon(Icons.public),
+                      onPressed: () =>
+                          Navigator.pop(context, ModelSetup.publicTask),
+                      label: const Text('公共算力'),
+                    ),
+                  ],
+                ),
+              ],
+              const Divider(),
+              Text(
+                '选定后保持当前模型，设备断线不会自动切换。',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        if (widget.localSettings)
+          TextButton(
+            onPressed: () => Navigator.pop(context, ModelSetup.settings),
+            child: const Text('本机模型设置'),
+          ),
+        TextButton(
+          onPressed: () => Navigator.pop(context, ModelSetup.devices),
+          child: const Text('添加或管理设备'),
+        ),
+      ],
+    );
+  }
+}

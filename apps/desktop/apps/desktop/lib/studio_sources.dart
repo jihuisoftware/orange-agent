@@ -1,0 +1,512 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+
+import 'chat_gateway.dart';
+import 'chat_reference.dart';
+import 'src/rust/api/studio.dart';
+import 'studio_markdown.dart';
+import 'studio_search.dart';
+import 'src/rust/api/host.dart' show HostWorkspaceRef;
+
+/// Only committed turns from this exact project and revision are eligible.
+class ProjectExcerpt {
+  const ProjectExcerpt(this.head, this.body);
+  final SessionHead head;
+  final String body;
+
+  static String _clip(String text, int limit) {
+    final out = StringBuffer();
+    var size = 0;
+    for (final rune in text.trim().runes) {
+      final n = rune < 128
+          ? 1
+          : rune < 2048
+          ? 2
+          : rune < 65536
+          ? 3
+          : 4;
+      if (size + n > limit) {
+        out.write('…');
+        break;
+      }
+      out.writeCharCode(rune);
+      size += n;
+    }
+    return out.toString();
+  }
+
+  static ProjectExcerpt? from(
+    String project,
+    SessionHead expected,
+    StudioSession session,
+  ) {
+    if (expected.projectId != project ||
+        session.head != expected ||
+        expected.archived ||
+        expected.unconfirmed ||
+        expected.turnCount == 0 ||
+        expected.turnCount != session.turns.length) {
+      return null;
+    }
+    final turn = session.turns.last;
+    return ProjectExcerpt(
+      expected,
+      '问：${_clip(turn.question, 156)}\n答：${_clip(turn.answer, 420)}',
+    );
+  }
+}
+
+class SourceItem {
+  const SourceItem(this.ref, {this.head});
+  final ChatReference ref;
+  final SessionHead? head;
+}
+
+class StudioSources extends StatefulWidget {
+  const StudioSources({
+    super.key,
+    required this.gateway,
+    required this.project,
+    required this.isCurrent,
+    required this.localIdentity,
+    required this.protocol,
+    this.scope,
+    this.memory,
+    this.tool,
+    this.knowledge,
+  });
+  final ChatGateway gateway;
+  final HostWorkspaceRef? scope;
+  final StudioProject project;
+  final bool Function() isCurrent;
+  final String? localIdentity;
+  final String protocol;
+  final ChatReference? Function()? memory, knowledge;
+  final ChatReference? tool;
+
+  @override
+  State<StudioSources> createState() => _StudioSourcesState();
+}
+
+class _StudioSourcesState extends State<StudioSources>
+    with WidgetsBindingObserver {
+  final question = TextEditingController(
+    text: '根据所选资料，归纳项目进展、已确认的决定和待办。标注来源编号，不确定的内容请说明。',
+  );
+  List<SourceItem> items = [];
+  final selected = <int>{};
+  String? answer, notice, request;
+  bool loading = true, asking = false;
+  int epoch = 0;
+  Timer? monitor;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(load());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    invalidate();
+    question.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed && mounted) {
+      clear('已清除临时资料，返回后可重新读取。');
+      question.clear();
+    }
+  }
+
+  Future<void> cancel(String id) async {
+    try {
+      await widget.gateway.cancelLocal(id);
+    } catch (_) {
+      if (mounted && request == null && !asking) {
+        setState(() => notice = '已清空本次展示，尚未确认模型停止。');
+      }
+    }
+  }
+
+  void invalidate() {
+    epoch++;
+    monitor?.cancel();
+    final id = request;
+    request = null;
+    if (id != null) unawaited(cancel(id));
+    selected.clear();
+    answer = null;
+    items = [];
+    asking = false;
+    loading = false;
+  }
+
+  void clear(String reason) {
+    if (!mounted) return;
+    setState(() {
+      invalidate();
+      notice = reason;
+    });
+  }
+
+  bool live(int n) => mounted && n == epoch;
+  String get handle => widget.gateway.handle;
+  Future<bool> validate(int n, Iterable<SourceItem> sources) async {
+    if (!live(n) || !widget.isCurrent()) return false;
+    try {
+      final projects = await studioProjects(handle: handle);
+      if (!live(n) || !projects.contains(widget.project)) return false;
+      for (final source in sources) {
+        if (!live(n) || !await source.ref.valid()) return false;
+      }
+      return live(n) && widget.isCurrent();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  void watch(int n) {
+    monitor?.cancel();
+    monitor = Timer(const Duration(seconds: 2), () async {
+      if (!live(n)) return;
+      // The project revision covers edits, archiving, and deletion.
+      final valid = await validate(
+        n,
+        items.where((i) => i.head == null).toList(),
+      );
+      if (!live(n)) return;
+      if (!valid) {
+        clear('来源、项目或授权已变化，请重新读取。');
+        return;
+      }
+      watch(n);
+    });
+  }
+
+  Future<void> load() async {
+    invalidate();
+    final n = epoch;
+    setState(() {
+      loading = true;
+      notice = null;
+    });
+    try {
+      final project = widget.project.id;
+      final rows = await studioSessions(
+        handle: handle,
+        projectId: project,
+        query: '',
+        archived: false,
+      );
+      final available = <SourceItem>[];
+      for (final row
+          in rows.where((r) => r.turnCount > 0 && !r.unconfirmed).take(8)) {
+        if (!live(n)) return;
+        final session = await openStudioSession(handle: handle, id: row.id);
+        final excerpt = ProjectExcerpt.from(project, row, session);
+        if (excerpt == null) throw const FormatException();
+        available.add(
+          SourceItem(
+            ChatReference(
+              '${row.title} · 第 ${row.turnCount} 轮',
+              excerpt.body,
+              () async {
+                final now = await openStudioSession(handle: handle, id: row.id);
+                return ProjectExcerpt.from(project, row, now)?.body ==
+                    excerpt.body;
+              },
+            ),
+            head: row,
+          ),
+        );
+      }
+      if (widget.tool case final ref?) {
+        if (utf8.encode(ref.text).length > 2000 ||
+            ref.text.trim().isEmpty ||
+            !await validate(n, [SourceItem(ref)])) {
+          if (live(n)) clear('工具结果或授权已失效，请重新核对。');
+          return;
+        }
+        available.insert(0, SourceItem(ref));
+      }
+      if (!await validate(n, const [])) {
+        if (live(n)) clear('当前项目已变化，请关闭后重新打开。');
+        return;
+      }
+      if (!live(n)) return;
+      setState(() {
+        items = available;
+        if (widget.tool != null) selected.add(0);
+        loading = false;
+      });
+      watch(n);
+    } catch (_) {
+      if (live(n)) clear('无法读取当前项目。请检查目录授权或刷新会话。');
+    }
+  }
+
+  Future<void> search(HostWorkspaceRef scope) async {
+    final n = epoch;
+    if (!widget.isCurrent() ||
+        widget.project.workspaceId != scope.workspaceId) {
+      return;
+    }
+    final source = await showDialog<ChatReference>(
+      context: context,
+      builder: (_) => StudioSearchDialog(
+        handle: handle,
+        projectId: widget.project.id,
+        scope: scope,
+        authorized: () => live(n) && widget.isCurrent(),
+      ),
+    );
+    if (source != null && live(n) && widget.isCurrent()) await attach(source);
+  }
+
+  Future<void> attach(ChatReference? ref) async {
+    if (asking || loading) return;
+    if (ref == null) {
+      setState(() => notice = '请先打开个人记忆或在知识库中打开一条引用。');
+      return;
+    }
+    if (utf8.encode(ref.text).length > 2000) {
+      setState(() => notice = '资料超过 2000 字节，请在来源页选取更短片段。');
+      return;
+    }
+    final n = epoch;
+    setState(() => loading = true);
+    if (!await validate(n, [SourceItem(ref)])) {
+      if (live(n)) clear('资料已变化或不可用，请返回来源页核对。');
+      return;
+    }
+    if (!live(n)) return;
+    setState(() {
+      loading = false;
+      final previous = items.indexWhere(
+        (s) =>
+            s.head == null &&
+            s.ref.title == ref.title &&
+            s.ref.text == ref.text,
+      );
+      if (previous < 0) items = [...items, SourceItem(ref)];
+      selected.add(previous < 0 ? items.length - 1 : previous);
+      notice = null;
+      answer = null;
+    });
+    watch(n);
+  }
+
+  String get references => (selected.toList()..sort())
+      .map((i) => '[${i + 1}] ${items[i].ref.text}')
+      .join('\n\n');
+
+  Future<void> summarize() async {
+    final identity = widget.localIdentity;
+    if (loading || asking || selected.isEmpty || identity == null) return;
+    final n = epoch;
+    final sources = [for (final i in selected) items[i]];
+    setState(() {
+      asking = true;
+      notice = null;
+      answer = null;
+    });
+    try {
+      final prompt = ChatInput.compose(
+        identity,
+        const [],
+        question.text,
+        remote: false,
+        includeHistory: false,
+        localReference: references,
+      );
+      final model = await widget.gateway.localModel();
+      if (!live(n)) return;
+      if (model.modelId != identity || !await validate(n, sources)) {
+        if (live(n)) clear('模型、来源或权限已变化。');
+        return;
+      }
+      if (!live(n)) return;
+      final id = await widget.gateway.prepareLocal();
+      if (!live(n)) {
+        await cancel(id);
+        return;
+      }
+      request = id;
+      final result = await widget.gateway.localRouted(
+        id,
+        identity,
+        prompt,
+        widget.protocol,
+        256,
+      );
+      if (!live(n)) return;
+      request = null;
+      if (result.requestId != id ||
+          result.route.location != 'managed' ||
+          result.route.identity != identity ||
+          result.route.model != model.displayName ||
+          result.route.protocol != widget.protocol ||
+          result.outputLimit != 256 ||
+          !await validate(n, sources)) {
+        if (live(n)) clear('无法确认回复来源，已清除临时内容。');
+        return;
+      }
+      if (live(n)) setState(() => answer = result.text);
+    } on FormatException catch (e) {
+      if (live(n)) setState(() => notice = e.message);
+    } catch (_) {
+      if (live(n)) clear('未取得完整回答，请核对模型和资料后再试。');
+    } finally {
+      if (live(n)) {
+        setState(() {
+          request = null;
+          asking = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final busy = loading || asking;
+    final local = widget.localIdentity != null;
+    return AlertDialog(
+      title: Text('${widget.project.title} · 项目摘要'),
+      content: SizedBox(
+        width: 620,
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('按置顶和最近更新列出最多 8 条会话的末轮摘录。草稿、未确认和归档会话不参与。'),
+              if (loading) const LinearProgressIndicator(),
+              if (items.isEmpty && !loading) const Text('还没有可用的会话摘录。'),
+              for (final (i, source) in items.indexed)
+                Card(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      CheckboxListTile(
+                        key: ValueKey('source-pick-$i'),
+                        title: Text('[${i + 1}] ${source.ref.title}'),
+                        value: selected.contains(i),
+                        onChanged: busy
+                            ? null
+                            : (on) => setState(() {
+                                if (on == true) {
+                                  selected.add(i);
+                                } else {
+                                  selected.remove(i);
+                                }
+                                answer = null;
+                                notice = null;
+                              }),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 8,
+                        ),
+                        child: SelectableText(source.ref.text),
+                      ),
+                      if (source.head case final head? when widget.tool == null)
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton(
+                            onPressed: busy
+                                ? null
+                                : () => Navigator.pop(context, head.id),
+                            child: const Text('打开来源会话'),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  if (widget.scope case final scope?)
+                    OutlinedButton.icon(
+                      key: const ValueKey('sources-search'),
+                      onPressed: busy ? null : () => search(scope),
+                      icon: const Icon(Icons.manage_search),
+                      label: const Text('搜索项目源码'),
+                    ),
+                  OutlinedButton(
+                    onPressed: busy
+                        ? null
+                        : () => attach(widget.memory?.call()),
+                    child: const Text('引用已打开的个人记忆'),
+                  ),
+                  OutlinedButton(
+                    onPressed: busy
+                        ? null
+                        : () => attach(widget.knowledge?.call()),
+                    child: const Text('引用已打开的知识片段'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Text(
+                '已选 ${selected.length} 条 · ${utf8.encode(references).length} 字节',
+                style: theme.textTheme.labelLarge,
+              ),
+              const Text('仅在本机临时处理。不会写入会话、长期记忆或发送给远程设备。'),
+              if (!local) const Text('请先在工作台选择并启动本机通用模型，再使用总结功能。'),
+              TextField(
+                key: const ValueKey('sources-question'),
+                enabled: !busy && local,
+                controller: question,
+                maxLines: 3,
+                minLines: 1,
+                decoration: const InputDecoration(labelText: '想从这些资料了解什么？'),
+                onChanged: (_) => setState(() {
+                  answer = null;
+                  notice = null;
+                }),
+              ),
+              if (notice != null)
+                Text(
+                  notice!,
+                  key: const ValueKey('sources-notice'),
+                  style: TextStyle(color: theme.colorScheme.error),
+                ),
+              if (asking) const LinearProgressIndicator(),
+              if (answer != null) ...[
+                const Divider(),
+                Text('根据所选资料生成，请对照原文核实', style: theme.textTheme.titleSmall),
+                StudioMarkdown(answer!),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: busy ? null : load, child: const Text('刷新资料')),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(asking ? '停止并关闭' : '关闭'),
+        ),
+        FilledButton(
+          key: const ValueKey('sources-ask'),
+          onPressed:
+              busy || !local || selected.isEmpty || question.text.trim().isEmpty
+              ? null
+              : summarize,
+          child: const Text('本机总结'),
+        ),
+      ],
+    );
+  }
+}

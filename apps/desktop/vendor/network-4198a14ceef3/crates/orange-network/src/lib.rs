@@ -1,0 +1,573 @@
+//! Authenticated, bounded, one-operation streams for personal devices.
+//! No peer discovery service, public relay preset or implicit path fallback.
+pub use iroh::SecretKey;
+use iroh::{
+    Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl,
+    endpoint::{Connection, presets},
+};
+pub use orange_network_protocol as protocol;
+use protocol::{Binding, Call, Control, Decision, Operation, Refusal, Reply};
+use serde::{Serialize, de::DeserializeOwned};
+use sha2::{Digest, Sha256};
+use std::{
+    net::{Ipv4Addr, SocketAddr},
+    time::Duration,
+};
+use tokio::time::timeout;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("invalid transport settings or message")]
+    Invalid,
+    #[error("connection unavailable")]
+    Unavailable,
+    #[error("operation outcome unknown; query the original operation")]
+    Unknown,
+    #[error("request rejected: {0}")]
+    Rejected(#[from] Refusal),
+}
+pub type Result<T> = std::result::Result<T, Error>;
+fn invalid<T>(_: T) -> Error {
+    Error::Invalid
+}
+fn offline<T>(_: T) -> Error {
+    Error::Unavailable
+}
+fn unknown<T>(_: T) -> Error {
+    Error::Unknown
+}
+const CONNECT: Duration = Duration::from_secs(8);
+const CONTROL_TIMEOUT: Duration = Duration::from_secs(12);
+const CALL_TIMEOUT: Duration = Duration::from_secs(25);
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Role {
+    Caller,
+    Node,
+    Coordinator,
+}
+impl Role {
+    fn alpn(self) -> Vec<Vec<u8>> {
+        match self {
+            Self::Caller => vec![],
+            Self::Coordinator => vec![protocol::CONTROL.to_vec()],
+            Self::Node => vec![protocol::PRIVATE.to_vec()],
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Destination(EndpointAddr);
+
+pub fn identity(id: &str) -> Result<EndpointId> {
+    if !protocol::hex_digest(id) {
+        return Err(Error::Invalid);
+    }
+    id.parse().map_err(invalid)
+}
+fn private_ip(ip: Ipv4Addr) -> bool {
+    ip == Ipv4Addr::LOCALHOST || (ip.is_private() && !matches!(ip.octets()[3], 0 | 255))
+}
+fn relay_url(url: &str) -> Result<RelayUrl> {
+    if url.len() > 512 {
+        return Err(Error::Invalid);
+    }
+    let r: RelayUrl = url.parse().map_err(invalid)?;
+    if r.host_str().is_none()
+        || r.port() == Some(0)
+        || r.query().is_some()
+        || r.fragment().is_some()
+        || r.path() != "/"
+        || !r.username().is_empty()
+        || r.password().is_some()
+        || !(r.scheme() == "https" || (r.scheme() == "http" && r.host_str() == Some("127.0.0.1")))
+    {
+        return Err(Error::Invalid);
+    }
+    Ok(r)
+}
+impl Destination {
+    /// Operator-provisioned direct candidate. Never derive this from model
+    /// input, a redirect, an unauthenticated beacon or a public listing.
+    pub fn direct(id: &str, addr: std::net::SocketAddrV4) -> Result<Self> {
+        if !private_ip(*addr.ip()) || addr.port() < 1024 {
+            return Err(Error::Invalid);
+        }
+        Ok(Self(
+            EndpointAddr::new(identity(id)?).with_ip_addr(addr.into()),
+        ))
+    }
+    pub fn relayed(id: &str, relay: &str) -> Result<Self> {
+        Ok(Self(
+            EndpointAddr::new(identity(id)?).with_relay_url(relay_url(relay)?),
+        ))
+    }
+    pub fn id(&self) -> String {
+        self.0.id.to_string()
+    }
+}
+
+#[derive(Clone)]
+pub struct Network {
+    endpoint: Endpoint,
+    role: Role,
+    relay: Option<RelayUrl>,
+    approved_peer: Option<Ipv4Addr>,
+}
+impl Network {
+    /// Only the configured relay is allowed; there are no direct IP transports.
+    pub async fn relay_only(key: SecretKey, role: Role, url: &str) -> Result<Self> {
+        let relay = relay_url(url)?;
+        let builder = Endpoint::builder(presets::Minimal)
+            .clear_address_lookup()
+            .clear_ip_transports()
+            .relay_mode(RelayMode::custom([relay.clone()]))
+            .secret_key(key)
+            .alpns(role.alpn());
+        let endpoint = timeout(CONNECT, builder.bind())
+            .await
+            .map_err(offline)?
+            .map_err(offline)?;
+        if timeout(CONNECT, endpoint.online()).await.is_err()
+            || !endpoint.bound_sockets().is_empty()
+        {
+            endpoint.close().await;
+            return Err(Error::Unavailable);
+        }
+        Ok(Self {
+            endpoint,
+            role,
+            relay: Some(relay),
+            approved_peer: None,
+        })
+    }
+    /// Separate direct baseline. Never binds a wildcard or advertises LAN addresses.
+    pub async fn local_direct(key: SecretKey, role: Role) -> Result<Self> {
+        Self::private_direct(key, role, Ipv4Addr::LOCALHOST, Ipv4Addr::LOCALHOST).await
+    }
+
+    /// Opt-in direct transport, bound to a single interface and intended
+    /// peer. An independently configured relay-only endpoint stays IP-free.
+    pub async fn private_direct(
+        key: SecretKey,
+        role: Role,
+        bind: Ipv4Addr,
+        peer: Ipv4Addr,
+    ) -> Result<Self> {
+        if !private_ip(bind) || !private_ip(peer) || bind.is_loopback() != peer.is_loopback() {
+            return Err(Error::Invalid);
+        }
+        let endpoint = Endpoint::builder(presets::Minimal)
+            .clear_address_lookup()
+            .clear_ip_transports()
+            .relay_mode(RelayMode::Disabled)
+            .bind_addr((bind, 0))
+            .map_err(invalid)?
+            .secret_key(key)
+            .alpns(role.alpn())
+            .bind()
+            .await
+            .map_err(offline)?;
+        if !matches!(endpoint.bound_sockets().as_slice(),[SocketAddr::V4(addr)] if *addr.ip()==bind && addr.port()>=1024)
+        {
+            endpoint.close().await;
+            return Err(Error::Invalid);
+        }
+        Ok(Self {
+            endpoint,
+            role,
+            relay: None,
+            approved_peer: Some(peer),
+        })
+    }
+    pub fn id(&self) -> String {
+        self.endpoint.id().to_string()
+    }
+    pub fn destination(&self) -> Result<Destination> {
+        let addr = EndpointAddr::new(self.endpoint.id());
+        if let Some(relay) = &self.relay {
+            return Ok(Destination(addr.with_relay_url(relay.clone())));
+        }
+        let ip = self
+            .endpoint
+            .bound_sockets()
+            .into_iter()
+            .find(|s| matches!(s,SocketAddr::V4(addr) if private_ip(*addr.ip())))
+            .ok_or(Error::Unavailable)?;
+        Ok(Destination(addr.with_ip_addr(ip)))
+    }
+    pub async fn close(&self) {
+        self.endpoint.close().await;
+    }
+    pub fn direct_sockets(&self) -> Vec<SocketAddr> {
+        self.endpoint.bound_sockets()
+    }
+
+    fn check_path(&self, conn: &Connection) -> Result<()> {
+        let paths = conn.paths();
+        if paths.is_empty()
+            || paths.iter().any(|p| {
+                if self.relay.is_some() {
+                    !p.is_relay()
+                } else {
+                    !matches!(p.remote_addr(),iroh::TransportAddr::Ip(SocketAddr::V4(addr)) if self.approved_peer==Some(*addr.ip()))
+                }
+            })
+        {
+            return Err(Error::Invalid);
+        }
+        Ok(())
+    }
+    async fn rpc<A: Serialize, B: DeserializeOwned>(
+        &self,
+        to: &Destination,
+        alpn: &'static [u8],
+        request: &A,
+        cap: usize,
+        limit: usize,
+    ) -> Result<B> {
+        if to.0.relay_urls().next() != self.relay.as_ref()
+            || (self.relay.is_some() && to.0.ip_addrs().next().is_some())
+            || (self.relay.is_none()
+                && !matches!(to.0.ip_addrs().next(),Some(SocketAddr::V4(addr)) if self.approved_peer==Some(*addr.ip())))
+        {
+            return Err(Error::Invalid);
+        }
+        let bytes = serde_json::to_vec(request).map_err(invalid)?;
+        if bytes.len() > cap {
+            return Err(Error::Invalid);
+        }
+        let conn = timeout(CONNECT, self.endpoint.connect(to.0.clone(), alpn))
+            .await
+            .map_err(offline)?
+            .map_err(offline)?;
+        if conn.remote_id() != to.0.id || conn.alpn() != alpn {
+            return Err(Error::Invalid);
+        }
+        self.check_path(&conn)?;
+        let (mut send, mut recv) = conn.open_bi().await.map_err(offline)?;
+        // No retry after the first write. A reply lost in transit is ambiguous.
+        send.write_all(&bytes).await.map_err(unknown)?;
+        send.finish().map_err(unknown)?;
+        let raw = recv.read_to_end(limit).await.map_err(unknown)?;
+        serde_json::from_slice(&raw).map_err(unknown)
+    }
+    pub async fn control(&self, to: &Destination, op: Control) -> Result<Decision> {
+        let reply = timeout(
+            CONTROL_TIMEOUT,
+            self.rpc(
+                to,
+                protocol::CONTROL,
+                &op,
+                protocol::MAX_CONTROL,
+                protocol::MAX_CONTROL,
+            ),
+        )
+        .await
+        .map_err(unknown)??;
+        match reply {
+            Decision::Rejected { reason } => Err(reason.into()),
+            other => Ok(other),
+        }
+    }
+    pub async fn request(
+        &self,
+        coordinator: &Destination,
+        node: &Destination,
+        binding: &Binding,
+        operation: Operation,
+        payload: String,
+    ) -> Result<String> {
+        self.request_over(self, coordinator, node, binding, operation, payload)
+            .await
+    }
+
+    /// Control-plane rendezvous remains on this endpoint. Select one data
+    /// transport before issuing the permit. No automatic retry or fallback.
+    pub async fn request_over(
+        &self,
+        data: &Network,
+        coordinator: &Destination,
+        node: &Destination,
+        binding: &Binding,
+        operation: Operation,
+        payload: String,
+    ) -> Result<String> {
+        if self.role != Role::Caller
+            || data.role != Role::Caller
+            || data.id() != self.id()
+            || self.id() != binding.caller
+            || node.id() != binding.node
+            || !binding.valid()
+            || coordinator.id() == binding.node
+            || coordinator.id() == binding.caller
+            || payload.len() > protocol::MAX_REQUEST / 2
+        {
+            return Err(Error::Invalid);
+        }
+        let nonce = protocol::new_id();
+        let request_hash = commitment(operation, &nonce, &payload, data.relay.is_some())?;
+        let Decision::Located { permit } = self
+            .control(
+                coordinator,
+                Control::Locate {
+                    binding: binding.clone(),
+                    operation,
+                    request_hash: request_hash.clone(),
+                },
+            )
+            .await?
+        else {
+            return Err(Error::Invalid);
+        };
+        if permit.binding != *binding
+            || permit.operation != operation
+            || permit.request_hash != request_hash
+            || !protocol::valid_id(&permit.id)
+        {
+            return Err(Error::Invalid);
+        }
+        let call = Call {
+            permit,
+            nonce,
+            payload,
+        };
+        let reply = timeout(
+            CALL_TIMEOUT,
+            data.rpc(
+                node,
+                protocol::PRIVATE,
+                &call,
+                protocol::MAX_REQUEST,
+                protocol::MAX_REPLY,
+            ),
+        )
+        .await
+        .map_err(unknown)??;
+        match reply {
+            Reply::Ok { payload } => Ok(payload),
+            Reply::Rejected { reason } => Err(reason.into()),
+            Reply::Unknown => Err(Error::Unknown),
+        }
+    }
+
+    /// The handler receives the authenticated peer, not an identity supplied
+    /// inside the JSON. One stream per connection and a bounded read deadline.
+    pub async fn serve_control<F, Fut>(&self, handler: F) -> Result<()>
+    where
+        F: Fn(String, Control) -> Fut + Clone + Send + Sync + 'static,
+        Fut: Future<Output = Decision> + Send,
+    {
+        if self.role != Role::Coordinator {
+            return Err(Error::Invalid);
+        }
+        self.serve(
+            protocol::CONTROL,
+            protocol::MAX_CONTROL,
+            protocol::MAX_CONTROL,
+            handler,
+        )
+        .await
+    }
+
+    pub async fn serve_node<F, Fut>(
+        &self,
+        coordinator: Destination,
+        binding: Binding,
+        presence: String,
+        handler: F,
+    ) -> Result<()>
+    where
+        F: Fn(Operation, String) -> Fut + Clone + Send + Sync + 'static,
+        Fut: Future<Output = Reply> + Send,
+    {
+        self.serve_node_over(self, coordinator, binding, presence, handler)
+            .await
+    }
+
+    /// A node may accept the same authenticated binding over separate
+    /// transports. Every claim, including direct traffic, requires the
+    /// original online authority and the same durable one-use permit table.
+    pub async fn serve_node_over<F, Fut>(
+        &self,
+        data: &Network,
+        coordinator: Destination,
+        binding: Binding,
+        presence: String,
+        handler: F,
+    ) -> Result<()>
+    where
+        F: Fn(Operation, String) -> Fut + Clone + Send + Sync + 'static,
+        Fut: Future<Output = Reply> + Send,
+    {
+        if self.role != Role::Node
+            || data.role != Role::Node
+            || data.id() != self.id()
+            || !binding.valid()
+            || self.id() != binding.node
+            || !protocol::valid_id(&presence)
+        {
+            return Err(Error::Invalid);
+        }
+        let this = self.clone();
+        let relay_bound = data.relay.is_some();
+        data.serve(
+            protocol::PRIVATE,
+            protocol::MAX_REQUEST,
+            protocol::MAX_REPLY,
+            move |peer, call: Call| {
+                let (this, coordinator, binding, presence, handler) = (
+                    this.clone(),
+                    coordinator.clone(),
+                    binding.clone(),
+                    presence.clone(),
+                    handler.clone(),
+                );
+                async move {
+                    let p = call.permit;
+                    if peer != binding.caller
+                        || p.binding != binding
+                        || p.presence != presence
+                        || !protocol::valid_id(&call.nonce)
+                        || commitment(p.operation, &call.nonce, &call.payload, relay_bound)
+                            .ok()
+                            .as_ref()
+                            != Some(&p.request_hash)
+                    {
+                        return Reply::Rejected {
+                            reason: Refusal::Denied,
+                        };
+                    }
+                    let op = p.operation;
+                    match this
+                        .control(&coordinator, Control::Claim { permit: p })
+                        .await
+                    {
+                        Ok(Decision::Granted) => handler(op, call.payload).await,
+                        Err(Error::Rejected(reason)) => Reply::Rejected { reason },
+                        _ => Reply::Rejected {
+                            reason: Refusal::Unavailable,
+                        },
+                    }
+                }
+            },
+        )
+        .await
+    }
+
+    async fn serve<A, B, F, Fut>(
+        &self,
+        alpn: &'static [u8],
+        cap: usize,
+        limit: usize,
+        handler: F,
+    ) -> Result<()>
+    where
+        A: DeserializeOwned + Send + 'static,
+        B: Serialize + Send + 'static,
+        F: Fn(String, A) -> Fut + Clone + Send + Sync + 'static,
+        Fut: Future<Output = B> + Send,
+    {
+        let mut sessions = tokio::task::JoinSet::new();
+        loop {
+            tokio::select! {
+                biased;
+                Some(done)=sessions.join_next(),if !sessions.is_empty()=>{done.map_err(offline)?;}
+                next=self.endpoint.accept()=>{
+                    let Some(next)=next else{break};
+                    if sessions.len()>=32{next.refuse();continue;}
+                    let service=handler.clone();
+                    let this=self.clone();
+                    sessions.spawn(async move {
+                        // A malformed stream closes only this connection.
+                        let result = this.respond(next, alpn, cap, limit, service);
+                        let _ = timeout(CALL_TIMEOUT,result).await;
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+    async fn respond<A, B, F, Fut>(
+        &self,
+        next: iroh::endpoint::Incoming,
+        alpn: &[u8],
+        cap: usize,
+        limit: usize,
+        service: F,
+    ) -> Result<()>
+    where
+        A: DeserializeOwned,
+        B: Serialize,
+        F: Fn(String, A) -> Fut,
+        Fut: Future<Output = B>,
+    {
+        let conn = next.await.map_err(offline)?;
+        if conn.alpn() != alpn {
+            return Err(Error::Invalid);
+        }
+        self.check_path(&conn)?;
+        let (mut send, mut recv) = conn.accept_bi().await.map_err(offline)?;
+        let raw = recv.read_to_end(cap).await.map_err(invalid)?;
+        let message = serde_json::from_slice(&raw).map_err(invalid)?;
+        let answer = service(conn.remote_id().to_string(), message).await;
+        let response = serde_json::to_vec(&answer).map_err(invalid)?;
+        if response.len() > limit {
+            return Err(Error::Invalid);
+        }
+        send.write_all(&response).await.map_err(offline)?;
+        send.finish().map_err(offline)?;
+        let _ = send.stopped().await;
+        Ok(())
+    }
+}
+
+fn commitment(op: Operation, nonce: &str, payload: &str, relayed: bool) -> Result<String> {
+    Ok(hex::encode(Sha256::digest(
+        serde_json::to_vec(&(
+            protocol::PRIVATE,
+            if relayed { "relay" } else { "direct" },
+            nonce,
+            op,
+            payload,
+        ))
+        .map_err(invalid)?,
+    )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn no_public_or_unspecified_direct_path_and_no_exchangeable_permits() {
+        let key = SecretKey::generate().public().to_string();
+        for addr in [
+            "0.0.0.0:10001",
+            "8.8.8.8:5200",
+            "10.0.0.255:1025",
+            "127.0.0.1:443",
+            "169.254.1.1:9000",
+        ] {
+            assert!(Destination::direct(&key, addr.parse().expect("test address")).is_err());
+        }
+        assert_ne!(
+            commitment(Operation::Describe, "test", "hello", true).expect("relay"),
+            commitment(Operation::Describe, "test", "hello", false).expect("direct")
+        );
+    }
+    #[test]
+    fn no_insecure_remote_or_embedded_credentials() {
+        for url in [
+            "http://10.0.0.3:443/",
+            "ws://127.0.0.1:9000/",
+            "https://client:pass@example.invalid/",
+            "https://example.invalid/path",
+            "https://example.invalid/?token=secret",
+            "https://example.invalid/#extra",
+        ] {
+            assert!(relay_url(url).is_err(), "{url}");
+        }
+        assert!(relay_url("https://relay.example.invalid/").is_ok());
+        assert!(relay_url("http://127.0.0.1:1234/").is_ok());
+    }
+}

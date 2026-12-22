@@ -1,0 +1,15 @@
+{
+  "openapi_version": "0.1.23",
+  "source_repository": "orange-agent-server",
+  "source_commit": "7efe6ea22d6bced843618f241b66d1df2d9124d6",
+  "files": {
+    "admin.openapi.json": {
+      "source": "contracts/openapi/admin.v1.json",
+      "sha256": "7fa63faad7b8f82ecf0134c72ad873dc1b5e74cfdf550184605b4ad0b5544437"
+    },
+    "admin.schema.json": {
+      "source": "contracts/json-schema/admin.schema.json",
+      "sha256": "e0476ed34caf4e9f97fa169c8213c4866f5d3f57c07039e1d1c3e40b258d7097"
+    }
+  }
+}

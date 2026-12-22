@@ -1,0 +1,16 @@
+{
+  "schema": "orange-shared-runtime-source-v1",
+  "origin_commit": "353523a9a44a2c577e59396a644d9350d0cbc660",
+  "version": "0.1.0",
+  "members": [
+    "crates/domain",
+    "crates/protocol",
+    "crates/agent-runtime",
+    "crates/model-runtime",
+    "crates/platform-files"
+  ],
+  "archive_sha256": "4cb1a7f3471377240db8df9c623999f92ca1ca78af5a9b419058a53dc64fffc1",
+  "archive_bytes": 688759,
+  "release_manifest_sha256": "96c47ca5ac88bd430c544ac9bcb2c4f6a63612ebd4c8900c8118eca224214069",
+  "vendor_directory": "vendor/runtime-353523a"
+}

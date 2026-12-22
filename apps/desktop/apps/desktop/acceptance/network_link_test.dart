@@ -1,0 +1,280 @@
+// A temporary TLS passage is shut before the relay is activated. A direct
+// HTTP fallback would fail the directory, submission and recovery checks.
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
+    show ExternalLibrary;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orange_desktop/src/rust/api/host.dart' as host;
+import 'package:orange_desktop/src/rust/api/owned_node.dart' as node;
+import 'package:orange_desktop/src/rust/api/studio.dart' as studio;
+import 'package:orange_desktop/src/rust/frb_generated.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  final root = Platform.environment['ORANGE_LINK_TRIAL']!;
+  Future<String> wait(String name) async {
+    final f = File('$root/$name');
+    final deadline = DateTime.now().add(
+      Duration(seconds: name == 'worker-active' ? 100 : 50),
+    );
+    while (!f.existsSync()) {
+      if (DateTime.now().isAfter(deadline)) {
+        fail('Missing fixture barrier $name');
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+    }
+    return f.readAsStringSync();
+  }
+
+  void signal(String name, Object value) {
+    final f = File('$root/$name.pending');
+    f.writeAsStringSync(jsonEncode(value), flush: true);
+    f.renameSync('$root/$name');
+  }
+
+  test('verified pair, LAN cut, reviewed path, single submission, restart and revoke', () async {
+    expect(root, startsWith('/private/tmp/oa-link-ui-'));
+    await RustLib.init(
+      externalLibrary: ExternalLibrary.open(
+        Platform.environment['ORANGE_LINK_LIB']!,
+      ),
+    );
+    final user = Directory('$root/host')..createSync();
+    var h = (await host.initializeHost(applicationDataDirectory: user.path))
+        .handle;
+    try {
+      signal('ready', true);
+      final offer = await wait('offer');
+      expect(
+        Uri.parse(jsonDecode(offer)['endpoint'] as String).host,
+        '127.0.0.1',
+      );
+      final pair = await node.reviewOwnedModelPair(handle: h, offerJson: offer);
+      await node.confirmOwnedAction(
+        handle: h,
+        reviewId: pair.reviewId,
+        digest: pair.digest,
+      );
+      final peer = pair.peer;
+      expect(await node.readOwnedLink(handle: h, peer: peer), isNull);
+      final pending = await node.requestOwnedLink(
+        handle: h,
+        peer: peer,
+        confirmed: true,
+      );
+      expect(pending.state, 'pending');
+      signal('request', {
+        'peer': peer,
+        'id': pending.requestId,
+        'caller': pending.caller,
+      });
+      await wait('approved');
+      final view = await node.refreshOwnedLink(handle: h, peer: peer);
+      expect(view.state, 'offered');
+      expect(view.relay, startsWith('http://127.0.0.1:'));
+      final direct = Platform.environment['ORANGE_LINK_DIRECT'] == '1';
+      expect(view.directNode != null, direct);
+      expect(view.directCaller != null, direct);
+      expect(view.directActive, isFalse);
+      signal('reviewed', true);
+      await wait('cut');
+      final activated = await node.activateReviewedLink(
+        handle: h,
+        peer: peer,
+        requestId: view.requestId,
+        bindingId: view.bindingId!,
+        reviewDigest: view.reviewDigest!,
+        confirmed: true,
+      );
+      expect(activated.state, 'active');
+      expect(activated.directActive, isFalse);
+      Future<node.NetworkLink> choose(
+        node.NetworkLink snapshot,
+        bool value, {
+        bool confirmed = true,
+      }) => node.selectOwnedPath(
+        handle: h,
+        peer: peer,
+        requestId: snapshot.requestId,
+        reviewDigest: snapshot.reviewDigest!,
+        direct: value,
+        confirmed: confirmed,
+      );
+      Future<void> denied(Future<node.NetworkLink> call, String code) =>
+          expectLater(
+            call,
+            throwsA(
+              isA<host.BridgeError>().having((e) => e.code, 'code', code),
+            ),
+          );
+      if (direct) {
+        await denied(
+          choose(activated, true, confirmed: false),
+          'OWNED_INVALID',
+        );
+        await denied(choose(view, true), 'OWNED_CHANGED');
+        expect((await choose(activated, true)).directActive, isTrue);
+      } else {
+        await denied(choose(activated, true), 'NETWORK_LINK_PENDING');
+      }
+      final items = await studio.studioModelDirectory(
+        handle: h,
+        includeOwned: true,
+      );
+      expect(items.single.device?.peer, peer);
+      expect(items.single.availability, 'idle');
+      if (Platform.environment['ORANGE_LINK_OUTAGE'] == '1') {
+        signal('read-begin', true);
+        await wait('read-go');
+        for (var i = 0; i < 16; i++) {
+          final info = await node.inspectOwnedDevice(handle: h, peer: peer);
+          expect(info.peer, peer);
+        }
+        signal('read-end', true);
+        await wait('read-checked');
+      }
+      final handoff = Platform.environment['ORANGE_OWNER_HANDOFF'] == '1';
+      if (handoff) {
+        signal('owner-ready', true);
+        await wait('worker-active');
+        final readiness = await node.inspectOwnedReadiness(
+          handle: h,
+          peer: peer,
+        );
+        expect(readiness.state, 'owner_wait');
+      }
+      final review = await node.reviewOwnedText(
+        handle: h,
+        peer: peer,
+        text: 'Repeat this exact verification token without commentary: ORANGE_DESK_518',
+      );
+      await node.confirmOwnedAction(
+        handle: h,
+        reviewId: review.reviewId,
+        digest: review.digest,
+      );
+      if (handoff) {
+        final task = (await node.listOwnedTasks(handle: h, peer: peer)).single;
+        expect(task.id, review.reviewId);
+        expect(task.phase, 'waiting_gpu');
+        expect(task.result, isNull);
+      }
+      await host.closeHost(handle: h);
+      h = "";
+      // Close signals the prior actor; the SQLite lock survives until
+      // that actor exits. Only retry opening this same temporary profile.
+      final deadlineToOpen = DateTime.now().add(const Duration(seconds: 8));
+      while (h.isEmpty) {
+        try {
+          h = (await host.initializeHost(applicationDataDirectory: user.path))
+              .handle;
+        } on host.BridgeError catch (e) {
+          if (e.code != 'HOST_BUSY' || DateTime.now().isAfter(deadlineToOpen)) {
+            rethrow;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 40));
+        }
+      }
+      expect(
+        (await node.readOwnedLink(handle: h, peer: peer))?.state,
+        'active',
+      );
+      node.NetworkLink? relay;
+      if (direct) {
+        final reopened = (await node.readOwnedLink(handle: h, peer: peer))!;
+        expect(reopened.directActive, isTrue);
+        relay = await choose(reopened, false);
+        expect(relay.directActive, isFalse);
+        await denied(choose(activated, true), 'OWNED_CHANGED');
+      }
+      final deadline = DateTime.now().add(const Duration(seconds: 146));
+      while (true) {
+        final receipt = await node.inspectOwnedTask(
+          handle: h,
+          peer: peer,
+          id: review.reviewId,
+        );
+        expect(receipt.approval, review.digest);
+        if (receipt.phase == 'completed') {
+          expect(receipt.result?.contains('ORANGE_DESK_518'), true);
+          break;
+        }
+        expect(
+          receipt.phase,
+          handoff ? anyOf('waiting_gpu', 'running') : equals('running'),
+        );
+        if (DateTime.now().isAfter(deadline)) fail('Inference deadline');
+        await Future<void>.delayed(const Duration(milliseconds: 280));
+      }
+      if (relay != null) {
+        expect((await choose(relay, true)).directActive, isTrue);
+        final same = await node.inspectOwnedTask(
+          handle: h,
+          peer: peer,
+          id: review.reviewId,
+        );
+        expect(same.approval, review.digest);
+        expect(same.result?.contains('ORANGE_DESK_518'), true);
+      }
+      expect(
+        (await node.forgetOwnedTask(
+          handle: h,
+          peer: peer,
+          id: review.reviewId,
+        )).phase,
+        'deleted',
+      );
+      if (Platform.environment['ORANGE_LINK_OUTAGE'] == '1') {
+        signal('before-outage', true);
+        await wait('offline');
+        try {
+          await node.withdrawOwnedLink(
+            handle: h,
+            peer: peer,
+            requestId: view.requestId,
+            confirmed: true,
+          );
+          fail('Withdrawal must not be reported as confirmed during outage');
+        } on host.BridgeError catch (error) {
+          expect(error.code, 'NETWORK_REVOCATION_PENDING');
+        }
+        expect(
+          (await node.readOwnedLink(handle: h, peer: peer))?.state,
+          'revoking',
+        );
+        try {
+          await node.inspectOwnedDevice(handle: h, peer: peer);
+          fail('An unconfirmed withdrawal must also block a cached connection');
+        } on host.BridgeError catch (error) {
+          expect(error.code, 'NETWORK_LINK_PENDING');
+        }
+        if (direct) {
+          await denied(choose(activated, true), 'NETWORK_LINK_PENDING');
+        }
+        signal('blocked', true);
+        await wait('online');
+      }
+      await node.withdrawOwnedLink(
+        handle: h,
+        peer: peer,
+        requestId: view.requestId,
+        confirmed: true,
+      );
+      expect(await node.readOwnedLink(handle: h, peer: peer), isNull);
+      expect((await node.listOwnedDevices(handle: h)).single.peer, peer);
+      signal('finished', review.reviewId);
+    } on host.BridgeError catch (e, stack) {
+      Error.throwWithStackTrace(
+        StateError('Native command failed with ${e.code}'),
+        stack,
+      );
+    } finally {
+      if (h.isNotEmpty) {
+        await host.closeHost(handle: h);
+      }
+      RustLib.dispose();
+    }
+  }, timeout: const Timeout(Duration(minutes: 5)));
+}

@@ -1,0 +1,19 @@
+{
+  "schema": "orange-local-vision-v1",
+  "repository": "ggml-org/SmolVLM-500M-Instruct-GGUF",
+  "revision": "72e986006ef53e37cdd3f6d4241c90b0f01df376",
+  "source_model": "HuggingFaceTB/SmolVLM-500M-Instruct",
+  "license": "Apache-2.0",
+  "model": {
+    "file": "SmolVLM-500M-Instruct-Q8_0.gguf",
+    "bytes": 436806912,
+    "sha256": "9d4612de6a42214499e301494a3ecc2be0abdd9de44e663bda63f1152fad1bf4",
+    "modelscope_revision": "6ebfd8e5e2917971cd07544f12bf8be8014d7c0e"
+  },
+  "projector": {
+    "file": "mmproj-SmolVLM-500M-Instruct-Q8_0.gguf",
+    "bytes": 108783360,
+    "sha256": "d1eb8b6b23979205fdf63703ed10f788131a3f812c7b1f72e0119d5d81295150",
+    "modelscope_revision": "519566539a2ef7febf51256734bfe1c127609f2e"
+  }
+}

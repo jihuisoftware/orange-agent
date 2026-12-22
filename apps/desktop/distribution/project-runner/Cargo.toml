@@ -1,0 +1,40 @@
+# Release manifest for the existing macOS project runner. Compile the same
+# source as the example without linking the desktop UI or FRB generators.
+[workspace]
+resolver = "2"
+
+[package]
+name = "orange-project"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+publish = false
+
+[[bin]]
+name = "orange-project"
+path = "../../crates/desktop-bridge/examples/orange-project/main.rs"
+
+[dependencies]
+ring = "=0.17.14"
+tar = { version = "=0.4.46", default-features = false }
+flate2 = "=1.1.11"
+toml = { version = "=1.1.4", default-features = false, features = ["std","parse","serde"] }
+orange-model-runtime = {path="../../vendor/runtime-353523a/crates/model-runtime",version="=0.1.0"}
+orange-protocol = {path="../../vendor/runtime-353523a/crates/protocol",version="=0.1.0"}
+serde = {version="=1.0.229",features=["derive"]}
+serde_json = {version="=1.0.154",features=["float_roundtrip"]}
+rustix = {version="=1.1.6",features=["fs","process"]}
+libc = "=0.2.191"
+tokio = {version="=1.54.1",features=["rt","time","sync","net"]}
+sha2 = "=0.11.1"
+hex = "=0.4.3"
+uuid = {version="=1.29.0",features=["v4"]}
+syn = {version="=2.0.119",features=["full","visit"]}
+proc-macro2 = {version="=1.0.107",features=["span-locations"]}
+tempfile = "=3.27.0"
+
+[profile.release]
+strip = "symbols"
+
+[lints.rust]
+unsafe_code = "deny"

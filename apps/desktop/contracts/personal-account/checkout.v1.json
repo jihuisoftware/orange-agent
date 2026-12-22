@@ -1,0 +1,924 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Orange Personal Test Checkout",
+    "version": "0.2.0",
+    "description": "Development only. A sandbox provider configuration is required. No real payment, refund or payout."
+  },
+  "paths": {
+    "/api/v1/auth/desktop-test-checkout": {
+      "get": {
+        "operationId": "beginCheckoutPairing",
+        "parameters": [
+          {
+            "in": "query",
+            "required": true,
+            "name": "grant",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            }
+          },
+          {
+            "in": "query",
+            "required": true,
+            "name": "verifier",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "description": "Launch in the system browser. The registered OIDC callback returns a short plain-text pairing proof. Never place a credential or proof in this URL.",
+        "responses": {
+          "303": {
+            "description": "Redirect to the configured issuer with PKCE"
+          },
+          "422": {
+            "description": "Invalid challenge"
+          }
+        }
+      }
+    },
+    "/api/v1/automation/test-checkout-pairing": {
+      "post": {
+        "operationId": "confirmCheckoutPairing",
+        "security": [
+          {
+            "CheckoutBearer": []
+          }
+        ],
+        "description": "Native clients supply the proposed op1 key as bearer and a single-use proof. Browser cookies and Origin are refused.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckoutConfirmation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authorized until the indicated timestamp",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckoutApproval"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unavailable or expired proof"
+          },
+          "409": {
+            "description": "Grant identifier conflict"
+          },
+          "422": {
+            "description": "Invalid request"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "disconnectCheckoutPairing",
+        "security": [
+          {
+            "CheckoutBearer": []
+          }
+        ],
+        "description": "Cancel a pending pairing or invalidate only the dedicated desktop session. Ordinary grants and sign-ins are not affected.",
+        "responses": {
+          "204": {
+            "description": "Disconnected or already absent"
+          },
+          "401": {
+            "description": "Invalid native request"
+          }
+        }
+      }
+    },
+    "/api/v1/automation/test-checkout/catalog": {
+      "get": {
+        "operationId": "personalCheckoutCatalog",
+        "security": [
+          {
+            "CheckoutBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            }
+          }
+        ],
+        "description": "Personal sandbox offers and newest 20 desktop orders for this merchant.",
+        "responses": {
+          "200": {
+            "description": "Personal sandbox response only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckoutCatalog"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/automation/test-checkout/orders": {
+      "post": {
+        "operationId": "personalCheckoutCreate",
+        "security": [
+          {
+            "CheckoutBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            "description": "Must match the body order_id and any order path parameter."
+          }
+        ],
+        "description": "Create a platform order with the exact reviewed test offer. No hosted session yet.",
+        "responses": {
+          "201": {
+            "description": "Personal sandbox response only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestCheckoutOrder"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckoutCreateIntent"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/automation/test-checkout/orders/{order}": {
+      "get": {
+        "operationId": "personalCheckoutRead",
+        "security": [
+          {
+            "CheckoutBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "order",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            }
+          }
+        ],
+        "description": "Read the original order without dispatch or provider reconciliation.",
+        "responses": {
+          "200": {
+            "description": "Personal sandbox response only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestCheckoutOrder"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/automation/test-checkout/orders/{order}/session": {
+      "post": {
+        "operationId": "personalCheckoutOpen",
+        "security": [
+          {
+            "CheckoutBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "order",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            "description": "Must match the body order_id and any order path parameter."
+          }
+        ],
+        "description": "Create a hosted test session once. Never redispatch an unknown order.",
+        "responses": {
+          "200": {
+            "description": "Personal sandbox response only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestCheckoutOrder"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckoutOpenIntent"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/automation/test-checkout/orders/{order}/cancel": {
+      "post": {
+        "operationId": "personalCheckoutCancel",
+        "security": [
+          {
+            "CheckoutBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "order",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            "description": "Must match the body order_id and any order path parameter."
+          }
+        ],
+        "description": "Cancel only before dispatch. Does not issue a refund.",
+        "responses": {
+          "200": {
+            "description": "Personal sandbox response only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestCheckoutOrder"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckoutCancelIntent"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/automation/test-checkout/orders/{order}/reconcile": {
+      "post": {
+        "operationId": "personalCheckoutReconcile",
+        "security": [
+          {
+            "CheckoutBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "order",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            "description": "Must match the body order_id and any order path parameter."
+          }
+        ],
+        "description": "Fetch merchant evidence for the known session. Only verified test purchases can be credited.",
+        "responses": {
+          "200": {
+            "description": "Personal sandbox response only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestCheckoutOrder"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckoutReconcileIntent"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/automation/test-checkout/return": {
+      "get": {
+        "operationId": "personalCheckoutReturn",
+        "security": [],
+        "description": "Static browser guidance. Ignores all query fields and performs no order or wallet operation.",
+        "responses": {
+          "200": {
+            "description": "No assertion about payment status",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "CheckoutBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "op1.<uuid-v4>.<64-lowercase-hex>"
+      }
+    },
+    "schemas": {
+      "TestCreditOffer": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "offer_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[a-z]{3}$"
+          },
+          "amount_minor": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,7}$"
+          },
+          "microcredits": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "regional": {
+            "$ref": "#/components/schemas/RegionalTerms"
+          }
+        },
+        "required": [
+          "offer_id",
+          "currency",
+          "amount_minor",
+          "microcredits"
+        ]
+      },
+      "TestCheckoutOrder": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "owner_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+          },
+          "offer": {
+            "$ref": "#/components/schemas/TestCreditOffer"
+          },
+          "state": {
+            "enum": [
+              "created",
+              "cancelled",
+              "dispatching",
+              "unknown",
+              "open",
+              "expired",
+              "paid_review",
+              "credited",
+              "review_required"
+            ]
+          },
+          "checkout_url": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "string",
+                "maxLength": 8192,
+                "pattern": "^https://checkout\\.stripe\\.com/c/pay/cs_test_[A-Za-z0-9_]+(?:[?#].*)?$"
+              }
+            ]
+          }
+        },
+        "required": [
+          "order_id",
+          "owner_id",
+          "offer",
+          "state",
+          "checkout_url"
+        ]
+      },
+      "ApiError": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ]
+      },
+      "CheckoutConfirmation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "proof"
+        ],
+        "properties": {
+          "scope": {
+            "const": "checkout:test"
+          },
+          "proof": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$"
+          }
+        }
+      },
+      "CheckoutApproval": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "grant_id",
+          "expires_unix"
+        ],
+        "properties": {
+          "scope": {
+            "const": "checkout:test"
+          },
+          "grant_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+          },
+          "expires_unix": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        }
+      },
+      "CheckoutCatalog": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+          },
+          "owner_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+          },
+          "merchant_id": {
+            "type": "string",
+            "maxLength": 180,
+            "pattern": "^acct_[a-zA-Z0-9_]+$"
+          },
+          "test_mode": {
+            "const": true
+          },
+          "offers": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/TestCreditOffer"
+            }
+          },
+          "orders": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "$ref": "#/components/schemas/TestCheckoutOrder"
+            },
+            "description": "Recent desktop orders only. No hosted URL is returned in history."
+          },
+          "next_cursor": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "spending_paused": {
+            "type": "boolean",
+            "description": "Owner-wide pause on new paid usage and purchase dispatch. Original orders remain readable."
+          },
+          "restricted_orders": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            "uniqueItems": true,
+            "maxItems": 20,
+            "description": "Affected order IDs visible on this page only."
+          }
+        },
+        "required": [
+          "user_id",
+          "owner_id",
+          "merchant_id",
+          "test_mode",
+          "offers",
+          "orders",
+          "next_cursor",
+          "spending_paused",
+          "restricted_orders"
+        ]
+      },
+      "CheckoutCreateIntent": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+          },
+          "owner_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+          },
+          "merchant_id": {
+            "type": "string",
+            "maxLength": 180,
+            "pattern": "^acct_[a-zA-Z0-9_]+$"
+          },
+          "order_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "offer": {
+            "$ref": "#/components/schemas/TestCreditOffer"
+          },
+          "action": {
+            "const": "create"
+          }
+        },
+        "required": [
+          "user_id",
+          "owner_id",
+          "merchant_id",
+          "order_id",
+          "offer",
+          "action"
+        ]
+      },
+      "CheckoutOpenIntent": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+          },
+          "owner_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+          },
+          "merchant_id": {
+            "type": "string",
+            "maxLength": 180,
+            "pattern": "^acct_[a-zA-Z0-9_]+$"
+          },
+          "order_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "offer": {
+            "$ref": "#/components/schemas/TestCreditOffer"
+          },
+          "action": {
+            "const": "open"
+          }
+        },
+        "required": [
+          "user_id",
+          "owner_id",
+          "merchant_id",
+          "order_id",
+          "offer",
+          "action"
+        ]
+      },
+      "CheckoutCancelIntent": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+          },
+          "owner_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+          },
+          "merchant_id": {
+            "type": "string",
+            "maxLength": 180,
+            "pattern": "^acct_[a-zA-Z0-9_]+$"
+          },
+          "order_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "offer": {
+            "$ref": "#/components/schemas/TestCreditOffer"
+          },
+          "action": {
+            "const": "cancel"
+          }
+        },
+        "required": [
+          "user_id",
+          "owner_id",
+          "merchant_id",
+          "order_id",
+          "offer",
+          "action"
+        ]
+      },
+      "CheckoutReconcileIntent": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+          },
+          "owner_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+          },
+          "merchant_id": {
+            "type": "string",
+            "maxLength": 180,
+            "pattern": "^acct_[a-zA-Z0-9_]+$"
+          },
+          "order_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "offer": {
+            "$ref": "#/components/schemas/TestCreditOffer"
+          },
+          "action": {
+            "const": "reconcile"
+          }
+        },
+        "required": [
+          "user_id",
+          "owner_id",
+          "merchant_id",
+          "order_id",
+          "offer",
+          "action"
+        ]
+      },
+      "RegionalTerms": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "region",
+          "sku",
+          "entity_id",
+          "channel",
+          "product",
+          "base_usd_minor",
+          "fx_source",
+          "fx_num",
+          "fx_den",
+          "tax_minor",
+          "fx_fee_minor",
+          "starts_unix",
+          "expires_unix"
+        ],
+        "properties": {
+          "region": {
+            "enum": [
+              "us",
+              "eu",
+              "cn",
+              "hk",
+              "jp",
+              "sg"
+            ]
+          },
+          "sku": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+          },
+          "entity_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "channel": {
+            "const": "stripe_test"
+          },
+          "product": {
+            "const": "hosted_inference"
+          },
+          "base_usd_minor": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,7}$"
+          },
+          "fx_source": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+          },
+          "fx_num": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,12}$"
+          },
+          "fx_den": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,12}$"
+          },
+          "tax_minor": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,7})$"
+          },
+          "fx_fee_minor": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,7})$"
+          },
+          "starts_unix": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,11}$"
+          },
+          "expires_unix": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,11}$"
+          }
+        },
+        "description": "Immutable sandbox price. Round USD cents times fx_num divided by fx_den to destination minor units, ties upwards. Add tax_minor and fx_fee_minor once. Region is assigned to the authenticated billing account. A created order cannot start a new checkout after expiry. An already dispatched order retains the original terms."
+      }
+    }
+  }
+}

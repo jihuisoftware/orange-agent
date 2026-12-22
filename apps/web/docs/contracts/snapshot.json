@@ -1,0 +1,132 @@
+{
+  "version": "0.26.0",
+  "source_repository": "orange-agent-server",
+  "source_commit": "8e8986d466ace29e418b6ce97e31c4767e25a89f",
+  "files": {
+    "user.schema.json": {
+      "source": "contracts/json-schema/user.schema.json",
+      "sha256": "259a438905f7d8c24cd659433f70db0978bb8feef946ee5a1c05324c60512714"
+    },
+    "user.openapi.json": {
+      "source": "contracts/openapi/user.v1.json",
+      "sha256": "7de99d633742dc8b997ee506b0b31025c1bfa1bd9b09df184a23c260804be7cb"
+    },
+    "account.schema.json": {
+      "source": "contracts/json-schema/account.schema.json",
+      "sha256": "34a53ac4b003bee929e87046f123cafbe18003fb34b513dd518245844b57e911"
+    },
+    "account.openapi.json": {
+      "source": "contracts/openapi/account.v1.json",
+      "sha256": "d257a06eedb487217be2289afb46619175610655e4bc2a033383530af3d5a15c",
+      "source_commit": "1d3edb1429b03e1ea0eae53f07c7c029e3fa3a73"
+    },
+    "artifacts.schema.json": {
+      "source": "contracts/json-schema/artifacts.schema.json",
+      "sha256": "0b7067ee29186ca4483455bb94874a1b884925599fbd0a7f1fd6738a7db4de46"
+    },
+    "artifacts.openapi.json": {
+      "source": "contracts/openapi/artifacts.v1.json",
+      "sha256": "2bbed048f5461b21ee2b4caf5d883d22a9a6efb7779a1bb158ed3c37f853012d"
+    },
+    "pricing.schema.json": {
+      "source": "contracts/json-schema/pricing.schema.json",
+      "sha256": "3519837cbcb845ad81075e12a3a7da51e950493358e364c2856b71050f8ab6df"
+    },
+    "pricing.openapi.json": {
+      "source": "contracts/openapi/pricing.v1.json",
+      "sha256": "00f9f0b01ed549ea9c9df002ce7397b652eaa55837cc7c9f01018bdff18cae8b"
+    },
+    "cloud-agent.schema.json": {
+      "source": "contracts/json-schema/cloud-agent.schema.json",
+      "sha256": "e926540a7def6ee0825b005bb50e31886dc41f3b3a649b549cbed0c70b520c47"
+    },
+    "cloud-agent.openapi.json": {
+      "source": "contracts/openapi/cloud-agent.v1.json",
+      "sha256": "2d39e351f0306f1a3ba1e2f74b0cea4364366242bbab85a168b0f7fa4d615d64"
+    },
+    "pg-connector.schema.json": {
+      "source": "contracts/json-schema/pg-connector.schema.json",
+      "sha256": "e8c4246afb3331e928122c88ef6e4c4f6466aa59cbb0ad46a46f3dc8dbb20d93"
+    },
+    "pg-connector.openapi.json": {
+      "source": "contracts/openapi/pg-connector.v1.json",
+      "sha256": "50abfd2a30ddd433ebff210eca1422e0f72ab3fa1d9ce77491b1aa7c934b7447"
+    },
+    "s3-connector.schema.json": {
+      "source": "contracts/json-schema/s3-connector.schema.json",
+      "sha256": "b3cfddaaf5d8500830de768488a35db827bf2b8a093edf17fd87eb7e43977d29"
+    },
+    "s3-connector.openapi.json": {
+      "source": "contracts/openapi/s3-connector.v1.json",
+      "sha256": "6b94cf1b6e646d9b762b43e130fe7e14e3fd63b903609e99acf78362308efda6"
+    },
+    "repository-connector.schema.json": {
+      "source": "contracts/json-schema/repository-connector.schema.json",
+      "sha256": "120c377f7a63ad682c257569caf86cdd74bf34b9616cce007784038a2e29e7b5"
+    },
+    "repository-connector.openapi.json": {
+      "source": "contracts/openapi/repository-connector.v1.json",
+      "sha256": "00d499e378a122bc926a0c995ebacbb276081cd7b69d5ba89bea569957c5fea0"
+    },
+    "notion-connector.schema.json": {
+      "source": "contracts/json-schema/notion-connector.schema.json",
+      "sha256": "96ee76891e31220de5f53e3b33cacd944468a07f9ef9d70e4a9975d755f4853f"
+    },
+    "notion-connector.openapi.json": {
+      "source": "contracts/openapi/notion-connector.v1.json",
+      "sha256": "920115e24da03d000e367f388d26bef0264b0a98bce2cfc967ee308e90ad033e"
+    },
+    "confluence-connector.schema.json": {
+      "source": "contracts/json-schema/confluence-connector.schema.json",
+      "sha256": "df9535a03b9bbc1f9ddfda4c40ac4ad555324df7021202c6b7f5bf5f18135e84"
+    },
+    "confluence-connector.openapi.json": {
+      "source": "contracts/openapi/confluence-connector.v1.json",
+      "sha256": "287f2918c259488c7ed2714cea6245e53fe1d17146598d95cab7b39f829e6483"
+    },
+    "schedule-calendar.schema.json": {
+      "source": "contracts/json-schema/schedule-calendar.schema.json",
+      "sha256": "c6286223af357489f3f84615d340fba97c9f61c4c2595927c467860fe48aeb69"
+    },
+    "schedule-calendar.openapi.json": {
+      "source": "contracts/openapi/schedule-calendar.v1.json",
+      "sha256": "3d3842d83f97e2ddbbf76df45f2febee31e81cf1d0219ff358e8d2c62992da53"
+    },
+    "schedule-drafts.schema.json": {
+      "source": "contracts/json-schema/schedule-drafts.schema.json",
+      "sha256": "0d167faec891fc3803590de9062884f29d172b92e55cc5d565c8d3927e1aae01"
+    },
+    "schedule-drafts.openapi.json": {
+      "source": "contracts/openapi/schedule-drafts.v1.json",
+      "sha256": "79add52631247b83ea13d7bcca0c8dda1cbe08db063d8ed4b6ce5a7bc040a173"
+    },
+    "team-governance.schema.json": {
+      "source": "contracts/json-schema/team-governance.schema.json",
+      "sha256": "9065c7c356a77358eb705b016e66a0c5bdac2f40db7c994024fff7c0278958ca"
+    },
+    "team-governance.openapi.json": {
+      "source": "contracts/openapi/team-governance.v1.json",
+      "sha256": "3dc0e1c08259f966ba36a1b0246b465bf50413f8a2a7151bb132e6ffc40918cf"
+    },
+    "model-capabilities.schema.json": {
+      "source": "contracts/json-schema/model-capabilities.v1.json",
+      "sha256": "20af8abf769e994a1a11ec965dccf47f8284ec7493849ada1432b4fcbbf7885a",
+      "source_commit": "8e8986d466ace29e418b6ce97e31c4767e25a89f"
+    },
+    "model-manifests.openapi.json": {
+      "source": "contracts/openapi/model-manifests.v1.json",
+      "sha256": "5e1fbeb99a077587647b95a3ea13f29dd6f976d5a9c51afaa6121152ca4dbf32",
+      "source_commit": "8e8986d466ace29e418b6ce97e31c4767e25a89f"
+    },
+    "model-capabilities.pins.json": {
+      "source": "crates/model-runtime/capability-pins/bundled.v1.json",
+      "sha256": "2e4d1763c87e8f83c7470ff85843135b1a02542821fd5997c6e881da06242884",
+      "source_commit": "8e8986d466ace29e418b6ce97e31c4767e25a89f"
+    },
+    "model-version.v1.json": {
+      "source": "contracts/json-schema/model-version.v1.json",
+      "sha256": "716d2ab2960c3c975a6dd09ed1c111fce984cdf4fe8b2595f06bacd65f71464a",
+      "source_commit": "8e8986d466ace29e418b6ce97e31c4767e25a89f"
+    }
+  }
+}

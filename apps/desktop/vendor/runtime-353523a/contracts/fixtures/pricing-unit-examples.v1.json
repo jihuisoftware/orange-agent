@@ -1,0 +1,14 @@
+[
+  {"name":"round text components separately","lines":[["input_tokens","1","1"],["output_tokens","1","1"]],"fee_bps":5000,"expected":["2","1","1"]},
+  {"name":"text above JavaScript safe integer","lines":[["input_tokens","1000","9007199254740993"],["output_tokens","0","1"]],"fee_bps":1000,"expected":["9007199254740993","900719925474099","8106479329266894"]},
+  {"name":"audio fraction of a minute","lines":[["decoded_milliseconds","60001","60000"]],"fee_bps":2000,"expected":["60001","12000","48001"]},
+  {"name":"one millisecond at a fractional rate","lines":[["decoded_milliseconds","1","1"]],"fee_bps":10000,"expected":["1","1","0"]},
+  {"name":"one accepted fixed image","lines":[["fixed_image","1","999"]],"fee_bps":1250,"expected":["999","124","875"]},
+  {"name":"no accepted image","lines":[["fixed_image","0","999"]],"fee_bps":1250,"expected":["0","0","0"]},
+  {"name":"fixed image maximum amount","lines":[["fixed_image","1","9223372036854775807"]],"fee_bps":10000,"expected":["9223372036854775807","9223372036854775807","0"]},
+  {"name":"multiple images exceed fixed template","lines":[["fixed_image","2","1"]],"fee_bps":0,"expected":null},
+  {"name":"audio multiplication overflow","lines":[["decoded_milliseconds","600000","9223372036854775807"]],"fee_bps":0,"expected":null},
+  {"name":"text sum overflow","lines":[["input_tokens","1000","9223372036854775807"],["output_tokens","1","1"]],"fee_bps":0,"expected":null},
+  {"name":"invalid rate","lines":[["fixed_image","1","01"]],"fee_bps":0,"expected":null},
+  {"name":"fee out of range","lines":[["fixed_image","1","1"]],"fee_bps":10001,"expected":null}
+]

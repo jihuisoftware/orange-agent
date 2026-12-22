@@ -1,0 +1,33 @@
+[workspace]
+members = ["crates/desktop-bridge"]
+exclude = ["vendor"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+publish = false
+
+[workspace.dependencies]
+orange-network = { path = "vendor/network-3b2ea4a00cd8/crates/orange-network", version = "=0.1.0" }
+flutter_rust_bridge = "=2.13.0"
+orange-agent-runtime = { path = "vendor/runtime-353523a/crates/agent-runtime", version = "=0.1.0" }
+orange-domain = { path = "vendor/runtime-353523a/crates/domain", version = "=0.1.0" }
+orange-protocol = { path = "vendor/runtime-353523a/crates/protocol", version = "=0.1.0" }
+orange-model-runtime = { path = "vendor/runtime-353523a/crates/model-runtime", version = "=0.1.0" }
+tokio = { version = "=1.54.1", features = ["rt-multi-thread", "sync", "time", "net"] }
+serde = { version = "=1.0.229", features = ["derive"] }
+sha2 = "=0.11.1"
+hex = "=0.4.3"
+libc = "=0.2.191"
+serde_json = { version = "=1.0.154", features = ["float_roundtrip"] }
+uuid = { version = "=1.29.0", features = ["v4"] }
+tempfile = "=3.27.0"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }
+
+[workspace.lints.clippy]
+unwrap_used = "warn"

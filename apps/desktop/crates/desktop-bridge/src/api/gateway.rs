@@ -1,0 +1,98 @@
+//! Explicit text routes. No secret, system prompt, tool or arbitrary URL field.
+use super::{host::BridgeError, owned_node::OwnedReview};
+use crate::host::{chat, gateway, owned_node};
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct TextRoute {
+    pub id: String,
+    pub location: String,
+    pub protocol: String,
+    pub model: String,
+    pub backend: String,
+    pub endpoint: String,
+    pub identity: String,
+    pub context_tokens: Option<u32>,
+    pub max_output: u32,
+    pub needs_approval: bool,
+    pub permits_references: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct TextReceipt {
+    pub route: TextRoute,
+    pub request_id: String,
+    pub text: String,
+    pub output_limit: u32,
+    pub elapsed_ms: u32,
+    pub input_tokens: Option<u32>,
+    pub output_tokens: Option<u32>,
+}
+
+#[derive(Clone, Debug)]
+pub struct LoopbackReview {
+    pub route: TextRoute,
+    pub request_id: String,
+    pub question: String,
+    pub output_limit: u32,
+    pub expires_unix: String,
+    pub digest: String,
+}
+
+/// Local metadata lookup only. Paired device reachability is not implied.
+pub async fn available_text_routes(handle: String) -> Result<Vec<TextRoute>, BridgeError> {
+    gateway::routes(handle).await
+}
+pub async fn routed_local_chat(
+    handle: String,
+    request_id: String,
+    model_id: String,
+    protocol: String,
+    output_limit: u32,
+    history: Vec<String>,
+    question: String,
+) -> Result<TextReceipt, BridgeError> {
+    chat::routed(
+        handle,
+        request_id,
+        model_id,
+        protocol,
+        output_limit,
+        history,
+        question,
+    )
+    .await
+}
+pub async fn review_device_chat(
+    handle: String,
+    peer: String,
+    text: String,
+    output_limit: u32,
+) -> Result<OwnedReview, BridgeError> {
+    owned_node::review_limited(handle, peer, text, output_limit).await
+}
+/// One explicit request to the operator-selected local service.
+pub async fn discover_loopback_models(
+    handle: String,
+    port: u16,
+    protocol: String,
+) -> Result<Vec<TextRoute>, BridgeError> {
+    gateway::discover(handle, port, protocol).await
+}
+pub async fn review_loopback_chat(
+    handle: String,
+    route_id: String,
+    question: String,
+    output_limit: u32,
+) -> Result<LoopbackReview, BridgeError> {
+    gateway::review(handle, route_id, question, output_limit).await
+}
+pub async fn confirm_loopback_chat(
+    handle: String,
+    request_id: String,
+    digest: String,
+) -> Result<TextReceipt, BridgeError> {
+    gateway::confirm(handle, request_id, digest).await
+}
+pub async fn discard_loopback_chat(handle: String, request_id: String) -> Result<(), BridgeError> {
+    gateway::discard(handle, request_id).await
+}

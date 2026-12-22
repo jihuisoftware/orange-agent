@@ -1,0 +1,1176 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Orange Personal Text Orders",
+    "version": "0.1.0",
+    "description": "Development credits only. Personal grants have no payment, device control or result access."
+  },
+  "paths": {
+    "/api/v1/auth/desktop-text-order": {
+      "get": {
+        "operationId": "beginTextOrderPairing",
+        "parameters": [
+          {
+            "in": "query",
+            "required": true,
+            "name": "grant",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            }
+          },
+          {
+            "in": "query",
+            "required": true,
+            "name": "verifier",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "description": "Launch in the system browser. The registered OIDC callback returns a short plain-text pairing proof. Never place a credential or proof in this URL.",
+        "responses": {
+          "303": {
+            "description": "Redirect to the configured issuer with PKCE"
+          },
+          "422": {
+            "description": "Invalid challenge"
+          }
+        }
+      }
+    },
+    "/api/v1/automation/text-order-pairing": {
+      "post": {
+        "operationId": "confirmTextOrderPairing",
+        "security": [
+          {
+            "TextOrderBearer": []
+          }
+        ],
+        "description": "Native clients supply the proposed ot1 key as bearer and a single-use proof. Browser cookies and Origin are refused.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TextOrderConfirmation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authorized until the indicated timestamp",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TextOrderApproval"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unavailable or expired proof"
+          },
+          "409": {
+            "description": "Grant identifier conflict"
+          },
+          "422": {
+            "description": "Invalid request"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "disconnectTextOrderPairing",
+        "security": [
+          {
+            "TextOrderBearer": []
+          }
+        ],
+        "description": "Cancel a pending pairing or invalidate only the dedicated desktop session. Ordinary grants and sign-ins are not affected.",
+        "responses": {
+          "204": {
+            "description": "Disconnected or already absent"
+          },
+          "401": {
+            "description": "Invalid native request"
+          }
+        }
+      }
+    },
+    "/api/v1/automation/text-order/budgets": {
+      "get": {
+        "operationId": "personalTextOrderBudgets",
+        "security": [
+          {
+            "TextOrderBearer": []
+          }
+        ],
+        "description": "Current personal owner and budgets. Use the returned cursor for subsequent pages.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Private response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Budgets"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/automation/text-order/models": {
+      "get": {
+        "operationId": "personalTextOrderModels",
+        "security": [
+          {
+            "TextOrderBearer": []
+          }
+        ],
+        "description": "Reviewed CPU models and current prices.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Private response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Models"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/automation/text-order/capacity": {
+      "get": {
+        "operationId": "personalTextOrderCapacity",
+        "security": [
+          {
+            "TextOrderBearer": []
+          }
+        ],
+        "description": "Placement estimates only. This operation cannot reserve funds.",
+        "parameters": [
+          {
+            "in": "query",
+            "required": true,
+            "name": "region_id",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "us",
+                "jp",
+                "cn",
+                "hk"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "required": true,
+            "name": "model_version",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            }
+          },
+          {
+            "in": "query",
+            "required": true,
+            "name": "max_amount",
+            "schema": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,18})$",
+              "description": "Canonical decimal microcredits, maximum9223372036854775807 enforced by the checked money type."
+            }
+          },
+          {
+            "in": "query",
+            "required": true,
+            "name": "estimated_input_units",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 32768
+            }
+          },
+          {
+            "in": "query",
+            "required": true,
+            "name": "output_limit",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4096
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Private response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TextCapacityView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/automation/text-order/review": {
+      "post": {
+        "operationId": "personalTextOrderReview",
+        "security": [
+          {
+            "TextOrderBearer": []
+          }
+        ],
+        "description": "Upload exactly one message for a 60-second constrained quote. No reservation. Reuse the exact body and invocation to refresh the funding snapshot.",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            },
+            "description": "Must equal the original invocation_id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Private response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Review"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Prepare"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/automation/text-order/submit": {
+      "post": {
+        "operationId": "personalTextOrderSubmit",
+        "security": [
+          {
+            "TextOrderBearer": []
+          }
+        ],
+        "description": "Confirm the reviewed split. Changed funding needs a new preview. Recover an uncertain response only with the identical invocation and approval.",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            },
+            "description": "Must equal the original invocation_id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Private response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Approval"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/automation/text-order/orders/{invocation}": {
+      "get": {
+        "operationId": "personalTextOrderRecover",
+        "description": "Read a previously accepted personal text order without submitting. Absence is not proof a pending submission has failed.",
+        "parameters": [
+          {
+            "name": "invocation",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "TextOrderBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Private response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "TextOrderBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "ot1.<uuid-v4>.<64-lowercase-hex>"
+      }
+    },
+    "schemas": {
+      "TextQuoteView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "quote_id",
+          "root_budget_id",
+          "invocation_id",
+          "price_version",
+          "request_projection_digest",
+          "meter_profile_digest",
+          "input_units",
+          "output_limit",
+          "max_amount",
+          "expires_at_unix"
+        ],
+        "properties": {
+          "quote_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "root_budget_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "invocation_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "price_version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "request_projection_digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "meter_profile_digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "input_units": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "output_limit": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "max_amount": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Canonical decimal microcredits, maximum9223372036854775807 enforced by the checked money type."
+          },
+          "expires_at_unix": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          }
+        }
+      },
+      "TextPlacement": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "region_id",
+          "model_version",
+          "max_amount"
+        ],
+        "properties": {
+          "region_id": {
+            "type": "string",
+            "enum": [
+              "us",
+              "jp",
+              "cn",
+              "hk"
+            ]
+          },
+          "model_version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "max_amount": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Canonical decimal microcredits, maximum9223372036854775807 enforced by the checked money type."
+          }
+        }
+      },
+      "TextPriceView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "price_version",
+          "model_version",
+          "node_id",
+          "meter_profile_digest",
+          "input_price",
+          "output_price",
+          "output_limit",
+          "fee_bps"
+        ],
+        "properties": {
+          "price_version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "model_version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "node_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "meter_profile_digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "input_price": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Canonical decimal microcredits, maximum9223372036854775807 enforced by the checked money type."
+          },
+          "output_price": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Canonical decimal microcredits, maximum9223372036854775807 enforced by the checked money type."
+          },
+          "output_limit": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "fee_bps": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          }
+        }
+      },
+      "TextCapacityOffer": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "price",
+          "region_id",
+          "estimated_max_amount"
+        ],
+        "properties": {
+          "price": {
+            "$ref": "#/components/schemas/TextPriceView"
+          },
+          "region_id": {
+            "type": "string",
+            "enum": [
+              "us",
+              "jp",
+              "cn",
+              "hk"
+            ]
+          },
+          "estimated_max_amount": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Canonical decimal microcredits, maximum9223372036854775807 enforced by the checked money type."
+          }
+        }
+      },
+      "TextCapacityView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "candidates"
+        ],
+        "properties": {
+          "candidates": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+              "$ref": "#/components/schemas/TextCapacityOffer"
+            }
+          }
+        }
+      },
+      "ApiError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message",
+          "request_id",
+          "retry_class"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "retry_class": {
+            "type": "string"
+          }
+        }
+      },
+      "JobView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "job_id",
+          "root_budget_id",
+          "invocation_id",
+          "execution_state",
+          "settlement_state",
+          "reserved",
+          "charge"
+        ],
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+          },
+          "root_budget_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+          },
+          "invocation_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+          },
+          "execution_state": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "cancelling",
+              "succeeded",
+              "failed",
+              "cancelled"
+            ]
+          },
+          "settlement_state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "settled",
+              "reversed"
+            ]
+          },
+          "reserved": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Checked signed64-bit nonnegative credit units."
+          },
+          "charge": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]{0,18})$",
+                "description": "Checked signed64-bit nonnegative credit units."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "TextOrderConfirmation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "proof"
+        ],
+        "properties": {
+          "scope": {
+            "const": "text:order"
+          },
+          "proof": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$"
+          }
+        }
+      },
+      "TextOrderApproval": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "grant_id",
+          "expires_unix"
+        ],
+        "properties": {
+          "scope": {
+            "const": "text:order"
+          },
+          "grant_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+          },
+          "expires_unix": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        }
+      },
+      "Budget": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "root_budget_id",
+          "scope_id",
+          "limit",
+          "spent",
+          "reserved",
+          "status"
+        ],
+        "properties": {
+          "root_budget_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "scope_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "limit": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Canonical decimal microcredits, maximum9223372036854775807 enforced by the checked money type."
+          },
+          "spent": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Canonical decimal microcredits, maximum9223372036854775807 enforced by the checked money type."
+          },
+          "reserved": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Canonical decimal microcredits, maximum9223372036854775807 enforced by the checked money type."
+          },
+          "status": {
+            "type": "string"
+          }
+        }
+      },
+      "Budgets": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "user_id",
+          "owner_id",
+          "data",
+          "next_cursor"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "owner_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Budget"
+            }
+          },
+          "next_cursor": {
+            "oneOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_.:-]+$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "Model": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "modality",
+          "model_version",
+          "model_sha256",
+          "repository",
+          "revision",
+          "license",
+          "context_tokens",
+          "max_request_bytes",
+          "offers"
+        ],
+        "properties": {
+          "modality": {
+            "const": "text"
+          },
+          "model_version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "model_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "repository": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "license": {
+            "type": "string"
+          },
+          "context_tokens": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4294967295
+          },
+          "max_request_bytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4294967295
+          },
+          "offers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TextPriceView"
+            }
+          }
+        }
+      },
+      "Models": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Model"
+            }
+          }
+        }
+      },
+      "Prepare": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "user_id",
+          "owner_id",
+          "invocation_id",
+          "root_budget_id",
+          "price_version",
+          "placement",
+          "output_limit",
+          "prompt",
+          "consent"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "owner_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "invocation_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "root_budget_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "price_version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "placement": {
+            "$ref": "#/components/schemas/TextPlacement"
+          },
+          "output_limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4096
+          },
+          "prompt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 65536,
+            "description": "Nonblank. Maximum 65536 UTF-8 bytes."
+          },
+          "consent": {
+            "const": "upload_single_message_for_quote_v1"
+          }
+        }
+      },
+      "Sources": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "gift",
+          "earned",
+          "purchased"
+        ],
+        "properties": {
+          "gift": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Canonical decimal microcredits, maximum9223372036854775807 enforced by the checked money type."
+          },
+          "earned": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Canonical decimal microcredits, maximum9223372036854775807 enforced by the checked money type."
+          },
+          "purchased": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Canonical decimal microcredits, maximum9223372036854775807 enforced by the checked money type."
+          }
+        }
+      },
+      "Terms": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "user_id",
+          "owner_id",
+          "input_version_id",
+          "input_sha256",
+          "quote",
+          "placement",
+          "node_id",
+          "input_price",
+          "output_price",
+          "fee_bps"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "owner_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "input_version_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "input_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "quote": {
+            "$ref": "#/components/schemas/TextQuoteView"
+          },
+          "placement": {
+            "$ref": "#/components/schemas/TextPlacement"
+          },
+          "node_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "description": "Opaque offer alias for selected supply. Legacy orders retain their original identifier."
+          },
+          "input_price": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Canonical decimal microcredits, maximum9223372036854775807 enforced by the checked money type."
+          },
+          "output_price": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Canonical decimal microcredits, maximum9223372036854775807 enforced by the checked money type."
+          },
+          "fee_bps": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "selection": {
+            "$ref": "#/components/schemas/Selection",
+            "description": "Required for a selected offer. Must be echoed verbatim at submit, including the original source. node_id is then offer.<offer_id>, never a routing address."
+          }
+        }
+      },
+      "Review": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "terms",
+          "observed_unix",
+          "budget_remaining",
+          "available"
+        ],
+        "properties": {
+          "terms": {
+            "$ref": "#/components/schemas/Terms"
+          },
+          "observed_unix": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Canonical decimal microcredits, maximum9223372036854775807 enforced by the checked money type."
+          },
+          "budget_remaining": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Canonical decimal microcredits, maximum9223372036854775807 enforced by the checked money type."
+          },
+          "available": {
+            "$ref": "#/components/schemas/Sources"
+          }
+        }
+      },
+      "Approval": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "terms",
+          "hold",
+          "consent"
+        ],
+        "properties": {
+          "terms": {
+            "$ref": "#/components/schemas/Terms"
+          },
+          "hold": {
+            "$ref": "#/components/schemas/Sources"
+          },
+          "consent": {
+            "const": "remote_text_and_personal_hold_v1"
+          }
+        }
+      },
+      "Selection": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "offer_id",
+          "source",
+          "valid_until",
+          "provider_alias"
+        ],
+        "properties": {
+          "offer_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "friend_grant",
+              "public_listing"
+            ]
+          },
+          "valid_until": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "provider_alias": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Pseudonym scoped to one buyer and grant or listing."
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "currency": "microcredits",
+  "microcredits_per_credit": "1000000",
+  "maximum_amount": "9223372036854775807",
+  "rounding": "ceiling_per_component",
+  "platform_fee": "floor_basis_points",
+  "provider_share": "charge_minus_platform_fee",
+  "units": {
+    "input_tokens": {"rate_per": "1000", "quantity_source": "trusted_input_meter"},
+    "output_tokens": {"rate_per": "1000", "quantity_source": "committed_output_meter"},
+    "decoded_milliseconds": {"rate_per": "60000", "quantity_source": "authorized_decoded_audio"},
+    "fixed_image": {"rate_per": "1", "maximum_per_job": "1", "quantity_source": "accepted_fixed_template_delivery"}
+  },
+  "excluded_from_model_charge": ["elapsed_seconds", "gpu_memory", "system_memory", "denoising_steps", "retry_count", "transfer_bytes"]
+}

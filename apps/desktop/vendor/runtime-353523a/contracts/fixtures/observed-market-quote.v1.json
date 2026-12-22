@@ -1,0 +1,50 @@
+{
+  "request": {
+    "observed_authority": {
+      "owner_id": "team:market",
+      "state": "active",
+      "home_domain": "us",
+      "authority_epoch": "9007199254740993",
+      "policy_version": "7"
+    },
+    "request": {
+      "request_id": "request-market-1",
+      "root_budget_id": "budget-team",
+      "price_version": "price-jp-1",
+      "input_upload_id": "upload-1",
+      "input_version_id": "input-v1",
+      "output_limit": 16
+    },
+    "placement": {
+      "region_id": "jp",
+      "model_version": "qwen2.5-0.5b",
+      "max_amount": "9007199254740995"
+    }
+  },
+  "receipt": {
+    "authority": {
+      "owner_id": "team:market",
+      "state": "active",
+      "home_domain": "us",
+      "authority_epoch": "9007199254740993",
+      "policy_version": "7"
+    },
+    "quote": {
+      "quote_id": "quote-1",
+      "root_budget_id": "budget-team",
+      "invocation_id": "invoke-1",
+      "request_projection_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "price_version": "price-jp-1",
+      "meter_profile_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "input_units": "12",
+      "output_limit": "16",
+      "max_amount": "44",
+      "expires_at_unix": "1800000000"
+    },
+    "placement": {
+      "region_id": "jp",
+      "model_version": "qwen2.5-0.5b",
+      "max_amount": "9007199254740995"
+    }
+  }
+}
