@@ -71,7 +71,7 @@ def verify_archive(path, head):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--originals", action="store_true",
-                        help="Also check the retained original personal worktrees at migration time")
+                        help="Check locally archived main refs and the rollback revisions without old checkouts")
     args = parser.parse_args()
     head = git("rev-parse", "HEAD")
     verify_import()
@@ -79,14 +79,13 @@ def main():
         check(not git("status", "--porcelain", "--", path), f"Uncommitted component: {path}")
         verify_archive(path, head)
     if args.originals:
-        for path, previous in [
-            ("server", "orange-agent-server/.local/worktrees/personal-account-sdk"),
-            ("apps/desktop", "orange-agent-desktop/.local/worktrees/desktop-budget-closure"),
-        ]:
-            original = TOP / previous
-            check(git("rev-parse", "HEAD", cwd=original) == SOURCES[path]
-                  and not git("status", "--porcelain", cwd=original), previous)
-        print("original personal checkouts match the rollback commits")
+        for path, commit in SOURCES.items():
+            role = path.split("/")[-1]
+            original = git("rev-parse", f"refs/legacy/{role}/heads/main")
+            git("merge-base", "--is-ancestor", original, commit)
+            check(git("rev-parse", commit + "^{tree}") == git("rev-parse", IMPORT + ":" + path),
+                  "Missing original tree: " + role)
+        print("original local main refs and imported rollback revisions retained")
     desktop = TOP / "apps/desktop"
     for command in (["scripts/network-source.py", "--server", TOP / "server"],
                     ["scripts/import-runtime.py", "--verify"], ["scripts/check-bridge-surface.py"]):
