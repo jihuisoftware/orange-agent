@@ -1,7 +1,7 @@
 {
   "enrollment": {
-    "producer_commit": "fe633d9987cfac010498b49f3e4469f00b42e23f",
-    "sha256": "285f29de46924f73cddbc3a600630f6fa0a7018beadcd04c7910177cfc58b7d5",
+    "producer_commit": "6ec2500fead4d2abdfdccc77b975795005f98542",
+    "sha256": "7d49a5336ae3bde38138c7dd8bad816cdff0a9034a0d299f5b27d40290681770",
     "snapshot": "crates/desktop-bridge/src/host/owned_node/network_wire.rs",
     "source": "contracts/personal-node/network_v1.rs"
   },

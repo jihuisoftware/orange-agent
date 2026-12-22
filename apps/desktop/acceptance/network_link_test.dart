@@ -34,7 +34,7 @@ void main() {
     f.renameSync('$root/$name');
   }
 
-  test('verified pair, relay-only with LAN cut, single submission, restart and revoke', () async {
+  test('verified pair, LAN cut, reviewed path, single submission, restart and revoke', () async {
     expect(root, startsWith('/private/tmp/oa-link-ui-'));
     await RustLib.init(
       externalLibrary: ExternalLibrary.open(
@@ -74,6 +74,10 @@ void main() {
       final view = await node.refreshOwnedLink(handle: h, peer: peer);
       expect(view.state, 'offered');
       expect(view.relay, startsWith('http://127.0.0.1:'));
+      final direct = Platform.environment['ORANGE_LINK_DIRECT'] == '1';
+      expect(view.directNode != null, direct);
+      expect(view.directCaller != null, direct);
+      expect(view.directActive, isFalse);
       signal('reviewed', true);
       await wait('cut');
       final activated = await node.activateReviewedLink(
@@ -85,6 +89,36 @@ void main() {
         confirmed: true,
       );
       expect(activated.state, 'active');
+      expect(activated.directActive, isFalse);
+      Future<node.NetworkLink> choose(
+        node.NetworkLink snapshot,
+        bool value, {
+        bool confirmed = true,
+      }) => node.selectOwnedPath(
+        handle: h,
+        peer: peer,
+        requestId: snapshot.requestId,
+        reviewDigest: snapshot.reviewDigest!,
+        direct: value,
+        confirmed: confirmed,
+      );
+      Future<void> denied(Future<node.NetworkLink> call, String code) =>
+          expectLater(
+            call,
+            throwsA(
+              isA<host.BridgeError>().having((e) => e.code, 'code', code),
+            ),
+          );
+      if (direct) {
+        await denied(
+          choose(activated, true, confirmed: false),
+          'OWNED_INVALID',
+        );
+        await denied(choose(view, true), 'OWNED_CHANGED');
+        expect((await choose(activated, true)).directActive, isTrue);
+      } else {
+        await denied(choose(activated, true), 'NETWORK_LINK_PENDING');
+      }
       final items = await studio.studioModelDirectory(
         handle: h,
         includeOwned: true,
@@ -147,6 +181,14 @@ void main() {
         (await node.readOwnedLink(handle: h, peer: peer))?.state,
         'active',
       );
+      node.NetworkLink? relay;
+      if (direct) {
+        final reopened = (await node.readOwnedLink(handle: h, peer: peer))!;
+        expect(reopened.directActive, isTrue);
+        relay = await choose(reopened, false);
+        expect(relay.directActive, isFalse);
+        await denied(choose(activated, true), 'OWNED_CHANGED');
+      }
       final deadline = DateTime.now().add(const Duration(seconds: 146));
       while (true) {
         final receipt = await node.inspectOwnedTask(
@@ -165,6 +207,16 @@ void main() {
         );
         if (DateTime.now().isAfter(deadline)) fail('Inference deadline');
         await Future<void>.delayed(const Duration(milliseconds: 280));
+      }
+      if (relay != null) {
+        expect((await choose(relay, true)).directActive, isTrue);
+        final same = await node.inspectOwnedTask(
+          handle: h,
+          peer: peer,
+          id: review.reviewId,
+        );
+        expect(same.approval, review.digest);
+        expect(same.result?.contains('ORANGE_DESK_518'), true);
       }
       expect(
         (await node.forgetOwnedTask(
@@ -197,6 +249,9 @@ void main() {
           fail('An unconfirmed withdrawal must also block a cached connection');
         } on host.BridgeError catch (error) {
           expect(error.code, 'NETWORK_LINK_PENDING');
+        }
+        if (direct) {
+          await denied(choose(activated, true), 'NETWORK_LINK_PENDING');
         }
         signal('blocked', true);
         await wait('online');

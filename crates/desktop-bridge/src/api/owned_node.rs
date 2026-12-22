@@ -514,6 +514,9 @@ pub struct NetworkLink {
     pub state: String,
     pub coordinator: Option<String>,
     pub relay: Option<String>,
+    pub direct_caller: Option<String>,
+    pub direct_node: Option<String>,
+    pub direct_active: bool,
     pub binding_id: Option<String>,
     pub review_digest: Option<String>,
 }
@@ -550,6 +553,16 @@ pub async fn activate_reviewed_link(
         confirmed,
     )
     .await
+}
+pub async fn select_owned_path(
+    handle: String,
+    peer: String,
+    request_id: String,
+    review_digest: String,
+    direct: bool,
+    confirmed: bool,
+) -> Result<NetworkLink, BridgeError> {
+    node::network::select_path(handle, peer, request_id, review_digest, direct, confirmed).await
 }
 pub async fn withdraw_owned_link(
     handle: String,

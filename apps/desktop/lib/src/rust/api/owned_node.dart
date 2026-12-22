@@ -510,6 +510,22 @@ Future<NetworkLink> activateReviewedLink({
   confirmed: confirmed,
 );
 
+Future<NetworkLink> selectOwnedPath({
+  required String handle,
+  required String peer,
+  required String requestId,
+  required String reviewDigest,
+  required bool direct,
+  required bool confirmed,
+}) => RustLib.instance.api.crateApiOwnedNodeSelectOwnedPath(
+  handle: handle,
+  peer: peer,
+  requestId: requestId,
+  reviewDigest: reviewDigest,
+  direct: direct,
+  confirmed: confirmed,
+);
+
 Future<void> withdrawOwnedLink({
   required String handle,
   required String peer,
@@ -530,6 +546,9 @@ class NetworkLink {
   final String state;
   final String? coordinator;
   final String? relay;
+  final String? directCaller;
+  final String? directNode;
+  final bool directActive;
   final String? bindingId;
   final String? reviewDigest;
 
@@ -541,6 +560,9 @@ class NetworkLink {
     required this.state,
     this.coordinator,
     this.relay,
+    this.directCaller,
+    this.directNode,
+    required this.directActive,
     this.bindingId,
     this.reviewDigest,
   });
@@ -554,6 +576,9 @@ class NetworkLink {
       state.hashCode ^
       coordinator.hashCode ^
       relay.hashCode ^
+      directCaller.hashCode ^
+      directNode.hashCode ^
+      directActive.hashCode ^
       bindingId.hashCode ^
       reviewDigest.hashCode;
 
@@ -569,6 +594,9 @@ class NetworkLink {
           state == other.state &&
           coordinator == other.coordinator &&
           relay == other.relay &&
+          directCaller == other.directCaller &&
+          directNode == other.directNode &&
+          directActive == other.directActive &&
           bindingId == other.bindingId &&
           reviewDigest == other.reviewDigest;
 }

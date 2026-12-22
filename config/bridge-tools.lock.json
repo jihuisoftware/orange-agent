@@ -487,6 +487,7 @@
         "requestOwnedLink",
         "refreshOwnedLink",
         "activateReviewedLink",
+        "selectOwnedPath",
         "withdrawOwnedLink",
         "reviewOwnedModelPair",
         "reviewOwnedText",

@@ -86,6 +86,20 @@ class _Link extends State<OwnedNetworkLink> {
               confirmed: true,
             );
             message = '已通过中继核对原设备身份。可在项目与会话中选择模型。';
+          case 'direct':
+          case 'relay':
+            final b = before!;
+            final selected = await selectOwnedPath(
+              handle: handle,
+              peer: peer,
+              requestId: b.requestId,
+              reviewDigest: b.reviewDigest!,
+              direct: name == 'direct',
+              confirmed: true,
+            );
+            message = selected.directActive
+                ? '已选择私网直连。尚未发送请求。'
+                : '已选择指定中继。尚未发送请求。';
           case 'withdraw':
             await withdrawOwnedLink(
               handle: handle,
@@ -128,7 +142,7 @@ class _Link extends State<OwnedNetworkLink> {
       key: const ValueKey('owned-network'),
       title: const Text('Orange Network · 跨网实验'),
       subtitle: Text(switch (link?.state) {
-        'active' => '单条推理使用指定中继',
+        'active' => link!.directActive ? '单条推理使用私网直连' : '单条推理使用指定中继',
         'revoking' => '已阻断，撤销待核对',
         'requesting' || 'pending' => '等待机主确认',
         'offered' || 'activating' => '待核对中继和身份',
@@ -154,12 +168,16 @@ class _Link extends State<OwnedNetworkLink> {
           if (link.node != null) SelectableText('节点公钥 ${link.node}'),
           if (link.relay != null)
             SelectableText('中继 ${link.relay}\n协调器 ${link.coordinator}'),
+          if (link.directNode != null)
+            SelectableText('可选私网直连　${link.directCaller} → ${link.directNode}'),
         ],
         if (_confirm != null) ...[
           Text(switch (_confirm) {
             'register' => '确认向这台已配对设备登记本机？',
             'activate' => '请从可信渠道逐项核对中继和公钥。启用后单条任务只使用该中继，连接失败不自动改走局域网。',
-            _ => '停止使用此中继并撤销网络登记？不会取消已提交的任务或删除局域网配对。',
+            'direct' => '请核对两端私网地址。单条推理内容将直接发送给此节点，授权仍经指定中继。连接失败不会自动改用中继。切换会清除待确认操作，不会重发已有任务。',
+            'relay' => '后续单条推理和结果查询改经指定中继。切换会清除待确认操作，不会重发已有任务。',
+            _ => '撤销这台设备的网络登记？这会停止使用中继及已启用的直连，不会取消已提交的任务或删除局域网配对。',
           }),
           Wrap(
             spacing: 8,
@@ -171,6 +189,8 @@ class _Link extends State<OwnedNetworkLink> {
               button(_confirm!, switch (_confirm) {
                 'activate' => '核对无误，启用中继',
                 'register' => '确认登记',
+                'direct' => '核对无误，切换直连',
+                'relay' => '切换到指定中继',
                 _ => '确认撤销网络登记',
               }),
             ],
@@ -182,6 +202,12 @@ class _Link extends State<OwnedNetworkLink> {
               if (link == null)
                 button('register', '登记此设备')
               else ...[
+                if (link.state == 'active' &&
+                    link.directNode != null &&
+                    link.reviewDigest != null)
+                  link.directActive
+                      ? button('relay', '改用指定中继')
+                      : button('direct', '改用私网直连'),
                 if (link.state != 'revoking') button('refresh', '从原连接核对'),
                 if ((link.state == 'offered' || link.state == 'activating') &&
                     link.bindingId != null &&

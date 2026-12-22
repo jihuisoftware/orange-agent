@@ -1,7 +1,7 @@
 //! Authenticated LAN bootstrap. Only an operator-approved route read through
 //! the original pinned connection may be enabled. Relay failure never falls
 //! through to LAN and never causes a second submission.
-use super::network_wire::{Enrollment, Registration, Route};
+use super::network_wire::{DIRECT_PORT, Enrollment, Registration, Route};
 use super::*;
 use crate::api::owned_node::NetworkLink;
 use orange_network::{
@@ -18,6 +18,15 @@ pub(super) fn install(c: &Connection) -> Result<()> {
             snapshot TEXT,
             state TEXT NOT NULL CHECK(state IN ('requesting','pending','offered','activating','active','revoking'))
         );
+        CREATE TABLE IF NOT EXISTS owned_network_paths(
+            request_id TEXT PRIMARY KEY REFERENCES owned_network(request_id) ON DELETE CASCADE,
+            revision INTEGER NOT NULL CHECK(revision>=0),
+            direct INTEGER NOT NULL CHECK(direct IN (0,1))
+        );
+        CREATE TRIGGER IF NOT EXISTS forget_owned_path
+          AFTER DELETE ON owned_network BEGIN
+            DELETE FROM owned_network_paths WHERE request_id=OLD.request_id;
+          END;
         CREATE TABLE IF NOT EXISTS owned_network_withdrawals(
             request_id TEXT PRIMARY KEY REFERENCES owned_network(request_id) ON DELETE CASCADE
         );
@@ -35,13 +44,20 @@ pub(super) fn install(c: &Connection) -> Result<()> {
 
 #[derive(Clone)]
 pub(super) struct PathKey {
+    path: Option<Choice>,
     peer: String,
     request_id: String,
     route: Route,
     blocked: bool,
     key: SecretKey,
 }
+#[derive(serde::Serialize, Clone, Copy, PartialEq, Eq)]
+struct Choice {
+    revision: i64,
+    direct: bool,
+}
 struct Record {
+    choice: Option<Choice>,
     registration: Registration,
     key: SecretKey,
     snapshot: Option<Enrollment>,
@@ -82,7 +98,29 @@ fn record(c: &Connection, peer: &str) -> Result<Option<Record>> {
     if !registration.valid() || snapshot.as_ref().is_some_and(|s| !valid(s, &registration)) {
         return Err(changed());
     }
+    let offered = snapshot
+        .as_ref()
+        .and_then(|s| s.route.as_ref())
+        .is_some_and(|r| r.direct.is_some());
+    let choice = if state == "active" && offered {
+        Some(
+            c.query_row(
+                "SELECT revision,direct FROM owned_network_paths WHERE request_id=?",
+                [&registration.request_id],
+                |r| {
+                    Ok(Choice {
+                        revision: r.get(0)?,
+                        direct: r.get(1)?,
+                    })
+                },
+            )
+            .map_err(storage)?,
+        )
+    } else {
+        None
+    };
     Ok(Some(Record {
+        choice,
         registration,
         key,
         snapshot,
@@ -111,6 +149,9 @@ impl Record {
             registration: self.registration.clone(),
             route,
         };
+        if let Some(path) = self.choice {
+            return orange_protocol::request_digest("desktop-path-v1", &(approved, path)).ok();
+        }
         orange_protocol::request_digest("desktop-enrollment-v1", &approved).ok()
     }
     fn view(&self) -> NetworkLink {
@@ -121,6 +162,13 @@ impl Record {
             state: self.state.clone(),
             caller: self.registration.caller.clone(),
             node: self.snapshot.as_ref().map(|s| s.node.clone()),
+            direct_caller: route
+                .and_then(|r| r.direct.as_ref())
+                .map(|d| d.caller.to_string()),
+            direct_node: route
+                .and_then(|r| r.direct.as_ref())
+                .map(|d| d.node.to_string()),
+            direct_active: self.choice.is_some_and(|p| p.direct),
             relay: route.map(|r| r.relay.clone()),
             coordinator: route.map(|r| r.coordinator.clone()),
             binding_id: route.map(|r| r.binding.id.clone()),
@@ -129,6 +177,7 @@ impl Record {
     }
     fn path(&self) -> Result<PathKey> {
         Ok(PathKey {
+            path: self.choice,
             peer: self.registration.peer.clone(),
             blocked: false,
             request_id: self.registration.request_id.clone(),
@@ -218,6 +267,7 @@ impl PathKey {
         let peer = check_peer(&c, &self.peer)?;
         let row = record(&c, &self.peer)?.ok_or_else(changed)?;
         if row.registration.request_id != self.request_id
+            || self.path != row.choice
             || row.registration.device != peer.view.device
             || self.key.public().to_string() != row.registration.caller
             || row.snapshot.as_ref().and_then(|s| s.route.as_ref()) != Some(&self.route)
@@ -291,6 +341,48 @@ impl PathKey {
             _ => Err(changed()),
         }
     }
+    // Ask for a port, never an address. This read-only discovery contains no
+    // inference content. Both the permit and the data endpoint pin the peer.
+    async fn request_direct(
+        &self,
+        handle: &str,
+        ep: &Network,
+        targets: (&Destination, &Destination),
+        op: Operation,
+        payload: String,
+    ) -> Result<String> {
+        let pair = self.route.direct.as_ref().ok_or_else(changed)?;
+        let (authority, relay) = targets;
+        let raw = ep
+            .request(
+                authority,
+                relay,
+                &self.route.binding,
+                Operation::Describe,
+                DIRECT_PORT.into(),
+            )
+            .await
+            .map_err(transport_error)?;
+        let port = serde_json::from_str::<u16>(&raw).map_err(|_| changed())?;
+        let dest = Destination::direct(
+            &self.route.binding.node,
+            std::net::SocketAddrV4::new(pair.node, port),
+        )
+        .map_err(transport_error)?;
+        let data = Network::private_direct(self.key.clone(), Role::Caller, pair.caller, pair.node)
+            .await
+            .map_err(transport_error)?;
+        let requested = self.clone();
+        let result = match local(handle, move |h| requested.check(h, Use::Call(op))).await {
+            Ok(()) => ep
+                .request_over(&data, authority, &dest, &self.route.binding, op, payload)
+                .await
+                .map_err(transport_error),
+            Err(e) => Err(e),
+        };
+        data.close().await;
+        result
+    }
     pub(super) async fn rpc<T: serde::de::DeserializeOwned>(
         &self,
         handle: &str,
@@ -305,14 +397,19 @@ impl PathKey {
         let dest = Destination::relayed(&self.route.binding.node, &self.route.relay)
             .map_err(transport_error)?;
         let ep = self.endpoint(handle, Use::Call(op)).await?;
-        let raw = match ep
-            .request(&authority, &dest, &self.route.binding, op, payload)
-            .await
-        {
+        let result = if self.path.is_some_and(|p| p.direct) {
+            self.request_direct(handle, &ep, (&authority, &dest), op, payload)
+                .await
+        } else {
+            ep.request(&authority, &dest, &self.route.binding, op, payload)
+                .await
+                .map_err(transport_error)
+        };
+        let raw = match result {
             Ok(raw) => raw,
             Err(e) => {
                 ep.close().await;
-                return Err(transport_error(e));
+                return Err(e);
             }
         };
         let id = Uuid::new_v4();
@@ -543,15 +640,57 @@ pub(crate) async fn activate(
         return Err(locked());
     }
     local(&handle,move|h|{
-        let c=db(h)?;
+        let mut db_conn=db(h)?;
+        let c=db_conn.transaction().map_err(storage)?;
         let current=check_peer(&c,&a.view.peer)?;
         if current.key!=a.key||current.view.device!=a.view.device||current.cert!=a.cert{return Err(changed())}
         if c.execute("UPDATE owned_network SET state='active' WHERE peer=? AND request_id=? AND state='activating'",
           params![a.view.peer,link.request_id]).map_err(storage)?!=1{return Err(changed())}
+        if link.route.direct.is_some(){
+            c.execute("INSERT INTO owned_network_paths(request_id,revision,direct) VALUES(?,0,0)",[&link.request_id]).map_err(storage)?;
+        }
+        let view=record(&c,&a.view.peer)?.ok_or_else(changed)?.view();
+        c.commit().map_err(storage)?;
         h.owned_review=None;
-        Ok(record(&c,&a.view.peer)?.ok_or_else(changed)?.view())
+        Ok(view)
     }).await
 }
+// A switch is local. Never probe a path, retry a task or carry an earlier
+// pending approval across a user-selected transport change.
+pub(crate) async fn select_path(
+    handle: String,
+    peer: String,
+    request: String,
+    digest: String,
+    direct: bool,
+    confirmed: bool,
+) -> Result<NetworkLink> {
+    if !confirmed {
+        return Err(invalid());
+    }
+    let _guard = CALL.lock().await;
+    let (view,idle)=local(&handle,move |h|{
+        let mut conn=db(h)?;
+        let c=conn.transaction().map_err(storage)?;
+        check_peer(&c,&peer)?;
+        let r=record(&c,&peer)?.ok_or_else(changed)?;
+        let prior=r.choice.ok_or_else(locked)?;
+        if prior.direct==direct || r.registration.request_id!=request || r.review_digest().as_deref()!=Some(&digest) {
+            return Err(changed());
+        }
+        if c.execute("UPDATE owned_network_paths SET direct=?, revision=revision+1 WHERE request_id=? AND revision=?",
+            params![direct,request,prior.revision]).map_err(storage)?!=1{return Err(changed());}
+        let view=record(&c,&peer)?.ok_or_else(changed)?.view();
+        c.commit().map_err(storage)?;
+        h.owned_review=None;
+        Ok((view,h.owned_endpoint.take()))
+    }).await?;
+    if let Some(entry) = idle {
+        entry.net.close().await;
+    }
+    Ok(view)
+}
+
 // Only a relay explicitly approved before withdrawal may receive a vote.
 // A pending advertisement is untrusted even after a restart. The marker is
 // recorded atomically with the local block and never grants an inference RPC.
