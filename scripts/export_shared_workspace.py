@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tarfile
 import tempfile
 import tomllib
@@ -21,6 +22,9 @@ INPUTS = [
     "server/scripts/cloud/qualify_guest.py", "server/scripts/cloud/workspace_payload.rs",
     "apps/desktop/Cargo.toml", "apps/desktop/Cargo.lock", "apps/desktop/config",
     "apps/desktop/contracts", str(BRIDGE),
+    "apps/desktop/apps/desktop", "apps/desktop/scripts/model_bundle.py",
+    "apps/desktop/scripts/model-bundle-fingerprint.py", "apps/desktop/scripts/embed-model-service.py",
+    "apps/desktop/scripts/desktop_update_policy.py", "scripts/verify_shared_inputs.py",
 ]
 
 
@@ -127,6 +131,24 @@ def verify(stage, allowed):
     return len(actual)
 
 
+def bind_flutter(stage, rev):
+    desktop = stage / "apps/desktop"
+    # The original host release pin refers to a different model supervisor.
+    # Never attribute the new binary to that old release or embed its bundle.
+    (stage / "scripts/verify_shared_inputs.py").rename(desktop / "scripts/import-runtime.py")
+    sources = {}
+    for name in ("Cargo.toml", "Cargo.lock", "core", "network", "services", "config",
+                 "contracts", "scripts", "backends", str(BRIDGE)):
+        path = stage / name
+        for item in ([path] if path.is_file() else path.rglob("*")):
+            if item.is_file():
+                sources[item.relative_to(stage).as_posix()] = hashlib.sha256(item.read_bytes()).hexdigest()
+    receipt = dict(schema="orange-workspace-runtime-v1", origin_commit=rev, files=sources)
+    (desktop / "config/runtime.lock.json").write_text(json.dumps(receipt, sort_keys=True) + "\n")
+    subprocess.run([sys.executable, "-IB", desktop / "scripts/import-runtime.py", "--verify"],
+                   cwd=desktop, check=True)
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("out", type=Path, help="New, empty destination outside tracked sources")
@@ -141,6 +163,7 @@ def main():
         stage = Path(scratch).resolve() / "source"
         staged_inputs(stage, rev)
         count = verify(stage, join_workspace(stage))
+        bind_flutter(stage, rev)
         stage.rename(dest)
     print(json.dumps(dict(commit=rev, members=12, dependencies=count, lock=LOCK_DIGEST)))
 
