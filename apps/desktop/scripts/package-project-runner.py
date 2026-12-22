@@ -78,8 +78,8 @@ def cached_notice(dep,files):
 
 
 def payload(rev,node,program,packaging=None):
-    def blob(path):return git('show',rev+':'+path)
-    files={'orange-project':program,'Orange-Project.command':git('show',(packaging or rev)+':scripts/Orange-Project.command'),
+    def blob(path):return git('show',rev+':./'+path)
+    files={'orange-project':program,'Orange-Project.command':git('show',(packaging or rev)+':./scripts/Orange-Project.command'),
            'README.md':blob('docs/project-agent.md'),'Cargo.lock':blob('distribution/project-runner/Cargo.lock')}
     for src,dest in [('examples/project-application','application'),('examples/project-workspace','workspace'),('examples/project-create','create'),('examples/project-compile','compile'),('examples/project-coding','coding'),('examples/project-checks','examples')]:
         for name in git('ls-tree','-r','--name-only',rev,'--',src).decode().splitlines():
@@ -154,15 +154,15 @@ def main():
     parser.add_argument('--out',required=True,type=Path)
     parser.add_argument('--source',help='Full source commit when only this packaging recipe or the Finder launcher changed')
     args=parser.parse_args()
-    if not __debug__ or git('status','--porcelain'):raise RuntimeError('Clean source and assertions required')
+    if not __debug__ or git('status','--porcelain','--','.'):raise RuntimeError('Clean source and assertions required')
     os.umask(0o077)
     packaging=git('rev-parse','HEAD').decode().strip()
     rev=args.source if args.source is not None else packaging
     assert re.fullmatch('[0-9a-f]{40}',rev)
     assert git('merge-base',rev,packaging).decode().strip()==rev
-    assert set(git('diff','--no-renames','--name-only',rev,packaging).splitlines()) <= {b'scripts/package-project-runner.py',b'scripts/Orange-Project.command'}
+    assert set(git('diff','--relative','--no-renames','--name-only',rev,packaging,'--','.').splitlines()) <= {b'scripts/package-project-runner.py',b'scripts/Orange-Project.command'}
     epoch=git('show','-s','--format=%ct',rev).decode().strip()
-    runtime=json.loads(git('show',rev+':config/runtime.lock.json'))['vendor_directory']
+    runtime=json.loads(git('show',rev+':./config/runtime.lock.json'))['vendor_directory']
     subprocess.run(['python3.12','-B',ROOT/'scripts/import-runtime.py','--verify'],check=True,cwd=ROOT)
     args.out.mkdir(parents=True,exist_ok=True,mode=0o700)
     with tempfile.TemporaryDirectory(dir='/private/tmp',prefix='oa-runner-build-') as folder:

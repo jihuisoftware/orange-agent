@@ -58,7 +58,7 @@ if args.profile=="personal":
     import time
     guard=(dest/".compile.lock").open("a")
     fcntl.flock(guard,fcntl.LOCK_EX|fcntl.LOCK_NB)
-    if subprocess.check_output(["git","show",args.commit+":scripts/build-embedding-release.py"],cwd=root)!=Path(__file__).read_bytes():
+    if subprocess.check_output(["git","show",args.commit+":./scripts/build-embedding-release.py"],cwd=root)!=Path(__file__).read_bytes():
         raise ValueError("Run the selected commit's personal build recipe")
     checkpoint=dest/"first-build.json"
     if checkpoint.is_file():
@@ -82,7 +82,7 @@ with tempfile.TemporaryDirectory(prefix="oe-build-") as tmp:
     tmp=Path(tmp)
     archive=tmp/"source.tar"
     with archive.open("wb") as out:
-        subprocess.run(["git","archive",args.commit],cwd=root,stdout=out,check=True)
+        subprocess.run(["git","archive",args.commit,"--","."],cwd=root,stdout=out,check=True)
     for i in range(len(builds),2):
         tree=tmp/str(i)/"source"
         tree.mkdir(parents=True)

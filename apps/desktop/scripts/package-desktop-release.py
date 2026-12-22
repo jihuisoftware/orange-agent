@@ -70,7 +70,11 @@ def inspect(app, *, lock_source=None):
     else:
         if not re.fullmatch(r"[0-9a-f]{40}",lock_source):
             raise ValueError("Full desktop commit required for Worker lock audit")
-        raw=subprocess.check_output(["git","show",f"{lock_source}:{lock}"],cwd=ROOT)
+        # Pre-import receipts point to the original desktop repository root.
+        prefix = "apps/desktop/" if subprocess.check_output(
+            ["git","ls-tree","--full-tree",lock_source,"--","apps/desktop/Cargo.toml"],cwd=ROOT
+        ) else ""
+        raw=subprocess.check_output(["git","show",f"{lock_source}:{prefix}{lock}"],cwd=ROOT)
     worker_pin=json.loads(raw)
     if marker.get("personal_worker")!=worker_pin:
         raise ValueError("Desktop Worker build pin differs from the selected release")
@@ -158,7 +162,7 @@ def package_locked(commit,epoch,distribution,checkpoint):
                     raise ValueError("First desktop build no longer matches its installation probe")
                 continue
             with tempfile.TemporaryFile() as stream:
-                subprocess.run(["git","archive",commit],cwd=ROOT,stdout=stream,check=True);stream.seek(0)
+                subprocess.run(["git","archive",commit,"--","."],cwd=ROOT,stdout=stream,check=True);stream.seek(0)
                 with tarfile.open(fileobj=stream) as tar:tar.extractall(tree,filter="data")
             (tree/".local").mkdir(mode=0o700)
             for name in ("toolchains","pub-cache","model-bundle"):
