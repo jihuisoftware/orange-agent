@@ -2,7 +2,7 @@
 
 ## 2026-11-08 当前升级
 
-当前固定共享源码为6b6c08bd23a5f186508d360815dec50f30c502c9，归档129606字节，SHA-256为489279f015d529950f5a2426fdc1e71d891aef6449870f9c24bacda076c1e2f1，独立共享工作区99项Rust用例通过。旧vendor目录保留用于历史对照；已知路径保护缺陷使旧版本不能作为当前安全回退方案。实际Cargo依赖只指向runtime-6b6c08b。新客户端锁中没有旧客户端锁与固定Runtime锁之外的包版本、来源或摘要。
+早期构建记录见 Git 历史。当前依赖由 `Cargo.lock` 和 `config/` 下的源码锁指定，使用 `python3.12 -B scripts/import-runtime.py --verify` 与 `python3.12 -B scripts/network-source.py` 核对。历史快照仅用于追溯。
 
 已通过Rust Bridge6测试（同一actor案例新增3种搜索源删除/完整版本变更检查）、10个Flutter组件、成对FRB生成及2个实际macOS/FFI案例。受管模型UI实测完成真实read_file后连续search_text、精确提示词/参数批准、结果匹配及删除后清屏。完整生命周期套件、受影响源码绑定回归以及测试包恢复为默认无权重app的严格签名构建均通过，台账576单元/56 DONE/520 PENDING，无失效证据；整个G0—G6仍未完成。
 

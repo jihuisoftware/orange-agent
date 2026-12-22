@@ -1,9 +1,0 @@
-{
-  "compiler": "libprotoc 36.2",
-  "bindings": {
-    "orange.host.v1.rs": "471a96430defb9ffc688b876dd92ac284467faa7ed0f3a53ddc5340191fa1704",
-    "orange.worker.v1.rs": "6f85beaa96a7830a0549698cc51bfe94a54989f071007c2d165bf6a60a7d93c0"
-  },
-  "descriptor": "c246a2eeb9864398707a52cad81cf325ba06f1a7143a18cc26fc34cc1768afad",
-  "descriptor_with_source_info": "36aa85bfc24c337387902c4495432ae94ef0b9aa3e0d6df7e09ed56cb3611952"
-}
