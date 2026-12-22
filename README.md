@@ -16,6 +16,8 @@
 
 ## 单仓开发
 
+G3 迁移验证使用 `python3.12 -IB scripts/export_shared_workspace.py <新目录>`。它从当前提交仅导出 Rust 构建所需的源码和契约，使用本机缓存离线解析统一锁，并核对两套工具链。可在导出目录分别运行 `rustup run 1.97.1 cargo build --locked --offline -p orange-worker --bin orange-personal-node` 与 `rustup run 1.98.1 cargo build --locked --offline -p orange-desktop-bridge --lib`。该目录仅用于迁移验证。交付仍使用下列已核对的独立构建入口。
+
 - 在根目录执行 `./dev status` 核对两端提交和构建号。运行 `python3.12 -B scripts/check_personal_workspace.py` 核对导入历史、源码归档与共享契约。加 `--originals` 可在迁移机器核对两份保留的个人工作树。全量源码核对需要完整 Git 历史。
 - 当前两个 Cargo 工作区分别沿用 Rust 1.97.1、1.98.1。桌面依赖放在 `apps/desktop/.local/` 下的 `toolchains/flutter-3.47.9/flutter` 与 `pub-cache`，可复用现有工具缓存。使用 `ORANGE_MODEL_RUNTIME` 指定已有 0.5B 运行包。模型、密钥和数据库留在仓库外。
 - `./dev build macos` 本机编译桌面。`./dev build ubuntu --stage-only` 只准备和校验 Ubuntu 输入，不连接远端。实际远程操作需显式设置 `ORANGE_UBUNTU` 或传入 `--host`。
