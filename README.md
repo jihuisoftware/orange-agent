@@ -12,16 +12,31 @@
 
 [当前进度](services_plan/execution/NEXT.md) · [开发计划与网络架构](services_plan/execution/V0.5.md) · [开发部署](services_plan/execution/UBUNTU-DEV.md)。个人开发环境试用，未公证。授权共享只用测试积分，未开放真实支付。
 
-当前个人版在 [桌面](apps/desktop/) 与 [服务端](server/) 开发。Web、Admin 仅迁入源码与历史，和企业、团队功能一同暂停。G1–G5 统一交付 V0.5。
-
 ## 单仓开发
 
-G3 迁移验证使用 `python3.12 -IB scripts/export_shared_workspace.py <新目录>`。它从当前提交仅导出 Rust 构建所需的源码和契约，使用本机缓存离线解析统一锁，并核对两套工具链。可在导出目录分别运行 `rustup run 1.97.1 cargo build --locked --offline -p orange-worker --bin orange-personal-node` 与 `rustup run 1.98.1 cargo build --locked --offline -p orange-desktop-bridge --lib`。该目录仅用于迁移验证。交付仍使用下列已核对的独立构建入口。
+V0.5 个人版使用根目录的 `Cargo.toml` 和 `Cargo.lock`。12 个 Rust 工程共用一套源码。Web、Admin、企业和团队仍暂停。
 
-- 在根目录执行 `./dev status` 核对两端提交和构建号。运行 `python3.12 -B scripts/check_personal_workspace.py` 核对导入历史、源码归档与共享契约。加 `--originals` 可在迁移机器核对四个旧仓库的本地主线引用和导入基线。全量源码核对需要完整 Git 历史。
-- 当前两个 Cargo 工作区分别沿用 Rust 1.97.1、1.98.1。桌面依赖放在 `apps/desktop/.local/` 下的 `toolchains/flutter-3.47.9/flutter` 与 `pub-cache`，可复用现有工具缓存。使用 `ORANGE_MODEL_RUNTIME` 指定已有 0.5B 运行包。模型、密钥和数据库留在仓库外。
-- `./dev build macos` 本机编译桌面。`./dev build ubuntu --stage-only` 只准备和校验 Ubuntu 输入，不连接远端。实际远程操作需显式设置 `ORANGE_UBUNTU` 或传入 `--host`。
-- 迁移前源码回退点为桌面 `0320cf1` 与服务端 `6ec2500`。可从总仓库的 Git 历史在独立目录检出回退提交，先核对本地更改和任务状态。不要覆盖已变更的工作树或以旧备份覆盖当前账本。原开发包仍是构建 112，未含新的直连开关。
+| 目录 | 职责 |
+|---|---|
+| [core](core/) | Agent 与模型 Runtime、领域、协议和平台文件访问 |
+| [network](network/) | 网络 SDK、协议、协调器及中继 |
+| [services](services/) | 控制面和 Worker |
+| [server](server/) | 配置、对外契约、模型后端、运维和发布脚本 |
+| [apps/desktop](apps/desktop/) | Flutter、Rust 桥接与项目工具 |
+
+在根目录执行 `./dev status` 检查提交与版本。服务端使用 Rust 1.97.1，桌面桥接使用 1.98.1。Rust 默认输出到 `server/target`。Flutter SDK 和 Pub 缓存在 `apps/desktop/.local/`。本机模型资料在 `server/.local/model-runtime`。
+
+```sh
+cargo build --locked --offline -p orange-worker --bin orange-personal-node
+rustup run 1.98.1 cargo build --locked --offline -p orange-desktop-bridge --lib --example orange-project --target-dir apps/desktop/target
+python3.12 -IB scripts/check_personal_workspace.py
+./dev build ubuntu --stage-only
+```
+
+- `./dev build macos` 编译桌面。`./dev run macos` 用当前源码启动。Ubuntu 远程操作需要 `ORANGE_UBUNTU` 或 `--host`，仅导出输入无需连接。
+- `python3.12 -IB scripts/export_shared_workspace.py --scope desktop <新目录>` 从提交导出可离线构建的工作区，另有 `node`、`server` 和 `personal`。导出不含模型、凭据和构建缓存，依赖版本和校验值必须来自根锁。
+- 改动共享源码后，先提交并审查该版本。再用 `python3.12 -B scripts/pin_shared_sources.py --revision <完整提交号> --write` 更新消费者锁，重新生成桌面桥接清单，并从同一版本准备本机模型助手。不能把旧助手改标为新版本。归集新候选时，项目工具包及其同提交构建记录 `project-<构建号>.json` 需放在 receipts 目录。
+- 迁移前单仓提交为 `7a69b619`。回退时在独立目录检出该版本并匹配原模型助手。保留现用数据库，禁止用旧备份覆盖新订单或撤权。已有开发包仍为构建 112。
 
 以下本机维护记录、旧包及验收台账仅适用于保留了历史工作区的开发机。
 

@@ -147,6 +147,10 @@ def verify(folder):
             and config['allow_remote_contribution'] is False and config['contribution']['mode'] == 'manual',
             'Worker build or admission defaults mismatch')
 
+    if int(build) > 112:
+        require(project['source'] == project['packaging'] == sources['desktop'] == sources['server']
+                and project['clean_builds'] == 2 and report['project_tools_reused'] is False
+                and sources['network'] == sources['runtime'], 'Mixed monorepo release')
     kit, metadata = contents(folder / project['archive'], 'Orange-Project', ['SHA256SUMS', 'PROGRAMS.sha256'])
     del kit['SHA256SUMS']
     require(kit == sums(metadata['SHA256SUMS']) and kit['orange-project'] == project['binary']

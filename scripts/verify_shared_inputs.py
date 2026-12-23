@@ -39,6 +39,10 @@ def main():
         src.symlink_to(saved)
         rejected("Linked source")
         saved.replace(src)
+        vendor = desktop / "vendor"
+        vendor.mkdir()
+        rejected("Unexpected legacy source")
+        vendor.rmdir()
         lock = desktop / "config/runtime.lock.json"
         raw = lock.read_bytes()
         pin = json.loads(raw)

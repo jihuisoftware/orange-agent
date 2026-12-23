@@ -153,6 +153,9 @@ def main():
     rev=args.source if args.source is not None else packaging
     assert re.fullmatch('[0-9a-f]{40}',rev)
     assert git('merge-base',rev,packaging).decode().strip()==rev
+    for area in ('Cargo.toml','Cargo.lock','core','network','server/contracts','server/config','scripts/export_shared_workspace.py'):
+        assert not subprocess.check_output(['git','status','--porcelain','--',area],cwd=ROOT.parents[1])
+        subprocess.run(['git','diff','--quiet',rev,packaging,'--',area],cwd=ROOT.parents[1],check=True)
     assert set(git('diff','--relative','--no-renames','--name-only',rev,packaging,'--','.').splitlines()) <= {b'scripts/package-project-runner.py',b'scripts/Orange-Project.command'}
     epoch=git('show','-s','--format=%ct',rev).decode().strip()
     shared=runpy.run_path(str(ROOT.parents[1]/'scripts/export_shared_workspace.py'))

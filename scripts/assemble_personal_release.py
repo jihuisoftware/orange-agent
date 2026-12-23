@@ -42,9 +42,15 @@ def install(source, folder, expected):
     require(not path.is_symlink() and digest(path) == expected, 'Conflicting artifact')
 
 
-def project_kit(previous):
-    report = json.loads((previous / 'verification.json').read_bytes())
-    return report['project_tools']
+def project_kit(receipts, build, revision):
+    # The kit links the shared Rust core. Reusing a pre-migration executable
+    # would preserve the prior runtime even if all other packages match.
+    kit = json.loads((receipts / f'project-{build}.json').read_bytes())
+    require(kit['source'] == kit['packaging'] == revision and kit['clean_builds'] == 2,
+            'Project kit must be rebuilt at the same workspace revision')
+    require(kit['archive'] == 'orange-project-macos-arm64-' + kit['sha256'][:16] + '.tar.gz'
+            and re.fullmatch('[a-f0-9]{64}', kit['sha256']), 'Unexpected project archive')
+    return kit
 
 
 def worker_bundle(worker, server, root, tag, source):
@@ -84,6 +90,7 @@ def worker_bundle(worker, server, root, tag, source):
 def assemble(build, previous, receipts):
     folder = RELEASES / f'build-{build}'
     prior = RELEASES / f'build-{previous}'
+    require((prior / 'verification.json').is_file(), 'Previous release evidence missing')
     preview = DESK / f'.local/preview/v05-{build}'
     mac = json.loads((preview / 'verify.json').read_bytes())
     ubuntu = json.loads((receipts / f'linux-{build}.json').read_bytes())
@@ -102,8 +109,8 @@ def assemble(build, previous, receipts):
     require(digest(folder / ubuntu['archive']) == ubuntu['sha256'], 'Wrong Ubuntu archive')
     service_file = root / service['archive']
     install(service_file, folder, service['sha256'])
-    tools = project_kit(prior)
-    install(prior / tools['archive'], folder, tools['sha256'])
+    tools = project_kit(receipts, build, service['native_source'])
+    install(receipts / tools['archive'], folder, tools['sha256'])
     node_root = receipts / f'linux-pair{build}'
     worker = node_root / 'orange-worker'
     hashes = (receipts / f'linux-pair{build}-build').read_text().splitlines()
@@ -188,6 +195,9 @@ def assemble(build, previous, receipts):
     sdk = json.loads((DESK / 'config/orange-network.lock.json').read_bytes())
     wires = [json.loads((DESK / 'config' / name).read_bytes())
              for name in ['owned-node.lock.json', 'owned-pool.lock.json', 'owned-run.lock.json']]
+    runtime = json.loads((DESK / 'config/runtime.lock.json').read_bytes())
+    require(mac['runtime_commit'] == sdk['producer_commit'] == runtime['origin_commit'],
+            'Runtime or SDK source differs from the desktop pin')
     for pin in wires + [sdk['enrollment']]:
         require(digest(SERVER / pin['source']) == pin['sha256'] == digest(DESK / pin['snapshot']),
                 'Personal node contract mismatch')
@@ -198,7 +208,7 @@ def assemble(build, previous, receipts):
                   linux_worker=dict(sha256=digest(worker), build='scripts/build-network-linux.sh OUT --handoff',
                                     target='x86_64-unknown-linux-musl', toolchain='Rust 1.97.1, Zig 0.14.1',
                                     profile='offline stripped development', single_build=True),
-                  project_tools=tools, project_tools_reused=True, checks=checks,
+                  project_tools=tools, project_tools_reused=False, checks=checks,
                   archive_digests={f.name: digest(f) for f in sorted(folder.glob('*.tar.gz'))},
                   sources=dict(server=ubuntu['server'], desktop=ubuntu['desktop'],
                                network=sdk['producer_commit'], runtime=mac['runtime_commit']),

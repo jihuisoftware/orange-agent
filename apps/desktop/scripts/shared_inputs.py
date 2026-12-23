@@ -61,6 +61,8 @@ def verify_network(repo=None):
 
 
 def verify():
+    vendor = DESKTOP / "vendor"
+    require(not vendor.exists() and not vendor.is_symlink(), "Unexpected legacy source directory")
     lock = json.loads((DESKTOP / "config/runtime.lock.json").read_bytes())
     require(lock["schema"] == "orange-workspace-runtime-v1" and
             re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", lock.get("version", "")) and
