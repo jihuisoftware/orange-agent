@@ -159,6 +159,26 @@ def send(p,obj):
     p.stdin.write(json.dumps(obj).encode()+b'\n')
     p.stdin.flush()
 
+
+# Keep the SSH multiplex request small. The test source travels on stdin,
+# separately from the binary and the subsequent control messages.
+LAB_LOADER = """
+import hashlib,os,runpy,sys,tempfile
+from pathlib import Path
+size,digest=sys.argv[1:3]
+if not 0<int(size)<=65536:
+    raise ValueError('Unexpected lab module length')
+source=sys.stdin.buffer.read(int(size))
+if len(source)!=int(size) or hashlib.sha256(source).hexdigest()!=digest:
+    raise ValueError('Incomplete lab module')
+os.umask(0o077)
+with tempfile.TemporaryDirectory(prefix='oa-gateway-',dir='/tmp') as tmp:
+    module=Path(tmp)/'ubuntu_relay_lab.py'
+    module.write_bytes(source)
+    sys.argv=[str(module),*sys.argv[3:]]
+    runpy.run_path(str(module),run_name='__main__')
+"""
+
 @contextmanager
 def tunnel(ssh,host,kind,listen,target):
     spec=[kind,f'127.0.0.1:{listen}:127.0.0.1:{target}',host]
@@ -167,10 +187,84 @@ def tunnel(ssh,host,kind,listen,target):
     finally:subprocess.run([*ssh,'-O','cancel',*spec],check=True,timeout=10)
 
 
+class UbuntuLab:
+    """One private control channel, distinct from the application data path."""
+
+    def __init__(self, args, ssh):
+        path = args.coordinator
+        if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= 128*1024*1024:
+            raise ValueError('Expected a regular, bounded Linux coordinator')
+        self.binary = path.read_bytes()
+        self.digest = args.simulate_wan
+        if not self.binary.startswith(b'\x7fELF') or hashlib.sha256(self.binary).hexdigest() != self.digest:
+            raise ValueError('Wrong Linux coordinator artifact')
+        self.source = Path(__file__).with_name('ubuntu_relay_lab.py').read_bytes()
+        self.command = [*ssh, args.host, shlex.join(['python3','-IBu','-c',LAB_LOADER,
+                        str(len(self.source)), hashlib.sha256(self.source).hexdigest(),
+                        str(len(self.binary)), self.digest, str(args.delay_ms)])]
+
+    @contextmanager
+    def connect(self):
+        with subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+            self.process = proc
+            try:
+                proc.stdin.write(self.source)
+                proc.stdin.flush()
+                assert self.reply() == 'ready-for-coordinator'
+                proc.stdin.write(self.binary)
+                proc.stdin.flush()
+                assert self.reply() == 'ready-for-pending'
+                yield self
+            finally:
+                proc.stdin.close()
+                proc.wait(timeout=25)
+
+    def reply(self):
+        return json.loads(receive(self.process, 50))
+
+    def provision(self, status):
+        from urllib.parse import urlsplit
+        send(self.process, status)
+        ready = self.reply()
+        approval = ready['approval']
+        assert approval['registration'] == status['registration']
+        route = approval['route']
+        addr = urlsplit(route['relay'])
+        assert addr.hostname == '127.0.0.1' and addr.scheme == 'http' and 1024 <= addr.port <= 65535
+        assert 'direct' not in route
+        assert route['binding']['node'] == status['node']
+        assert route['binding']['caller'] == status['registration']['caller']
+        ingress = ready['ingress']
+        assert type(ingress) is int and 1024 <= ingress <= 65535 and ingress != addr.port
+        return route, addr.port, ingress
+
+    def command_reply(self, name):
+        self.process.stdin.write(name.encode() + b'\n')
+        self.process.stdin.flush()
+        return self.reply()
+
+    def interrupt(self, event, publish):
+        job = event('lab-submitted', 150)
+        assert self.command_reply('cut') == 'blocked'
+        publish('lab-cut', True)
+        assert event('lab-offline', 60) == job
+        assert self.command_reply('restore') == 'restored'
+        publish('lab-restored', True)
+        return job
+
+    def finish(self):
+        metrics = self.command_reply('finish')
+        assert self.process.wait(timeout=15) == 0
+        assert metrics['coordinator'] == self.digest and metrics['revoked'] and not metrics['permits']
+        assert all(metrics[k] > 0 for k in ('interrupted','rejected','reconnected','forwarded_bytes'))
+        print('NETWORK_UBUNTU_LAB '+json.dumps(metrics,sort_keys=True),flush=True)
+
+
 def run(args,work):
     from urllib.parse import urlsplit
     env=dict(os.environ,ORANGE_LINK_TRIAL=str(work),ORANGE_LINK_OUTAGE='0',ORANGE_LINK_LIB=str(args.bridge.resolve(strict=True)))
     env.update(ORANGE_LINK_DIRECT='1' if args.private_direct else '0',ORANGE_LINK_RECEIPT='0')
+    env['ORANGE_WAN_LAB']='1' if args.simulate_wan else '0'
     if args.gpu_handoff:
         folder=args.gpu_handoff
         assert args.node and folder.resolve()==folder and folder.parent==Path('/private/tmp')
@@ -217,6 +311,9 @@ def run(args,work):
             event('ready',1200)
             with ExitStack() as lifetime,subprocess.Popen([*ssh,args.host,program],stdin=subprocess.PIPE,stdout=subprocess.PIPE) as remote:
                 try:
+                    lab = None
+                    if args.simulate_wan:
+                        lab = lifetime.enter_context(UbuntuLab(args,ssh).connect())
                     if data:
                         assert json.loads(receive(remote,25))=='ready-for-node'
                         remote.stdin.write(data)
@@ -233,28 +330,32 @@ def run(args,work):
                         send(remote,'pending')
                         status=json.loads(receive(remote))
                         assert status['registration']==dict(peer=req['peer'],device=offer['device'],caller=req['caller'],request_id=req['id'])
-                        authority=work/'authority'
-                        authority.mkdir(mode=0o700)
-                        ctl=args.coordinator.resolve(strict=True)
-                        key=subprocess.check_output([ctl,'keygen',authority],text=True).strip()
-                        binding=work/'binding.json'
-                        binding.write_bytes(subprocess.check_output([ctl,'propose',authority,req['caller'],status['node']]))
-                        process=lifetime.enter_context(subprocess.Popen([ctl,'managed',authority,binding,'360'],stdout=subprocess.PIPE))
-                        def stop():
-                            if process.poll() is None:process.send_signal(signal.SIGINT)
-                            process.wait(timeout=12)
-                        lifetime.callback(stop)
-                        url=receive(process).decode().strip()
-                        addr=urlsplit(url)
-                        assert addr.hostname=='127.0.0.1' and addr.scheme=='http'
-                        lifetime.enter_context(tunnel(ssh,args.host,'-R',addr.port,addr.port))
-                        pending=work/'pending.json'
-                        pending.write_text(json.dumps(status))
-                        approval=json.loads(subprocess.check_output([ctl,'offer',authority,binding,pending,url,*ips],timeout=8))
-                        assert approval['registration']==status['registration']
-                        approved=approval['route']
-                        assert approved['relay']==url and approved['coordinator']==key
-                        assert approved['binding']==json.loads(binding.read_bytes())
+                        if lab:
+                            approved, local_port, ingress = lab.provision(status)
+                            lifetime.enter_context(tunnel(ssh,args.host,'-L',local_port,ingress))
+                        else:
+                            authority=work/'authority'
+                            authority.mkdir(mode=0o700)
+                            ctl=args.coordinator.resolve(strict=True)
+                            key=subprocess.check_output([ctl,'keygen',authority],text=True).strip()
+                            binding=work/'binding.json'
+                            binding.write_bytes(subprocess.check_output([ctl,'propose',authority,req['caller'],status['node']]))
+                            process=lifetime.enter_context(subprocess.Popen([ctl,'managed',authority,binding,'360'],stdout=subprocess.PIPE))
+                            def stop():
+                                if process.poll() is None:process.send_signal(signal.SIGINT)
+                                process.wait(timeout=12)
+                            lifetime.callback(stop)
+                            url=receive(process).decode().strip()
+                            addr=urlsplit(url)
+                            assert addr.hostname=='127.0.0.1' and addr.scheme=='http'
+                            lifetime.enter_context(tunnel(ssh,args.host,'-R',addr.port,addr.port))
+                            pending=work/'pending.json'
+                            pending.write_text(json.dumps(status))
+                            approval=json.loads(subprocess.check_output([ctl,'offer',authority,binding,pending,url,*ips],timeout=8))
+                            assert approval['registration']==status['registration']
+                            approved=approval['route']
+                            assert approved['relay']==url and approved['coordinator']==key
+                            assert approved['binding']==json.loads(binding.read_bytes())
                         send(remote,approved)
                         assert json.loads(receive(remote))=='approved'
                         publish('approved',True)
@@ -271,17 +372,23 @@ def run(args,work):
                             if ui.poll() is not None or time.monotonic()>deadline:raise TimeoutError('shared grant unavailable')
                             time.sleep(.02)
                         publish('worker-active',True)
-                    try:
-                        result=event('finished',200)
-                    finally:
-                        # Preserve only aggregate state if the final receipt is lost.
-                        with sqlite3.connect((authority/'bindings.sqlite').as_uri()+'?mode=ro',uri=True) as db:
-                            record=db.execute("SELECT epoch,revoked,presence IS NOT NULL,live_until FROM bindings WHERE id=? AND caller=? AND node=?",
-                                              tuple(approved['binding'][k] for k in ('id','caller','node'))).fetchone()
-                            permits=db.execute("SELECT count(*) FROM permits").fetchone()[0]
-                        print('NETWORK_UBUNTU_STATE',json.dumps(dict(withdrawn=bool(record and record[1]),
-                              presence=bool(record and record[2]),permits=permits)),flush=True)
-                    assert record==(approved['binding']['epoch']+1,1,0,0) and permits==0
+                    if lab:
+                        original = lab.interrupt(event,publish)
+                        result = event('finished',200)
+                        assert result == original
+                        lab.finish()
+                    else:
+                        try:
+                            result=event('finished',200)
+                        finally:
+                            # Preserve only aggregate state if the final receipt is lost.
+                            with sqlite3.connect((authority/'bindings.sqlite').as_uri()+'?mode=ro',uri=True) as db:
+                                record=db.execute("SELECT epoch,revoked,presence IS NOT NULL,live_until FROM bindings WHERE id=? AND caller=? AND node=?",
+                                                  tuple(approved['binding'][k] for k in ('id','caller','node'))).fetchone()
+                                permits=db.execute("SELECT count(*) FROM permits").fetchone()[0]
+                            print('NETWORK_UBUNTU_STATE',json.dumps(dict(withdrawn=bool(record and record[1]),
+                                  presence=bool(record and record[2]),permits=permits)),flush=True)
+                        assert record==(approved['binding']['epoch']+1,1,0,0) and permits==0
                     send(remote,result)
                     # Verify physical shutdown independently of relay exit.
                     # Both are mandatory, but neither may hide the other.
@@ -291,7 +398,8 @@ def run(args,work):
                         (folder/'owner-finished').touch(mode=0o600,exist_ok=False)
                         print('OWNER_HANDOFF verified_ms='+str(evidence['handoff_ms']),flush=True)
                     assert ui.wait(timeout=30)==0
-                    assert process.wait(timeout=12)==0
+                    if not lab:
+                        assert process.wait(timeout=12)==0
                     print('NETWORK_UBUNTU_DESKTOP '+json.dumps(evidence,sort_keys=True),flush=True)
                 finally:
                     remote.stdin.close()
@@ -311,7 +419,14 @@ if __name__=='__main__':
     mode.add_argument('--release')
     mode.add_argument('--node',type=Path,help='Transfer a locally built personal node into the temporary test directory only')
     for arg in ['node-sha256','host']:parser.add_argument('--'+arg,required=True)
+    parser.add_argument('--simulate-wan', metavar='COORDINATOR_SHA256',
+                        help='Run the pinned Linux coordinator and a caller-side fault gateway on Ubuntu')
+    parser.add_argument('--delay-ms',type=int,default=35,help='Added delay per direction at the Ubuntu gateway')
     opts=parser.parse_args()
+    if opts.simulate_wan is not None and (
+            not re.fullmatch('[0-9a-f]{64}',opts.simulate_wan) or not opts.node or opts.private_direct
+            or opts.gpu_handoff or not 0 <= opts.delay_ms <= 250):
+        parser.error('WAN simulation requires a temporary node, a pinned coordinator, relay only and 0..250 ms delay')
     if not __debug__ or not (opts.socket.is_socket() and opts.socket.stat().st_uid==os.getuid()
         and (opts.node or re.fullmatch('[a-f0-9]{16,64}',opts.release)) and re.fullmatch('[a-f0-9]{64}',opts.node_sha256)
         and re.fullmatch('[a-z0-9_-]+@[A-Za-z0-9.-]+',opts.host)):raise ValueError('Private test inputs required')

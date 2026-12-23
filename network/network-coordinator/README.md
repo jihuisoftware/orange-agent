@@ -97,3 +97,26 @@ network-coordinator receipt "$DIR" "$BINDING"
 - 节点处于 `revoking` 时，把回执保存到权限为 0600 的 `$STATE/network-$ID.receipt`，执行 `orange-personal-node --control "$STATE" network-confirm "$ID"`。文件仅由本机读取。
 
 保留原局域网配对。核对失败时仍阻断网络，旧回执不能撤销新登记。回环验证可在 `check-network-desktop.py --direct` 的原参数中追加 `--online-withdrawal` 或 `--offline-receipt`，分别验证首次撤权和中继退出后的恢复。
+
+## Ubuntu 模拟跨网故障
+
+没有公网入口时，可让 Ubuntu 临时运行 Linux 协调器、中继、故障网关和空闲的个人 GPU 节点。Mac 通过已验证的 SSH 连接访问回环网关。配对后关闭引导通道，禁止直连。只有调用端经过故障网关，节点保留本机中继连接。测试只使用合成文本和临时资料，不修改系统路由、防火墙或常驻服务。
+
+在单仓根目录准备两个空的输出路径、原有 9B 测试环境、已核对的 SSH 控制连接和匹配版本的桌面桥接。导出 `ZIG_BIN` 指向已验证的 Zig 0.14.1，`SSH_SOCKET`、`TEST_HOST` 分别指定私有控制套接字绝对路径及授权目标。下列命令使用两次编译分别报告的 SHA-256 校验节点和协调器。
+
+```sh
+bash server/scripts/build-network-linux.sh "$NODE_OUT" --node-only
+bash server/scripts/build-network-linux.sh "$CONTROL_OUT"
+cd apps/desktop
+export PATH="$PWD/.local/toolchains/flutter-3.47.9/flutter/bin:$PATH"
+export PUB_CACHE="$PWD/.local/pub-cache"
+python3.12 -IB ../../scripts/pinned_build.py python3.12 -B scripts/check-ubuntu-relay.py \
+  --host "$TEST_HOST" --socket "$SSH_SOCKET" --bridge "$BRIDGE_LIBRARY" \
+  --node "$NODE_OUT/orange-personal-node" --node-sha256 "$NODE_SHA256" \
+  --coordinator "$CONTROL_OUT/network-coordinator" --simulate-wan "$COORDINATOR_SHA256" \
+  --delay-ms 35
+```
+
+`--delay-ms` 为每个方向每次转发增加 0–250 毫秒等待，默认 35。测试在提交完成后切断已连接的调用端，重启桌面宿主并查询原任务。只有工作台观察到读取失败且网关拒绝过连接后才恢复网络。工作台对临时故障最多再查询两次，不补发推理或已发出的取消请求。结束时核对原任务编号、审批、单轮答复、执行次数、撤权、GPU 回收和原配对。
+
+`NETWORK_WAN_RECOVERY` 记录工作台收到恢复通知到确认答复的耗时。`NETWORK_UBUNTU_LAB` 记录中断、重连与授权情况。`NETWORK_UBUNTU_DESKTOP` 记录节点路径及回收结果。该试验没有物理隔离两个互联网接入点，不能证明公网 NAT 穿透、外部 HTTPS 入口可用性或生产延迟。

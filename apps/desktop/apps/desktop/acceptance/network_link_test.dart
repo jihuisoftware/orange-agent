@@ -7,6 +7,9 @@ import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show ExternalLibrary;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:orange_desktop/chat_gateway.dart';
+import 'package:orange_desktop/studio_context.dart';
+import 'package:orange_desktop/studio_controller.dart';
 import 'package:orange_desktop/src/rust/api/host.dart' as host;
 import 'package:orange_desktop/src/rust/api/owned_node.dart' as node;
 import 'package:orange_desktop/src/rust/api/studio.dart' as studio;
@@ -152,21 +155,51 @@ void main() {
         );
         expect(readiness.state, 'owner_wait');
       }
-      final review = await node.reviewOwnedText(
-        handle: h,
-        peer: peer,
-        text: 'Repeat this exact verification token without commentary: ORANGE_DESK_518',
-      );
-      await node.confirmOwnedAction(
-        handle: h,
-        reviewId: review.reviewId,
-        digest: review.digest,
-      );
+      final wanLab = Platform.environment['ORANGE_WAN_LAB'] == '1';
+      const question =
+          'Repeat this exact verification token without commentary: ORANGE_DESK_518';
+      final room = wanLab
+          ? await studio.createStudioSession(handle: h, projectId: 'personal')
+          : null;
+      final review = room == null
+          ? await node.reviewOwnedText(handle: h, peer: peer, text: question)
+          : await studio.reviewStudioDevice(
+              handle: h,
+              id: room.head.id,
+              revision: room.head.revision,
+              peer: peer,
+              modelSha256: items.single.modelSha256,
+              question: question,
+              selection: TurnChoices().plan(const [], question).selection,
+            );
+      if (room == null) {
+        await node.confirmOwnedAction(
+          handle: h,
+          reviewId: review.reviewId,
+          digest: review.digest,
+        );
+      } else {
+        expect(review.question, question);
+        expect(review.peer, peer);
+        final submitted = await studio.submitStudioDevice(
+          handle: h,
+          id: room.head.id,
+          reviewId: review.reviewId,
+          digest: review.digest,
+        );
+        expect(submitted.pendingPeer, peer);
+      }
       if (handoff) {
         final task = (await node.listOwnedTasks(handle: h, peer: peer)).single;
         expect(task.id, review.reviewId);
         expect(task.phase, 'waiting_gpu');
         expect(task.result, isNull);
+      }
+      if (wanLab) {
+        expect(direct, isFalse);
+        expect(activated.directNode, isNull);
+        signal('lab-submitted', review.reviewId);
+        await wait('lab-cut');
       }
       await host.closeHost(handle: h);
       h = "";
@@ -188,6 +221,46 @@ void main() {
         (await node.readOwnedLink(handle: h, peer: peer))?.state,
         'active',
       );
+      if (room != null) {
+        final pending = (await node.listOwnedTasks(
+          handle: h,
+          peer: peer,
+        )).single;
+        expect(pending.id, review.reviewId);
+        expect(pending.approval, review.digest);
+        final controller = StudioController(ChatGateway(h));
+        try {
+          await controller.open(room.head.id);
+          expect(controller.room?.pendingPeer, peer);
+          var observedOffline = false;
+          controller.addListener(() {
+            if (controller.reconnectingDevice && !observedOffline) {
+              observedOffline = true;
+              signal('lab-offline', pending.id);
+            }
+          });
+          // The controller is the same one used by the conversation view.
+          // Only resume once. The gateway stays down until a read actually fails.
+          final result = controller.resumeDevice();
+          await wait('lab-restored');
+          final recovery = Stopwatch()..start();
+          await result;
+          recovery.stop();
+          expect(observedOffline, isTrue);
+          expect(controller.reconnectingDevice, isFalse);
+          expect(controller.notice, isNull);
+          expect(controller.room?.head.id, room.head.id);
+          expect(controller.room?.pendingPeer, isNull);
+          final turn = controller.room!.turns.single;
+          expect(turn.question, question);
+          expect(turn.answer, contains('ORANGE_DESK_518'));
+          debugPrint(
+            'NETWORK_WAN_RECOVERY original=true studio_turns=1 resume_ms=${recovery.elapsedMilliseconds}',
+          );
+        } finally {
+          controller.dispose();
+        }
+      }
       node.NetworkLink? relay;
       if (direct) {
         final reopened = (await node.readOwnedLink(handle: h, peer: peer))!;

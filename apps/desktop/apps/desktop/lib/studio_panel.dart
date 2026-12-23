@@ -1834,6 +1834,8 @@ class StudioPanelState extends State<StudioPanel> {
                                 child: Text(
                                   c.stopping
                                       ? '正在停止…'
+                                      : c.reconnectingDevice
+                                      ? '连接中断，正在查询原任务，不会重发…'
                                       : c.preview.isEmpty
                                       ? (c.deviceTurn
                                             ? (c.waitingForGpu
@@ -2410,7 +2412,9 @@ class StudioPanelState extends State<StudioPanel> {
                 ] else
                   Expanded(
                     child: Text(
-                      c.waitingForGpu
+                      c.reconnectingDevice
+                          ? '正在重连原设备…'
+                          : c.waitingForGpu
                           ? '等待显卡释放…'
                           : c.deviceTurn
                           ? '设备正在回答…'

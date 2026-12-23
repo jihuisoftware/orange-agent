@@ -78,6 +78,9 @@ class StudioController extends ChangeNotifier {
       '设备授权已变化，请在自有设备中核对配对。',
     BridgeError(code: 'OWNED_NOT_FOUND') => '原设备上没有该任务记录。未自动重发。',
     BridgeError(code: 'OWNED_UNCONFIRMED') => '未能确认设备响应。请查询原任务，未自动重发。',
+    BridgeError(code: 'NETWORK_OFFLINE') => '网络暂时不可用。恢复后可查询原任务，未自动重发。',
+    BridgeError(code: 'NETWORK_AUTH_CHANGED' || 'NETWORK_LINK_PENDING') =>
+      '设备授权已变更或正在撤销。请先核对网络登记。',
     BridgeError(code: 'OWNED_INVALID') => '请检查设备模型、问题长度和上下文。',
     BridgeError(code: 'STUDIO_GPU_MEMORY') => '设备显存不足，未发送。请释放显存或选择较小的模型。',
     BridgeError(code: 'STUDIO_DEVICE_BUSY') => '设备或显卡正在忙，未发送。请稍后再试。',
@@ -234,6 +237,7 @@ class StudioController extends ChangeNotifier {
         busy = false;
         deviceTurn = false;
         waitingForGpu = false;
+        reconnectingDevice = false;
         sending = false;
         stopping = false;
         notifyListeners();
@@ -251,6 +255,7 @@ class StudioController extends ChangeNotifier {
     savingEditor = false;
     deviceTurn = false;
     waitingForGpu = false;
+    reconnectingDevice = false;
     busy = false;
     sending = false;
     stopping = false;
@@ -399,6 +404,7 @@ class StudioController extends ChangeNotifier {
   });
   bool deviceTurn = false;
   bool waitingForGpu = false;
+  bool reconnectingDevice = false;
 
   Future<void> sendToDevice(
     OwnedDevice device,
@@ -568,12 +574,22 @@ class StudioController extends ChangeNotifier {
         );
       } on BridgeError catch (e) {
         if (!live(n)) return;
-        if (e.code != 'OWNED_UNCONFIRMED' || ++failures > 2) rethrow;
+        // The native pending row pins the original task, approval and peer.
+        // Retry reads only. Never reissue a submission or a sent cancel.
+        if ((e.code != 'OWNED_UNCONFIRMED' && e.code != 'NETWORK_OFFLINE') ||
+            ++failures > 2 ||
+            elapsed.elapsed >= const Duration(minutes: 4)) {
+          rethrow;
+        }
+        reconnectingDevice = true;
+        waitingForGpu = false;
+        notifyListeners();
         await Future<void>.delayed(Duration(seconds: failures));
         continue;
       }
       if (!live(n)) return;
       failures = 0;
+      reconnectingDevice = false;
       room = progress.session;
       waitingForGpu = progress.phase == 'waiting_gpu';
       if (progress.phase == 'completed') {
