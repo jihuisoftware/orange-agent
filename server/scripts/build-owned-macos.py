@@ -7,7 +7,7 @@ from pathlib import Path
 import platform
 import shutil
 import subprocess
-import tarfile
+import runpy
 import tempfile
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -29,14 +29,8 @@ def build(source, vendor, dest, toolchain, protoc):
     with tempfile.TemporaryDirectory(prefix='oa-mac-node-',dir='/private/tmp') as private:
         work=Path(private)
         project=work/'src'
-        project.mkdir()
-        with tempfile.TemporaryFile(dir=work) as data:
-            subprocess.run(['git','archive',source,'Cargo.toml','Cargo.lock','rust-toolchain.toml',
-                            'contracts','crates','config','backends','services/worker',
-                            'services/control-plane'],cwd=ROOT,stdout=data,check=True)
-            data.seek(0)
-            with tarfile.open(fileobj=data) as archive:
-                archive.extractall(project,filter='data')
+        layout=runpy.run_path(str(ROOT.parent/'scripts/export_shared_workspace.py'))
+        layout['export'](project,source,'node')
         cargo=work/'cargo'
         cargo.mkdir()
         (cargo/'config.toml').write_text(

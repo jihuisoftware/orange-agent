@@ -39,7 +39,7 @@ def sha(p):
 
 
 def prepare(crate, project):
-    pin, = [p for p in tomllib.loads((ROOT/'Cargo.lock').read_text())['package']
+    pin, = [p for p in tomllib.loads((ROOT.parents[1]/'Cargo.lock').read_text())['package']
             if (p['name'], p['version']) == ('heck', '0.5.0')]
     assert not crate.is_symlink() and pin['checksum'] == sha(crate) == DIGEST
     (project/'src').mkdir(parents=True)

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run at the server repository root. Fixed offline host tools on the Apple Silicon builder.
+# Run from the monorepo or server directory. Fixed offline host tools on the Apple Silicon builder.
 set -eu
 umask 077
 : "${ZIG_BIN:?absolute path to the approved zig 0.14.1 binary required}"
@@ -22,6 +22,9 @@ printf '#!/bin/bash\nexec "$ZIG_BIN" ar "$@"\n' > "$work/ar"
 chmod 700 "$work/cc" "$work/ar"
 export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER="$(rustc --print sysroot)/lib/rustlib/aarch64-apple-darwin/bin/rust-lld"
 # Keep build roots out of the operator test binaries.
+workspace=$(cd "$(dirname "$0")/../.." && pwd -P)
+[[ -f "$workspace/core/agent-runtime/Cargo.toml" && -f "$workspace/services/worker/Cargo.toml" ]] || exit 2
+cd "$workspace"
 cargo_home=${CARGO_HOME:-"$HOME/.cargo"}
 export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-C linker-flavor=ld.lld -C strip=symbols --remap-path-prefix=$work=/orange-build --remap-path-prefix=$cargo_home=/cargo --remap-path-prefix=$PWD=/orange"
 export CFLAGS_x86_64_unknown_linux_musl="-ffile-prefix-map=$work=/orange-build -ffile-prefix-map=$cargo_home=/cargo -ffile-prefix-map=$PWD=/orange"

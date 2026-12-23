@@ -59,7 +59,8 @@ def rust(root,version):
 def rust_inventory(root,name,version):
     cargo,env=rust(root,version)
     graph=json.loads(output([cargo,"metadata","--format-version","1","--locked","--offline","--all-features","--filter-platform",TARGET],root,env))
-    locked={(v["name"],v["version"]):v for v in tomllib.loads((root/"Cargo.lock").read_text())["package"]}
+    lock=Path(graph["workspace_root"])/"Cargo.lock"
+    locked={(v["name"],v["version"]):v for v in tomllib.loads(lock.read_text())["package"]}
     records={}
     for package in graph["packages"]:
         key=package["name"]
@@ -69,7 +70,7 @@ def rust_inventory(root,name,version):
             require(key not in records,"Multiple versions for foundational crate: "+key)
             records[key]={"version":package["version"],"license":package["license"],"sha256":lock["checksum"]}
     require(records.keys()==CRATES[name],"Incomplete resolved Rust stack")
-    return {"compiler":version,"target":TARGET,"cargo_lock_sha256":sha(root/"Cargo.lock"),"components":records}
+    return {"compiler":version,"target":TARGET,"cargo_lock_sha256":sha(lock),"components":records}
 
 
 def frontend(root,kind):

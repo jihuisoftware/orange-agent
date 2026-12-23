@@ -176,6 +176,31 @@ void main() {
       debugPrint('FIRST_REOPEN dismissed=true turns=1 autoStart=false');
 
       const draft = 'Keep this unsent text in the editor';
+      // The reopened workbench autosaves new text into a separate draft.
+      // Check both records so an accidental send or a duplicate cannot hide.
+      Future<void> checkDraftAndOriginal() async {
+        final heads = await studioSessions(
+          handle: handle!,
+          projectId: 'personal',
+          query: '',
+          archived: false,
+        );
+        expect(heads, hasLength(2));
+        final saved = await openStudioSession(
+          handle: handle!,
+          id: heads.singleWhere((h) => h.id != first.head.id).id,
+        );
+        expect(saved.draft, draft);
+        expect(saved.turns, isEmpty);
+        expect(saved.head.unconfirmed, isFalse);
+        final original = await openStudioSession(
+          handle: handle!,
+          id: heads.singleWhere((h) => h.id == first.head.id).id,
+        );
+        expect(original.turns.single.question, question);
+        expect(original.turns.single.answer, first.turns.single.answer);
+      }
+
       final input = key('studio-input');
       await t.enterText(input, draft);
       await t.pumpAndSettle();
@@ -194,7 +219,7 @@ void main() {
       );
       expect(action, findsNothing);
       expect(t.widget<TextField>(input).controller!.text, draft);
-      expect((await session()).turns.length, 1);
+      await checkDraftAndOriginal();
       await noGrants();
       debugPrint('FIRST_QUICK_START ready=true draftKept=true autoSend=false');
       await fresh.stop();
@@ -240,7 +265,7 @@ void main() {
         expect(locked.permissionActive, isTrue);
         expect(locked.sessionAccess, isFalse);
         expect(locked.sessionToken, isNull);
-        expect((await session()).turns.length, 1);
+        await checkDraftAndOriginal();
         await reopened.stop();
         debugPrint('DORMANT_FOLDER ready=true locked=true unchanged=true');
       } finally {

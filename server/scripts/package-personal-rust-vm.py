@@ -27,10 +27,12 @@ def sha(data):
 
 
 def pack(opts):
-    if not __debug__ or git('status','--porcelain'):
+    if not __debug__ or git('status','--porcelain','--','.', '../core', '../Cargo.lock', '../services/worker'):
         raise ValueError('clean source and assertions required')
     rev=git('rev-parse','HEAD').decode().strip()
-    def read(name):return git('show',rev+':'+name)
+    def read(name):
+        path = name if name == 'Cargo.lock' else './' + name
+        return git('show',rev+':'+path)
     assert not os.path.samefile(opts.first,opts.second)
     binary=opts.first.read_bytes()
     assert sha(binary)==NODE and binary==opts.second.read_bytes() and binary[:6]==bytes.fromhex('7f454c460201')
@@ -42,8 +44,10 @@ def pack(opts):
                  'scripts/check-workspace-node.py','scripts/check-rust-vm-interruption.py','scripts/check-rust-vm-link.py',
                  'examples/personal-workspace/summary.c']:
         files[name]=read(name)
-    for name in git('ls-tree','-r','--name-only',rev,'--','distribution/personal/rust-vm','crates/domain/src').decode().splitlines():
+    for name in git('ls-tree','-r','--name-only',rev,'--','distribution/personal/rust-vm').decode().splitlines():
         files[name]=read(name)
+    for name in git('ls-tree','--full-tree','-r','--name-only',rev,'--','core/domain/src').decode().splitlines():
+        files['crates/'+name.removeprefix('core/')]=git('show',rev+':'+name)
     files['README.md']=files['distribution/personal/rust-vm/README.md']
     assert sha(opts.notices.read_bytes())==NOTICES
     with tarfile.open(opts.notices) as bundle:

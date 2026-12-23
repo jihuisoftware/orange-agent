@@ -1,8 +1,8 @@
 # Orange Network · 个人设备验证
 
-本机隔离试验，支持 macOS / Unix。SDK 和协议位于 `crates/orange-network` 与 `crates/orange-network-protocol`。本例不需要账户、现有应用数据或在线服务。首次构建需具备 Cargo.lock 对应的依赖和个人节点构建环境。
+本机隔离试验，支持 macOS / Unix。SDK 和协议位于 `network/orange-network` 与 `network/orange-network-protocol`。本例不需要账户、现有应用数据或在线服务。首次构建需具备 Cargo.lock 对应的依赖和个人节点构建环境。
 
-从服务端仓库根目录执行
+在单仓的 `server/` 目录执行，Cargo 会自动向上定位根工作区
 
 ```sh
 cargo test --offline --locked -p orange-network-protocol -p orange-network -p network-coordinator -p network-relay --tests

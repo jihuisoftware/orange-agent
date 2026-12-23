@@ -1,8 +1,8 @@
 # 桌面构建、固定依赖与验证
 
-## 2026-11-08 当前升级
+## 统一工作区
 
-早期构建记录见 Git 历史。当前依赖由 `Cargo.lock` 和 `config/` 下的源码锁指定，使用 `python3.12 -B scripts/import-runtime.py --verify` 与 `python3.12 -B scripts/network-source.py` 核对。历史快照仅用于追溯。
+早期构建记录见 Git 历史。当前依赖由单仓根目录的 `Cargo.lock` 和 `config/` 下的源码锁指定，使用 `python3.12 -B scripts/import-runtime.py --verify` 与 `python3.12 -B scripts/network-source.py` 核对。历史快照仅用于追溯。
 
 已通过Rust Bridge6测试（同一actor案例新增3种搜索源删除/完整版本变更检查）、10个Flutter组件、成对FRB生成及2个实际macOS/FFI案例。受管模型UI实测完成真实read_file后连续search_text、精确提示词/参数批准、结果匹配及删除后清屏。完整生命周期套件、受影响源码绑定回归以及测试包恢复为默认无权重app的严格签名构建均通过，台账576单元/56 DONE/520 PENDING，无失效证据；整个G0—G6仍未完成。
 

@@ -1,5 +1,7 @@
 # Orange Agent Server
 
+当前控制面与 Worker 位于 [services](../services/)，共享引擎位于 [core](../core/)，协调与中继位于 [network](../network/)。本目录保留运行配置、接口契约、模型后端和运维脚本。在这里运行 Cargo 将使用[根工作区](../Cargo.toml)及本目录的 `target/`。历史文档中的独立仓库路径以[单仓说明](../README.md)为准。
+
 首次运行可按[本地环境与恢复手册](docs/engineering/first-run.md)核对依赖，从空目录运行一次真实协议往返并清理测试资源。
 
 **代码实施已开始：** 当前领域、协议、PostgreSQL资金预留切片与SQLite操作恢复已有代码及本机测试，见[实施状态](docs/implementation-status.md)。完整G3/G4—G6尚未完成；下方原文为设计背景，不代表所有工程仍只有文档。

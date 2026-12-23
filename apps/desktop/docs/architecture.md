@@ -1,14 +1,8 @@
-# 桌面仓库实施架构
+# 个人桌面架构
 
-2026-11-05；当前已有E05/E06基础切片与本地Agent执行API，仍不是完整G3桌面端。
+桌面工程位于单仓 `apps/desktop`，以下桌面路径均相对此目录。Flutter 应用位于 `apps/desktop`，经 FRB 2.13.0 调用 `crates/desktop-bridge`。原生桥直接引用根工作区的 `core/` 和 `network/`。构建前按 `config/runtime.lock.json`、`config/orange-network.lock.json` 核验源码、模型目录、配对协议和 Cargo 锁。
 
-## 所有权与调用
-
-`apps/desktop` 是Flutter应用E06；`crates/desktop-bridge` 是Rust桥接E05。Flutter通过FRB 2.13.0的配对生成物调用经过审阅的DTO和命令，Native Assets hook编译/打包Rust库。当前没有额外业务工程、Node BFF或Cargokit拷贝。
-
-G3 迁移期间，桌面从 `config/runtime.lock.json` 和 `config/orange-network.lock.json` 读取两个固定源码快照。旧快照可从单仓导入提交 `9e69996f` 追溯。共享代码只计一次。
-
-桌面虚拟Cargo workspace只有E05，明确排除vendor中的共享workspace，防止其继承桌面错误的依赖定义。依赖锁从已验证Runtime锁出发，增加固定FRB依赖；真实客户端锁记录在桌面根Cargo.lock。E04源码随固定包提供，当前E05并未启动任何模型引擎。
+从[单仓根目录](../../../README.md)导出的桌面工作区仅含桌面及其共享依赖，保留相同的相对路径。macOS 本机模型助手须与 Runtime 同一提交，权重单独导入。历史版本的独立源码副本可在 `7a69b619` 查看。
 
 ## 当前真实接口
 
