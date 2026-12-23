@@ -46,7 +46,7 @@ void main() {
           ? '/api/v1/auth/desktop-supply-sharing'
           : operation == 'refund' || operation == 'remaining'
           ? '/api/v1/auth/desktop-test-refund'
-          : operation == 'checkout'
+          : operation == 'checkout' || operation == 'appeal'
           ? '/api/v1/auth/desktop-test-checkout'
           : '/api/v1/auth/desktop-text-$operation',
     );
@@ -490,17 +490,19 @@ void main() {
 
         final original = await check('pending');
         signal('pending.json', original.units!);
-        for (final state in ['review', 'available']) {
-          await readSignal(state == 'review' ? 'review-ready' : 'income-ready');
+        for (final (state, ready, done) in [
+          ('review', 'review-ready', 'reviewed.json'),
+          ('on_hold', 'income-held', 'held-read.json'),
+          ('review', 'income-reviewable', 'reviewable-read.json'),
+          ('available', 'income-ready', 'credited-income.json'),
+        ]) {
+          await readSignal(ready);
           final entry = await check(state);
           expect(
             [entry.reference, entry.units, entry.eligibleUnix],
             [original.reference, original.units, original.eligibleUnix],
           );
-          signal(
-            state == 'review' ? 'reviewed.json' : 'credited-income.json',
-            true,
-          );
+          signal(done, true);
         }
         await disconnectSupplyLogin(
           handle: handle,
@@ -516,6 +518,27 @@ void main() {
         applicationDataDirectory: storage.path,
       );
       try {
+        final appeal = await beginCheckoutLogin(
+          handle: buyer.handle,
+          localCertificatePem: pem,
+        );
+        await confirmCheckoutLogin(
+          handle: buyer.handle,
+          pairingHandle: appeal.pairingHandle,
+          proof: await proof(appeal, 'appeal'),
+        );
+        final paused = await readCheckoutStatusCatalog(
+          handle: buyer.handle,
+          pairingHandle: appeal.pairingHandle,
+        );
+        expect(paused.spendingPaused, true);
+        expect(paused.restrictedOrders, [originalOrder]);
+        expect(paused.orders.single.orderId, originalOrder);
+        expect(paused.orders.single.state, 'credited');
+        await disconnectCheckoutLogin(
+          handle: buyer.handle,
+          pairingHandle: appeal.pairingHandle,
+        );
         final login = await beginRefundLogin(
           handle: buyer.handle,
           localCertificatePem: pem,
@@ -532,7 +555,23 @@ void main() {
           orderId: originalOrder,
           amountMinor: minor,
         );
+        final restricted = await read();
+        expect(restricted.disputed, true);
+        expect(restricted.maximumMinor, '0');
+        await expectLater(
+          read('1'),
+          throwsA(
+            isA<host.BridgeError>().having(
+              (e) => e.code,
+              'code',
+              'REFUND_CHANGED',
+            ),
+          ),
+        );
+        signal('refund-paused.json', true);
+        await readSignal('refund-resumed');
         final latest = await read();
+        expect(latest.disputed, false);
         expect(latest.latest?.state, 'cancelled');
         final minor = (9000 - spent) ~/ 18;
         expect(latest.maximumMinor, minor.toString());

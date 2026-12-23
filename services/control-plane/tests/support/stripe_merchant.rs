@@ -25,7 +25,13 @@ pub(crate) fn config() -> SandboxConfig {
         webhook_secret: SIGNING.into(),
     }
 }
+type DisputeGate = (
+    tokio::sync::oneshot::Sender<()>,
+    tokio::sync::oneshot::Receiver<()>,
+);
 pub(crate) struct Provider {
+    pub(crate) dispute_state: Mutex<&'static str>,
+    pub(crate) dispute_gate: Mutex<Option<DisputeGate>>,
     pub(crate) refunds: RefundMerchant,
     pub(crate) disputed_order: Mutex<Option<String>>,
     balance: Mutex<HashMap<String, Value>>,
@@ -155,9 +161,15 @@ async fn dispute(
         .expect("fixture dispute")
         .clone()
         .expect("registered charge");
+    let status = *p.dispute_state.lock().expect("merchant disposition");
+    let gate = p.dispute_gate.lock().expect("one delayed read").take();
+    if let Some((arrived, resume)) = gate {
+        arrived.send(()).expect("capture dispute response");
+        resume.await.expect("resume merchant");
+    }
     let suffix = order.replace('-', "");
     Json(
-        json!({"id":id,"object":"dispute","livemode":false,"charge":format!("ch_{suffix}"),"payment_intent":format!("pi_{suffix}"),"amount":500,"currency":if p.mode.load(Ordering::SeqCst)==8 {"jpy"} else {"usd"},"status":"won"}),
+        json!({"id":id,"object":"dispute","livemode":false,"charge":format!("ch_{suffix}"),"payment_intent":format!("pi_{suffix}"),"amount":500,"currency":if p.mode.load(Ordering::SeqCst)==8 {"jpy"} else {"usd"},"status":status}),
     )
 }
 #[derive(Default)]
@@ -302,6 +314,8 @@ pub(crate) async fn start() -> (
     tokio::task::JoinHandle<()>,
 ) {
     let p = Arc::new(Provider {
+        dispute_state: Mutex::new("won"),
+        dispute_gate: Mutex::new(None),
         refunds: Default::default(),
         disputed_order: Mutex::new(None),
         balance: Mutex::new(HashMap::new()),

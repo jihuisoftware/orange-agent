@@ -409,7 +409,7 @@ fn valid_entry(item: &StatementEntry) -> bool {
     }
     let no_dates = item.eligible_unix.is_none() && item.released_unix.is_none();
     match item.state.as_str() {
-        "pending" | "review" | "available" => {
+        "pending" | "review" | "on_hold" | "available" => {
             item.category == "delivered"
                 && item.units.as_deref().and_then(|s| revision(s, 1)).is_some()
                 && item.eligible_unix.as_deref().and_then(valid_timestamp) == Some(recorded + 86400)
@@ -526,6 +526,11 @@ mod statement_tests {
             p["data"][0][key] = v;
             assert!(!valid(p));
         }
+        let mut held = page.clone();
+        held["data"][0]["state"] = json!("on_hold");
+        assert!(valid(held.clone()));
+        held["data"][0]["released_unix"] = json!("1700086900");
+        assert!(!valid(held));
         let mut missing = page.clone();
         missing["data"][0]
             .as_object_mut()

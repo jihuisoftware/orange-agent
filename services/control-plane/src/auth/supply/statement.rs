@@ -53,11 +53,16 @@ pub(super) async fn list(
         };
         let state: String = r.try_get("state")?;
         let units = match state.as_str() {
-            "pending" | "review" | "available" => Some(r.try_get::<i64, _>("units")?.to_string()),
+            "pending" | "review" | "on_hold" | "available" => {
+                Some(r.try_get::<i64, _>("units")?.to_string())
+            }
             "failed" | "cancelled" | "zero" => Some("0".to_owned()),
             _ => None,
         };
-        let eligible_unix = if matches!(state.as_str(), "pending" | "review" | "available") {
+        let eligible_unix = if matches!(
+            state.as_str(),
+            "pending" | "review" | "on_hold" | "available"
+        ) {
             Some(r.try_get::<i64, _>("eligible")?.to_string())
         } else {
             None

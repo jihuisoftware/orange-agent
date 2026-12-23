@@ -87,6 +87,8 @@ async fn buy(c: &Case, app: &Router, remote: &merchant::Provider) -> String {
     order
 }
 
+#[path = "purchase_dispute.rs"]
+mod dispute;
 #[path = "purchase_income.rs"]
 mod income;
 #[path = "purchase_refund.rs"]

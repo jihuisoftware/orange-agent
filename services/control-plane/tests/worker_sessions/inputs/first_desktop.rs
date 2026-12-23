@@ -70,7 +70,7 @@ impl Desktop {
             service,
         }
     }
-    async fn wait_for(&mut self, name: &str) -> PathBuf {
+    pub(super) async fn wait_for(&mut self, name: &str) -> PathBuf {
         let path = self.dir.path().join(name);
         let deadline = tokio::time::Instant::now() + Duration::from_secs(300);
         while !path.exists() {
@@ -86,6 +86,10 @@ impl Desktop {
         }
         path
     }
+    pub(super) fn signal(&self, name: &str) {
+        std::fs::File::create_new(self.dir.path().join(name)).expect("desktop signal");
+    }
+
     async fn pair(&mut self, c: &Case, role: &str, scope: &str) {
         let path = self.wait_for(&format!("{role}.json")).await;
         let dir = &self.dir;
@@ -202,11 +206,16 @@ impl Desktop {
             income::mature(c, job, units).await;
             std::fs::File::create_new(self.dir.path().join("review-ready")).expect("review signal");
             self.wait_for("reviewed.json").await;
-            income::release(c, job, units).await;
+            income::release(c, purchase, &mut self).await;
             std::fs::File::create_new(self.dir.path().join("income-ready")).expect("income signal");
             self.wait_for("credited-income.json").await;
             Self::check_cancelled(c).await;
+            dispute::reopen(c, purchase).await;
+            self.pair(c, "appeal", "checkout:test").await;
             self.pair(c, "remaining", "refund:test").await;
+            self.wait_for("refund-paused.json").await;
+            dispute::recover(c, purchase).await;
+            self.signal("refund-resumed");
             let path = self.wait_for("return-held.json").await;
             let id: String =
                 serde_json::from_slice(&std::fs::read(path).expect("refund reference"))
@@ -239,14 +248,14 @@ impl Desktop {
         .fetch_one(c.f.d.store.pool())
         .await
         .expect("closed test grants");
-        assert_eq!(revoked, if income.is_some() { 5 } else { 4 });
+        assert_eq!(revoked, if income.is_some() { 6 } else { 4 });
         let owner_closed:bool=sqlx::query_scalar("SELECT EXISTS(SELECT FROM personal_job_grants WHERE owner_id=$1 AND revoked AND desktop_scope='supply:sharing')").bind(&c.f.d.owner).fetch_one(c.f.d.store.pool()).await.expect("owner disconnected");
         assert!(owner_closed);
         if let Some(Settlement { units, .. }) = income {
             let closed:bool=sqlx::query_scalar("SELECT count(*)=1 AND bool_and(revoked) FROM personal_job_grants WHERE owner_id=$1 AND desktop_scope='supply:statement'").bind(&c.f.d.owner).fetch_one(c.f.d.store.pool()).await.expect("statement disconnected");
             assert!(closed);
             println!(
-                "PERSONAL_INCOME desktop=true public=true states=pending,review,available released={units} postings=1 withdrawable=false grants_closed=7"
+                "PERSONAL_INCOME desktop=true public=true states=pending,review,on_hold,review,available released={units} postings=1 withdrawable=false grants_closed=8"
             );
             return;
         }

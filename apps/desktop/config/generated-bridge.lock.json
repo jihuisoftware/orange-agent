@@ -113,7 +113,7 @@
     "crates/desktop-bridge/src/host/personal_stream.rs": "1b49421ac7e009b04201e4ef669787a9f16604253a15b35f0d059ccb0202e1e3",
     "crates/desktop-bridge/src/host/personal_supply/reviews.rs": "801ddafce898477b90858f1551d398bb3871b07322aa057085db26ab3b144595",
     "crates/desktop-bridge/src/host/personal_supply/sharing.rs": "bc885b317e8ce5876ef03a513bd9b2b8d0984cc5cdf9f2e4db2354f0605542a9",
-    "crates/desktop-bridge/src/host/personal_supply.rs": "f3ce8a74bff479dbbe8756cab6f6c8961f59f5c4774afd9de38bbaa5fc6d8ef5",
+    "crates/desktop-bridge/src/host/personal_supply.rs": "c9eae91648372aa11de9c76ac9b1322bc0413a49a5194f65f9ca7f20b440da85",
     "crates/desktop-bridge/src/host/personal_wallet.rs": "27e9fff1b277970e0096f0a54bc6b4f2088d04d5e75016eacc48405112698a16",
     "crates/desktop-bridge/src/host/project_desk/git.rs": "5315b30d154bc0bda1ca63e8eb452451ff897cb8e3ae1eccadd6ee4898f9f3e8",
     "crates/desktop-bridge/src/host/project_desk/goals/assessment/review_patch.rs": "1c993f8a002c27e94377151dda9a087c80a946746e4c100e81f1ddf976a4a86e",

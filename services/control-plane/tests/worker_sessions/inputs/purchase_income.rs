@@ -38,7 +38,8 @@ pub(super) async fn mature(c: &Case, job: &str, units: i64) {
     assert_eq!(first.expect("first scan") + second.expect("racing scan"), 1);
 }
 
-pub(super) async fn release(c: &Case, job: &str, units: i64) {
+pub(super) async fn release(c: &Case, purchase: &Settlement<'_>, desktop: &mut Desktop) {
+    let (job, units) = (purchase.job, purchase.units);
     let db = &c.f.d.store;
     let pool = db.pool();
     let owner = &c.f.d.owner;
@@ -102,6 +103,24 @@ pub(super) async fn release(c: &Case, job: &str, units: i64) {
         .await;
     let execute = json!({"payload_digest":action["payload_digest"],"policy_version":action["policy_version"]});
 
+    // Approval alone must not allow a release when the funding lot
+    // becomes disputed between independent approval and execution.
+    dispute::hold(c, purchase).await;
+    finance
+        .call(
+            &finance.maker,
+            "POST",
+            &format!("{base}/execute"),
+            &approved,
+            execute.clone(),
+            409,
+        )
+        .await;
+    desktop.signal("income-held");
+    desktop.wait_for("held-read.json").await;
+    dispute::clear(c, purchase).await;
+    desktop.signal("income-reviewable");
+    desktop.wait_for("reviewable-read.json").await;
     finance
         .call(
             &finance.maker,

@@ -122,10 +122,20 @@ pub(super) async fn notify(
             return Err(Error::Conflict);
         }
     } else {
+        // An earlier clearance says nothing about a new notice (e.g. an
+        // appeal). Invalidate an in-flight read in this same transaction.
+        // Exact duplicates above neither pause spending nor disturb a claim.
         if let Some(f) = &fact {
-            policy(&mut tx, merchant, id, &w, f, !cleared(w.try_get("state")?)).await?;
+            policy(&mut tx, merchant, id, &w, f, true).await?;
         }
-        sqlx::query("UPDATE test_dispute_work SET notified=notified+1,next_check=clock_timestamp() WHERE merchant_id=$1 AND dispute_id=$2").bind(merchant).bind(id).execute(&mut *tx).await?;
+        sqlx::query(
+            "UPDATE test_dispute_work SET notified=notified+1, state='unverified',
+            claim_until=NULL,next_check=clock_timestamp() WHERE merchant_id=$1 AND dispute_id=$2",
+        )
+        .bind(merchant)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     }
     tx.commit().await?;
     Ok(())
@@ -154,8 +164,8 @@ impl Payments {
             .await?;
         let fact = source(&mut tx, merchant, charge).await?;
         lock_owner(&mut tx, fact.as_ref()).await?;
-        let current=sqlx::query("SELECT * FROM test_dispute_work WHERE merchant_id=$1 AND dispute_id=$2 AND generation=$3 AND claim_until>clock_timestamp() FOR UPDATE")
-            .bind(merchant).bind(id).bind(generation).fetch_optional(&mut *tx).await?;
+        let current=sqlx::query("SELECT * FROM test_dispute_work WHERE merchant_id=$1 AND dispute_id=$2 AND generation=$3 AND notified=$4 AND claim_until>clock_timestamp() FOR UPDATE")
+            .bind(merchant).bind(id).bind(generation).bind(notified).fetch_optional(&mut *tx).await?;
         let Some(w) = current else {
             return Ok(true);
         };

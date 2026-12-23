@@ -33,6 +33,10 @@ SELECT w.earned::text AS available, w.pending_earned::text AS pending,w.reserved
                            AND EXISTS(SELECT FROM ledger_entries l WHERE l.transaction_id=r.transaction_id
                               AND l.account=$1||':earned:pending' AND l.amount=-e.units)
                            THEN 'available' ELSE 'unconfirmed' END
+                    WHEN EXISTS (SELECT FROM test_job_lot_allocations a
+                        JOIN test_dispute_work d USING(order_id)
+                        WHERE a.job_id=i.job_id AND a.charged>0 AND d.blocks_spend)
+                        THEN 'on_hold'
                     WHEN e.eligible_at<=t.now THEN 'review' ELSE 'pending' END
              ELSE 'unconfirmed' END
     ELSE 'unconfirmed' END AS state

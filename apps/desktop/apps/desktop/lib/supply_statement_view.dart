@@ -45,6 +45,7 @@ class SupplyStatementView extends StatelessWidget {
   Widget _entry(BuildContext context, StatementEntry item) {
     final (title, icon) = switch (item.state) {
       'pending' => ('待确认', Icons.schedule),
+      'on_hold' => ('暂缓入账', Icons.pause_circle_outline),
       'review' => ('等待复核', Icons.fact_check_outlined),
       'available' => ('已入账', Icons.check_circle_outline),
       'zero' => ('交付无收益', Icons.remove_circle_outline),
@@ -56,6 +57,7 @@ class SupplyStatementView extends StatelessWidget {
     final amount = item.units;
     final description = switch (item.state) {
       'pending' => '可复核时间 ${_when(item.eligibleUnix!)}，到期后仍需复核。',
+      'on_hold' => '平台正在核对这笔结算，收益暂不可用。核对结束后仍需复核。',
       'review' => '已进入复核期，尚不可消费。',
       'available' => '入账时间 ${_when(item.releasedUnix!)}。当前可用金额以余额为准。',
       'zero' => '任务已交付，供给方本次入账为零。',

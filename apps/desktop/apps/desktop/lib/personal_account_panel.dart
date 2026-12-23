@@ -425,6 +425,13 @@ class PersonalAccountPanelState extends State<PersonalAccountPanel>
             const Text('算力提供者 · 只读收益'),
             SelectableText('供给账户 ${income.ownerId}'),
             if (income.data.isEmpty) const Text('暂无供给收益记录'),
+            if (widget.showStatement != null &&
+                income.data.any((item) => item.state != 'available'))
+              TextButton.icon(
+                onPressed: widget.showStatement,
+                icon: const Icon(Icons.receipt_long_outlined),
+                label: const Text('查看完整供给账单，核对暂缓入账的收益'),
+              ),
             for (final item in income.data)
               ListTile(
                 title: Text(

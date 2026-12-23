@@ -1863,6 +1863,7 @@
             "enum": [
               "pending",
               "review",
+              "on_hold",
               "available",
               "failed",
               "cancelled",
@@ -1914,7 +1915,7 @@
           }
         },
         "additionalProperties": false,
-        "description": "Reference is private to the original provider. A historical available row is a past posting, not a current wallet balance.",
+        "description": "Reference is private to the original provider. An on_hold row remains pending until settlement checks clear and release is approved. An available row records a historical posting. See the current wallet for spendable credits.",
         "oneOf": [
           {
             "properties": {
@@ -1922,7 +1923,8 @@
                 "type": "string",
                 "enum": [
                   "pending",
-                  "review"
+                  "review",
+                  "on_hold"
                 ]
               },
               "units": {
@@ -2121,7 +2123,7 @@
           }
         },
         "additionalProperties": false,
-        "description": "One account snapshot. Only available can be spent. Pending includes review. Balance buckets are independent of the filter and page."
+        "description": "One account snapshot. Only available can be spent. Pending includes review and on_hold. Balance buckets are independent of the filter and page."
       }
     }
   }

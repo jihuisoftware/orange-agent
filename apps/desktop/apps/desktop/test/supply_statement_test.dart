@@ -17,7 +17,7 @@ const _cursor = '10854441-0279-4616-8c13-f3146cdd16b1';
 const _amount = '9007199254740993';
 
 StatementEntry entry(String state) {
-  final earned = {'pending', 'review', 'available'}.contains(state);
+  final earned = {'pending', 'review', 'on_hold', 'available'}.contains(state);
   return StatementEntry(
     reference: _cursor,
     category: {'failed', 'cancelled'}.contains(state)
@@ -254,7 +254,13 @@ void main() {
             body: SingleChildScrollView(
               child: SupplyStatementView(
                 page: statement(
-                  states: ['review', 'reversed', 'unconfirmed', 'zero'],
+                  states: [
+                    'review',
+                    'on_hold',
+                    'reversed',
+                    'unconfirmed',
+                    'zero',
+                  ],
                 ),
               ),
             ),
@@ -262,6 +268,7 @@ void main() {
         ),
       );
       expect(find.text('等待复核'), findsOneWidget);
+      expect(find.text('暂缓入账'), findsOneWidget);
       expect(find.textContaining('尚不可消费'), findsOneWidget);
       expect(find.text('结算已冲正'), findsOneWidget);
       expect(find.text('记录待核实'), findsOneWidget);
