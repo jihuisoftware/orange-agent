@@ -67,7 +67,13 @@ pub fn inspect(data: &[u8]) -> Result<ImageContent, ImageError> {
     let mut reader = png::Decoder::new(Cursor::new(data)).read_info()?;
     let mut pixels = vec![0; PIXELS];
     let frame = reader.next_frame(&mut pixels)?;
-    if frame.buffer_size() != PIXELS || pixels.chunks_exact(3).all(|pixel| pixel == &pixels[..3]) {
+    if frame.buffer_size() != PIXELS
+        || pixels
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .all(|pixel| pixel == &pixels[..3])
+    {
         return Err(ImageError::Pixels);
     }
     reader.finish()?;

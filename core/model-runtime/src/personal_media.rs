@@ -89,8 +89,8 @@ fn wave(b: &[u8]) -> Result<Details, Error> {
     let mut peaks = vec![0u16; 96];
     for (i, frame) in b[44..].chunks_exact(block as usize).enumerate() {
         let n = i * 96 / (frames as usize);
-        for sample in frame.chunks_exact(2) {
-            let value = i16::from_le_bytes([sample[0], sample[1]]).unsigned_abs();
+        for &sample in frame.as_chunks::<2>().0 {
+            let value = i16::from_le_bytes(sample).unsigned_abs();
             peaks[n] = peaks[n].max(value);
         }
     }
