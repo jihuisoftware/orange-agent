@@ -137,9 +137,10 @@ def build_app():
     env['PATH']=str(bindir)+':'+env['PATH']
     require(cmd('rustc','-V',env=env).startswith(b'rustc 1.98.1 '),'Desktop compiler changed')
     rev=cmd('git','-C',TOOLS/'flutter','rev-parse','HEAD').decode().strip()
-    pin=json.loads((SRC/'desktop/config/flutter.lock.json').read_bytes())
+    client=SRC/'desktop/apps/desktop'
+    pin=json.loads((client/'config/flutter.lock.json').read_bytes())
     require(rev==pin['framework_revision'],'Flutter revision mismatch')
-    app=SRC/'desktop/apps/desktop'
+    app=client/'apps/desktop'
     flutter=['flutter','--suppress-analytics','--no-version-check']
     compile_step('pub',flutter+['pub','get','--offline','--enforce-lockfile'],app,env)
     compile_step('desktop',flutter+['build','linux','--release','--no-pub'],app,env)

@@ -79,25 +79,28 @@ def main():
     pin=json.loads((ROOT/"config/personal-media-api.lock.json").read_bytes(),object_pairs_hook=unique)
     source=pin["producer_commit"]
     runtime=json.loads((ROOT/"config/runtime.lock.json").read_bytes())
-    require(pin["producer_repository"]=="orange-agent-server" and re.fullmatch("[a-f0-9]{40}",source)
-        and pin["source"]=="contracts/openapi/personal-media.v1.json"
+    require(pin["producer_repository"]=="orange-agent" and re.fullmatch("[a-f0-9]{40}",source)
+        and pin["source"]=="server/contracts/openapi/personal-media.v1.json"
         and pin["snapshot"]=="contracts/personal-account/media.v1.json"
         and pin["runtime_commit"]==runtime["origin_commit"]==source,"source binding")
     raw=(ROOT/pin["snapshot"]).read_bytes()
     require(hashlib.sha256(raw).hexdigest()==pin["sha256"],"snapshot")
     check(json.loads(raw,object_pairs_hook=unique))
-    vendor=ROOT/runtime["vendor_directory"]
+    workspace=ROOT.parents[1]
     def dependencies(lock):
         return {(v["name"],v["version"]):v.get("checksum") for v in tomllib.loads(lock.read_text())["package"]}
-    upstream=dependencies(vendor/"Cargo.lock")
-    desktop=dependencies(ROOT/"Cargo.lock")
+    # Decoder pins come from the verified root or scoped desktop lock.
+    from shared_inputs import verify
+    verify()
+    upstream={(name,version):digest for name,version,digest in pin["decoder_checksums"]}
+    desktop=dependencies(workspace/"Cargo.lock")
     for item in ["png","crc32fast","fdeflate","flate2","miniz_oxide","simd-adler32","zlib-rs"]:
         selected=[k for k in desktop if k[0]==item]
         require(selected and all(desktop[k] and desktop[k]==upstream.get(k) for k in selected),"decoder "+item)
     if repo:
         require(subprocess.check_output(["git","show",source+":"+pin["source"]],cwd=repo)==raw,"different producer")
-        for name in ("crates/protocol/src/personal_media.rs","crates/model-runtime/src/personal_media.rs"):
-            require(subprocess.check_output(["git","show",source+":"+name],cwd=repo)==(vendor/name).read_bytes(),"shared decoder")
+        for name in ("core/protocol/src/personal_media.rs","core/model-runtime/src/personal_media.rs"):
+            require(subprocess.check_output(["git","show",source+":"+name],cwd=repo)==(workspace/name).read_bytes(),"shared decoder")
     print("PASS private attachment scope, formats, original version, consent, limits and seven decoder dependencies",source)
 
 

@@ -18,8 +18,8 @@ def main():
     if args.summary_only and args.schedule_ui:cli.error("Choose a combined or standalone acceptance")
     server=args.server_repo.resolve(strict=True)
     desktop=subprocess.check_output(["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip()
-    lock=json.loads(subprocess.check_output(["git","show",desktop+":config/runtime.lock.json"],cwd=ROOT))
-    raw=subprocess.check_output(["git","show",lock["origin_commit"]+":config/local-model.lock.json"],cwd=server)
+    lock=json.loads(subprocess.check_output(["git","show",desktop+":./config/runtime.lock.json"],cwd=ROOT))
+    raw=subprocess.check_output(["git","show",lock["origin_commit"]+":server/config/local-model.lock.json"],cwd=server)
     model=json.loads(raw)["model"]
     assert model["sha256"]=="74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db" and model["bytes"]==491400032
     weight=args.model_runtime_root.resolve(strict=True)/(model["sha256"]+".gguf")

@@ -11,6 +11,7 @@ from pathlib import Path
 import platform
 import plistlib
 import re
+import runpy
 import stat
 import shutil
 import subprocess
@@ -37,9 +38,9 @@ def build():
     subprocess.run([sys.executable, "-B", ROOT / "scripts/verify-wallet-activity-contract.py"], check=True)
     env,tools=tool_environment()
     env.update(FLUTTER_MACOS_ARM64_ONLY="true",CARGO_NET_OFFLINE="true",CARGO_INCREMENTAL="0",ZERO_AR_DATE="1",TZ="UTC",
-               RUSTFLAGS="--remap-path-prefix="+str(ROOT)+"=/orange-desktop",
-               CFLAGS="-ffile-prefix-map="+str(ROOT)+"=/orange-desktop",
-               CXXFLAGS="-ffile-prefix-map="+str(ROOT)+"=/orange-desktop")
+               RUSTFLAGS="--remap-path-prefix="+str(ROOT.parents[1])+"=/orange-workspace",
+               CFLAGS="-ffile-prefix-map="+str(ROOT.parents[1])+"=/orange-workspace",
+               CXXFLAGS="-ffile-prefix-map="+str(ROOT.parents[1])+"=/orange-workspace")
     lock=json.loads((ROOT/"config/flutter.lock.json").read_bytes())
     found=json.loads(subprocess.check_output([tools["flutter"],"--suppress-analytics","--version","--machine"],env=env,cwd=ROOT))
     if any(found[field]!=lock[key] for field,key in [("frameworkVersion","version"),("frameworkRevision","framework_revision"),("dartSdkVersion","dart_version")]):
@@ -72,7 +73,7 @@ def inspect(app, *, lock_source=None):
             raise ValueError("Full desktop commit required for Worker lock audit")
         # Pre-import receipts point to the original desktop repository root.
         prefix = "apps/desktop/" if subprocess.check_output(
-            ["git","ls-tree","--full-tree",lock_source,"--","apps/desktop/Cargo.toml"],cwd=ROOT
+            ["git","ls-tree","--full-tree",lock_source,"--","apps/desktop/config/personal-worker.lock.json"],cwd=ROOT
         ) else ""
         raw=subprocess.check_output(["git","show",f"{lock_source}:{prefix}{lock}"],cwd=ROOT)
     worker_pin=json.loads(raw)
@@ -145,7 +146,7 @@ def package_locked(commit,epoch,distribution,checkpoint):
         scratch=Path(tmp)
         seen=[];archives=[];probes=[]
         for i in range(2):
-            tree=scratch/str(i);tree.mkdir(mode=0o700)
+            stage=scratch/str(i);tree=stage/"apps/desktop"
             if i==0 and checkpoint.exists():
                 record=json.loads((checkpoint/"receipt.json").read_bytes())
                 cached=checkpoint/"first.tar.gz"
@@ -161,9 +162,8 @@ def package_locked(commit,epoch,distribution,checkpoint):
                 if digest(target)!=record["sha256"] or probes[0]!=record["verification"]:
                     raise ValueError("First desktop build no longer matches its installation probe")
                 continue
-            with tempfile.TemporaryFile() as stream:
-                subprocess.run(["git","archive",commit,"--","."],cwd=ROOT,stdout=stream,check=True);stream.seek(0)
-                with tarfile.open(fileobj=stream) as tar:tar.extractall(tree,filter="data")
+            shared=runpy.run_path(str(ROOT.parents[1]/"scripts/export_shared_workspace.py"))
+            shared["export"](stage,commit,"desktop")
             (tree/".local").mkdir(mode=0o700)
             for name in ("toolchains","pub-cache","model-bundle"):
                 subprocess.run(["cp","-cR",(ROOT/".local"/name).resolve(strict=True),tree/".local"/name],check=True)

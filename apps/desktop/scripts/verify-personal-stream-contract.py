@@ -72,8 +72,8 @@ def main():
     pin=json.loads((ROOT/"config/personal-stream-api.lock.json").read_bytes(),object_pairs_hook=unique)
     source=pin["producer_commit"]
     runtime=json.loads((ROOT/"config/runtime.lock.json").read_bytes())
-    require(pin["producer_repository"]=="orange-agent-server" and re.fullmatch("[a-f0-9]{40}",source)
-        and pin["source"]=="contracts/openapi/personal-text-stream.v1.json"
+    require(pin["producer_repository"]=="orange-agent" and re.fullmatch("[a-f0-9]{40}",source)
+        and pin["source"]=="server/contracts/openapi/personal-text-stream.v1.json"
         and pin["snapshot"]=="contracts/personal-account/text-stream.v1.json"
         and pin["runtime_commit"]==runtime["origin_commit"]==source,"contract origin")
     data=(ROOT/pin["snapshot"]).read_bytes()
@@ -81,9 +81,9 @@ def main():
     check(json.loads(data,object_pairs_hook=unique))
     if repo:
         require(subprocess.check_output(["git","show",source+":"+pin["source"]],cwd=repo)==data,"producer")
-        for name in ["crates/protocol/src/personal_stream.rs","crates/protocol/generation.lock.json","contracts/proto/worker.proto","crates/model-runtime/src/llama.rs"]:
+        for name in ["core/protocol/src/personal_stream.rs","core/protocol/generation.lock.json","server/contracts/proto/worker.proto","core/model-runtime/src/llama.rs"]:
             raw=subprocess.check_output(["git","show",source+":"+name],cwd=repo)
-            require(raw==(ROOT/runtime["vendor_directory"]/name).read_bytes(),"Runtime "+name)
+            require(raw==(ROOT.parents[1]/name).read_bytes(),"Runtime "+name)
     print("PASS isolated preview contract, attempt scope, job watermark and committed result",source)
 
 

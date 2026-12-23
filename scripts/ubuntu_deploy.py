@@ -47,7 +47,7 @@ def local_status():
         head=git(repo,'rev-parse','HEAD').decode().strip()
         return dict(path=str(repo.relative_to(TOP)),commit=head,
                     branch=git(repo,'branch','--show-current').decode().strip(),
-                    changed=bool(git(repo,'status','--porcelain','--','.')))
+                    changed=bool(git(TOP,'status','--porcelain','--',repo.relative_to(TOP),'Cargo.toml','Cargo.lock','core','network','services','server/contracts','server/config')))
     return dict(version=version(CLIENT),desktop=checkout(CLIENT),server=checkout(SERVER),
                 runtime=json.loads((CLIENT/'config/runtime.lock.json').read_text())['origin_commit'])
 
@@ -136,12 +136,11 @@ def cache(dest):
     cargo=Path.home()/'.cargo/registry'
     pub=CLIENT/'.local/pub-cache'
     crates={}
-    for repo in [CLIENT,SERVER]:
-        for p in tomllib.loads((repo/'Cargo.lock').read_text())['package']:
-            if 'source' not in p:
-                continue
-            require(p['source']=='registry+https://github.com/rust-lang/crates.io-index','Unexpected source')
-            crates[(p['name'],p['version'])]=p['checksum']
+    for p in tomllib.loads((TOP/'Cargo.lock').read_text())['package']:
+        if 'source' not in p:
+            continue
+        require(p['source']=='registry+https://github.com/rust-lang/crates.io-index','Unexpected source')
+        crates[(p['name'],p['version'])]=p['checksum']
     def add(src,target,digest=None):
         require(src.is_file() and not src.is_symlink() and (not digest or sha(src)==digest),f'Cache mismatch: {src.name}')
         target.parent.mkdir(parents=True,exist_ok=True)
@@ -197,61 +196,23 @@ def tools(folder):
 
 
 def snapshot(root):
-    vendor=json.loads((CLIENT/'config/runtime.lock.json').read_text())['vendor_directory']
-    require(re.fullmatch('vendor/runtime-[a-f0-9]{7,40}',vendor),'Runtime pin')
-    network=json.loads((CLIENT/'config/orange-network.lock.json').read_bytes())
-    network_dir=network['vendor_directory']
-    require(re.fullmatch('vendor/network-[a-f0-9]{12}',network_dir),'Orange Network pin')
-    common=['Cargo.lock','Cargo.toml']
-    client=common+[vendor,network_dir,'scripts/network-source.py','crates/desktop-bridge','config','contracts','scripts/import-runtime.py',
-        'scripts/model-bundle-fingerprint.py','scripts/model_bundle.py','apps/desktop/lib','apps/desktop/hook',
-        'apps/desktop/linux','apps/desktop/assets','apps/desktop/pubspec.lock','apps/desktop/pubspec.yaml']
-    server=common+['crates/domain','crates/protocol','crates/model-runtime','crates/platform-files',
-        'crates/orange-network','crates/orange-network-protocol',
-        'services/worker/Cargo.toml',
-        'services/worker/src',
-        'contracts/personal-node','contracts/proto','contracts/json-schema','contracts/fixtures',
-        'contracts/registry','config/local-*.json','config/transcription-probe.v1.json',
-        'backends/orange_inference_backends/*.py','distribution/personal/linux-node.py',
-        'distribution/personal/switch-node.py','distribution/personal/nearby-pair.py',
-        'distribution/personal/dev-host.py']
-    # Record both components at one immutable revision, even if HEAD moves.
+    shared=runpy.run_path(str(TOP/'scripts/export_shared_workspace.py'))
     revision=git(TOP,'rev-parse','HEAD').decode().strip()
     facts={'files':{}}
-    for repo,role,paths in ((SERVER,'server',server),(CLIENT,'desktop',client)):
-        rev=revision
-        require(not git(repo,'status','--porcelain','--',*paths),role+' build inputs have uncommitted edits')
-        facts[role]=rev
+    for role,scope in (('server','node'),('desktop','desktop')):
+        paths=shared['inputs'](scope,linux=True)
+        require(not git(TOP,'status','--porcelain','--',*paths),role+' build inputs have uncommitted edits')
         target=root/role
-        target.mkdir()
-        # git archive receives explicit source directories, never .local or untracked files.
-        with tempfile.TemporaryFile() as f:
-            subprocess.run(['git','-C',repo,'archive',rev,'--',*paths],stdout=f,check=True)
-            f.seek(0)
-            subprocess.run(['tar','xf','-','-C',target],stdin=f,check=True)
+        shared['export'](target,revision,scope,linux=True)
+        facts[role]=revision
         if role=='server':
+            # Keep the node deployment entry points at their stable transport paths.
+            (target/'server/distribution').rename(target/'distribution')
             proto=Path(os.environ.get('PROTOC_INCLUDE','/opt/homebrew/include'))/'google/protobuf/timestamp.proto'
             require(sha(proto)=='fa6c44dca2c90a2aaf3a1e4776cef2e9177f70fba365f236269f0f41ac166c96','Need Protobuf 36.2 timestamp.proto')
-            dest=target/'contracts/proto/google/protobuf/timestamp.proto'
+            dest=target/'server/contracts/proto/google/protobuf/timestamp.proto'
             dest.parent.mkdir(exist_ok=True,parents=True)
             shutil.copyfile(proto,dest)
-            # Export only the node's workspace. Metadata prunes unused lock entries;
-            # no dependency absent from the committed lock may enter the build.
-            cargo=target/'Cargo.toml'
-            members=['crates/'+n for n in ('domain','protocol','model-runtime','platform-files','orange-network','orange-network-protocol')]+['services/worker']
-            cargo.write_text(re.sub(r'^members = .*$', 'members = '+json.dumps(members),cargo.read_text(),1,re.M))
-            lock=target/'Cargo.lock'
-            def ids():
-                return {(p['name'],p['version'],p.get('source'),p.get('checksum'))
-                        for p in tomllib.loads(lock.read_text())['package']}
-            allowed=ids()
-            subprocess.run(['rustup','run','1.97.1','cargo','metadata','--offline','--format-version','1'],
-                           cwd=target,check=True,stdout=subprocess.DEVNULL)
-            require(ids()<=allowed,'Node dependencies changed')
-        else:
-            subprocess.run([sys.executable,'-B',target/'scripts/network-source.py','--server',SERVER],check=True,cwd=target)
-            subprocess.run(['rustup','run','1.98.1','cargo','metadata','--locked','--offline','--format-version','1'],
-                           cwd=target,check=True,stdout=subprocess.DEVNULL)
         for p in sorted(target.rglob('*')):
             require(not p.is_symlink(),'Unexpected source link')
             if not p.is_file():
@@ -261,7 +222,7 @@ def snapshot(root):
                     and p.suffix not in ('.gguf','.key','.pem','.p12','.sqlite'),f'Unexpected payload {rel}')
             facts['files'][rel.as_posix()]=sha(p)
     require(git(TOP,'rev-parse','HEAD').decode().strip()==revision, 'Checkout changed during export')
-    facts['version']=version(root/'desktop')
+    facts['version']=version(root/'desktop/apps/desktop')
     data=json.dumps(facts,sort_keys=True,indent=2).encode()
     (root/'inputs.json').write_bytes(data)
     return hashlib.sha256(data).hexdigest(),facts

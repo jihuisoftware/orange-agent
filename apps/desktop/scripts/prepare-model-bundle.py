@@ -36,9 +36,9 @@ def main():
     commit = approved['backend']['commit']
     subprocess.run(['git', '-C', str(args.backend_checkout), 'cat-file', '-e', commit + '^{commit}'], check=True)
     environment, tools = tool_environment()
-    environment['CARGO_TARGET_DIR'] = str(ROOT / '.local/model-host-target')
-    subprocess.run([str(tools['cargo']), 'build', '--manifest-path', str(ROOT / runtime['vendor_directory'] / 'Cargo.toml'), '-p', 'orange-model-runtime', '--bin', 'orange-model-host', '--locked', '--offline'], env=environment, check=True)
-    host = ROOT / '.local/model-host-target/debug/orange-model-host'
+    environment['CARGO_TARGET_DIR'] = str(ROOT / 'target')
+    subprocess.run([str(tools['cargo']), 'build', '--manifest-path', str(ROOT.parents[1] / 'Cargo.toml'), '-p', 'orange-model-runtime', '--bin', 'orange-model-host', '--locked', '--offline'], env=environment, check=True)
+    host = ROOT / 'target/debug/orange-model-host'
     STAGED.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='model-bundle-stage-', dir=STAGED.parent) as temporary:
         stage = Path(temporary) / 'payload'

@@ -107,16 +107,16 @@ def check_dialogue(server):
 def check_directory(server, runtime):
     pin=json.loads((ROOT/"config/personal-directory-api.lock.json").read_bytes(),object_pairs_hook=unique)
     commit=pin["producer_commit"]
-    if (pin["producer_repository"]!="orange-agent-server" or not re.fullmatch("[a-f0-9]{40}",commit)
-            or pin["runtime_commit"]!=runtime["origin_commit"] or pin["source"]!="contracts/openapi/personal-directory.v1.json"
+    if (pin["producer_repository"]!="orange-agent" or not re.fullmatch("[a-f0-9]{40}",commit)
+            or pin["runtime_commit"]!=runtime["origin_commit"] or pin["source"]!="server/contracts/openapi/personal-directory.v1.json"
             or pin["snapshot"]!="contracts/personal-account/directory.v1.json"):
         raise ValueError("Invalid directory contract provenance")
     raw=(ROOT/pin["snapshot"]).read_bytes()
     if hashlib.sha256(raw).hexdigest()!=pin["sha256"]:
         raise ValueError("Personal directory digest mismatch")
     if server:
-        src="crates/protocol/src/personal_sharing.rs"
-        for path,body in [(pin["source"],raw),(src,(ROOT/runtime["vendor_directory"]/src).read_bytes())]:
+        src="core/protocol/src/personal_sharing.rs"
+        for path,body in [(pin["source"],raw),(src,(ROOT.parents[1]/src).read_bytes())]:
             if subprocess.check_output(["git","show",commit+":"+path],cwd=server)!=body:
                 raise ValueError("Personal directory differs from producer")
     api=json.loads(raw,object_pairs_hook=unique)
@@ -171,8 +171,8 @@ def main():
     check_dialogue(repo)
     pin = json.loads((ROOT / "config/personal-order-api.lock.json").read_bytes(),object_pairs_hook=unique)
     runtime = json.loads((ROOT / "config/runtime.lock.json").read_bytes())
-    if (pin["producer_repository"] != "orange-agent-server" or not re.fullmatch("[a-f0-9]{40}",pin["producer_commit"])
-            or pin["source"] != "contracts/openapi/personal-text-order.v1.json"
+    if (pin["producer_repository"] != "orange-agent" or not re.fullmatch("[a-f0-9]{40}",pin["producer_commit"])
+            or pin["source"] != "server/contracts/openapi/personal-text-order.v1.json"
             or pin["snapshot"] != "contracts/personal-account/text-order.v1.json"
             or pin["runtime_commit"] != runtime["origin_commit"]):
         raise ValueError("Invalid order contract provenance")
@@ -180,8 +180,8 @@ def main():
     if hashlib.sha256(raw).hexdigest() != pin["sha256"]:
         raise ValueError("Order API snapshot digest mismatch")
     if repo is not None:
-        for path, expected in [(pin["source"], raw),("crates/protocol/src/personal_order.rs",
-                (ROOT / runtime["vendor_directory"] / "crates/protocol/src/personal_order.rs").read_bytes())]:
+        for path, expected in [(pin["source"], raw),("core/protocol/src/personal_order.rs",
+                (ROOT.parents[1] / "core/protocol/src/personal_order.rs").read_bytes())]:
             if subprocess.check_output(["git","show",pin["producer_commit"] + ":" + path],cwd=repo) != expected:
                 raise ValueError("Order contract diverged from pinned producer")
     check(json.loads(raw, object_pairs_hook=unique))

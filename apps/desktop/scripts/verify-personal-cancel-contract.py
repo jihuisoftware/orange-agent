@@ -68,8 +68,8 @@ def main():
     pin=json.loads((ROOT/"config/personal-cancel-api.lock.json").read_bytes(),object_pairs_hook=unique)
     source=pin["producer_commit"]
     runtime=json.loads((ROOT/"config/runtime.lock.json").read_bytes())
-    require(pin["producer_repository"]=="orange-agent-server" and re.fullmatch("[a-f0-9]{40}",source)
-        and pin["source"]=="contracts/openapi/personal-text-cancel.v1.json"
+    require(pin["producer_repository"]=="orange-agent" and re.fullmatch("[a-f0-9]{40}",source)
+        and pin["source"]=="server/contracts/openapi/personal-text-cancel.v1.json"
         and pin["snapshot"]=="contracts/personal-account/text-cancel.v1.json"
         and pin["runtime_commit"]==runtime["origin_commit"],"contract origin")
     data=(ROOT/pin["snapshot"]).read_bytes()
@@ -77,7 +77,7 @@ def main():
     check(json.loads(data,object_pairs_hook=unique))
     if repo:
         require(subprocess.check_output(["git","show",source+":"+pin["source"]],cwd=repo)==data,"producer")
-        subprocess.run(["git","diff","--quiet",pin["runtime_commit"],source,"--","crates","Cargo.lock","Cargo.toml","contracts/proto"],cwd=repo,check=True)
+        subprocess.run(["git","diff","--quiet",pin["runtime_commit"],source,"--","core","Cargo.lock","Cargo.toml","server/contracts/proto"],cwd=repo,check=True)
     print("PASS dedicated cancellation authorization, exact consent and versioned writes",source)
 
 

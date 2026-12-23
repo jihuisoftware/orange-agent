@@ -66,18 +66,18 @@ def main():
     runtime = json.loads((ROOT/"config/runtime.lock.json").read_bytes(),object_pairs_hook=unique)
     rev = pin["producer_commit"]
     require(re.fullmatch("[0-9a-f]{40}",rev) and rev == runtime["origin_commit"] == pin["runtime_commit"] and
-            pin["producer_repository"] == "orange-agent-server" and
-            pin["source"] == "contracts/openapi/personal-text-result.v1.json" and
+            pin["producer_repository"] == "orange-agent" and
+            pin["source"] == "server/contracts/openapi/personal-text-result.v1.json" and
             pin["snapshot"] == "contracts/personal-account/text-result.v1.json", "result API provenance")
     raw = (ROOT/pin["snapshot"]).read_bytes()
     require(hashlib.sha256(raw).hexdigest() == pin["sha256"], "contract digest")
     check(json.loads(raw,object_pairs_hook=unique))
-    module = "crates/protocol/src/personal_result.rs"
-    release = ROOT/runtime["vendor_directory"]
-    expected = json.loads((release/"release-manifest.json").read_bytes(),object_pairs_hook=unique)
+    module = "core/protocol/src/personal_result.rs"
+    release = ROOT.parents[1]
+    expected = runtime
     rust = (release/module).read_bytes()
     require(expected["origin_commit"] == rev and
-            hashlib.sha256(rust).hexdigest() == expected["content_sha256"][module],"Rust projection digest")
+            hashlib.sha256(rust).hexdigest() == expected["core"][module],"Rust projection digest")
     if repo is not None:
         for path,data in [(pin["source"],raw),(module,rust)]:
             require(subprocess.check_output(["git","show",rev+":"+path],cwd=repo) == data,"producer mismatch")

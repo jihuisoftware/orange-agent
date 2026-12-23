@@ -60,8 +60,7 @@ def current_runtime():
 
 
 def catalog():
-    runtime = current_runtime()
-    return json.loads((ROOT / runtime['vendor_directory'] / 'config/local-model.lock.json').read_text())
+    return json.loads((ROOT.parents[1] / 'server/config/local-model.lock.json').read_text())
 
 
 def binary_info(path):

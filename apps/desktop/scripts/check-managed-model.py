@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import tarfile
+import runpy
 import re
 from environment import ROOT,tool_environment
 from model_bundle import STAGED,digest,regular,verify_bundle
@@ -21,29 +21,24 @@ def private_checkout(destination,commit=None):
     # Copy only build inputs from the current checkout. Keep the SDK and offline package cache,
     # but give Flutter hooks, Cargo native-assets outputs, model fixtures and Xcode their own roots.
     if commit is not None and not re.fullmatch(r"[0-9a-f]{40}",commit):raise ValueError("Expected a full desktop source commit")
-    pinned=(ROOT/'config/runtime.lock.json').read_bytes() if commit is None else subprocess.check_output(["git","show",commit+":config/runtime.lock.json"],cwd=ROOT)
-    pin=json.loads(pinned)['vendor_directory']
-    inputs=['Cargo.toml','Cargo.lock','config','crates/desktop-bridge','apps/desktop','scripts',pin]
-    destination.mkdir()
+    layout=runpy.run_path(str(ROOT.parents[1]/'scripts/export_shared_workspace.py'))
     if commit is not None:
-        with tempfile.TemporaryFile() as archive:
-            subprocess.run(["git","archive","--format=tar",commit,"--",*inputs],cwd=ROOT,stdout=archive,check=True)
-            archive.seek(0)
-            with tarfile.open(fileobj=archive) as source:
-                if any(not (m.isdir() or m.isfile()) for m in source):
-                    raise ValueError("Unsupported immutable desktop archive entry")
-                source.extractall(destination,filter="data")
-        print(json.dumps({"desktop_model_checkout":commit,"runtime":json.loads(pinned)["origin_commit"]}),flush=True)
+        layout['export'](destination,commit,'desktop')
     else:
-        names=subprocess.check_output(['git','ls-files','-z','--cached','--others','--exclude-standard','--',*inputs],cwd=ROOT).split(b'\0')
+        # Exercise local edits while keeping the same allowlist as release archives.
+        top=ROOT.parents[1]
+        inputs=layout['inputs']('desktop')
+        names=subprocess.check_output(['git','ls-files','-z','--cached','--others','--exclude-standard','--',*inputs],cwd=top).split(b'\0')
         for name in filter(None,names):
-            relative=Path(os.fsdecode(name));source=ROOT/relative
-            if relative.is_absolute() or '..' in relative.parts:raise ValueError('Invalid checkout member')
-            if source.is_symlink():raise ValueError('Linked local build input: '+str(relative))
-            if not source.exists():continue  # Respect working-tree deletions.
-            if not source.is_file():raise ValueError('Unexpected non-file build input: '+str(relative))
+            relative=Path(os.fsdecode(name));source=top/relative
+            if source.resolve()!=source or not source.is_relative_to(top):raise ValueError('Linked input or invalid checkout path')
+            if not source.exists():continue
+            if not source.is_file():raise ValueError('Unexpected non-file build input')
             target=destination/relative;target.parent.mkdir(parents=True,exist_ok=True)
             shutil.copy2(source,target)
+        layout['project'](destination,'desktop')
+    destination=destination/'apps/desktop'
+    subprocess.run([sys.executable,'-B',destination/'scripts/import-runtime.py','--verify'],check=True)
     local=destination/'.local';local.mkdir(mode=0o700)
     for name in ('tools','toolchains','pub-cache'):
         (local/name).symlink_to((ROOT/'.local'/name).resolve(strict=True))

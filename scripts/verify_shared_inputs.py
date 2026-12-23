@@ -1,54 +1,54 @@
-#!/usr/bin/env python3
-"""Flutter Native Assets hook installed only in a G3 source export."""
-import hashlib
-import json
+#!/usr/bin/env python3.12
+"""Exercise the actual offline Desktop verifier on disposable component exports."""
 from pathlib import Path
-import re
+import json
+import subprocess
 import sys
+import tempfile
+
+from export_shared_workspace import export, git, require
 
 
-def verify(desktop):
-    root = desktop.parents[1]
-    lock = desktop / "config/runtime.lock.json"
-    if lock.is_symlink() or not lock.is_file() or lock.resolve() != lock:
-        raise ValueError("Expected a regular workspace pin")
-    pin = json.loads(lock.read_bytes())
-    if (pin.get("schema") != "orange-workspace-runtime-v1"
-            or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", pin.get("version", ""))
-            or not re.fullmatch("[a-f0-9]{40}", pin["origin_commit"])):
-        raise ValueError("Expected an exported runtime")
-    # Old stand-alone model bundles belong to a different runtime revision.
-    for name in (".local/model-bundle", "vendor"):
-        path = desktop / name
-        if path.exists() or path.is_symlink():
-            raise ValueError("Offline development export does not allow " + name)
-    expected = pin["files"]
-    mandatory = {"Cargo.lock", "Cargo.toml", "config/local-model.lock.json",
-                 "core/agent-runtime/Cargo.toml", "network/orange-network/Cargo.toml",
-                 "apps/desktop/crates/desktop-bridge/build.rs"}
-    if not mandatory.issubset(expected):
-        raise ValueError("Incomplete workspace input pin")
-    seen = set()
-    for name in ("Cargo.lock", "Cargo.toml", "core", "network", "services", "config",
-                 "contracts", "scripts", "backends", "apps/desktop/crates/desktop-bridge"):
-        base = root / name
-        if base.is_symlink() or base.resolve() != base:
-            raise ValueError("Linked workspace root: " + name)
-        for path in ([base] if base.is_file() else base.rglob("*")):
-            rel = path.relative_to(root).as_posix()
-            if path.is_symlink():
-                raise ValueError("Linked workspace input: " + rel)
-            if path.is_dir():
-                continue
-            if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != expected.get(rel):
-                raise ValueError("Changed workspace input: " + rel)
-            seen.add(rel)
-    if seen != set(expected):
-        raise ValueError("Missing workspace input")
-    print("PASS shared workspace inputs", pin["origin_commit"], len(seen))
+def main():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve() / "source"
+        export(root, git("rev-parse", "HEAD"), "desktop")
+        desktop = root / "apps/desktop"
+        command = [sys.executable, "-B", desktop / "scripts/import-runtime.py", "--verify"]
+
+        def rejected(message):
+            result = subprocess.run(command, text=True, capture_output=True)
+            require(result.returncode != 0 and message in result.stderr, "Expected " + message)
+
+        for name, reason in [
+            ("core/agent-runtime/src/lib.rs", "Unreviewed shared core"),
+            ("network/orange-network/src/lib.rs", "Network SDK source changed"),
+            ("Cargo.lock", "Unexpected workspace manifest"),
+            ("server/config/local-model.lock.json", "Changed or missing pinned file"),
+            ("server/contracts/personal-node/network_v1.rs", "Changed or missing pinned file"),
+        ]:
+            target = root / name
+            raw = target.read_bytes()
+            target.write_bytes(raw + b" ")
+            rejected(reason)
+            target.write_bytes(raw)
+        src = root / "core/domain/src/lib.rs"
+        saved = root / "saved.rs"
+        src.rename(saved)
+        rejected("Unreviewed shared core")
+        src.symlink_to(saved)
+        rejected("Linked source")
+        saved.replace(src)
+        lock = desktop / "config/runtime.lock.json"
+        raw = lock.read_bytes()
+        pin = json.loads(raw)
+        del pin["version"]
+        lock.write_text(json.dumps(pin))
+        rejected("Invalid Runtime pin")
+        lock.write_bytes(raw)
+        subprocess.run(command, check=True)
+        print("PASS isolated tamper, removal, link, missing runtime version and restored inputs")
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] != ["--verify"]:
-        raise SystemExit("Only --verify is supported in exported builds")
-    verify(Path(__file__).resolve().parents[1])
+    main()

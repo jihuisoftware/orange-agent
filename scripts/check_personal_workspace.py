@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import runpy
 import tarfile
 import tempfile
 
@@ -43,18 +44,20 @@ def verify_import():
 def verify_archive(path, head):
     # Check exact blob bytes, paths and executable bits under the same cwd
     # as the packaging scripts. Do not extract, build or run other clients.
-    cwd = TOP / path
+    cwd = TOP
+    layout = runpy.run_path(str(TOP / "scripts/export_shared_workspace.py"))
+    paths = layout["inputs"](path)
     inventory = {}
-    for entry in git("ls-tree", "-rz", head, "--", ".", cwd=cwd).split("\0"):
+    for entry in git("ls-files", "--stage", "-z", "--", *paths, cwd=cwd).split("\0"):
         if entry:
             fields, name = entry.split("\t", 1)
-            mode, kind, oid = fields.split()
-            check(kind == "blob" and mode in {"100644", "100755"}, name)
+            mode, oid, index = fields.split()
+            check(index == "0" and mode in {"100644", "100755"}, name)
             inventory[name] = (oid, mode == "100755")
     count = len(inventory)
     check("Cargo.lock" in inventory and "Cargo.toml" in inventory, path)
     with tempfile.TemporaryFile() as stream:
-        subprocess.run(["git", "archive", head, "--", "."], cwd=cwd, stdout=stream, check=True)
+        subprocess.run(["git", "archive", head, "--", *paths], cwd=cwd, stdout=stream, check=True)
         stream.seek(0)
         with tarfile.open(fileobj=stream, mode="r|") as tar:
             for item in tar:
@@ -65,7 +68,11 @@ def verify_archive(path, head):
                 oid = hashlib.sha1(b"blob %d\0" % len(body) + body).hexdigest()
                 check(inventory.pop(item.name) == (oid, bool(item.mode & 0o111)), item.name)
     check(not inventory, f"Missing {len(inventory)} files from {path}")
-    print("archive", path, count, "files")
+    with tempfile.TemporaryDirectory() as tmp:
+        dest = Path(tmp) / "source"
+        report = layout["export"](dest, head, path)
+        check(not any((dest / name).exists() for name in ("apps/web","apps/admin","apps/desktop/vendor")), "Unexpected client input")
+        print("archive", path, count, "files", report["members"], "crates", report["dependencies"], "locked")
 
 
 def main():
@@ -75,8 +82,10 @@ def main():
     args = parser.parse_args()
     head = git("rev-parse", "HEAD")
     verify_import()
-    for path in ("server", "apps/desktop"):
-        check(not git("status", "--porcelain", "--", path), f"Uncommitted component: {path}")
+    check(not git("status", "--porcelain", "--", "server","core","network","services","apps/desktop",
+                  "Cargo.toml","Cargo.lock","rust-toolchain.toml","scripts/export_shared_workspace.py"),
+          "Uncommitted workspace input")
+    for path in ("server", "desktop", "node"):
         verify_archive(path, head)
     if args.originals:
         for path, commit in SOURCES.items():

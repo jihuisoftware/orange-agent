@@ -54,7 +54,27 @@ def main():
                 and git("rev-parse",packaging+":./"+path).decode().strip()==probes[path])
     if git("status","--porcelain","--",".") or not all(map(reviewed,changes)):
         raise ValueError("Unreviewed changes since the native build")
+    # Package the lock actually used by the isolated server build, omitting
+    # desktop dependencies and preserving the existing payload filenames.
+    import runpy
+    shared = runpy.run_path(str(ROOT.parent / "scripts/export_shared_workspace.py"))
+    for area in ("Cargo.toml","Cargo.lock","core","network","services","scripts/export_shared_workspace.py"):
+        if subprocess.check_output(["git","status","--porcelain","--",area],cwd=ROOT.parent) or subprocess.run(
+                ["git","diff","--quiet",native,packaging,"--",area],cwd=ROOT.parent).returncode:
+            raise ValueError("Shared build input changed: "+area)
+    with tempfile.TemporaryDirectory() as tmp:
+        tree=Path(tmp)/"source"
+        shared["export"](tree,native,"server")
+        projected_lock=(tree/"Cargo.lock").read_bytes()
     def blob(path):
+        if path=="Cargo.lock":
+            return projected_lock
+        if path.startswith("crates/"):
+            return git("show",native+":core/"+path.removeprefix("crates/"))
+        if path.startswith("services/network-"):
+            return git("show",native+":network/"+path.removeprefix("services/"))
+        if path.startswith("services/"):
+            return git("show",native+":"+path)
         return git("show",native+":./"+path)
     files={path:blob(path) for path in ("Cargo.lock","contracts/openapi/personal-job-recovery.v1.json","contracts/openapi/personal-supply.v1.json",
         "contracts/openapi/personal-media.v1.json","docs/personal-media.md","crates/protocol/src/personal_media.rs","crates/model-runtime/src/personal_media.rs",
@@ -74,7 +94,7 @@ def main():
         files["config/"+name]=blob("distribution/platform/config/"+name)
     for path in ("README.md","verify.py","job-ingress.py","trial.py","transfer.py","transfer_objects.py"):
         files[path]=git("show",packaging+":./distribution/personal/"+path)
-    migrations=git("ls-tree","-r","--name-only",native,"--","services/control-plane/migrations").decode().splitlines()
+    migrations=git("ls-tree","--full-tree","-r","--name-only",native,"--","services/control-plane/migrations").decode().splitlines()
     if len(migrations)!=140 or [Path(path).name for path in migrations[-26:]]!=["0115_personal_job_grants.sql","0126_personal_job_pairing.sql","0127_personal_supply.sql","0128_personal_supply_interrupt.sql","0129_personal_contribution.sql","0130_personal_supply_statement.sql","0131_personal_text_orders.sql","0132_personal_test_checkout.sql","0133_personal_wallet_activity.sql","0134_personal_text_result.sql","0135_personal_text_cancel.sql","0136_personal_text_stream.sql","0137_personal_media.sql","0138_personal_trial.sql","0139_personal_market.sql","0140_personal_delivery_dialogue.sql","0141_personal_selection.sql","0142_personal_source_rates.sql","0143_personal_supply_sharing.sql","0144_personal_regional_checkout.sql","0145_personal_refunds.sql","0146_personal_rate_bands.sql","0147_personal_region_admission.sql","0148_personal_gpu_profiles.sql","0149_personal_public_index.sql","0150_personal_trial_writer.sql"]:
         raise ValueError("Unexpected schema inventory")
     for entry in migrations:

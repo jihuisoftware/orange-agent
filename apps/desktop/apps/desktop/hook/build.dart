@@ -16,7 +16,16 @@ void main(List<String> args) async {
     final bridgeLock = input.packageRoot.resolve(
       '../../config/generated-bridge.lock.json',
     );
-    output.dependencies.addAll([verifier, lock, linkerConfig, bridgeLock]);
+    output.dependencies.addAll([
+      verifier,
+      lock,
+      linkerConfig,
+      bridgeLock,
+      input.packageRoot.resolve('../../scripts/shared_inputs.py'),
+      input.packageRoot.resolve('../../config/orange-network.lock.json'),
+      input.packageRoot.resolve('../../../../Cargo.toml'),
+      input.packageRoot.resolve('../../../../Cargo.lock'),
+    ]);
     final result = await Process.run('python3', [
       File.fromUri(verifier).path,
       '--verify',

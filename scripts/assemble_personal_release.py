@@ -29,7 +29,7 @@ def digest(path):
 
 
 def head(repo):
-    require(not subprocess.check_output(['git', 'status', '--porcelain', '--', '.'], cwd=repo), 'Uncommitted source')
+    require(not subprocess.check_output(['git', 'status', '--porcelain', '--', 'apps/desktop','server','core','network','services','Cargo.toml','Cargo.lock'], cwd=TOP), 'Uncommitted source')
     return subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, text=True).strip()
 
 

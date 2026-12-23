@@ -18,7 +18,7 @@ expected={'orange-domain':'domain','orange-protocol':'protocol','orange-agent-ru
 seen=set()
 for package in metadata['packages']:
     if package['name'] in expected:
-        wanted=(ROOT/runtime['vendor_directory']/'crates'/expected[package['name']]/'Cargo.toml').resolve()
+        wanted=(ROOT.parents[1]/'core'/expected[package['name']]/'Cargo.toml').resolve()
         if Path(package['manifest_path']).resolve()!=wanted:raise SystemExit('Shared core escaped fixed local artifact')
         seen.add(package['name'])
 if not set(expected)<=seen:raise SystemExit('Required shared Runtime dependencies missing')

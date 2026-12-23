@@ -86,7 +86,7 @@ def main():
                 raise
             version = sql("SELECT MAX(version) FROM _sqlx_migrations WHERE success", "orange_fixture_dev")
             expected = max(int(p.name.split("_")[0]) for p in
-                           (ROOT / "services/control-plane/migrations").glob("[0-9]*_*.sql"))
+                           (ROOT.parent / "services/control-plane/migrations").glob("[0-9]*_*.sql"))
             if int(version) != expected:
                 raise RuntimeError("The personal API did not migrate the empty database")
             print("PASS PostgreSQL schema", version, "OIDC discovery fixture only; no login attempted")

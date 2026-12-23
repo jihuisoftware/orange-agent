@@ -10,7 +10,6 @@ import platform
 import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
@@ -80,17 +79,14 @@ if args.profile=="personal":
         raise SystemExit("Insufficient scratch space for personal build")
 with tempfile.TemporaryDirectory(prefix="oe-build-") as tmp:
     tmp=Path(tmp)
-    archive=tmp/"source.tar"
-    with archive.open("wb") as out:
-        subprocess.run(["git","archive",args.commit,"--","."],cwd=root,stdout=out,check=True)
+    import runpy
+    shared = runpy.run_path(str(root.parent / "scripts/export_shared_workspace.py"))
+    if subprocess.check_output(["git", "show", args.commit+":scripts/export_shared_workspace.py"],cwd=root.parent) != (root.parent/"scripts/export_shared_workspace.py").read_bytes():
+        raise ValueError("Use the exporter from the pinned release revision")
     for i in range(len(builds),2):
         tree=tmp/str(i)/"source"
-        tree.mkdir(parents=True)
-        with tarfile.open(archive) as src:
-            for entry in src:
-                if not (entry.isdir() or entry.isfile()) or not (tree/entry.name).resolve().is_relative_to(tree.resolve()):
-                    raise ValueError("unexpected tracked archive entry")
-                src.extract(entry,tree)
+        tree.parent.mkdir(parents=True)
+        shared["export"](tree, args.commit, "server")
         env=dict(os.environ,PATH=str(cargo.parent)+os.pathsep+os.environ['PATH'],CARGO_INCREMENTAL="0",CARGO_NET_OFFLINE="true",
                  CARGO_TARGET_DIR=str(tree/'target'),CARGO_PROFILE_RELEASE_STRIP="symbols",SOURCE_DATE_EPOCH=epoch,
                  RUSTFLAGS="--remap-path-prefix="+str(tree)+"=/orange-agent",CFLAGS="-ffile-prefix-map="+str(tree)+"=/orange-agent")

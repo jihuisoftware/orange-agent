@@ -23,8 +23,7 @@ def main():
     os.umask(0o077)
     env,tools=tool_environment()
     subprocess.run(['python3.12','-B',ROOT/'scripts/import-runtime.py','--verify'],check=True)
-    lock=json.loads((ROOT/'config/runtime.lock.json').read_text())
-    original=ROOT/lock['vendor_directory']/'crates/domain/src'
+    original=ROOT.parents[1]/'core/domain/src'
     with tempfile.TemporaryDirectory(dir='/private/tmp',prefix='oa-domain-') as tmp:
         base=Path(tmp)
         package=base/'domain'
