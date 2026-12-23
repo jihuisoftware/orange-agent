@@ -1687,8 +1687,115 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       ),
   ]);
 
+  Future<void> _firstBudget(OrderContext page) async {
+    if (_busy || !_linked || !_compatible() || widget.extensionOnly) return;
+    final epoch = _epoch;
+    final form = GlobalKey<FormState>();
+    String limit = '';
+    final approved = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('设置首个个人预算'),
+        content: Form(
+          key: form,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('预算是累计消费上限，不会立即扣费或发送文本。上限不能超过已入账的测试充值和可用收益之和。'),
+              TextFormField(
+                autofocus: true,
+                keyboardType: TextInputType.number,
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  LengthLimitingTextInputFormatter(19),
+                ],
+                decoration: const InputDecoration(labelText: '消费上限（微积分）'),
+                validator: (value) =>
+                    RegExp(r'^[1-9][0-9]*$').hasMatch(value ?? '') &&
+                        int.tryParse(value!) != null
+                    ? null
+                    : '请输入正整数',
+                onSaved: (value) => limit = value!,
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (form.currentState!.validate()) {
+                form.currentState!.save();
+                Navigator.pop(dialog, true);
+              }
+            },
+            child: const Text('确认创建'),
+          ),
+        ],
+      ),
+    );
+    if (approved != true ||
+        !_current(epoch) ||
+        !_linked ||
+        !_compatible() ||
+        _busy ||
+        _page != page) {
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _notice = null;
+      _shortfall = false;
+    });
+    try {
+      await createFirstOrderBudget(
+        handle: widget.handle,
+        pairingHandle: _ref,
+        userId: page.userId,
+        ownerId: page.ownerId,
+        limit: limit,
+        confirmed: true,
+      );
+      if (_current(epoch)) await _load(message: '已创建个人预算。请选择算力并核对报价。');
+    } catch (e) {
+      if (!_current(epoch)) return;
+      setState(() {
+        _busy = false;
+        _shortfall = e is BridgeError && e.code == 'ORDER_BALANCE';
+        _notice = _shortfall
+            ? '可用测试积分不足或沙盒未开放。请核对余额和预算上限。'
+            : '未确认创建结果，请先刷新预算。已有预算（含已关闭的预算）无法通过此入口重建。';
+      });
+    }
+  }
+
   Widget _compose(OrderContext page) => _block('新建文本任务', [
-    if (page.budgets.isEmpty) const Text('本页没有可用的个人预算。请先在个人账户中创建预算，或查看下一页。'),
+    if (page.budgets.isEmpty) ...[
+      if (!widget.extensionOnly &&
+          _pages.isEmpty &&
+          page.nextCursor == null) ...[
+        const Text('首次购买算力需要个人预算。已有测试积分或可用收益时，可以直接设置消费上限。'),
+        Wrap(
+          spacing: 8,
+          children: [
+            if (widget.onCheckout != null && !_shortfall)
+              TextButton(
+                onPressed: _busy || !_compatible() ? null : widget.onCheckout,
+                child: const Text('购买测试额度'),
+              ),
+            OutlinedButton(
+              onPressed: _busy ? null : () => _firstBudget(page),
+              child: const Text('设置首个个人预算'),
+            ),
+          ],
+        ),
+      ] else
+        const Text('本页没有可用的个人预算，请核对预算状态或查看其他页。'),
+    ],
     if (page.budgets.isNotEmpty)
       _pick<OrderBudget>('budget', '使用的个人预算', _budget, {
         for (final b in page.budgets) b: '${b.label} · 剩余 ${b.remaining} 微积分',

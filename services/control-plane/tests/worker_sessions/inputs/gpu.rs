@@ -20,8 +20,12 @@ impl Drop for Remote {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn one_gpu_order() {
-    let (c, gateway, connection, _node, _journal, token, _) = trial_fixture().await;
+    let (mut c, gateway, connection, _node, _journal, token, _) = trial_fixture().await;
     connection.close();
+    let settle = first_order::settling();
+    if settle {
+        first_order::fresh_buyer(&mut c).await;
+    }
     let pool = c.f.d.store.pool();
     let profile_id = Uuid::new_v4().to_string();
     let driver = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -91,9 +95,13 @@ async fn one_gpu_order() {
         SELECT $1,node_id,$2,meter_profile_digest,input_price,output_price,output_limit,fee_bps FROM text_prices WHERE price_version=$3")
         .bind(&version).bind(&profile_id).bind(&c.price).execute(&mut *tx).await.expect("fixture price");
     tx.commit().await.expect("review");
-    operator(&["start"]);
+    operator(if settle {
+        &["start", "--sandbox-funds"]
+    } else {
+        &["start"]
+    });
     let market_trial = std::env::var("ORANGE_TEST_GPU_MARKET").ok();
-    if market_trial.is_none() {
+    if market_trial.is_none() && !settle {
         operator(&[
             "list-node",
             "--provider",
@@ -146,14 +154,23 @@ async fn one_gpu_order() {
     })
     .await
     .expect("mTLS contribution heartbeat");
-    let (token, k, approval, response, race) = if let Some(mode) = market_trial {
+    let purchase = if settle {
+        Some(first_order::Purchase::submit(&c).await)
+    } else {
+        None
+    };
+    let (response, replay, race) = if let Some(p) = &purchase {
+        (json!({"job_id":p.job}), None, None)
+    } else if let Some(mode) = market_trial {
         assert!(matches!(mode.as_str(), "race" | "public-first"));
         let outcome = market::compete(&c, &token, &version, mode == "public-first").await;
         (
-            outcome.token.clone(),
-            outcome.accepted.key.clone(),
-            outcome.accepted.approved.clone(),
             outcome.accepted.reply.1.clone(),
+            Some((
+                outcome.token.clone(),
+                outcome.accepted.key.clone(),
+                outcome.accepted.approved.clone(),
+            )),
             Some(outcome),
         )
     } else {
@@ -161,7 +178,7 @@ async fn one_gpu_order() {
         let approval = approve_selection(&c, &token, &k, &req).await;
         let (status, response) = call(&c, &token, "submit", Some(&k), &approval).await;
         assert_eq!(status, 200, "{response}");
-        (token, k, approval, response, None)
+        (response, Some((token, k, approval)), None)
     };
     let job = response["job_id"].as_str().expect("original job");
     // Child::wait closes a piped stdin before waiting. Keep the liveness
@@ -250,10 +267,15 @@ async fn one_gpu_order() {
     let evidence = GpuCleanupEvidence::parse(&serde_json::to_vec(&row.0).expect("receipt"))
         .expect("matching release");
     assert_eq!(evidence.profile, profile);
-    assert_eq!(
-        call(&c, &token, "submit", Some(&k), &approval).await.1["job_id"],
-        job
-    );
+    if let Some((token, k, approval)) = replay {
+        assert_eq!(
+            call(&c, &token, "submit", Some(&k), &approval).await.1["job_id"],
+            job
+        );
+    }
+    if let Some(p) = purchase {
+        p.finish(&c).await;
+    }
     if let Some(race) = race {
         race.verify_settlement(&c, job, row.3).await;
     }

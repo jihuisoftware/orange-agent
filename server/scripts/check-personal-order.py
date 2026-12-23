@@ -47,7 +47,8 @@ def main():
     cli.add_argument("--dialogue",choices=["delivery","quality"],help="Check bilateral delivery evidence under isolated personal grants")
     cli.add_argument("--review-desktop",type=Path,help="Reviewed desktop project containing the personal review acceptance driver")
     cli.add_argument("--review-bridge",type=Path,help="Matching library for the desktop driver")
-    cli.add_argument("--order-desktop",type=Path,help="Desktop source tree for the --first-order private TLS bridge check")
+    cli.add_argument("--settle-purchase", action="store_true", help="Desktop purchase of public capacity through provider credit release in the disposable trial")
+    cli.add_argument("--order-desktop",type=Path,help="Desktop source tree for the --first-order or --settle-purchase private TLS bridge check")
     cli.add_argument("--order-bridge",type=Path,help="Native development library for this desktop commit")
     args=cli.parse_args()
     if args.index_clusters and not args.regional_indexes:
@@ -66,8 +67,11 @@ def main():
         cli.error("--gpu-contention requires --gpu without --gpu-recovery")
     if args.gpu_recovery and not args.gpu:
         cli.error("--gpu-recovery requires --gpu")
-    if bool(args.order_desktop)!=bool(args.order_bridge) or (args.order_desktop and not args.first_order):
-        cli.error("Select --first-order with --order-desktop and --order-bridge together")
+    if args.settle_purchase and (not (args.first_order or args.gpu) or not args.order_desktop or
+                                 any((args.gpu_market, args.gpu_contention, args.gpu_recovery, args.gpu_handoff, args.gpu_waiter))):
+        cli.error("--settle-purchase requires the desktop and a single --first-order or --gpu trial")
+    if bool(args.order_desktop)!=bool(args.order_bridge) or (args.order_desktop and not (args.first_order or args.settle_purchase)):
+        cli.error("Use --order-desktop and --order-bridge together for a purchase trial")
     if bool(args.review_desktop)!=bool(args.review_bridge) or (args.review_desktop and args.dialogue!='quality'):
         cli.error('The paired desktop and library require --trial --dialogue quality')
     if args.dialogue and not args.trial:
@@ -121,6 +125,12 @@ def main():
                 env["ORANGE_TEST_GPU_RECOVERY"]="1"
             env.update(ORANGE_TEST_GPU_HOST=args.gpu_host,ORANGE_TEST_GPU_SOCKET=str(args.gpu_socket.resolve(strict=True)),
                 ORANGE_TEST_GPU_BINARY=str(args.gpu_binary.resolve(strict=True)),ORANGE_TEST_GPU_DIGEST=args.gpu_sha256)
+        if args.settle_purchase:
+            env["ORANGE_TEST_SETTLE_PURCHASE"]="1"
+            finance=config.with_name("admin-config.json").resolve(strict=True)
+            if urlsplit(json.loads(finance.read_bytes())["issuer"]).hostname not in ("localhost", "127.0.0.1", "::1"):
+                raise ValueError("Local finance identity required")
+            env["ORANGE_TEST_OIDC_CONFIG_FILE"]=str(finance)
         if args.order_desktop:
             env.update(ORANGE_FIRST_DESKTOP=str(args.order_desktop.resolve(strict=True)),ORANGE_FIRST_BRIDGE=str(args.order_bridge.resolve(strict=True)))
         if args.review_desktop:

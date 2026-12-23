@@ -40,7 +40,15 @@ impl Desktop {
         let mut child =
             std::process::Command::new(std::env::var_os("ORANGE_TEST_PYTHON").expect("python"));
         child.env_clear();
-        for field in ["PATH", "HOME", "USER", "TMPDIR", "LANG", "DEVELOPER_DIR"] {
+        for field in [
+            "PATH",
+            "HOME",
+            "USER",
+            "TMPDIR",
+            "LANG",
+            "DEVELOPER_DIR",
+            "ORANGE_TEST_SETTLE_PURCHASE",
+        ] {
             if let Some(value) = std::env::var_os(field) {
                 child.env(field, value);
             }
@@ -82,7 +90,7 @@ impl Desktop {
         let path = self.wait_for(&format!("{role}.json")).await;
         let dir = &self.dir;
         let pool = c.f.d.store.pool();
-        let (user, owner) = if role == "owner" {
+        let (user, owner) = if matches!(role, "owner" | "statement") {
             (&c.f.d.user, &c.f.d.owner)
         } else {
             (&c.f.user, &c.f.owner)
@@ -137,6 +145,15 @@ impl Desktop {
         std::fs::File::create_new(self.dir.path().join("sandbox")).expect("sandbox");
         self.wait_for("order.json").await;
         assert_eq!(facts().await, ("credited".into(), 9000, 1));
+        let untouched: bool = sqlx::query_scalar(
+            "SELECT NOT EXISTS(SELECT FROM jobs WHERE owner_id=$1)
+            AND reserved_gift+reserved_earned+reserved_purchased=0 FROM wallets WHERE owner_id=$1",
+        )
+        .bind(&c.f.owner)
+        .fetch_one(c.f.d.store.pool())
+        .await
+        .expect("no automatic purchase");
+        assert!(untouched);
         self.pair(c, "order", "text:order").await;
         let path = self.wait_for("submitted.json").await;
         let data: Value = serde_json::from_slice(&std::fs::read(path).expect("job reference"))
@@ -157,10 +174,23 @@ impl Desktop {
         assert!(correct);
         (order, key.to_owned(), json!({"job_id":id}))
     }
-    pub(super) async fn read_back(mut self, c: &Case) {
+    pub(super) async fn read_back(mut self, c: &Case, income: Option<(&str, i64)>) {
         std::fs::File::create_new(self.dir.path().join("settled")).expect("committed signal");
         self.pair(c, "result", "text:result").await;
         self.pair(c, "refund", "refund:test").await;
+        if let Some((job, units)) = income {
+            self.pair(c, "statement", "supply:statement").await;
+            let path = self.wait_for("pending.json").await;
+            let observed: String =
+                serde_json::from_slice(&std::fs::read(path).expect("pending")).expect("amount");
+            assert_eq!(observed, units.to_string());
+            income::mature(c, job, units).await;
+            std::fs::File::create_new(self.dir.path().join("review-ready")).expect("review signal");
+            self.wait_for("reviewed.json").await;
+            income::release(c, job, units).await;
+            std::fs::File::create_new(self.dir.path().join("income-ready")).expect("income signal");
+            self.wait_for("credited-income.json").await;
+        }
         let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
         loop {
             if let Some(status) = self.process.try_wait().expect("Flutter driver status") {
@@ -196,6 +226,14 @@ impl Desktop {
         assert!(refund);
         let owner_closed:bool=sqlx::query_scalar("SELECT EXISTS(SELECT FROM personal_job_grants WHERE owner_id=$1 AND revoked AND desktop_scope='supply:sharing')").bind(&c.f.d.owner).fetch_one(c.f.d.store.pool()).await.expect("owner disconnected");
         assert!(owner_closed);
+        if let Some((_, units)) = income {
+            let closed:bool=sqlx::query_scalar("SELECT count(*)=1 AND bool_and(revoked) FROM personal_job_grants WHERE owner_id=$1 AND desktop_scope='supply:statement'").bind(&c.f.d.owner).fetch_one(c.f.d.store.pool()).await.expect("statement disconnected");
+            assert!(closed);
+            println!(
+                "PERSONAL_INCOME desktop=true public=true states=pending,review,available released={units} postings=1 withdrawable=false grants_closed=6"
+            );
+            return;
+        }
         println!(
             "PERSONAL_DESKTOP tls=true bindings=real oidc=fixture purchase_only=true original_read=true checkout=desktop owner_listing=closed refund_hold_released=1800 grants_closed=5"
         );

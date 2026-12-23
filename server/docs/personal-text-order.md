@@ -4,7 +4,7 @@
 
 此接口使用开发微积分。桌面只发送用户单独选择的文本。登录、上传询价和冻结额度是三次不同的决定。认证凭证能授予桌面程序下单能力，服务端仍须核对每笔确认。凭证本身不能证明用户看过某个界面。
 
-[OpenAPI 3.1](../contracts/openapi/personal-text-order.v1.json) 与 [Rust 协议](../crates/protocol/src/personal_order.rs) 定义请求和响应。个人客户端需固定协议版本。服务端需运行启用对象存储的 User API，报价还需要受信任的计量进程、已审核的价格和在线推理设备。没有可用报价时不得切换到其他地区、模型或更高的费用上限。
+[OpenAPI 3.1](../contracts/openapi/personal-text-order.v1.json) 与 [Rust 协议](../../core/protocol/src/personal_order.rs) 定义请求和响应。个人客户端需固定协议版本。服务端需运行启用对象存储的 User API，报价还需要受信任的计量进程、已审核的价格和在线推理设备。没有可用报价时不得切换到其他地区、模型或更高的费用上限。
 
 ## 调用顺序
 
@@ -19,6 +19,7 @@
 | 方法 | 子路径 | 用途 |
 |---|---|---|
 | GET | budgets | 返回个人身份与预算，最多 32 条，使用 after 翻页 |
+| POST | first-budget | 仅限开放测试充值的试点。本人确认后设置首个预算，不能新增第二个预算或重开已关闭的预算 |
 | GET | models | 查询已审核模型版本与价格 |
 | GET | capacity | 根据地区和预估用量查找可用设备，结果仅供选择 |
 | POST | review | 明确同意上传单条文本，创建或读取同一报价，返回预算与可用余额快照 |
@@ -37,3 +38,18 @@ python3.12 -B scripts/check-personal-order.py --environment "$LOCAL"
 ```
 
 授权测试走本地 HTTPS 和实际 OIDC，自动化程序传递配对证明。订单测试通过 Axum 路由、PostgreSQL、OpenDAL、真实模型计量与 mTLS 连接执行，配对、价格和设备登记使用测试数据。此项只验证任务准入和恢复。桌面页面、实际推理交付、结算与生产部署分别验收。
+
+## 首次购买公共算力
+
+1. 无需绑定 GPU。先在个人测试充值中选择套餐，待服务端核实入账后点“选择公共算力并询价”。已有草稿或待核对订单时先处理原任务。
+2. 用同一账户授权文本下单。无预算时点“设置首个个人预算”，输入不超过已入账购买余额与可用收益之和的正整数微积分。创建预算不会提交任务。客户端带回本人身份、上限和明确确认，固定使用 `Idempotency-Key: first-personal-budget`。响应不明时先刷新预算，重复相同请求只读取原预算。
+3. 选择允许的设备地区、模型与费用上限。先匹配，再分别同意上传和冻结。最终按已交付结果计费，多余冻结释放。供应商在供给账单核对待确认收益，满 24 小时后仍须独立复核。只有已入账收益可用于消费，不可提现。
+
+在已准备本机开发环境并构建配套桌面桥接后，从仓库根目录运行单笔隔离验证。
+
+```sh
+python3.12 server/scripts/check-personal-order.py --first-order --settle-purchase \
+  --order-desktop apps/desktop --order-bridge apps/desktop/target/debug/liborange_desktop_bridge.dylib
+```
+
+验证 Ubuntu 时将 `--first-order` 换成 `--gpu`，另外指定 `--gpu-host`、`--gpu-socket`、`--gpu-binary` 和已核验的 `--gpu-sha256`。两种模式均使用一次性数据库、测试登录与回环商户，仅在该库内推进收益时钟，保留两个不同审批身份。命令不会给日常账户充值。

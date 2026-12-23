@@ -84,7 +84,7 @@ class PersonalAccountAreaState extends State<PersonalAccountArea> {
       ),
       PersonalCheckoutPanel(
         key: _checkout,
-        onOrders: showOrder,
+        onOrders: () => showSharedOrder(SharedTaskSource.public),
         handle: widget.handle,
         otherIdentity: () =>
             _media.currentState?.visibleIdentity ??

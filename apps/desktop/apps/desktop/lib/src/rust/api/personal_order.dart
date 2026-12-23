@@ -64,6 +64,23 @@ Future<OrderContext> readOrderContext({
   after: after,
 );
 
+/// User-approved first personal budget. Never uploads a prompt or places an order.
+Future<void> createFirstOrderBudget({
+  required String handle,
+  required String pairingHandle,
+  required String userId,
+  required String ownerId,
+  required String limit,
+  required bool confirmed,
+}) => RustLib.instance.api.crateApiPersonalOrderCreateFirstOrderBudget(
+  handle: handle,
+  pairingHandle: pairingHandle,
+  userId: userId,
+  ownerId: ownerId,
+  limit: limit,
+  confirmed: confirmed,
+);
+
 Future<List<OrderModel>> listOrderModelsV2({
   required String handle,
   required String pairingHandle,

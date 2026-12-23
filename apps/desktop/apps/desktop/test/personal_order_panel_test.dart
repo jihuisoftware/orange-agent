@@ -346,6 +346,25 @@ class Orders implements RustLibApi {
     retired++;
   }
 
+  bool fresh = false;
+  int budgetsCreated = 0;
+  @override
+  Future<void> crateApiPersonalOrderCreateFirstOrderBudget({
+    required String handle,
+    required String pairingHandle,
+    required String userId,
+    required String ownerId,
+    required String limit,
+    required bool confirmed,
+  }) async {
+    expect(
+      [userId, ownerId, limit, confirmed],
+      ['alice', 'personal', '500', true],
+    );
+    budgetsCreated++;
+    fresh = false;
+  }
+
   @override
   Future<OrderContext> crateApiPersonalOrderReadOrderContext({
     required String handle,
@@ -364,7 +383,9 @@ class Orders implements RustLibApi {
     return OrderContext(
       userId: 'alice',
       ownerId: 'personal',
-      budgets: const [OrderBudget(id: 'b', label: '工作', remaining: '500')],
+      budgets: fresh
+          ? const []
+          : const [OrderBudget(id: 'b', label: '工作', remaining: '500')],
       recent: [
         if (submits > 0 || completed || queued)
           const OrderReference(invocationId: 'original'),
@@ -644,11 +665,13 @@ void main() {
     bool wrong = false,
     bool conflict = false,
     bool directory = false,
+    bool fresh = false,
     SharedTaskSource? source,
     PersonalDraft? Function()? draft,
     VoidCallback? topup,
   }) async {
     final api = Orders()
+      ..fresh = fresh
       ..directory = directory
       ..wrongOrigin = wrong
       ..queued = queued
@@ -728,6 +751,41 @@ void main() {
     await t.pump();
   }
 
+  testWidgets('first budget requires consent and cannot submit a purchase', (
+    t,
+  ) async {
+    var topups = 0;
+    final api = await start(
+      t,
+      fresh: true,
+      directory: true,
+      source: SharedTaskSource.public,
+      topup: () => topups++,
+    );
+    await tap(t, find.text('购买测试额度'));
+    expect(topups, 1);
+    await tap(t, find.text('设置首个个人预算'));
+    await t.pumpAndSettle();
+    await tap(t, find.widgetWithText(TextButton, '取消'));
+    await t.pumpAndSettle();
+    expect(api.budgetsCreated, 0);
+    await tap(t, find.text('设置首个个人预算'));
+    await t.pumpAndSettle();
+    await t.enterText(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(TextFormField),
+      ),
+      '500',
+    );
+    await tap(t, find.text('确认创建'));
+    await t.pumpAndSettle();
+    expect(api.budgetsCreated, 1);
+    expect(find.text('仅公共算力'), findsOneWidget);
+    expect(find.text('预算编号 b'), findsOneWidget);
+    expect([api.probes, api.uploads, api.submits], [0, 0, 0]);
+    await finish(t);
+  });
   testWidgets(
     'workbench public shortcut selects only public and preserves a pending selection',
     (t) async {

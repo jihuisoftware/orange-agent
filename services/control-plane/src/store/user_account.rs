@@ -93,7 +93,38 @@ impl Store {
             return Err(StoreError::Invalid);
         }
         let owner = guard.view().personal_owner_id.clone();
-        let tx = guard.transaction();
+        Self::insert_personal_budget(guard.transaction(), &owner, key, request, false).await
+    }
+
+    /// The order grant can only initialize a funded personal account.
+    /// It cannot add a second budget or reopen one the owner closed.
+    pub(crate) async fn first_order_budget(
+        tx: &mut Transaction<'_, Postgres>,
+        owner: &str,
+        limit: Money,
+    ) -> Result<BudgetView, StoreError> {
+        if limit.0.units() <= 0 {
+            return Err(StoreError::Invalid);
+        }
+        let request = CreateBudget {
+            scope_id: "personal".into(),
+            limit,
+        };
+        Self::insert_personal_budget(tx, owner, "first-personal-budget", &request, true).await
+    }
+
+    async fn insert_personal_budget(
+        tx: &mut Transaction<'_, Postgres>,
+        owner: &str,
+        key: &str,
+        request: &CreateBudget,
+        first: bool,
+    ) -> Result<BudgetView, StoreError> {
+        let operation = if first {
+            "desktop_first_budget.v1"
+        } else {
+            "user_create_budget.v1"
+        };
         let digest = request_digest("user.create_personal_budget.v1", request)
             .map_err(|_| StoreError::Invalid)?;
         sqlx::query("SET LOCAL lock_timeout='3s'")
@@ -105,19 +136,36 @@ impl Store {
             .bind(format!("orange.personal_budget:{owner}"))
             .execute(&mut **tx)
             .await?;
-        if let Some(root) = prior(tx, &owner, "user_create_budget.v1", key, &digest).await? {
+        if let Some(root) = prior(tx, owner, operation, key, &digest).await? {
             let row =
                 sqlx::query("SELECT * FROM budget_roots WHERE owner_id=$1 AND root_budget_id=$2")
-                    .bind(&owner)
+                    .bind(owner)
                     .bind(&root)
                     .fetch_one(&mut **tx)
                     .await?;
             return budget_view(&row);
         }
+        if first {
+            let exists: bool =
+                sqlx::query_scalar("SELECT EXISTS(SELECT FROM budget_roots WHERE owner_id=$1)")
+                    .bind(owner)
+                    .fetch_one(&mut **tx)
+                    .await?;
+            if exists {
+                return Err(StoreError::Budget);
+            }
+            let funded:bool=sqlx::query_scalar("SELECT EXISTS(SELECT FROM wallets w CROSS JOIN personal_trial t
+                WHERE w.owner_id=$1 AND NOT t.paused AND t.ends_at>clock_timestamp() AND t.sandbox_funds
+                  AND w.purchased::numeric+w.earned >= $2::bigint FOR SHARE OF w,t)")
+                .bind(owner).bind(request.limit.0.units()).fetch_one(&mut **tx).await?;
+            if !funded {
+                return Err(StoreError::Balance);
+            }
+        }
         let root = Uuid::new_v4().to_string();
-        let row=sqlx::query("INSERT INTO budget_roots(root_budget_id,owner_id,scope_id,limit_amount) VALUES($1,$2,$3,$4) RETURNING *").bind(&root).bind(&owner).bind(&request.scope_id).bind(request.limit.0.units()).fetch_one(&mut **tx).await?;
-        record_key(tx, &owner, "user_create_budget.v1", key, &digest, &root).await?;
-        emit(tx, &owner, &root, "budget.created", &digest).await?;
+        let row=sqlx::query("INSERT INTO budget_roots(root_budget_id,owner_id,scope_id,limit_amount) VALUES($1,$2,$3,$4) RETURNING *").bind(&root).bind(owner).bind(&request.scope_id).bind(request.limit.0.units()).fetch_one(&mut **tx).await?;
+        record_key(tx, owner, operation, key, &digest, &root).await?;
+        emit(tx, owner, &root, "budget.created", &digest).await?;
         budget_view(&row)
     }
 }

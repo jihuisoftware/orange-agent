@@ -87,15 +87,19 @@ async fn buy(c: &Case, app: &Router, remote: &merchant::Provider) -> String {
     order
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn zero_balance_purchase() {
-    let (mut c, gateway, mut connection, mut node, journal, old_token, _) = trial_fixture().await;
+#[path = "purchase_income.rs"]
+mod income;
+
+pub(super) fn settling() -> bool {
+    std::env::var("ORANGE_TEST_SETTLE_PURCHASE").as_deref() == Ok("1")
+}
+
+pub(super) async fn fresh_buyer(c: &mut Case) {
     let pool = c.f.d.store.pool();
     // Keep the existing provider and its mTLS session. Switch all buyer
     // operations to a newly provisioned personal identity and empty wallet.
     c.f.user = Uuid::new_v4().to_string();
     c.f.owner = Uuid::new_v4().to_string();
-    c.budget = Uuid::new_v4().to_string();
     sqlx::query("INSERT INTO owners(owner_id) VALUES($1)")
         .bind(&c.f.owner)
         .execute(pool)
@@ -108,8 +112,23 @@ async fn zero_balance_purchase() {
         .expect("create wallet");
     sqlx::query("INSERT INTO users(user_id,issuer,subject,personal_owner_id) VALUES($1,'purchase-fixture',$1,$2)")
         .bind(&c.f.user).bind(&c.f.owner).execute(pool).await.expect("create user");
-    sqlx::query("INSERT INTO budget_roots(root_budget_id,owner_id,scope_id,limit_amount) VALUES($1,$2,$1,9000)")
-        .bind(&c.budget).bind(&c.f.owner).execute(pool).await.expect("create budget");
+    c.budget.clear();
+    if !settling() {
+        c.budget =
+            c.f.d
+                .store
+                .create_budget(
+                    &c.f.owner,
+                    "new-personal-budget",
+                    &orange_protocol::CreateBudget {
+                        scope_id: Uuid::new_v4().to_string(),
+                        limit: "9000".to_owned().try_into().expect("limit"),
+                    },
+                )
+                .await
+                .expect("buyer budget")
+                .root_budget_id;
+    }
     let empty: bool = sqlx::query_scalar(
         "SELECT gift+earned+purchased=0 AND NOT EXISTS(SELECT FROM nodes WHERE owner_id=$1)
         AND NOT EXISTS(SELECT FROM jobs WHERE owner_id=$1) FROM wallets WHERE owner_id=$1",
@@ -119,7 +138,25 @@ async fn zero_balance_purchase() {
     .await
     .expect("empty account");
     assert!(empty);
-    operator(&["start", "--sandbox-funds"]);
+    if settling() {
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM budget_roots WHERE owner_id=$1")
+            .bind(&c.f.owner)
+            .fetch_one(pool)
+            .await
+            .expect("no budgets");
+        assert_eq!(count, 0);
+    }
+}
+
+async fn checkout_fixture(
+    c: &Case,
+) -> (
+    std::sync::Arc<merchant::Provider>,
+    Router,
+    tokio::sync::oneshot::Sender<()>,
+    tokio::task::JoinHandle<()>,
+) {
+    let pool = c.f.d.store.pool();
     let (remote, addr, stop, server) = merchant::start().await;
     let app = Payments::new(
         c.f.identity.clone(),
@@ -145,6 +182,110 @@ async fn zero_balance_purchase() {
         'loopback_v1',1,1,0,0,t-60,t+1800 FROM (SELECT floor(extract(epoch FROM clock_timestamp()))::bigint t)x")
         .bind(merchant::MERCHANT).execute(pool).await.expect("regional test offer");
 
+    (remote, app, stop, server)
+}
+
+async fn receipt(c: &Case, id: &str, order: &str) -> (i64, i64, i64, i64) {
+    let pool = c.f.d.store.pool();
+    let (charge,pending,fee,available,spent,verified):(i64,i64,i64,i64,i64,bool)=sqlx::query_as(
+        "SELECT r.charge,r.provider_pending,r.platform_fee,l.available,l.spent,r.verified AND l.job_held=0
+          AND w.purchased=l.available AND w.reserved_purchased=0 AND v.pending_earned=r.provider_pending
+          AND r.buyer=$2 AND r.provider=$3 AND a.charged=r.charge
+          FROM personal_trial_receipts r JOIN test_job_lot_allocations a USING(job_id)
+          JOIN test_purchase_lots l ON l.order_id=a.order_id AND l.owner_id=r.buyer
+          JOIN wallets w ON w.owner_id=r.buyer JOIN wallets v ON v.owner_id=r.provider
+          WHERE r.job_id=$1 AND a.order_id=$4").bind(id).bind(&c.f.owner).bind(&c.f.d.owner).bind(order).fetch_one(pool).await.expect("purchase receipt");
+    assert!(verified && charge > 0 && pending > 0);
+    assert_eq!(
+        (spent, available, pending + fee),
+        (charge, 9000 - charge, charge)
+    );
+    if settling() {
+        let budget: (i64, i64, i64) = sqlx::query_as(
+            "SELECT limit_amount,spent,reserved FROM budget_roots WHERE owner_id=$1",
+        )
+        .bind(&c.f.owner)
+        .fetch_one(pool)
+        .await
+        .expect("approved budget");
+        assert_eq!(budget, (9000, charge, 0));
+        println!(
+            "PERSONAL_PURCHASE initial=0 nodes=0 sandbox=9000 spent={spent} available={available} pending={pending} fee={fee}"
+        );
+    }
+    (charge, pending, fee, available)
+}
+
+pub(super) struct Purchase {
+    driver: Desktop,
+    order: String,
+    pub(super) job: String,
+}
+
+impl Purchase {
+    pub(super) async fn submit(c: &Case) -> Self {
+        let (remote, app, stop, server) = checkout_fixture(c).await;
+        let mut driver = Desktop::start(
+            c,
+            std::env::var_os("ORANGE_FIRST_DESKTOP").expect("desktop"),
+            app,
+        )
+        .await;
+        let (order, _, job) = driver.submit(c, &remote).await;
+        assert_eq!(remote.posts.load(Ordering::SeqCst), 1);
+        stop.send(()).expect("stop merchant");
+        server.await.expect("merchant exit");
+        Self {
+            driver,
+            order,
+            job: job["job_id"].as_str().expect("job").to_owned(),
+        }
+    }
+    pub(super) async fn finish(self, c: &Case) {
+        let (_, units, _, _) = receipt(c, &self.job, &self.order).await;
+        self.driver.read_back(c, Some((&self.job, units))).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn zero_balance_purchase() {
+    let (mut c, gateway, mut connection, mut node, journal, old_token, _) = trial_fixture().await;
+    fresh_buyer(&mut c).await;
+    let pool = c.f.d.store.pool();
+    operator(&["start", "--sandbox-funds"]);
+    if settling() {
+        let purchase = {
+            let submission = Purchase::submit(&c);
+            tokio::pin!(submission);
+            loop {
+                tokio::select! {
+                    result=&mut submission=>break result,
+                    _=tokio::time::sleep(Duration::from_secs(10))=>{
+                        assert!(connection.heartbeat_node_control("priced-test",&mut node).await.expect("idle heartbeat").is_empty());
+                    }
+                }
+            }
+        };
+        let (broker, supervisor) = broker(&c.f).await;
+        let engine = runtime();
+        let worker = run_delivery(
+            &c,
+            CpuResources {
+                connection,
+                node_journal: node,
+                journal,
+                broker,
+                supervisor,
+            },
+            &engine,
+        )
+        .await;
+        purchase.finish(&c).await;
+        worker.connection.close();
+        gateway.stop().await;
+        return;
+    }
+    let (remote, app, stop, server) = checkout_fixture(&c).await;
     let (_, token) = grant(&c, "text:order", "ot1", &c.f.user, false).await;
     let owner = sharing_owner::Owner::authorize(&c, &token, &old_token).await;
     let (key, request) = selected(&c, &token, false).await;
@@ -222,21 +363,9 @@ async fn zero_balance_purchase() {
         &engine,
     )
     .await;
-    let (charge,pending,fee,available,spent,verified):(i64,i64,i64,i64,i64,bool)=sqlx::query_as(
-        "SELECT r.charge,r.provider_pending,r.platform_fee,l.available,l.spent,r.verified AND l.job_held=0
-          AND w.purchased=l.available AND w.reserved_purchased=0 AND v.pending_earned=r.provider_pending
-          AND r.buyer=$2 AND r.provider=$3 AND a.charged=r.charge
-          FROM personal_trial_receipts r JOIN test_job_lot_allocations a USING(job_id)
-          JOIN test_purchase_lots l ON l.order_id=a.order_id AND l.owner_id=r.buyer
-          JOIN wallets w ON w.owner_id=r.buyer JOIN wallets v ON v.owner_id=r.provider
-          WHERE r.job_id=$1 AND a.order_id=$4").bind(id).bind(&c.f.owner).bind(&c.f.d.owner).bind(&order).fetch_one(pool).await.expect("purchase receipt");
-    assert!(verified && charge > 0 && pending > 0);
-    assert_eq!(
-        (spent, available, pending + fee),
-        (charge, 9000 - charge, charge)
-    );
+    let (charge, pending, fee, available) = receipt(&c, id, &order).await;
     if let Some(driver) = desktop {
-        driver.read_back(&c).await;
+        driver.read_back(&c, None).await;
     }
     let (_, read) = grant(&c, "text:result", "oy1", &c.f.user, false).await;
     let path = format!("/api/v1/automation/text-result/orders/{key}/jobs/{id}");

@@ -25,6 +25,10 @@ pub(super) fn routes() -> Router<Api> {
         )
         .route("/network/v1/offers/review", post(prepare_selected))
         .route("/api/v1/automation/text-order/budgets", get(budgets))
+        .route(
+            "/api/v1/automation/text-order/first-budget",
+            post(first_budget).layer(DefaultBodyLimit::max(1024)),
+        )
         .route("/api/v1/automation/text-order/sharing", get(sharing))
         .route(
             "/api/v1/automation/text-order/assessment/{invocation}",
@@ -72,6 +76,39 @@ async fn budgets(
     authority::finish(tx, &actor).await?;
     Ok(private(Json(list).into_response()))
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FirstBudget {
+    user_id: String,
+    owner_id: String,
+    limit: Money,
+    confirmed: bool,
+}
+async fn first_budget(
+    State(api): State<Api>,
+    headers: HeaderMap,
+    body: Result<Json<FirstBudget>, JsonRejection>,
+) -> Result<Response, Error> {
+    let (actor, owner) = text_order_actor(&api.identity, &headers).await?;
+    let Json(request) = body.map_err(|_| ArtifactError::Invalid)?;
+    invocation_key(&headers, "first-personal-budget")?;
+    if !request.confirmed || request.owner_id != owner || request.user_id != actor.user {
+        return Err(ArtifactError::Forbidden.into());
+    }
+    let mut tx = api
+        .identity
+        .pool
+        .begin()
+        .await
+        .map_err(ArtifactError::Database)?;
+    authority::scope(&mut tx, &actor, &owner, true).await?;
+    let budget = Store::first_order_budget(&mut tx, &owner, request.limit)
+        .await
+        .map_err(order_error)?;
+    authority::finish(tx, &actor).await?;
+    Ok(private(Json(budget).into_response()))
+}
+
 async fn models(State(api): State<Api>, headers: HeaderMap) -> Result<Response, Error> {
     let (actor, _) = text_order_actor(&api.identity, &headers).await?;
     Ok(private(

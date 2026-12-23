@@ -138,6 +138,18 @@ pub async fn read_order_context(
 ) -> Result<OrderContext, BridgeError> {
     orders::context(handle, pairing_handle, after).await
 }
+/// User-approved first personal budget. Never uploads a prompt or places an order.
+pub async fn create_first_order_budget(
+    handle: String,
+    pairing_handle: String,
+    user_id: String,
+    owner_id: String,
+    limit: String,
+    confirmed: bool,
+) -> Result<(), BridgeError> {
+    orders::first_budget(handle, pairing_handle, user_id, owner_id, limit, confirmed).await
+}
+
 pub async fn list_order_models_v2(
     handle: String,
     pairing_handle: String,

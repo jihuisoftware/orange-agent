@@ -338,6 +338,7 @@
         "disconnectOrderLogin",
         "browseOrderHistory",
         "readOrderContext",
+        "createFirstOrderBudget",
         "listOrderModelsV2",
         "prepareScopedTextOrder",
         "submitTextOrder",

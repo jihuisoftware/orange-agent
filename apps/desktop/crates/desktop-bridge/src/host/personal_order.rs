@@ -374,6 +374,59 @@ pub(crate) async fn history(
         .await
 }
 
+pub(crate) async fn first_budget(
+    handle: String,
+    reference: String,
+    user: String,
+    owner: String,
+    limit: String,
+    confirmed: bool,
+) -> Result<()> {
+    let amount = Money::try_from(limit.clone()).map_err(|_| failure("ORDER_INPUT_INVALID"))?;
+    if !confirmed
+        || amount.0.units() <= 0
+        || amount.0.to_string() != limit
+        || !valid(&user)
+        || !valid(&owner)
+    {
+        return Err(failure("ORDER_INPUT_INVALID"));
+    }
+    let access = Access::open(handle, reference).await?;
+    let identity = (user, owner);
+    let expected = identity.clone();
+    access
+        .local(move |host| {
+            let state = &host.order_state;
+            if state.identity.as_ref() != Some(&expected)
+                || state.quote.is_some()
+                || state.offers.is_some()
+            {
+                return Err(changed());
+            }
+            Ok(())
+        })
+        .await?;
+    let body = serde_json::json!({"user_id":identity.0,"owner_id":identity.1,"limit":limit,"confirmed":true});
+    let budget: orange_protocol::BudgetView = access
+        .post("first-budget", "first-personal-budget", &body)
+        .await?;
+    if !valid(&budget.root_budget_id)
+        || budget.scope_id != "personal"
+        || budget.limit.0 != amount.0
+        || budget.status != "active"
+    {
+        return Err(invalid());
+    }
+    access
+        .local(move |host| {
+            if host.order_state.identity.as_ref() != Some(&identity) {
+                return Err(changed());
+            }
+            Ok(())
+        })
+        .await
+}
+
 pub(crate) async fn context(
     handle: String,
     reference: String,

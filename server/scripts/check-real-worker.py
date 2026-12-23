@@ -24,7 +24,9 @@ with tempfile.TemporaryDirectory(prefix='oa-worker-profile-') as directory:
     profile.write_text(json.dumps({'executable':str(backend),'executable_sha256':build['executable_sha256'],'model':str(model),'model_sha256':lock['model']['sha256'],'model_bytes':lock['model']['bytes']}));profile.chmod(0o600)
     env=os.environ.copy();env['ORANGE_REAL_WORKER_PROFILE']=str(profile)
     subprocess.run([os.sys.executable,str(ROOT/'scripts/check-worker-session.py')],cwd=ROOT,env=env,check=True)
-if os.environ.get("ORANGE_PERSONAL_ORDER_TEST")=="gpu" and os.getenv("ORANGE_TEST_GPU_CONTENTION")=="1":
+if os.getenv("ORANGE_TEST_SETTLE_PURCHASE")=="1" and os.getenv("ORANGE_PERSONAL_ORDER_TEST") in ("first", "gpu"):
+    print("PASS desktop sandbox purchase, public inference and reviewed provider credits. Loopback merchant, accelerated maturity, no real payment.")
+elif os.environ.get("ORANGE_PERSONAL_ORDER_TEST")=="gpu" and os.getenv("ORANGE_TEST_GPU_CONTENTION")=="1":
     print("PASS real Linux mTLS Worker declined a pre-start engine lease conflict. No model launch or charge.")
 elif os.environ.get("ORANGE_PERSONAL_ORDER_TEST")=="gpu":
     print("PASS isolated personal GPU order with the real Linux mTLS worker, CPU meter and PostgreSQL.")

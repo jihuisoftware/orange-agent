@@ -100,6 +100,90 @@
         }
       }
     },
+    "/api/v1/automation/text-order/first-budget": {
+      "post": {
+        "operationId": "createFirstPersonalOrderBudget",
+        "security": [
+          {
+            "TextOrderBearer": []
+          }
+        ],
+        "description": "Explicit initial personal budget for a funded sandbox account. One per owner, including closed budgets. Same key and limit return the original budget. No reservation or order.",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "first-personal-budget"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "owner_id",
+                  "user_id",
+                  "limit",
+                  "confirmed"
+                ],
+                "properties": {
+                  "owner_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9_.:-]+$"
+                  },
+                  "user_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9_.:-]+$"
+                  },
+                  "limit": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]{0,18}$",
+                    "description": "Positive microcredits within int64 and available sandbox purchases plus released earnings."
+                  },
+                  "confirmed": {
+                    "type": "boolean",
+                    "const": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Private response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Budget"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/automation/text-order/budgets": {
       "get": {
         "operationId": "personalTextOrderBudgets",

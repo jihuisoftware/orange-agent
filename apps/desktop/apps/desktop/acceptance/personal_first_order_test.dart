@@ -16,6 +16,7 @@ import 'package:orange_desktop/src/rust/frb_generated.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  final settle = Platform.environment['ORANGE_TEST_SETTLE_PURCHASE'] == '1';
   final tmp = Directory(Platform.environment['ORANGE_DIALOGUE_DIR']!);
   final pem = File('${tmp.path}/tls/ca.pem').readAsStringSync();
   Future<String> readSignal(String name) async {
@@ -39,7 +40,9 @@ void main() {
     expect(uri.origin, 'https://127.0.0.1:43122');
     expect(
       uri.path,
-      operation == 'owner'
+      operation == 'statement'
+          ? '/api/v1/auth/desktop-supply-statement'
+          : operation == 'owner'
           ? '/api/v1/auth/desktop-supply-sharing'
           : operation == 'refund'
           ? '/api/v1/auth/desktop-test-refund'
@@ -58,6 +61,7 @@ void main() {
         Platform.environment['ORANGE_DIALOGUE_LIB']!,
       ),
     );
+    late final OwnerSharing listing;
     final provider = await host.initializeHost(
       applicationDataDirectory: (Directory(
         '${tmp.path}/provider',
@@ -81,15 +85,21 @@ void main() {
         pairingHandle: login.pairingHandle,
       );
       final before = await page();
-      final friend = before.sources.single;
-      final rate = before.rates.singleWhere(
-        (r) => r.priceVersion == friend.priceVersion,
-      );
-      final upper = before.rates.singleWhere(
-        (r) => r.priceVersion == friend.peakPrice,
-      );
-      expect(rate.rateGroup, upper.rateGroup);
-      expect(friend.source, 'friend_grant');
+      listing = before;
+      if (settle) expect(before.sources, isEmpty);
+      final friend = settle ? null : before.sources.single;
+      final rate = friend == null
+          ? before.rates.single
+          : before.rates.singleWhere(
+              (r) => r.priceVersion == friend.priceVersion,
+            );
+      final upper = friend == null
+          ? null
+          : before.rates.singleWhere((r) => r.priceVersion == friend.peakPrice);
+      if (friend != null) {
+        expect(rate.rateGroup, upper!.rateGroup);
+        expect(friend.source, 'friend_grant');
+      }
       Future<String> write(String? id) => changePricedSharing(
         handle: provider.handle,
         pairingHandle: login.pairingHandle,
@@ -109,18 +119,25 @@ void main() {
         ),
       );
       final listed = await write(null);
-      expect(
-        (await page()).sources
-            .singleWhere((s) => s.sourceId == listed)
-            .peakPrice,
-        upper.priceVersion,
-      );
-      expect(
-        (await page()).sources.map((s) => s.sourceId),
-        unorderedEquals([friend.sourceId, listed]),
-      );
-      expect(await write(listed), listed);
-      expect((await page()).sources.single.sourceId, friend.sourceId);
+      if (friend == null) {
+        final active = (await page()).sources.single;
+        expect(active.source, 'public_listing');
+        expect(active.sourceId, listed);
+        expect(active.priceVersion, rate.priceVersion);
+      } else {
+        expect(
+          (await page()).sources
+              .singleWhere((s) => s.sourceId == listed)
+              .peakPrice,
+          upper!.priceVersion,
+        );
+        expect(
+          (await page()).sources.map((s) => s.sourceId),
+          unorderedEquals([friend.sourceId, listed]),
+        );
+        expect(await write(listed), listed);
+        expect((await page()).sources.single.sourceId, friend.sourceId);
+      }
       await disconnectSupplyLogin(
         handle: provider.handle,
         authorization: auth,
@@ -225,7 +242,57 @@ void main() {
         pairingHandle: pairing,
         proof: await proof(o, 'order'),
       );
-      final user = await readOrderContext(handle: h, pairingHandle: pairing);
+      var user = await readOrderContext(handle: h, pairingHandle: pairing);
+      if (settle) {
+        expect(user.budgets, isEmpty);
+        Future<void> create(String limit, {bool confirmed = true}) =>
+            createFirstOrderBudget(
+              handle: h,
+              pairingHandle: pairing,
+              userId: user.userId,
+              ownerId: user.ownerId,
+              limit: limit,
+              confirmed: confirmed,
+            );
+        await expectLater(
+          create('9000', confirmed: false),
+          throwsA(
+            isA<host.BridgeError>().having(
+              (e) => e.code,
+              'code',
+              'ORDER_INPUT_INVALID',
+            ),
+          ),
+        );
+        await expectLater(
+          create('9001'),
+          throwsA(
+            isA<host.BridgeError>().having(
+              (e) => e.code,
+              'code',
+              'ORDER_BALANCE',
+            ),
+          ),
+        );
+        expect(
+          (await readOrderContext(handle: h, pairingHandle: pairing)).budgets,
+          isEmpty,
+        );
+        await create('9000');
+        await create('9000');
+        await expectLater(
+          create('8999'),
+          throwsA(
+            isA<host.BridgeError>().having(
+              (e) => e.code,
+              'code',
+              'ORDER_REJECTED',
+            ),
+          ),
+        );
+        user = await readOrderContext(handle: h, pairingHandle: pairing);
+        expect(user.budgets.single.remaining, '9000');
+      }
       expect([user.userId, user.ownerId], [catalog.userId, catalog.ownerId]);
       final m = (await listOrderModelsV2(
         handle: h,
@@ -237,7 +304,14 @@ void main() {
         pairingHandle: pairing,
       );
       expect(quota.sandboxFunds, true);
-      expect(quota.routes.single.jobsLeft, 1);
+      if (settle) {
+        expect(quota.routes.single.source, 'public_listing');
+        expect(quota.routes.single.jobsLeft, 1);
+        expect(user.ownerId, isNot(listing.ownerId));
+        expect(user.userId, isNot(listing.userId));
+      } else {
+        expect(quota.routes.single.jobsLeft, 1);
+      }
       OrderDraft draft({String? chosen}) => OrderDraft(
         userId: user.userId,
         ownerId: user.ownerId,
@@ -248,7 +322,7 @@ void main() {
         additionalRegions: const ['hk', 'jp'],
         preference: 'speed',
         outputLimit: 32,
-        networkScope: 'friends',
+        networkScope: settle ? 'public' : 'friends',
         prompt: 'Reply only with the word orange.',
         ceiling: '990',
         consentToUpload: chosen != null,
@@ -260,8 +334,12 @@ void main() {
         draft: draft(),
       )).single;
       expect(offer.region, "jp");
-      expect(offer.source, 'friend_grant');
-      expect(offer.providerAlias, quota.routes.single.providerAlias);
+      if (settle) {
+        expect(offer.source, 'public_listing');
+      } else {
+        expect(offer.source, 'friend_grant');
+        expect(offer.providerAlias, quota.routes.single.providerAlias);
+      }
       final q = await prepareScopedTextOrder(
         handle: h,
         pairingHandle: pairing,
@@ -296,6 +374,10 @@ void main() {
       );
       expect(recovered.jobId, job.jobId);
       expect(recovered.settlement, 'settled');
+      expect(
+        int.parse(recovered.charge!),
+        inInclusiveRange(1, int.parse(q.maximum)),
+      );
       final r = await beginResultLogin(handle: h, localCertificatePem: pem);
       await confirmResultLogin(
         handle: h,
@@ -356,7 +438,75 @@ void main() {
       );
     } finally {
       await host.closeHost(handle: h);
-      RustLib.dispose();
     }
+    if (settle) {
+      final income = await host.initializeHost(
+        applicationDataDirectory: '${tmp.path}/provider',
+      );
+      final handle = income.handle;
+      try {
+        const auth = SupplyAuthorization.statement;
+        final login = await beginSupplyLogin(
+          handle: handle,
+          authorization: auth,
+          localCertificatePem: pem,
+        );
+        final pairing = login.pairingHandle;
+        await confirmSupplyLogin(
+          handle: handle,
+          authorization: auth,
+          pairingHandle: pairing,
+          proof: await proof(login, 'statement'),
+        );
+        Future<StatementEntry> check(String state) async {
+          final page = await readSupplyStatement(
+            handle: handle,
+            pairingHandle: pairing,
+            category: 'delivered',
+          );
+          expect(
+            [page.userId, page.ownerId],
+            [listing.userId, listing.ownerId],
+          );
+          expect(page.withdrawable, false);
+          expect(page.nextCursor, isNull);
+          final entry = page.data.single;
+          expect(entry.state, state);
+          expect(entry.category, 'delivered');
+          expect(entry.eligibleUnix, isNotNull);
+          expect(entry.releasedUnix != null, state == 'available');
+          expect(BigInt.parse(entry.units!), greaterThan(BigInt.zero));
+          expect(page.reserved, '0');
+          expect([
+            page.pending,
+            page.available,
+          ], state == 'available' ? ['0', entry.units] : [entry.units, '0']);
+          return entry;
+        }
+
+        final original = await check('pending');
+        signal('pending.json', original.units!);
+        for (final state in ['review', 'available']) {
+          await readSignal(state == 'review' ? 'review-ready' : 'income-ready');
+          final entry = await check(state);
+          expect(
+            [entry.reference, entry.units, entry.eligibleUnix],
+            [original.reference, original.units, original.eligibleUnix],
+          );
+          signal(
+            state == 'review' ? 'reviewed.json' : 'credited-income.json',
+            true,
+          );
+        }
+        await disconnectSupplyLogin(
+          handle: handle,
+          authorization: auth,
+          pairingHandle: pairing,
+        );
+      } finally {
+        await host.closeHost(handle: handle);
+      }
+    }
+    RustLib.dispose();
   }, timeout: const Timeout(Duration(minutes: 4)));
 }

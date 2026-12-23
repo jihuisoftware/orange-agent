@@ -782,7 +782,7 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
       Text(_terms(record.offer)),
       if (record.offer.regional case final rate?) _snapshot(record.offer, rate),
       if (record.state == 'credited') ...[
-        const Text('请通过个人钱包的只读授权刷新余额。'),
+        const Text('本单已入账。无需本机 GPU，可用测试积分购买公共算力。确认报价后才会冻结额度。'),
         TextButton(
           onPressed: _busy ? null : () => _switchToRefund(record),
           child: const Text('查看可退金额或申请测试退款'),
@@ -791,7 +791,7 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
           TextButton.icon(
             onPressed: _busy ? null : widget.onOrders,
             icon: const Icon(Icons.arrow_forward),
-            label: const Text('选择算力并询价'),
+            label: const Text('选择公共算力并询价'),
           ),
       ],
       if (record.state == 'open')
