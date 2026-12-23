@@ -56,7 +56,7 @@ def bootstrap(endpoint):
         assert probe.connect_ex(server.server_address)!=0
 
 
-def exercise(base,runtime,bins,desktop,bridge,direct,outage):
+def exercise(base,runtime,bins,desktop,bridge,direct,outage,receipt):
     worker=bins/'orange-personal-node'
     ctl=bins/'network-coordinator'
     owner,authority=base/'provider',base/'control'
@@ -81,6 +81,7 @@ def exercise(base,runtime,bins,desktop,bridge,direct,outage):
         return json.loads(path.read_bytes())
     env=dict(os.environ,ORANGE_LINK_TRIAL=str(base),ORANGE_LINK_LIB=str(bridge),ORANGE_LINK_OUTAGE="1" if outage else "0")
     env["ORANGE_LINK_DIRECT"]="1" if direct else "0"
+    env["ORANGE_LINK_RECEIPT"]="1" if receipt else "0"
     sdk=json.loads((desktop/'config/flutter.lock.json').read_bytes())
     flutter=desktop/'.local/toolchains'/('flutter-'+sdk['version'])/'flutter/bin/flutter'
     env.update(PUB_CACHE=str(desktop/'.local/pub-cache'),CARGO_NET_OFFLINE='true',FLUTTER_SUPPRESS_ANALYTICS='true')
@@ -104,7 +105,32 @@ def exercise(base,runtime,bins,desktop,bridge,direct,outage):
                     route=dict(coordinator=coordinator,relay=url,binding=json.loads(binding.read_bytes()))
                     if direct:
                         route["direct"]=dict(caller="127.0.0.1",node="127.0.0.1")
-                    (owner/f"network-{request['id']}.json").write_bytes(wire(dict(registration=registration,route=route)))
+                    pending=base/'pending.json'
+                    exported=admin('network-export',request['id'])
+                    assert exported==record and exported['state']=='pending'
+                    pending.write_bytes(wire(exported))
+                    offer_args=[ctl,'offer',authority,binding,pending]
+                    def rejected(*params):
+                        result=subprocess.run([*offer_args,*params],timeout=8,capture_output=True)
+                        assert result.returncode!=0 and not result.stdout
+                    rejected('http://unapproved.invalid/')
+                    rejected(url,'127.0.0.1','192.168.1.20')
+                    rejected(url,'127.0.0.1')
+                    # The operator may supply an existing trusted TLS ingress.
+                    # Only render this fixture. Never connect to it.
+                    tls='https://relay.example.invalid/'
+                    example=json.loads(subprocess.check_output([*offer_args,tls],timeout=8))
+                    assert example['route']['relay']==tls and 'direct' not in example['route']
+                    pending.write_bytes(wire(dict(exported,expires=1)))
+                    rejected(url)
+                    pending.write_bytes(wire(dict(exported,node=request['caller'])))
+                    rejected(url)
+                    pending.write_bytes(wire(exported))
+                    ips=['127.0.0.1','127.0.0.1'] if direct else []
+                    approval=json.loads(subprocess.check_output([*offer_args,url,*ips],timeout=8))
+                    assert approval==dict(registration=registration,route=route)
+                    print('NETWORK_OFFER pending=true tls_rendered=true expired=denied wrong_node=denied invalid_route=denied',flush=True)
+                    (owner/f"network-{request['id']}.json").write_bytes(wire(approval))
                     assert admin('network-approve',request['id'])['approved']==request['id']
                     signal_ui('approved',True)
                     read('reviewed')
@@ -128,19 +154,46 @@ def exercise(base,runtime,bins,desktop,bridge,direct,outage):
                     try:
                         signal_ui('offline',True)
                         read('blocked',60)
+                        if receipt:
+                            # A private operator withdraws while the data relay is
+                            # unreachable. Never resume the old route to import proof.
+                            rid=request['id']
+                            assert admin('network-revoke',rid)['blocked']==rid
+                            claim=[ctl,'receipt',authority,binding]
+                            empty=subprocess.run(claim,capture_output=True,timeout=8)
+                            assert empty.returncode!=0 and not empty.stdout
+                            b=route['binding']
+                            subprocess.run([ctl,'retire',authority,binding,b['caller'],b['node']],
+                                           stdout=subprocess.DEVNULL,check=True,timeout=8)
                     finally:
                         process.send_signal(signal.SIGCONT)
+                    if receipt:
+                        assert process.wait(timeout=15)==0
+                        proof=subprocess.check_output(claim,timeout=8,text=True).strip()
+                        assert proof.startswith('ow1.') and len(proof)==132
+                        file=owner/f'network-{rid}.receipt'
+                        file.write_text(proof[:-1]+('0' if proof[-1]!='0' else '1'))
+                        bad=subprocess.run([worker,'--control',owner,'network-confirm',rid],
+                                           capture_output=True,timeout=8)
+                        assert bad.returncode!=0
+                        row,=admin('network-status')['bindings']
+                        assert row['state']=='revoking'
+                        file.write_text(proof+'\n')
+                        assert admin('network-confirm',rid)['withdrawn']==rid
+                        assert not admin('network-status')['bindings']
+                        signal_ui('proof',proof)
                     signal_ui('online',True)
                 job=read('finished',65 if outage else 210)
                 assert ui.wait(timeout=35)==0
                 assert process.wait(timeout=15)==0
+                rejected(url)
                 expected=route['binding']
                 with sqlite3.connect((authority/'bindings.sqlite').as_uri()+'?mode=ro',uri=True) as db:
                     row=db.execute('SELECT epoch,revoked,presence,live_until FROM bindings WHERE id=? AND caller=? AND node=?',
                                    (expected['id'],expected['caller'],expected['node'])).fetchone()
                     assert row==(expected['epoch']+1,1,None,0),row
                     assert db.execute('SELECT count(*) FROM permits').fetchone()==(0,)
-                print('NETWORK_WITHDRAWAL', 'recovered' if outage else 'first_attempt',
+                print('NETWORK_WITHDRAWAL', 'offline_proof' if receipt else 'recovered' if outage else 'first_attempt',
                       'revoked=true live=false permits=0',flush=True)
                 assert admin('status')['peers']==[request['peer']]
                 totals=admin('network-status')['path_totals']
@@ -164,7 +217,9 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser()
     for name in ['runtime','desktop','bridge']:
         parser.add_argument('--'+name,required=True,type=Path)
-    parser.add_argument('--online-withdrawal',action='store_true',
+    mode=parser.add_mutually_exclusive_group()
+    mode.add_argument('--offline-receipt',action='store_true',help='Verify durable withdrawal without a live relay')
+    mode.add_argument('--online-withdrawal',action='store_true',
                         help='Require a first-attempt withdrawal while the relay stays healthy')
     parser.add_argument('--direct',action='store_true',help='Private localhost UDP submit, relay recovery, direct read')
     parser.add_argument('--bin',type=Path,default=ROOT/'target/debug')
@@ -176,4 +231,4 @@ if __name__=='__main__':
     os.umask(0o077)
     with weight_slot(runtime/(owned['MODEL']+'.gguf'),lock),tempfile.TemporaryDirectory(
             dir='/private/tmp' if Path('/private/tmp').is_dir() else '/tmp',prefix='oa-link-ui-') as temp:
-        exercise(Path(temp),runtime,opts.bin.resolve(strict=True),opts.desktop.resolve(strict=True),opts.bridge.resolve(strict=True),opts.direct,not opts.online_withdrawal)
+        exercise(Path(temp),runtime,opts.bin.resolve(strict=True),opts.desktop.resolve(strict=True),opts.bridge.resolve(strict=True),opts.direct,not opts.online_withdrawal,opts.offline_receipt)

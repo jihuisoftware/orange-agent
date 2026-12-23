@@ -76,6 +76,25 @@ impl Node {
                     json!({"window":self.network_window,"bindings":bindings,"path_totals":self.network_totals,"redials":self.store.redials()?}),
                 )
             }
+            s if s.starts_with("network-export ") => {
+                let id = &s["network-export ".len()..];
+                let at = now()?;
+                if !uuid4(id) || self.store.paused()? || at >= self.network_window {
+                    return Err(Error::Denied);
+                }
+                let request = self
+                    .store
+                    .links(at)?
+                    .into_iter()
+                    .find(|r| {
+                        r.registration.request_id == id
+                            && r.state == "pending"
+                            && r.route.is_none()
+                            && r.expires > at
+                    })
+                    .ok_or(Error::Denied)?;
+                Ok(json!(request))
+            }
             s if s.starts_with("network-retry ") => {
                 let id = &s["network-retry ".len()..];
                 if !uuid4(id) {

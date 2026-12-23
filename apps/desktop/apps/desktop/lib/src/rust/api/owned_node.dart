@@ -526,6 +526,18 @@ Future<NetworkLink> selectOwnedPath({
   confirmed: confirmed,
 );
 
+Future<void> confirmOwnedWithdrawal({
+  required String handle,
+  required String peer,
+  required String requestId,
+  required String receipt,
+}) => RustLib.instance.api.crateApiOwnedNodeConfirmOwnedWithdrawal(
+  handle: handle,
+  peer: peer,
+  requestId: requestId,
+  receipt: receipt,
+);
+
 Future<void> withdrawOwnedLink({
   required String handle,
   required String peer,

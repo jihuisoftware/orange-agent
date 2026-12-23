@@ -3,6 +3,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show ExternalLibrary;
 import 'package:flutter_test/flutter_test.dart';
@@ -262,12 +263,45 @@ void main() {
         signal('blocked', true);
         await wait('online');
       }
-      await node.withdrawOwnedLink(
-        handle: h,
-        peer: peer,
-        requestId: view.requestId,
-        confirmed: true,
-      );
+      if (Platform.environment['ORANGE_LINK_RECEIPT'] == '1') {
+        // The relay has exited and LAN bootstrap was already removed.
+        final proof = jsonDecode(await wait('proof')) as String;
+        Future<void> confirm(String value) => node.confirmOwnedWithdrawal(
+          handle: h,
+          peer: peer,
+          requestId: view.requestId,
+          receipt: value,
+        );
+        final invalid =
+            proof.substring(0, proof.length - 1) +
+            (proof.endsWith('0') ? '1' : '0');
+        await expectLater(
+          confirm(invalid),
+          throwsA(
+            isA<host.BridgeError>().having(
+              (e) => e.code,
+              'code',
+              'NETWORK_RECEIPT_INVALID',
+            ),
+          ),
+        );
+        expect(
+          (await node.readOwnedLink(handle: h, peer: peer))?.state,
+          'revoking',
+        );
+        await confirm(proof);
+        await expectLater(confirm(proof), throwsA(isA<host.BridgeError>()));
+        debugPrint(
+          'NETWORK_OFFLINE_RECEIPT invalid=blocked valid=confirmed duplicate=denied',
+        );
+      } else {
+        await node.withdrawOwnedLink(
+          handle: h,
+          peer: peer,
+          requestId: view.requestId,
+          confirmed: true,
+        );
+      }
       expect(await node.readOwnedLink(handle: h, peer: peer), isNull);
       expect((await node.listOwnedDevices(handle: h)).single.peer, peer);
       signal('finished', review.reviewId);

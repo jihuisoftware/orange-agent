@@ -68,3 +68,30 @@ python3.12 -B scripts/check-network-desktop.py --runtime "$MODEL_RUNTIME" --desk
 桌面启用登记时仍使用指定中继。另行选择私网直连后，协调与授权继续经过原中继。节点仅在收到已验证的端口查询后打开指定接口的临时 UDP 端口，60 秒内没有新查询即关闭。切换不发送任务，未确认的操作只能按原编号查询。机主可在本机 `network-status` 的 `path_totals` 查看本进程各路径的成功提交和读取响应数，不作为账单依据。
 
 在原 `scripts/check-network-desktop.py` 参数后加 `--direct` 可用临时回环资料验证两次切换。不包含公网 NAT 或外部中继验证。
+
+## 生成机主待核对的配置
+
+在完成原局域网配对后，机主可以从当前五分钟登记窗口导出一条待批准的申请。只在可信的私有目录中交换文件。下面的变量分别表示原节点状态目录、申请编号、协调器目录、已用 `propose` 生成的绑定文件和经机主核准的中继地址。若不在同一台机器上运行，分步传递申请和生成结果。
+
+```sh
+umask 077
+orange-personal-node --control "$STATE" network-export "$ID" > pending.json
+network-coordinator offer "$DIR" "$BINDING" pending.json "$RELAY" > approval.json
+```
+
+`offer` 仅读取绑定，校验有效期、双方公钥、等待批准状态和地址格式。默认只生成中继配置。如需私网直连，在最后依次追加调用端和节点的私网 IPv4。核对生成文件中的公钥、地址与申请编号后，将其作为 `network-<请求编号>.json` 放入节点私有目录，再按上文批准。调用端仍须独立确认。传入 HTTPS 地址不会创建入口或证明异地可达。
+
+## 中继关闭后确认撤销
+
+通常直接点击“撤销网络登记”。断线时本机会先阻断网络请求。若中继已关闭且无法收到回执，可在持有原绑定及密钥的协调器上运行以下命令。
+
+```sh
+network-coordinator receipt "$DIR" "$BINDING"
+```
+
+只有原绑定已在数据库中撤销时才会返回 `ow1.` 开头的回执。此命令不会发起撤销。若还没撤销，需先核对原绑定并按上文执行 `retire`。回执只证明该次绑定已撤销，不代表原任务已经停止。
+
+- 桌面在“撤销待核对”状态下选择“已有撤销回执”，粘贴回执，在本机核对。无需重连中继。
+- 节点处于 `revoking` 时，把回执保存到权限为 0600 的 `$STATE/network-$ID.receipt`，执行 `orange-personal-node --control "$STATE" network-confirm "$ID"`。文件仅由本机读取。
+
+保留原局域网配对。核对失败时仍阻断网络，旧回执不能撤销新登记。回环验证可在 `check-network-desktop.py --direct` 的原参数中追加 `--online-withdrawal` 或 `--offline-receipt`，分别验证首次撤权和中继退出后的恢复。

@@ -716,6 +716,49 @@ fn block_for_withdrawal(c: &Connection, peer: &str, request: &str) -> Result<boo
     .map_err(storage)
 }
 
+/// Complete a pending block without dialing a now-closed data relay. A
+/// receipt is meaningful only for this peer's previously approved route.
+pub(crate) async fn confirm_withdrawal(
+    handle: String,
+    peer: String,
+    request: String,
+    receipt: String,
+) -> Result<()> {
+    if receipt.len() > 256 {
+        return Err(invalid());
+    }
+    let _guard = CALL.lock().await;
+    local(&handle, move |h| {
+        let mut c = db(h)?;
+        let tx = c.transaction().map_err(storage)?;
+        let r = record(&tx, &peer)?.ok_or_else(changed)?;
+        if r.registration.request_id != request || r.state != "revoking" {
+            return Err(changed());
+        }
+        let route = r
+            .snapshot
+            .and_then(|enrollment| enrollment.route)
+            .ok_or_else(changed)?;
+        orange_network::verify_withdrawal(&route.coordinator, &route.binding, receipt.trim())
+            .map_err(|_| failure("NETWORK_RECEIPT_INVALID"))?;
+        let deleted = tx
+            .execute(
+                "DELETE FROM owned_network WHERE peer=?1 AND request_id=?2 AND state='revoking'
+             AND EXISTS(SELECT 1 FROM owned_network_withdrawals WHERE request_id=?2)",
+                params![peer, request],
+            )
+            .map_err(storage)?;
+        if deleted != 1 {
+            return Err(changed());
+        }
+        tx.commit().map_err(storage)?;
+        h.owned_endpoint = None;
+        h.owned_review = None;
+        Ok(())
+    })
+    .await
+}
+
 pub(crate) async fn withdraw(
     handle: String,
     peer: String,

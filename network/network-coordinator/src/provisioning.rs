@@ -68,3 +68,62 @@ pub fn binding(path: &Path) -> Result<Binding> {
     }
     Ok(b)
 }
+
+// Share the exact node enrollment schema. This command builds an offer only;
+// the node and caller must still independently authorize the reviewed route.
+#[path = "../../../server/contracts/personal-node/network_v1.rs"]
+pub mod wire;
+
+pub fn offer(
+    dir: &Path,
+    binding_path: &Path,
+    request_path: &Path,
+    relay: &str,
+    ips: &[String],
+) -> Result<wire::Approval> {
+    let key = key(dir)?;
+    let b = binding(binding_path)?;
+    let request: wire::Enrollment = serde_json::from_slice(&read(request_path, 4096)?)?;
+    let direct = match ips {
+        [] => None,
+        [caller, node] => Some(wire::DirectPair {
+            caller: caller.parse()?,
+            node: node.parse()?,
+        }),
+        _ => return Err("expected both private IPv4 addresses or neither".into()),
+    };
+    let route = wire::Route {
+        coordinator: key.public().to_string(),
+        binding: b,
+        relay: relay.to_owned(),
+        direct,
+    };
+    let at = super::now()?;
+    if request.state != "pending"
+        || request.route.is_some()
+        || request.expires <= at
+        || !route.valid(&request.registration, &request.node)
+    {
+        return Err("pending request does not match the selected route".into());
+    }
+    // Do not bootstrap a fresh database or mint any votes as a side effect.
+    let db = rusqlite::Connection::open_with_flags(
+        dir.join("bindings.sqlite"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
+    let b = &route.binding;
+    let active: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM bindings
+        WHERE id=? AND caller=? AND node=? AND epoch=? AND revoked=0 AND expires>?
+        AND caller_ok=0 AND node_ok=0)",
+        rusqlite::params![b.id, b.caller, b.node, b.epoch, at],
+        |r| r.get(0),
+    )?;
+    if !active {
+        return Err("binding is missing, expired or already decided".into());
+    }
+    Ok(wire::Approval {
+        registration: request.registration,
+        route,
+    })
+}

@@ -564,6 +564,14 @@ pub async fn select_owned_path(
 ) -> Result<NetworkLink, BridgeError> {
     node::network::select_path(handle, peer, request_id, review_digest, direct, confirmed).await
 }
+pub async fn confirm_owned_withdrawal(
+    handle: String,
+    peer: String,
+    request_id: String,
+    receipt: String,
+) -> Result<(), BridgeError> {
+    node::network::confirm_withdrawal(handle, peer, request_id, receipt).await
+}
 pub async fn withdraw_owned_link(
     handle: String,
     peer: String,

@@ -489,6 +489,7 @@
         "activateReviewedLink",
         "selectOwnedPath",
         "withdrawOwnedLink",
+        "confirmOwnedWithdrawal",
         "reviewOwnedModelPair",
         "reviewOwnedText",
         "confirmOwnedAction",

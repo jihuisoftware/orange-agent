@@ -49,6 +49,73 @@ class _Link extends State<OwnedNetworkLink> {
     }
   }
 
+  Future<void> _verifyReceipt(NetworkLink link) async {
+    if (widget.busy || link.state != 'revoking') return;
+    final handle = widget.handle, peer = widget.peer;
+    var value = '';
+    final receipt = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('核对撤销回执'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('中继已关闭时，可粘贴协调器签发的回执。本机只核对这次撤销，保留局域网配对。'),
+            const SizedBox(height: 12),
+            TextField(
+              key: const ValueKey('withdrawal-receipt'),
+              autofocus: true,
+              autocorrect: false,
+              enableSuggestions: false,
+              maxLength: 256,
+              decoration: const InputDecoration(labelText: '撤销回执'),
+              onChanged: (s) => value = s.trim(),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, value),
+            child: const Text('在本机核对'),
+          ),
+        ],
+      ),
+    );
+    if (receipt == null ||
+        !mounted ||
+        widget.busy ||
+        handle != widget.handle ||
+        peer != widget.peer ||
+        _link?.requestId != link.requestId ||
+        _link?.state != 'revoking') {
+      return;
+    }
+    await widget.run((_) async {
+      String message;
+      try {
+        await confirmOwnedWithdrawal(
+          handle: handle,
+          peer: peer,
+          requestId: link.requestId,
+          receipt: receipt,
+        );
+        message = '已核实网络登记撤销，原局域网配对保留。';
+      } catch (e) {
+        message = e is BridgeError && e.code == 'NETWORK_RECEIPT_INVALID'
+            ? '回执无效或属于其他登记。本机仍保持阻断。'
+            : '未能核实撤销，请检查当前登记。';
+      }
+      if (!mounted || widget.handle != handle || widget.peer != peer) return;
+      setState(() => _notice = message);
+      await _read();
+    });
+  }
+
   void _act(String name) {
     if (widget.busy || !_loaded) return;
     if (name != 'refresh' && _confirm != name) {
@@ -213,6 +280,12 @@ class _Link extends State<OwnedNetworkLink> {
                     link.bindingId != null &&
                     link.reviewDigest != null)
                   button('activate', '使用指定中继'),
+                if (link.state == 'revoking' && link.relay != null)
+                  TextButton(
+                    key: const ValueKey('link-receipt'),
+                    onPressed: widget.busy ? null : () => _verifyReceipt(link),
+                    child: const Text('已有撤销回执'),
+                  ),
                 button(
                   'withdraw',
                   link.state == 'revoking' ? '核对撤销' : '撤销网络登记',

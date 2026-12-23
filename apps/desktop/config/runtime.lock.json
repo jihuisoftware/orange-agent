@@ -244,13 +244,13 @@
     "core/model-runtime/src/cache/subscriptions.rs": "9d56ac33466362e9f993c7f3152af0ea5dbb8588a8eb3466cedbffb9565aa0a0",
     "core/model-runtime/src/capabilities.rs": "7aeca141565cfe50a9270058061b4ad8608346101a9e52799cfec5d9653eecd0",
     "core/model-runtime/src/embeddings.rs": "7cafac225fdb92a765c884e689923ed0e5676f847a97bbf1c723eba66b639ab5",
-    "core/model-runtime/src/image_artifact.rs": "a6b1cfa973471a6b9a0606a3650c7999af1bd919f2fbc7fca4c3327a187579af",
+    "core/model-runtime/src/image_artifact.rs": "ae59637d52e1bf40a4cae07060e41251c8b197252aa83f7a13ac61f292dfb6b4",
     "core/model-runtime/src/lib.rs": "aee42ff2f248fe55a8ac3a6339eea81046cd9a8237e43221254591325354fc58",
     "core/model-runtime/src/llama.rs": "98586cab76502adff0804d2a254038532ff329d10880392153ece49f3f27660e",
     "core/model-runtime/src/manifest.rs": "24dfe5b1197187ee479dcec8f4f9c803b0a2f7f412507789d6e7e0452effbfa6",
     "core/model-runtime/src/meter_service.rs": "b99143d456c067f66d17aef3459d21f8e36cf755b10349a052bb9a160af35a41",
     "core/model-runtime/src/metering.rs": "4138f8d4b871897c7c67429420a4567f58253f5db6490df551a34728d72ddfe9",
-    "core/model-runtime/src/personal_media.rs": "b6d9cf1264555a1201aa80fdb3c70c90a369847979ff2a342faa4ac5b58638f9",
+    "core/model-runtime/src/personal_media.rs": "43c651eae3d7f4ca602b899c5a089ae5fec7609921554aca0f5c5fa13495193c",
     "core/model-runtime/src/responses.rs": "fc33289e18bc5209f71a8f25842ba08e1ab23160bc446682394ad5c5345064c9",
     "core/model-runtime/src/stream.rs": "4ca3f4e6ee1554849fc3ce9929a0901ef1ce79690a2d88d673a08716fb3414dc",
     "core/model-runtime/src/supervisor.rs": "b1cc31a957ad46e8134e1bb42c784d69cd4c2b74eb6d1e17826732f8230783dd",
@@ -319,7 +319,7 @@
     "core/protocol/tests/pricing_units.rs": "c17270067ebeb44747ef2c484eef159421ab6268e330328c6535ee0ceee2e7de",
     "core/protocol/tests/worker_wire_vectors.rs": "65f77ea48443b9f86933afae7c75618b9b79746394739ec892d929be5afda0c5"
   },
-  "origin_commit": "2c8142a8e5b7dd40109294b3353ccbb93803a381",
+  "origin_commit": "a0a7c44a9d814a5df915882403dc2b48f670085e",
   "schema": "orange-workspace-runtime-v1",
   "version": "0.1.0"
 }

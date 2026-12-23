@@ -2,15 +2,9 @@
 
 面向个人的 AI 助手。先让一台 Mac 在断网时完成本地任务，再连接自己的 GPU，最后验证可信算力共享。
 
-**当前 V0.5 开发预览 · 构建 112**　[下一次交付仍为 V0.5](services_plan/execution/V0.5.md)。从会话体验、跨网自用到个人算力共享、全球搜索调度与测试积分结算，按六个内部里程碑推进。上一候选为 V0.4 构建 103。
+**V0.5 个人版 · 开发中**　当前源码版本为 `0.5.0+112`。构建号在开发期间保持不变，请按 Git 提交识别源码。已有同号预览包早于本轮网络改动。此仓库提供源码，模型权重、安装包、测试资料和开发机配置单独管理。
 
-### 已有安装包（沿用原版本标识）
-
-**V3.0 个人版 RC2 · 构建 101**　[Mac 应用](services_plan/execution/artifacts/v30-session/orange_desktop.app) · [六组件部署包](services_plan/execution/artifacts/v30-session/Orange-Agent-3.0.0-101-personal-rc2-d03c31e3316e4c3e.tar.gz) · [SHA-256](services_plan/execution/artifacts/v30-session/SHA256SUMS) · [安装与回退](services_plan/execution/evidence/v30-session/README.md) · [验证范围](services_plan/execution/evidence/v30-session/REPORT.md)
-
-在“项目与会话”选择已配对的模型，默认只发送本次问题。需要改代码时，把核对过的单行需求留在输入框，在任务进度中选择“核对编程需求”。[项目工具](services_plan/execution/artifacts/v30-session/orange-project-macos-arm64-3d58ee59414591ad.tar.gz)需单独配对。先审阅差异和测试结果，再逐文件批准写入。
-
-[当前进度](services_plan/execution/NEXT.md) · [开发计划与网络架构](services_plan/execution/V0.5.md) · [开发部署](services_plan/execution/UBUNTU-DEV.md)。个人开发环境试用，未公证。授权共享只用测试积分，未开放真实支付。
+在“项目与会话”中选择本机或已配对设备的模型。编程操作通过 Orange-Project 连接本机项目，先审阅变更，再批准写入。[个人设备配对与撤权](network/network-coordinator/README.md)介绍默认中继、可选私网直连和断网后的恢复。真实异地网络与外部支付渠道仍待验证，个人交易试点仅用测试积分。
 
 ## 单仓开发
 
