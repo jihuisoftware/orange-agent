@@ -529,9 +529,10 @@ async fn domain_entity_references_match_owned_primary_keys_and_validated_foreign
     struct Catalog {
         entities: BTreeMap<String, Entity>,
     }
-    let catalogue: Catalog =
-        serde_json::from_slice(include_bytes!("../../../server/docs/entities/catalogue.json"))
-            .expect("typed catalogue");
+    let catalogue: Catalog = serde_json::from_slice(include_bytes!(
+        "../../../server/docs/entities/catalogue.json"
+    ))
+    .expect("typed catalogue");
     assert_eq!(
         catalogue
             .entities

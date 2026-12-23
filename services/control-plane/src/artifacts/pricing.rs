@@ -470,9 +470,10 @@ impl ArtifactStore {
             return Err(ArtifactError::PricingUnavailable);
         }
         let descriptor = meter.descriptor();
-        let pin: Pin =
-            serde_json::from_str(include_str!("../../../../server/config/local-model.lock.json"))
-                .map_err(|_| ArtifactError::Integrity)?;
+        let pin: Pin = serde_json::from_str(include_str!(
+            "../../../../server/config/local-model.lock.json"
+        ))
+        .map_err(|_| ArtifactError::Integrity)?;
         Ok(
             (descriptor.model_sha256 == pin.model.sha256).then_some(ReviewedTextModel {
                 modality: CatalogueModality::Text,

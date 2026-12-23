@@ -31,12 +31,14 @@ struct Reserved {
 }
 
 static RESERVED: LazyLock<Reserved> = LazyLock::new(|| {
-    let stages: Stages =
-        serde_json::from_str(include_str!("../../../../server/config/environment-names.json"))
-            .expect("valid fixed environment template");
-    let regions: Regions =
-        serde_json::from_str(include_str!("../../../../server/config/service-regions.json"))
-            .expect("valid fixed regional inventory");
+    let stages: Stages = serde_json::from_str(include_str!(
+        "../../../../server/config/environment-names.json"
+    ))
+    .expect("valid fixed environment template");
+    let regions: Regions = serde_json::from_str(include_str!(
+        "../../../../server/config/service-regions.json"
+    ))
+    .expect("valid fixed regional inventory");
     let mut names = Reserved {
         databases: HashSet::new(),
         roles: HashSet::new(),

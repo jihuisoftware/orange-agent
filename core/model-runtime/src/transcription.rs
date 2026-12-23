@@ -20,7 +20,8 @@ use tokio::{
 
 pub const MODEL: &str = "whisper-small-ct2-int8-cpu-v1";
 pub const MAX_INPUT: usize = 100_000_000;
-const RUNNER: &str = include_str!("../../../server/backends/orange_inference_backends/transcription.py");
+const RUNNER: &str =
+    include_str!("../../../server/backends/orange_inference_backends/transcription.py");
 const PIN: &str = include_str!("../../../server/config/local-transcription.lock.json");
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

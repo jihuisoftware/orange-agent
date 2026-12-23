@@ -220,8 +220,8 @@ async fn desktop_flow(c: &Case, desktop: std::ffi::OsString) {
     let port = listener.local_addr().expect("address").port();
     let api = orange_control_plane::auth::routes::router(c.f.identity.clone());
     let service = tokio::spawn(async move { axum::serve(listener, api).await });
-    let script =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../server/scripts/review_desktop.py");
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../server/scripts/review_desktop.py");
     let mut child =
         std::process::Command::new(std::env::var_os("ORANGE_TEST_PYTHON").expect("python"));
     child.env_clear();

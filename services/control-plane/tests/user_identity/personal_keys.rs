@@ -742,8 +742,8 @@ async fn released_clients_read_scoped_accounts_and_observe_revocation() {
                 assert_eq!(reply.0, StatusCode::NO_CONTENT);
             }
         }
-        let driver =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../server/scripts/account_sdk_acceptance.py");
+        let driver = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../server/scripts/account_sdk_acceptance.py");
         let mut child = tokio::process::Command::new(
             std::env::var("ORANGE_SDK_PYTHON").expect("SDK acceptance Python"),
         )

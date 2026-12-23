@@ -4,11 +4,11 @@ pub mod artifacts;
 pub mod canonical;
 #[cfg(feature = "grpc")]
 pub mod cleanup;
-#[cfg(feature = "grpc")]
-pub mod gpu_cleanup;
 pub mod events;
 #[cfg(feature = "grpc")]
 pub mod execution;
+#[cfg(feature = "grpc")]
+pub mod gpu_cleanup;
 #[cfg(feature = "grpc")]
 pub mod isolation;
 pub mod job_events;

@@ -110,7 +110,9 @@ fn share_observation(config: &std::path::Path, root: &std::path::Path) -> String
     let evidence = root.join("isolation.json");
     std::fs::write(
         &evidence,
-        include_bytes!("../../../../../server/contracts/fixtures/isolation-v1/linux-x64-incomplete.json"),
+        include_bytes!(
+            "../../../../../server/contracts/fixtures/isolation-v1/linux-x64-incomplete.json"
+        ),
     )
     .expect("archived diagnostic fixture bytes");
     std::fs::set_permissions(&evidence, std::fs::Permissions::from_mode(0o600))

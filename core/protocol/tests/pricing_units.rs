@@ -3,7 +3,8 @@ use serde::Deserialize;
 use serde_json::Value;
 
 const DICTIONARY: &str = include_str!("../../../server/contracts/registry/pricing-units.v1.json");
-const EXAMPLES: &str = include_str!("../../../server/contracts/fixtures/pricing-unit-examples.v1.json");
+const EXAMPLES: &str =
+    include_str!("../../../server/contracts/fixtures/pricing-unit-examples.v1.json");
 
 fn unit(name: &str) -> PriceUnit {
     match name {

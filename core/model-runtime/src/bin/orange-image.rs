@@ -50,7 +50,8 @@ mod local {
     use tokio::process::{Child, ChildStdout, Command};
     use tokio::signal::unix::{SignalKind, signal};
 
-    const RUNNER: &str = include_str!("../../../../server/backends/orange_inference_backends/image.py");
+    const RUNNER: &str =
+        include_str!("../../../../server/backends/orange_inference_backends/image.py");
     const PIN: &[u8] = include_bytes!("../../../../server/config/local-image.lock.json");
     const MODEL: &str = "sdxl-base-1.0-euler-fp16-mps-v1";
     use orange_model_runtime::image_artifact::MAX_PNG;

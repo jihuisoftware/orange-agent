@@ -19,9 +19,10 @@ async fn migrated_database_exposes_the_declared_transaction_keys_and_indexes() {
         .await
         .expect("connect");
     store.migrate().await.expect("all migrations");
-    let dictionary: BTreeMap<String, Relation> =
-        serde_json::from_str(include_str!("../../../server/docs/database/transaction-keys.json"))
-            .expect("catalogue");
+    let dictionary: BTreeMap<String, Relation> = serde_json::from_str(include_str!(
+        "../../../server/docs/database/transaction-keys.json"
+    ))
+    .expect("catalogue");
     for (table, relation) in dictionary {
         let keys: Vec<(String, Vec<String>)> = sqlx::query_as(
             "SELECT c.contype::text, array_agg(a.attname::text ORDER BY n.pos)
@@ -237,9 +238,10 @@ async fn lifecycle_catalogue_has_current_storage_and_ownership_anchors() {
     .await
     .expect("connect");
     store.migrate().await.expect("migrate full schema");
-    let rows: BTreeMap<String, LifecycleClass> =
-        serde_json::from_str(include_str!("../../../server/docs/security/data-lifecycle.json"))
-            .expect("valid lifecycle catalogue");
+    let rows: BTreeMap<String, LifecycleClass> = serde_json::from_str(include_str!(
+        "../../../server/docs/security/data-lifecycle.json"
+    ))
+    .expect("valid lifecycle catalogue");
     let required = [
         "credentials",
         "events",

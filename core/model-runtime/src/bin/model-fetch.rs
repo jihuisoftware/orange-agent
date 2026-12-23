@@ -162,9 +162,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
 mod tests {
     use super::*;
     fn pinned() -> Model {
-        serde_json::from_str::<Manifest>(include_str!("../../../../server/config/local-model.lock.json"))
-            .expect("pinned manifest")
-            .model
+        serde_json::from_str::<Manifest>(include_str!(
+            "../../../../server/config/local-model.lock.json"
+        ))
+        .expect("pinned manifest")
+        .model
     }
     #[test]
     fn alternate_is_explicit_fixed_and_content_identical() {

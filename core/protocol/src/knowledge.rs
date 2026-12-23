@@ -1,6 +1,7 @@
 //! Version-bound local knowledge tool inputs and outputs. File selection is host-only.
 use serde::{Deserialize, Serialize};
-pub const SCHEMA: &str = include_str!("../../../server/contracts/json-schema/knowledge-tools.v1.json");
+pub const SCHEMA: &str =
+    include_str!("../../../server/contracts/json-schema/knowledge-tools.v1.json");
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(

@@ -149,9 +149,10 @@ pub fn set_cookie(
 }
 pub fn role_permissions() -> BTreeMap<String, BTreeSet<String>> {
     // Single source from the frozen E02 contract, not browser-supplied claims.
-    let document: serde_json::Value =
-        serde_json::from_str(include_str!("../../../../server/contracts/openapi/admin.v1.json"))
-            .expect("checked embedded contract");
+    let document: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../server/contracts/openapi/admin.v1.json"
+    ))
+    .expect("checked embedded contract");
     serde_json::from_value(document["x-platform-role-permissions"].clone())
         .expect("checked permission registry")
 }

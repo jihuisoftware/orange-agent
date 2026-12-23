@@ -167,8 +167,8 @@ async fn platform_only_admission_fences_old_leases_and_holds_capacity_until_clea
         tonic::Code::PermissionDenied
     );
     if let Ok(database_file) = std::env::var("ORANGE_CLOUD_QUALIFIED_DATABASE_FILE") {
-        let script =
-            FsPath::new(env!("CARGO_MANIFEST_DIR")).join("../../server/scripts/admit-local-cloud-host.py");
+        let script = FsPath::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../server/scripts/admit-local-cloud-host.py");
         let result = tokio::process::Command::new(
             std::env::var("ORANGE_CLOUD_QA_PYTHON").expect("test Python"),
         )

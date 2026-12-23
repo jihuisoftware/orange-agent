@@ -20,9 +20,10 @@ type Pins = BTreeMap<String, BTreeMap<String, String>>;
 pub(crate) fn pin(provider: &str, action: &str) -> Option<&'static str> {
     static PINS: OnceLock<Option<Pins>> = OnceLock::new();
     PINS.get_or_init(|| {
-        let catalog: Catalog =
-            serde_json::from_str(include_str!("../../../server/config/connector-releases.v1.json"))
-                .ok()?;
+        let catalog: Catalog = serde_json::from_str(include_str!(
+            "../../../server/config/connector-releases.v1.json"
+        ))
+        .ok()?;
         let mut result = Pins::new();
         for adapter in catalog.adapters {
             let mut actions = BTreeMap::new();
