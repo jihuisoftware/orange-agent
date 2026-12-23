@@ -56,7 +56,7 @@ def bootstrap(endpoint):
         assert probe.connect_ex(server.server_address)!=0
 
 
-def exercise(base,runtime,bins,desktop,bridge,direct):
+def exercise(base,runtime,bins,desktop,bridge,direct,outage):
     worker=bins/'orange-personal-node'
     ctl=bins/'network-coordinator'
     owner,authority=base/'provider',base/'control'
@@ -79,7 +79,7 @@ def exercise(base,runtime,bins,desktop,bridge,direct):
             if ui.poll() is not None or time.monotonic()>=end:raise RuntimeError('No Flutter acknowledgement: '+name)
             time.sleep(.08)
         return json.loads(path.read_bytes())
-    env=dict(os.environ,ORANGE_LINK_TRIAL=str(base),ORANGE_LINK_LIB=str(bridge),ORANGE_LINK_OUTAGE="1")
+    env=dict(os.environ,ORANGE_LINK_TRIAL=str(base),ORANGE_LINK_LIB=str(bridge),ORANGE_LINK_OUTAGE="1" if outage else "0")
     env["ORANGE_LINK_DIRECT"]="1" if direct else "0"
     sdk=json.loads((desktop/'config/flutter.lock.json').read_bytes())
     flutter=desktop/'.local/toolchains'/('flutter-'+sdk['version'])/'flutter/bin/flutter'
@@ -111,28 +111,37 @@ def exercise(base,runtime,bins,desktop,bridge,direct):
                 signal_ui('cut',True)
                 def reserved():
                     return json.loads(subprocess.check_output([ctl,'traffic',authority,binding],timeout=8))['reserved_bytes']
-                read('read-begin',70)
-                before=reserved()
-                signal_ui('read-go',True)
-                read('read-end',65)
-                delta=reserved()-before
-                assert 0<=delta<=16*1024*1024
-                print(f'NETWORK_DESKTOP_READS count=16 additional_reserved_bytes={delta}',flush=True)
-                signal_ui('read-checked',True)
-                # Pause only this fixture's child after the answer is erased.
-                # The TLS passage is gone, so withdrawal must stay pending
-                # locally until an explicit retry can reach the same relay.
-                read('before-outage',210)
-                process.send_signal(signal.SIGSTOP)
-                try:
-                    signal_ui('offline',True)
-                    read('blocked',60)
-                finally:
-                    process.send_signal(signal.SIGCONT)
-                signal_ui('online',True)
-                job=read('finished',65)
+                if outage:
+                    read('read-begin',70)
+                    before=reserved()
+                    signal_ui('read-go',True)
+                    read('read-end',65)
+                    delta=reserved()-before
+                    assert 0<=delta<=16*1024*1024
+                    print(f'NETWORK_DESKTOP_READS count=16 additional_reserved_bytes={delta}',flush=True)
+                    signal_ui('read-checked',True)
+                    # Pause only this fixture's child after the answer is erased.
+                    # The TLS passage is gone, so withdrawal must stay pending
+                    # locally until an explicit retry can reach the same relay.
+                    read('before-outage',210)
+                    process.send_signal(signal.SIGSTOP)
+                    try:
+                        signal_ui('offline',True)
+                        read('blocked',60)
+                    finally:
+                        process.send_signal(signal.SIGCONT)
+                    signal_ui('online',True)
+                job=read('finished',65 if outage else 210)
                 assert ui.wait(timeout=35)==0
                 assert process.wait(timeout=15)==0
+                expected=route['binding']
+                with sqlite3.connect((authority/'bindings.sqlite').as_uri()+'?mode=ro',uri=True) as db:
+                    row=db.execute('SELECT epoch,revoked,presence,live_until FROM bindings WHERE id=? AND caller=? AND node=?',
+                                   (expected['id'],expected['caller'],expected['node'])).fetchone()
+                    assert row==(expected['epoch']+1,1,None,0),row
+                    assert db.execute('SELECT count(*) FROM permits').fetchone()==(0,)
+                print('NETWORK_WITHDRAWAL', 'recovered' if outage else 'first_attempt',
+                      'revoked=true live=false permits=0',flush=True)
                 assert admin('status')['peers']==[request['peer']]
                 totals=admin('network-status')['path_totals']
                 assert totals['direct_submit']==int(direct) and totals['relay_submit']==int(not direct),totals
@@ -141,7 +150,7 @@ def exercise(base,runtime,bins,desktop,bridge,direct):
                 admin('revoke',request['peer'])
             with sqlite3.connect((owner/'node.sqlite').as_uri()+'?mode=ro',uri=True) as db:
                 assert db.execute('SELECT id,state,answer FROM tasks').fetchall()==[(job,'deleted',None)]
-            print(f'NETWORK_DESKTOP native=true bootstrap_removed=true relay_only={str(not direct).lower()} restart=true jobs=1 revoked=true lost_route_retry=true retained=0',flush=True)
+            print(f'NETWORK_DESKTOP native=true bootstrap_removed=true relay_only={str(not direct).lower()} restart=true jobs=1 revoked=true lost_route_retry={str(outage).lower()} retained=0',flush=True)
         finally:
             if ui.poll() is None:
                 os.killpg(ui.pid,signal.SIGTERM)
@@ -155,6 +164,8 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser()
     for name in ['runtime','desktop','bridge']:
         parser.add_argument('--'+name,required=True,type=Path)
+    parser.add_argument('--online-withdrawal',action='store_true',
+                        help='Require a first-attempt withdrawal while the relay stays healthy')
     parser.add_argument('--direct',action='store_true',help='Private localhost UDP submit, relay recovery, direct read')
     parser.add_argument('--bin',type=Path,default=ROOT/'target/debug')
     opts=parser.parse_args()
@@ -165,4 +176,4 @@ if __name__=='__main__':
     os.umask(0o077)
     with weight_slot(runtime/(owned['MODEL']+'.gguf'),lock),tempfile.TemporaryDirectory(
             dir='/private/tmp' if Path('/private/tmp').is_dir() else '/tmp',prefix='oa-link-ui-') as temp:
-        exercise(Path(temp),runtime,opts.bin.resolve(strict=True),opts.desktop.resolve(strict=True),opts.bridge.resolve(strict=True),opts.direct)
+        exercise(Path(temp),runtime,opts.bin.resolve(strict=True),opts.desktop.resolve(strict=True),opts.bridge.resolve(strict=True),opts.direct,not opts.online_withdrawal)

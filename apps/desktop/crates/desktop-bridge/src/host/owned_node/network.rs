@@ -446,8 +446,12 @@ impl PathKey {
 }
 
 pub(super) fn same(a: &Access, b: &Access) -> bool {
-    a.network.as_ref().map(|p| (&p.request_id, p.blocked))
-        == b.network.as_ref().map(|p| (&p.request_id, p.blocked))
+    a.network
+        .as_ref()
+        .map(|p| (&p.request_id, p.path, p.blocked))
+        == b.network
+            .as_ref()
+            .map(|p| (&p.request_id, p.path, p.blocked))
 }
 fn check_peer(c: &Connection, peer: &str) -> Result<Access> {
     let a = access(c, peer)?;
@@ -724,12 +728,15 @@ pub(crate) async fn withdraw(
     let (a, r, authorized) = local(&handle, move |h| {
         let c = db(h)?;
         let a = check_peer(&c, &peer)?;
-        let r = record(&c, &peer)?.ok_or_else(changed)?;
-        if r.registration.request_id != request {
-            return Err(changed());
-        }
         let authorized = block_for_withdrawal(&c, &peer, &request)?;
         h.owned_review = None;
+        // The conditional update already checks peer and request. Re-read
+        // after the block: revoking has no data path, even on the first
+        // attempt. A pre-block Choice would fail the endpoint's stale check.
+        let r = record(&c, &peer)?.ok_or_else(changed)?;
+        if r.registration.request_id != request || r.state != "revoking" {
+            return Err(changed());
+        }
         Ok((a, r, authorized))
     })
     .await?;

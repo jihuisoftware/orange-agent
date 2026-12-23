@@ -3,7 +3,7 @@
   "content_hash": "-29870023",
   "source_sha256": {
     "crates/desktop-bridge/build.rs": "77cefd2ef8b7ea833d8b192eda29405c19419a81afcfe8fbcc00097a69685def",
-    "scripts/shared_inputs.py": "663c442b62f01cd099542aa65b7eff449122bfdc3faa494997899db0ccc9417a",
+    "scripts/shared_inputs.py": "12178b96a8c04a72122b5fb71d0c10af77048bfa39a3aca35816c58292225b9f",
     "config/orange-network.lock.json": "a03aef15bfc5ac51f12cecf3877dc217e1e9fb56be08d449b479c72cf0e50849",
     "config/runtime.lock.json": "900640b8c691c33145a4ebbd1f5bf8281f175d4ce1c4b2112a3282aa495c8b2a",
     "config/bridge-tools.lock.json": "aece4dae164ea34a50ee6e33a6ac987c0e26f0feb6255bd3333ec3da37c4cf1a",
@@ -89,7 +89,7 @@
     "crates/desktop-bridge/src/host/owned_node/directory.rs": "8936a1433541a24e062b9a3e5e93a929db2d64066230458f3a8d8001d8a6c0bd",
     "crates/desktop-bridge/src/host/owned_node/hub.rs": "b616d2b4e7f41672394426a1163481541c229b591a49ca9e35bfcb5049c7150e",
     "crates/desktop-bridge/src/host/owned_node/identity.rs": "f526493f8fad455ff5534cabfbf5eac5946daf44507d7c0c1627baa4b3de4d06",
-    "crates/desktop-bridge/src/host/owned_node/network.rs": "8b818a3bb8a5fa6cedd78366c4c9a2e608ee2830cc167c5eb675b8c47b145a1a",
+    "crates/desktop-bridge/src/host/owned_node/network.rs": "056cb393b8812ba17b113007d83d169241a03a0db37c4c80e7725c44456c829d",
     "crates/desktop-bridge/src/host/owned_node/network_wire.rs": "7d49a5336ae3bde38138c7dd8bad816cdff0a9034a0d299f5b27d40290681770",
     "crates/desktop-bridge/src/host/owned_node/pool.rs": "c69e00a20700aa8daeef6ea4862fb3c60726d4ed3815b10b4546c34498d00d57",
     "crates/desktop-bridge/src/host/owned_node/pool_wire.rs": "137a3dff1f826f817784c420568e8e70cc49b999340c62ed185ccc72450bb608",
