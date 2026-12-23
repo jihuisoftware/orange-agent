@@ -44,8 +44,13 @@ syn = {version = "=2.0.119", features = ["full","visit"]}
 proc-macro2 = {version = "=1.0.107", features = ["span-locations"]}
 tempfile.workspace = true
 
-[lints]
-workspace = true
+[lints.rust]
+unsafe_code = "deny"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }
+
+[lints.clippy]
+unwrap_used = "warn"
+
 
 [build-dependencies]
 serde_json.workspace = true

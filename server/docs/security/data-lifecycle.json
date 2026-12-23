@@ -186,7 +186,7 @@
       ]
     ],
     "implementation": [
-      "crates/agent-runtime/src/lib.rs",
+      "core/agent-runtime/src/lib.rs",
       "services/control-plane/src/auth/users.rs",
       "services/control-plane/src/admin/identity.rs",
       "services/control-plane/src/worker/isolation_observations.rs",
@@ -249,7 +249,7 @@
     "ownership_links": [],
     "implementation": [
       "services/control-plane/src/telemetry.rs",
-      "docs/local-http-metrics.md"
+      "server/docs/local-http-metrics.md"
     ]
   },
   "ledger": {
@@ -282,7 +282,7 @@
       ]
     ],
     "implementation": [
-      "distribution/platform/sql/reconcile-wallets.sql",
+      "server/distribution/platform/sql/reconcile-wallets.sql",
       "services/control-plane/src/store.rs"
     ]
   },

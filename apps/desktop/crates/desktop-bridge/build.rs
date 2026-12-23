@@ -7,30 +7,14 @@ fn main() {
         .and_then(std::path::Path::parent)
         .expect("desktop workspace");
     let lock = root.join("config/runtime.lock.json");
-    let source: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&lock).expect("runtime lock"))
-            .expect("runtime lock JSON");
-    let vendor = std::path::Path::new(
-        source["vendor_directory"]
-            .as_str()
-            .expect("pinned vendor directory"),
-    );
+    let workspace = root
+        .parent()
+        .and_then(std::path::Path::parent)
+        .expect("shared workspace");
+    let catalog = workspace.join("server/config/local-model.lock.json");
     assert!(
-        vendor.starts_with("vendor")
-            && vendor
-                .components()
-                .all(|part| matches!(part, std::path::Component::Normal(_))),
-        "invalid vendored source path"
-    );
-    let catalog = root
-        .join(vendor)
-        .join("config/local-model.lock.json")
-        .canonicalize()
-        .expect("catalog in pinned source");
-    assert!(
-        catalog.starts_with(root.join("vendor").canonicalize().expect("vendor root"))
-            && catalog.is_file(),
-        "invalid pinned catalog"
+        catalog.is_file() && !catalog.is_symlink(),
+        "invalid model catalog"
     );
     println!("cargo:rerun-if-changed={}", lock.display());
     println!("cargo:rerun-if-changed={}", catalog.display());

@@ -1,0 +1,3 @@
+[build]
+# Keep generated files under the existing ignored server output directory.
+target-dir = "server/target"
