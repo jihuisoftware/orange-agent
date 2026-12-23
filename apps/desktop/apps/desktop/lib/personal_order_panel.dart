@@ -478,6 +478,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       '报价时费率已变化（409）。文本可能已上传，未提交订单，未冻结积分。请重新核对设备和费率。',
     'ORDER_REVIEW_UNCONFIRMED' => '未收到可核对的报价。文本可能已上传，未提交订单，未冻结积分。不会自动重复上传。',
     'ORDER_TRIAL_EXPIRED' => '邀请、可用时段或积分额度已变化。请核对原任务和最新共享额度。',
+    'ORDER_SUPPLY_CHANGED' => '设备名额、授权或共享额度已变化，本次未下单。请重新选择并确认报价。',
     'ORDER_OFFER_CHANGED' => '原报价已失效、费率改变或设备不可用。本次未上传，请重新选择。',
     'ORDER_NO_CAPACITY' => '所选地区没有符合上限的可用设备。请检查地区、额度和输出长度。',
     'ORDER_EXPIRED' => '报价已过期，未创建新订单。请重新询价。',
@@ -1456,6 +1457,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
           e is BridgeError &&
           const {
             'ORDER_REJECTED',
+            'ORDER_SUPPLY_CHANGED',
             'ORDER_EXPIRED',
             'ORDER_FUNDING_CHANGED',
             'MCP_TRANSFER_CHANGED',

@@ -16,7 +16,7 @@ mod driver;
 #[path = "../../support/stripe_merchant.rs"]
 mod merchant;
 #[path = "sharing_owner.rs"]
-mod sharing_owner;
+pub(super) mod sharing_owner;
 use driver::Desktop;
 
 async fn checkout(app: &Router, token: &str, path: &str, body: Value, status: u16) -> Value {

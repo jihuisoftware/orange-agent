@@ -27,6 +27,77 @@ pub(super) async fn other(c: &Case) -> (String, String, String, String) {
     (user, owner, budget, token)
 }
 
+pub(super) struct Attempt {
+    pub(super) key: String,
+    pub(super) approved: Value,
+    pub(super) reply: (u16, Value),
+}
+
+// Both buyers must consent independently. Shared by the local pre-dispatch
+// race and the physical GPU settlement test.
+pub(super) async fn compete(
+    c: &Case,
+    token: &str,
+    user: &str,
+    owner: &str,
+    budget: &str,
+    public: &str,
+    public_first: bool,
+) -> [Attempt; 2] {
+    let (ka, ra) = selected(c, token, false).await;
+    let a = approve_selection(c, token, &ka, &ra).await;
+    let (kb, mut rb) = selected(c, public, true).await;
+    rb["user_id"] = json!(user);
+    rb["owner_id"] = json!(owner);
+    rb["root_budget_id"] = json!(budget);
+    // An offer for A is not usable by another eligible buyer on the same listing.
+    let (_, different) = selected(c, token, true).await;
+    let mut swapped = rb.clone();
+    swapped["selection"] = different["selection"].clone();
+    assert_ne!(
+        call(c, public, "offers/review", Some(&kb), &swapped)
+            .await
+            .0,
+        200
+    );
+    let (code, raw) = call(c, public, "offers/review", Some(&kb), &rb).await;
+    assert_eq!(code, 200, "{raw}");
+    let review: Review = serde_json::from_value(raw).expect("public approval");
+    let b = json!(Approval {
+        hold: review
+            .preview(user, owner, Duration::ZERO)
+            .expect("public preview"),
+        terms: review.terms,
+        consent: Consent::RemoteTextAndPersonalHoldV1,
+    });
+    let friend_order = call(c, token, "submit", Some(&ka), &a);
+    let public_order = call(c, public, "submit", Some(&kb), &b);
+    let (left, right) = if public_first {
+        // Deliberately reserve through the public offer before testing
+        // that a friend cannot take that same in-flight reservation.
+        let accepted = public_order.await;
+        assert_eq!(accepted.0, 200);
+        (friend_order.await, accepted)
+    } else {
+        tokio::join!(friend_order, public_order)
+    };
+    let mut codes = [left.0, right.0];
+    codes.sort();
+    assert_eq!(codes, [200, 409], "left={left:?},right={right:?}");
+    [
+        Attempt {
+            key: ka,
+            approved: a,
+            reply: left,
+        },
+        Attempt {
+            key: kb,
+            approved: b,
+            reply: right,
+        },
+    ]
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn race_last_slot() {
     let (c, gateway, connection, _node, _journal, token, _) = trial_fixture().await;
@@ -88,39 +159,18 @@ async fn race_last_slot() {
         samples[63], samples[121], samples[126]
     );
 
-    let (ka, ra) = selected(&c, &token, false).await;
-    let a = approve_selection(&c, &token, &ka, &ra).await;
-    let (kb, mut rb) = selected(&c, &public, true).await;
-    rb["user_id"] = json!(user);
-    rb["owner_id"] = json!(owner);
-    rb["root_budget_id"] = json!(budget);
-    // An offer for A is not usable by another eligible buyer on the same listing.
-    let (_, different) = selected(&c, &token, true).await;
-    let mut swapped = rb.clone();
-    swapped["selection"] = different["selection"].clone();
-    assert_ne!(
-        call(&c, &public, "offers/review", Some(&kb), &swapped)
-            .await
-            .0,
-        200
-    );
-    let (code, raw) = call(&c, &public, "offers/review", Some(&kb), &rb).await;
-    assert_eq!(code, 200, "{raw}");
-    let review: Review = serde_json::from_value(raw).expect("public approval");
-    let b = json!(Approval {
-        hold: review
-            .preview(&user, &owner, Duration::ZERO)
-            .expect("public preview"),
-        terms: review.terms,
-        consent: Consent::RemoteTextAndPersonalHoldV1,
-    });
-    let (left, right) = tokio::join!(
-        call(&c, &token, "submit", Some(&ka), &a),
-        call(&c, &public, "submit", Some(&kb), &b)
-    );
-    let mut codes = [left.0, right.0];
-    codes.sort();
-    assert_eq!(codes, [200, 409], "left={left:?},right={right:?}");
+    let [
+        Attempt {
+            key: ka,
+            approved: a,
+            reply: left,
+        },
+        Attempt {
+            key: kb,
+            approved: b,
+            reply: right,
+        },
+    ] = compete(&c, &token, &user, &owner, &budget, &public, false).await;
     let won = left.0 == 200;
     let (approved, invocation, winner, bearer, answer) = if won {
         (&a, &ka, &c.f.owner, &token, &left.1)

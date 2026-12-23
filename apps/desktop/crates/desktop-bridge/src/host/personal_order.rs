@@ -70,7 +70,7 @@ struct Access {
 }
 // A failed capacity lookup cannot have sent the prompt. By contrast, a
 // review may already have stored it before checking the live price. Neither
-// is a submit. Never interpret a submit failure as a definitive rejection.
+// is a submit. A pricing failure alone never proves a submit was rejected.
 fn price_failure(route: &str, status: u16, code: &str) -> Option<&'static str> {
     if code != "PRICING_UNAVAILABLE" {
         return None;
@@ -188,6 +188,7 @@ impl Access {
                 (409, "INSUFFICIENT_BUDGET" | "BUDGET_EXCEEDED") => "ORDER_BUDGET",
                 (409, "INSUFFICIENT_FUNDS") => "ORDER_BALANCE",
                 (409, "SPENDING_PAUSED") => "ORDER_PAUSED",
+                (409, "TRIAL_NOT_ELIGIBLE") if route == "submit" => "ORDER_SUPPLY_CHANGED",
                 (409, "TRIAL_NOT_ELIGIBLE") => "ORDER_TRIAL_EXPIRED",
                 (409, "ORDER_REJECTED") => "ORDER_REJECTED",
                 (404, _) => "ORDER_NOT_VISIBLE",
@@ -886,18 +887,47 @@ pub(crate) async fn submit(
         .await?;
     let invocation = approval.terms.quote.invocation_id.clone();
     let response = access.post("submit", &invocation, &approval).await;
-    access.local(move|h|{
-        let db=db(&h.root)?;
-        match response{
-            Ok(job)=>record(&db,&scope,&invocation,job).map_err(|_|failure("ORDER_UNCONFIRMED")),
-            Err(e) if matches!(e.code.as_str(),"ORDER_FUNDING_CHANGED"|"ORDER_BALANCE"|"ORDER_BUDGET"|"ORDER_PAUSED"|"ORDER_EXPIRED"|"ORDER_REJECTED"|"ORDER_INPUT_INVALID")=>{
-                db.execute("DELETE FROM personal_text_orders WHERE scope=?1 AND invocation=?2 AND job IS NULL",params![scope,invocation]).map_err(storage)?;
-                Err(e)
+    access
+        .local(move |h| submission_result(&db(&h.root)?, &scope, &invocation, response))
+        .await
+}
+
+// Only a definitive API rejection may retire an unbound bookmark. A
+// transport error, malformed receipt, or conflicting local state must
+// remain recoverable through a read of the original invocation.
+fn submission_result(
+    db: &Connection,
+    scope: &str,
+    invocation: &str,
+    response: Result<JobView>,
+) -> Result<OrderReceipt> {
+    match response {
+        Ok(job) => record(db, scope, invocation, job).map_err(|_| failure("ORDER_UNCONFIRMED")),
+        Err(e)
+            if matches!(
+                e.code.as_str(),
+                "ORDER_FUNDING_CHANGED"
+                    | "ORDER_BALANCE"
+                    | "ORDER_BUDGET"
+                    | "ORDER_PAUSED"
+                    | "ORDER_EXPIRED"
+                    | "ORDER_REJECTED"
+                    | "ORDER_INPUT_INVALID"
+                    | "ORDER_SUPPLY_CHANGED"
+            ) =>
+        {
+            let removed=db.execute(
+                "DELETE FROM personal_text_orders WHERE scope=?1 AND invocation=?2 AND job IS NULL",
+                params![scope,invocation]
+            ).map_err(storage)?;
+            if removed != 1 {
+                return Err(failure("ORDER_UNCONFIRMED"));
             }
-            Err(e) if e.code=="ACCOUNT_KEY_INACTIVE"=>Err(e),
-            Err(_)=>Err(failure("ORDER_UNCONFIRMED")),
+            Err(e)
         }
-    }).await
+        Err(e) if e.code == "ACCOUNT_KEY_INACTIVE" => Err(e),
+        Err(_) => Err(failure("ORDER_UNCONFIRMED")),
+    }
 }
 pub(crate) async fn recover(
     handle: String,
@@ -1147,6 +1177,41 @@ mod tests {
         assert!(references(&c, "alice", "%", false, None, 12).is_err());
         assert!(c.execute("DELETE FROM personal_text_orders", []).is_err());
     }
+    #[test]
+    fn lost_capacity_only_retires_the_matching_pending_bookmark() {
+        let dir = tempfile::tempdir().expect("private temp");
+        let root = dir.path().canonicalize().expect("canonical path");
+        let store = db(&root).expect("open");
+        let (_, _, mut state) = sample();
+        let scope = state.scope("service").expect("bound");
+        let a = authorize(&mut state, "one-use", true).expect("approved");
+        remember(&store, &scope, &a).expect("pending");
+        let fail = |scope: &str, code| {
+            submission_result(&store, scope, "original", Err(failure(code)))
+                .err()
+                .expect("not accepted")
+                .code
+        };
+        assert_eq!(fail("another", "ORDER_SUPPLY_CHANGED"), "ORDER_UNCONFIRMED");
+        for code in [
+            "ACCOUNT_CONNECTION_FAILED",
+            "ORDER_RESPONSE_INVALID",
+            "ORDER_UNAVAILABLE",
+        ] {
+            assert_eq!(fail(&scope, code), "ORDER_UNCONFIRMED");
+        }
+        assert_eq!(recent(&store, &scope).expect("still pending").len(), 1);
+        assert_eq!(fail(&scope, "ORDER_SUPPLY_CHANGED"), "ORDER_SUPPLY_CHANGED");
+        assert!(recent(&store, &scope).expect("rejected").is_empty());
+        remember(&store, &scope, &a).expect("fixture pending");
+        record(&store, &scope, "original", job()).expect("confirmed");
+        assert_eq!(fail(&scope, "ORDER_SUPPLY_CHANGED"), "ORDER_UNCONFIRMED");
+        assert!(
+            known_order(&root, "service", "alice", "personal", "original", "job-1")
+                .expect("retained")
+        );
+    }
+
     #[test]
     fn crash_bookmark_cannot_reconstruct_a_post_or_accept_another_job() {
         let dir = tempfile::tempdir().expect("private temp");

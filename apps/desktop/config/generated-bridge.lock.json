@@ -107,7 +107,7 @@
     "crates/desktop-bridge/src/host/personal_jobs.rs": "2c742b1f61bdd451e928cfc335fdf30a18333debc29fd12a2fd5fc08a42d782a",
     "crates/desktop-bridge/src/host/personal_media.rs": "190ba07ebb9a7694808b14a2d5e86cfa8958c7dbacbbb1cbe1e380b480be2491",
     "crates/desktop-bridge/src/host/personal_order/selection.rs": "4e9cbe76768f380cea84a5a0ce65bd8c9acd266c155078e54eedd6bbba14750e",
-    "crates/desktop-bridge/src/host/personal_order.rs": "14c30e97c403207d5660be776165b9b54495dceece4f5e0305922620c48a6978",
+    "crates/desktop-bridge/src/host/personal_order.rs": "ad6a738b8565b725bec10a42da1523fcd6a01f46e15bf60ecac7213b66a8a11e",
     "crates/desktop-bridge/src/host/personal_order_assess.rs": "ef765d528e5c6151878d3e71c0a684e6603cf418d907b9e5aa9815c3af319a0d",
     "crates/desktop-bridge/src/host/personal_result.rs": "4fd9c52be82ed638fce3e131f99c3a7a9f35ec05e5dd3afea86f1c51645a3048",
     "crates/desktop-bridge/src/host/personal_stream.rs": "1b49421ac7e009b04201e4ef669787a9f16604253a15b35f0d059ccb0202e1e3",

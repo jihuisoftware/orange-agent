@@ -2,7 +2,13 @@
 //! order credentials nor an unrelated sharing grant authorize writes.
 use super::*;
 
-async fn api(app: &Router, token: &str, key: Option<&str>, input: &Value, status: u16) -> Value {
+pub(in super::super) async fn api(
+    app: &Router,
+    token: &str,
+    key: Option<&str>,
+    input: &Value,
+    status: u16,
+) -> Value {
     let mut r = Request::builder()
         .uri("/network/v1/supply")
         .header("authorization", format!("Bearer {token}"));

@@ -299,6 +299,7 @@ class Orders implements RustLibApi {
   }
 
   int uploads = 0, submits = 0, reads = 0, retired = 0, discarded = 0;
+  bool supplyChanged = false;
   bool expired = false,
       unconfirmed = false,
       revoked = false,
@@ -592,6 +593,9 @@ class Orders implements RustLibApi {
     submits++;
     expect(confirmation, 'one-use');
     expect(consentToHold, isTrue);
+    if (supplyChanged) {
+      throw const BridgeError(code: 'ORDER_SUPPLY_CHANGED', correlationId: 'x');
+    }
     if (unconfirmed) {
       throw const BridgeError(code: 'ORDER_UNCONFIRMED', correlationId: 'x');
     }
@@ -1095,6 +1099,26 @@ void main() {
       await finish(t);
     });
   }
+  testWidgets('lost device slot requires a fresh selection and approval', (
+    t,
+  ) async {
+    final api = await start(t)
+      ..supplyChanged = true;
+    await fill(t);
+    await tap(t, key('upload'));
+    await t.pumpAndSettle();
+    await tap(t, key('submit'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('本次未下单'), findsOneWidget);
+    expect(key('recover-original'), findsNothing);
+    expect(key('submit'), findsNothing);
+    await t.pump(const Duration(seconds: 11));
+    await t.pumpAndSettle();
+    expect(api.submits, 1);
+    expect(api.reads, 0);
+    expect(api.uploads, 1);
+    await finish(t);
+  });
   testWidgets(
     'unconfirmed order remains visible as a warning if refresh fails',
     (t) async {

@@ -1,6 +1,9 @@
 //! End-to-end development fixture. No installed worker is replaced.
 //! The model, backend hashes and scratch-only TLS identity are fixed.
 use super::*;
+
+#[path = "gpu_market.rs"]
+mod market;
 use orange_protocol::gpu_cleanup::{GpuCleanupEvidence, GpuProfile};
 use std::{
     io::{BufRead, BufReader, Write},
@@ -89,21 +92,24 @@ async fn one_gpu_order() {
         .bind(&version).bind(&profile_id).bind(&c.price).execute(&mut *tx).await.expect("fixture price");
     tx.commit().await.expect("review");
     operator(&["start"]);
-    operator(&[
-        "list-node",
-        "--provider",
-        &c.f.d.owner,
-        "--node",
-        &c.f.d.node,
-        "--price-version",
-        &version,
-        "--max-jobs",
-        "1",
-        "--max-credits",
-        "1000",
-        "--hours",
-        "1",
-    ]);
+    let market_trial = std::env::var("ORANGE_TEST_GPU_MARKET").ok();
+    if market_trial.is_none() {
+        operator(&[
+            "list-node",
+            "--provider",
+            &c.f.d.owner,
+            "--node",
+            &c.f.d.node,
+            "--price-version",
+            &version,
+            "--max-jobs",
+            "1",
+            "--max-credits",
+            "1000",
+            "--hours",
+            "1",
+        ]);
+    }
     let live = || async {
         sqlx::query_scalar::<_, bool>(
             "SELECT personal_gpu_live($1,$2,$3) AND personal_gate_allows($1,clock_timestamp())",
@@ -140,10 +146,23 @@ async fn one_gpu_order() {
     })
     .await
     .expect("mTLS contribution heartbeat");
-    let (k, req) = selected(&c, &token, true).await;
-    let approval = approve_selection(&c, &token, &k, &req).await;
-    let (status, response) = call(&c, &token, "submit", Some(&k), &approval).await;
-    assert_eq!(status, 200, "{response}");
+    let (token, k, approval, response, race) = if let Some(mode) = market_trial {
+        assert!(matches!(mode.as_str(), "race" | "public-first"));
+        let outcome = market::compete(&c, &token, &version, mode == "public-first").await;
+        (
+            outcome.token.clone(),
+            outcome.accepted.key.clone(),
+            outcome.accepted.approved.clone(),
+            outcome.accepted.reply.1.clone(),
+            Some(outcome),
+        )
+    } else {
+        let (k, req) = selected(&c, &token, true).await;
+        let approval = approve_selection(&c, &token, &k, &req).await;
+        let (status, response) = call(&c, &token, "submit", Some(&k), &approval).await;
+        assert_eq!(status, 200, "{response}");
+        (token, k, approval, response, None)
+    };
     let job = response["job_id"].as_str().expect("original job");
     // Child::wait closes a piped stdin before waiting. Keep the liveness
     // pipe open until the isolated remote worker has confirmed cleanup.
@@ -235,6 +254,9 @@ async fn one_gpu_order() {
         call(&c, &token, "submit", Some(&k), &approval).await.1["job_id"],
         job
     );
+    if let Some(race) = race {
+        race.verify_settlement(&c, job, row.3).await;
+    }
     let m = evidence.recovery;
     gateway.stop().await;
     println!(

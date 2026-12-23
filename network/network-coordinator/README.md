@@ -120,3 +120,18 @@ python3.12 -IB ../../scripts/pinned_build.py python3.12 -B scripts/check-ubuntu-
 `--delay-ms` 为每个方向每次转发增加 0–250 毫秒等待，默认 35。测试在提交完成后切断已连接的调用端，重启桌面宿主并查询原任务。只有工作台观察到读取失败且网关拒绝过连接后才恢复网络。工作台对临时故障最多再查询两次，不补发推理或已发出的取消请求。结束时核对原任务编号、审批、单轮答复、执行次数、撤权、GPU 回收和原配对。
 
 `NETWORK_WAN_RECOVERY` 记录工作台收到恢复通知到确认答复的耗时。`NETWORK_UBUNTU_LAB` 记录中断、重连与授权情况。`NETWORK_UBUNTU_DESKTOP` 记录节点路径及回收结果。该试验没有物理隔离两个互联网接入点，不能证明公网 NAT 穿透、外部 HTTPS 入口可用性或生产延迟。
+
+## 验证好友和公共订单共用一块 GPU
+
+在 `server/` 目录中使用已授权的私网 Ubuntu 测试机、私有 SSH 控制连接和本机开发 PostgreSQL。测试使用三个隔离的个人身份。机主通过共享接口分别开放好友和公共供给，两个买家各自确认上传及费用。共享测试仅运行已审核的 0.5B 模型，机主自用的 9B 不参与共享。
+
+```sh
+bash scripts/build-network-linux.sh "$WORKER_OUT" --worker-only
+python3.12 -B scripts/check-personal-order.py --gpu --gpu-market race \
+  --gpu-host "$TEST_HOST" --gpu-socket "$SSH_SOCKET" \
+  --gpu-binary "$WORKER_OUT/orange-worker" --gpu-sha256 "$WORKER_SHA256"
+```
+
+`WORKER_OUT` 是新的绝对路径，`WORKER_SHA256` 使用交叉编译输出的摘要。将 `race` 改为 `public-first` 可先让公共订单占用名额，再提交好友订单。两种情况都要求一次预留、一次执行、一次结算、无残余冻结，检查未获名额的买家和机主都不能读取回答。另核对撤销好友授权不会影响公共订单。
+
+服务端明确拒绝提交时，需要重新选择和确认报价。断线或响应无法核实时，只按原调用编号查询，不重复提交。测试使用进程内 HTTP 路由、临时身份及测试积分，真实 GPU 经回环隧道和 mTLS 接单。未使用外部支付或生产账户。

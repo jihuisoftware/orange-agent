@@ -15,6 +15,24 @@ import subprocess
 import sys
 import time
 
+# Large inline command strings can exceed the SSH multiplex socket limit.
+# Send this fixture separately and validate its bytes before asking for
+# credentials, worker artifacts or an execution grant.
+LOADER = r"""
+import hashlib,runpy,sys,tempfile,os
+from pathlib import Path
+os.umask(0o077)
+size=int(sys.argv[1])
+if not 0<size<=65536:raise ValueError("invalid fixture size")
+data=sys.stdin.buffer.read(size)
+if len(data)!=size or hashlib.sha256(data).hexdigest()!=sys.argv[2]:
+    raise ValueError("incomplete fixture")
+with tempfile.TemporaryDirectory(prefix="oa-gpu-test-",dir="/tmp") as scratch:
+    program=Path(scratch)/"trial.py"
+    program.write_bytes(data)
+    runpy.run_path(str(program),run_name="__main__")
+"""
+
 REMOTE = r"""
 import sys,os,hashlib,json,select,time,signal,tempfile,subprocess,sqlite3,fcntl,socket
 from pathlib import Path
@@ -273,9 +291,13 @@ def main():
         for leaf in ['ca.pem','client-aa.pem','client-aa.key']:
             assert (root/leaf).is_file() and not (root/leaf).is_symlink()
             args[leaf]=(root/leaf).read_text()
-        with subprocess.Popen([*ssh,host,shlex.join(['python3','-I','-u','-c',REMOTE])],
+        script=REMOTE.encode()
+        launcher=shlex.join(['python3','-IBu','-c',LOADER,str(len(script)),hashlib.sha256(script).hexdigest()])
+        with subprocess.Popen([*ssh,host,launcher],
                               stdin=subprocess.PIPE,stdout=subprocess.PIPE) as remote:
             try:
+                remote.stdin.write(script)
+                remote.stdin.flush()
                 assert remote.stdout.readline(64)==b'ready\n'
                 remote.stdin.write(json.dumps(args).encode()+b'\n')
                 remote.stdin.write(binary)
