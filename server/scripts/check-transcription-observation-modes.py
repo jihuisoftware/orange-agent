@@ -17,7 +17,7 @@ def main():
     pin=(ROOT/"config/transcription-probe.v1.json").read_bytes()
     critical=json.loads(pin)["critical_modules"]
     roots=sorted({name.partition(".")[0] for name in critical})
-    source=(ROOT/"crates/model-runtime/src/transcription_probe.py").read_text()
+    source=(ROOT.parent/"core/model-runtime/src/transcription_probe.py").read_text()
     guard=f"""
 import sys
 forbidden=frozenset({roots!r})

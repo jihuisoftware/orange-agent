@@ -26,7 +26,7 @@ def main():
     cli.add_argument("--current-bin-directory",type=Path)
     args=cli.parse_args()
     environment=args.environment.resolve(strict=True)
-    migration=ROOT/"services/control-plane/migrations/0105_provider_minimum_net_rates.sql"
+    migration=ROOT.parent/"services/control-plane/migrations/0105_provider_minimum_net_rates.sql"
     with unpack_archive(args.prior.resolve(strict=True),args.prior_sha256) as original, database(environment/"database-url","orange_rate_upgrade_") as (_,url),tempfile.TemporaryDirectory() as tmp:
         db=urlsplit(url)
         pg=dict(os.environ,PGHOST=db.hostname,PGPORT=str(db.port or 5432),PGUSER=unquote(db.username or ""),PGPASSWORD=unquote(db.password or ""),PGDATABASE=unquote(db.path[1:]))

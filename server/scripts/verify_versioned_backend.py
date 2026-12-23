@@ -87,7 +87,7 @@ def run(api,dbfile,identity,folder,endpoint,bucket,credentials,s3,fence,expiry,w
         if old_api:
             previous=dict(settings)
             expected_schema=prior_storage_schema if upgrade_remote else "87"
-            current_schema=str(max(int(p.name.split("_",1)[0]) for p in (Path(__file__).resolve().parents[1]/"services/control-plane/migrations").glob("*.sql")))
+            current_schema=str(max(int(p.name.split("_",1)[0]) for p in (Path(__file__).resolve().parents[2]/"services/control-plane/migrations").glob("*.sql")))
             if not upgrade_remote:
                 del previous["ORANGE_ARTIFACT_S3_CONFIG"]
                 disk=folder/"old-private-root";disk.mkdir(mode=0o700);previous["ORANGE_ARTIFACT_ROOT"]=str(disk)

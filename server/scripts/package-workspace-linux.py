@@ -38,7 +38,7 @@ def main():
     files['workspace.md']=(ROOT/'contracts/personal-node/README.md').read_bytes()
     for name in ('v1.rs','run_v2.rs','workspace_v3.rs','pool_v4.rs'):
         files[name]=(ROOT/'contracts/personal-node'/name).read_bytes()
-    files['Cargo.lock']=(ROOT/'Cargo.lock').read_bytes()
+    files['Cargo.lock']=(ROOT.parent/'Cargo.lock').read_bytes()
     notices=json.loads((ROOT/'distribution/notices/rust/provenance.json').read_bytes())
     deps={}
     for package in tomllib.loads(files['Cargo.lock'].decode())['package']:

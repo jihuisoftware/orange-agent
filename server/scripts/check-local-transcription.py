@@ -96,7 +96,7 @@ def main():
     )
     binary = target / "debug/orange-transcribe"
     contract=json.loads(subprocess.check_output([binary,"--describe-input"],timeout=10))
-    reference=json.loads((ROOT/"crates/model-runtime/model-manifests"/(PIN["model_version"]+".json")).read_bytes())
+    reference=json.loads((ROOT.parent/"core/model-runtime/model-manifests"/(PIN["model_version"]+".json")).read_bytes())
     encoded=json.dumps(reference,sort_keys=True,separators=(",",":")).encode()
     if contract["manifest_sha256"]!=hashlib.sha256(encoded).hexdigest() or contract["language_codes"]!=PIN["language_codes"] or contract["runtime"]!=reference["runtime"]:
         raise ValueError("Different audio contract or language policy")

@@ -37,7 +37,7 @@ def main():
         import re
         for path in re.findall(r'\]\((\.\./[^)]+)\)',doc):
             target=(DOC/path).resolve();require(target.is_relative_to(ROOT) and target.exists(),'Invalid implementation source '+path)
-        require((ROOT/'crates/agent-runtime/src/engine.rs').is_file() and facts['agent_engine']['source']=='approved_four_repository_plan','Unexpected Agent host selection')
+        require((ROOT.parent/'core/agent-runtime/src/engine.rs').is_file() and facts['agent_engine']['source']=='approved_four_repository_plan','Unexpected Agent host selection')
     elif args.section=='external':
         require(set(external)=={'operator','merchant','domain','certificates','production_identity','target_gpu','regional_servers','enterprise_pilot'},'Incomplete external registry')
         for key,r in external.items():

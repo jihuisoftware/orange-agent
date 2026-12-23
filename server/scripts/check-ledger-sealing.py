@@ -13,7 +13,7 @@ from urllib.parse import unquote,urlsplit
 from owned_postgres import database
 
 ROOT=Path(__file__).resolve().parents[1]
-MIGRATIONS=ROOT/"services/control-plane/migrations"
+MIGRATIONS=ROOT.parent/"services/control-plane/migrations"
 
 
 def check(url, restored_url):

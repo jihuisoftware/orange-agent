@@ -63,8 +63,8 @@ def verify_network(repo=None):
 def verify():
     lock = json.loads((DESKTOP / "config/runtime.lock.json").read_bytes())
     require(lock["schema"] == "orange-workspace-runtime-v1" and
-            re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", lock["version"]) and
-            re.fullmatch("[0-9a-f]{40}", lock["origin_commit"]), "Invalid Runtime pin")
+            re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", lock.get("version", "")) and
+            re.fullmatch("[0-9a-f]{40}", lock.get("origin_commit", "")), "Invalid Runtime pin")
     require(inventory(ROOT, ["core"]) == lock["core"], "Unreviewed shared core changes")
     require("server/config/local-model.lock.json" in lock["assets"], "No model catalog")
     for name, expected in lock["assets"].items():

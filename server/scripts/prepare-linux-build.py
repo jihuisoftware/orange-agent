@@ -56,7 +56,7 @@ def main():
                     if attempt==2:raise
                 finally:staged.unlink(missing_ok=True)
             time.sleep(1<<attempt)
-    cargo_lock=(ROOT/"Cargo.lock").read_bytes()
+    cargo_lock=(ROOT.parent/"Cargo.lock").read_bytes()
     locked={(r["name"],r["version"]):r["checksum"] for r in tomllib.loads(cargo_lock.decode())["package"] if r.get("source","").startswith("registry+")}
     versioned=cache/("vendor-"+hashlib.sha256(cargo_lock).hexdigest())
     if not any(verify_vendor(folder,locked) for folder in (versioned,cache/"vendor")):

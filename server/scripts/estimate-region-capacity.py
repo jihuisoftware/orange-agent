@@ -41,7 +41,7 @@ def count(value):
 
 
 def catalogue():
-    inputs = sorted((ROOT/"crates/model-runtime/model-manifests").glob("*.json"))
+    inputs = sorted((ROOT.parent/"core/model-runtime/model-manifests").glob("*.json"))
     inputs.append(ROOT/"distribution/sdxl-linux/model-version.json")
     sizes = {}
     for path in inputs:

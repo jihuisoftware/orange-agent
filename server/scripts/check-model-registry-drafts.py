@@ -65,7 +65,7 @@ def main():
                             stdout=subprocess.PIPE,text=True,check=True)
         require("test "+case+" ... ok" in test.stdout,"Legacy DB was not upgraded")
         print(test.stdout,end="",flush=True)
-    template=json.loads((ROOT/"crates/model-runtime/model-manifests/qwen-local-test-v1.json").read_bytes())
+    template=json.loads((ROOT.parent/"core/model-runtime/model-manifests/qwen-local-test-v1.json").read_bytes())
     scope={"environment":"dev","kind":"platform","scope_id":"platform"}
     query="?environment=dev&scope_kind=platform&scope_id=platform"
     from verified_platform_archive import binaries
@@ -184,7 +184,7 @@ def main():
                 values={"api":api,"origin":origin,"writer":writer[1],"reader":reader[1],"assets":str((args.assets or admin/"apps/admin/dist").resolve(strict=True)),
                         "manifest":browser_doc,"sha":fingerprint}
                 if args.verify_pricing_units:
-                    image=json.loads((ROOT/"crates/model-runtime/model-manifests/sdxl-base-1.0-euler-fp16-mps-v1.json").read_bytes())
+                    image=json.loads((ROOT.parent/"core/model-runtime/model-manifests/sdxl-base-1.0-euler-fp16-mps-v1.json").read_bytes())
                     image["model_version"]="browser-fixed-image"
                     status,image_row=post(image,key="image-estimate")
                     require(status==201 and image_row["model"]["status"]=="draft","Fixed image draft registration failed")

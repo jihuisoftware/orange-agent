@@ -3,7 +3,7 @@ These cases do not execute a release, an approval, or any other product write.
 """
 from pathlib import Path
 
-QUERY=Path(__file__).resolve().parents[1]/"services/control-plane/src/auth/supply/statement.sql"
+QUERY=Path(__file__).resolve().parents[2]/"services/control-plane/src/auth/supply/statement.sql"
 
 
 def projections(sql):

@@ -9,7 +9,7 @@ CACHES={"text":"model-runtime","image":"image-model","embedding":"embedding-mode
 
 
 def check(root, asset_root, tool, write, read, sql, scope_query):
-    templates=root/"crates/model-runtime/model-manifests"
+    templates=root.parent/"core/model-runtime/model-manifests"
     results={}
     for descriptor in sorted(templates.glob("*.json")):
         manifest=json.loads(descriptor.read_bytes())

@@ -91,7 +91,7 @@ def verify(sql,start,wait_for,wait_process,children,root,dsn,old_api,new_api,mig
     wait_for("SELECT EXISTS(SELECT FROM pg_stat_activity WHERE application_name='old_gateway_reader' AND wait_event_type='Lock')")
     migrate(new_api)
     assert sql("SELECT max(version) FROM _sqlx_migrations WHERE success")=="110"
-    migration=ROOT/"services/control-plane/migrations/0110_inference_processing_domains.sql"
+    migration=ROOT.parent/"services/control-plane/migrations/0110_inference_processing_domains.sql"
     assert sql("SELECT encode(checksum,'hex') FROM _sqlx_migrations WHERE version=110")==hashlib.sha384(migration.read_bytes()).hexdigest()
     sql("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name='old_gateway_upgrade_signal'")
     carried=wait_process(old_reader).splitlines()[-1]

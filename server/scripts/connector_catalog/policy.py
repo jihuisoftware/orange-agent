@@ -5,7 +5,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 FILE = ROOT / "config/connector-releases.v1.json"
-MIGRATION = ROOT / "services/control-plane/migrations/0050_connector_grant_release_pins.sql"
+MIGRATION = ROOT.parent / "services/control-plane/migrations/0050_connector_grant_release_pins.sql"
 
 def digest(value):
     return hashlib.sha256(json.dumps(value,ensure_ascii=False,separators=(",",":"),sort_keys=True).encode()).hexdigest()

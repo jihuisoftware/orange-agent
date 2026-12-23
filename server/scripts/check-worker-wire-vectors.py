@@ -21,7 +21,7 @@ def transcode(schema, mode, message, data):
 
 
 def main():
-    lock = json.loads((ROOT/"crates/protocol/generation.lock.json").read_bytes())
+    lock = json.loads((ROOT.parent/"core/protocol/generation.lock.json").read_bytes())
     if subprocess.check_output([PROTOC, "--version"], text=True).strip() != lock["compiler"]:
         raise ValueError("Expected the pinned Protobuf compiler")
     floor = (FLOOR/"worker.proto").read_bytes()

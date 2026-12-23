@@ -66,7 +66,7 @@ def exercise(private_env, folder, section):
                   f"{report['wallets_checked']} wallets. Merchant protocol uses a loopback fixture.")
             return
 
-        for migration in sorted((ROOT / "services/control-plane/migrations").glob("*.sql")):
+        for migration in sorted((ROOT.parent / "services/control-plane/migrations").glob("*.sql")):
             subprocess.run([*base, "--single-transaction", "-f", migration], check=True,
                            env=env, stdout=subprocess.DEVNULL)
         if section == "merchant-witness":

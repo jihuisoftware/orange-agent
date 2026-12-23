@@ -54,8 +54,8 @@ def template(stream,size):
     return found
 
 def verify(path):
-    manifest=json.loads((ROOT/"crates/model-runtime/model-manifests/qwen-local-test-v1.json").read_bytes());asset,=manifest["artifacts"]
-    pin=json.loads((ROOT/"crates/model-runtime/capability-pins/qwen-local-test-v1.json").read_bytes())
+    manifest=json.loads((ROOT.parent/"core/model-runtime/model-manifests/qwen-local-test-v1.json").read_bytes());asset,=manifest["artifacts"]
+    pin=json.loads((ROOT.parent/"core/model-runtime/capability-pins/qwen-local-test-v1.json").read_bytes())
     flags=os.O_RDONLY|getattr(os,"O_NOFOLLOW",0)|getattr(os,"O_NONBLOCK",0)
     if path.is_symlink():raise ValueError("Expected a regular pinned asset")
     with os.fdopen(os.open(path,flags),"rb") as f:

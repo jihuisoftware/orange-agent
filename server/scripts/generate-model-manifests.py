@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[1]
-DEST=ROOT/"crates/model-runtime/model-manifests"
+DEST=ROOT.parent/"core/model-runtime/model-manifests"
 
 
 def sha(path):

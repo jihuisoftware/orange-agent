@@ -32,7 +32,7 @@ UI_TOOLS = ["shared_inputs.py", "import-runtime.py", "network-source.py", "model
 ROOT_INPUTS = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
 SHARED = ["server/contracts/proto", "server/contracts/json-schema", "server/contracts/fixtures",
           "server/contracts/registry", "server/contracts/personal-node",
-          "server/config/local-*.json", "server/config/transcription-probe.v1.json",
+          "server/config/local-*.json", "server/config/journal-schema.json", "server/config/transcription-probe.v1.json",
           "server/config/worker-isolation-release.v1.json", "server/backends/orange_inference_backends/*.py"]
 
 

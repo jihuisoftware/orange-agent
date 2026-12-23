@@ -63,7 +63,7 @@ def exercise(root, pg, previous, binaries, physical, user_config, inference, mtl
     children=[]
     try:
         run([pg/"pg_ctl","-D",data,"-w","-l",root/"pg.log","-o",f"-k {root} -p 5432 -c listen_addresses='' -c unix_socket_permissions=0700","start"],check=True)
-        migrations=sorted((ROOT/"services/control-plane/migrations").glob("*.sql"))
+        migrations=sorted((ROOT.parent/"services/control-plane/migrations").glob("*.sql"))
         assert TARGET in {m.name for m in migrations}
         if previous:migrate(previous)
         else:
@@ -88,7 +88,7 @@ def exercise(root, pg, previous, binaries, physical, user_config, inference, mtl
             before=sql("SELECT version,encode(checksum,'hex') FROM _sqlx_migrations WHERE success ORDER BY version")
             assert len(before.splitlines())==107
             migrate(binaries/"orange-user-api")
-            migration_sha384=hashlib.sha384((ROOT/"services/control-plane/migrations"/TARGET).read_bytes()).hexdigest()
+            migration_sha384=hashlib.sha384((ROOT.parent/"services/control-plane/migrations"/TARGET).read_bytes()).hexdigest()
             assert sql("SELECT encode(checksum,'hex') FROM _sqlx_migrations WHERE version=108 AND success")==migration_sha384
             assert sql("SELECT version,encode(checksum,'hex') FROM _sqlx_migrations WHERE version<=107 AND success ORDER BY version")==before
         else:
@@ -256,10 +256,10 @@ def exercise(root, pg, previous, binaries, physical, user_config, inference, mtl
                     report["current_programs"][name]=hashlib.file_digest(reader,"sha256").hexdigest()
         if inference:
             if binaries:
-                expected=hashlib.sha384((ROOT/"services/control-plane/migrations/0110_inference_processing_domains.sql").read_bytes()).hexdigest()
+                expected=hashlib.sha384((ROOT.parent/"services/control-plane/migrations/0110_inference_processing_domains.sql").read_bytes()).hexdigest()
                 assert sql("SELECT encode(checksum,'hex') FROM _sqlx_migrations WHERE version=110 AND success")==expected
             if observed_quote:
-                revision=ROOT/"services/control-plane/migrations/0111_observed_market_authority.sql"
+                revision=ROOT.parent/"services/control-plane/migrations/0111_observed_market_authority.sql"
                 assert sql("SELECT encode(checksum,'hex') FROM _sqlx_migrations WHERE version=111 AND success")==hashlib.sha384(revision.read_bytes()).hexdigest()
                 sql("CREATE ROLE read_only_observation LOGIN; GRANT SELECT ON public.owner_route_bindings TO read_only_observation")
                 sql("SELECT public.orange_require_market_observation('legacy','{}'::jsonb)","read_only_observation",refuse="42501")
@@ -312,7 +312,7 @@ def exercise(root, pg, previous, binaries, physical, user_config, inference, mtl
             assert expected+" ... ok" in case.stdout
             report["observed_quote_model_sha256" if observed_quote else "owner_market_fixture_model_sha256" if owner_market else "real_metered_quote_model_sha256"]=model["sha256"]
         if user_config:
-            route_sha=hashlib.sha384((ROOT/"services/control-plane/migrations/0109_owner_route_discovery.sql").read_bytes()).hexdigest()
+            route_sha=hashlib.sha384((ROOT.parent/"services/control-plane/migrations/0109_owner_route_discovery.sql").read_bytes()).hexdigest()
             assert sql("SELECT encode(checksum,'hex') FROM _sqlx_migrations WHERE version=109 AND success")==route_sha
             from owner_route_http_fixture import qualify
             report["public_discovery"]=qualify(sql,binaries/"orange-user-api",dsn,OLD,NEW,user_config)

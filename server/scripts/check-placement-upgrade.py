@@ -76,7 +76,7 @@ def main():
             assert status==200 and json.loads(data)["reserved"]=="7"
             receipt=json.loads(data);before=facts();assert json.loads(before)[:4]==[[993,7],7,1,1]
         with listening(current/"orange-user-api",env,"User API") as api:
-            assert sql("SELECT max(version) FROM _sqlx_migrations WHERE success")==str(max(int(p.name.split('_',1)[0]) for p in (ROOT/'services/control-plane/migrations').glob('*.sql')))
+            assert sql("SELECT max(version) FROM _sqlx_migrations WHERE success")==str(max(int(p.name.split('_',1)[0]) for p in (ROOT.parent/'services/control-plane/migrations').glob('*.sql')))
             assert sql(f"SELECT num_nonnulls(placement_region,placement_model,placement_ceiling) FROM quote_execution_plans WHERE quote_id='{quote}'")=="0"
             assert sql("SELECT count(*) FROM live_text_job_locations")=="0"
             status,_,data=request(api,route,"POST",headers,body)

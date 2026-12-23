@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-lock = json.loads((root / "crates/protocol/generation.lock.json").read_bytes())
+lock = json.loads((root.parent / "core/protocol/generation.lock.json").read_bytes())
 protoc = os.environ.get("PROTOC") or shutil.which("protoc") or "/opt/homebrew/bin/protoc"
 if subprocess.check_output([protoc,"--version"],text=True).strip() != lock["compiler"]:
     raise SystemExit("Expected compiler " + lock["compiler"])

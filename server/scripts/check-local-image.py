@@ -31,7 +31,7 @@ subprocess.run([cargo,"build","--offline","--locked","-p","orange-model-runtime"
 binary=Path(os.environ.get("CARGO_TARGET_DIR",ROOT/"target")).resolve()/"debug/orange-image"
 descriptor=json.loads(subprocess.check_output([binary,"--describe-template"],timeout=15))
 assert descriptor["model_version"]==PIN["model_version"] and descriptor["template"]==PIN["template"]
-pinned=json.loads((ROOT/"crates/model-runtime/model-manifests"/(descriptor["model_version"]+".json")).read_bytes())
+pinned=json.loads((ROOT.parent/"core/model-runtime/model-manifests"/(descriptor["model_version"]+".json")).read_bytes())
 def canonical(value):return json.dumps(value,sort_keys=True,ensure_ascii=False,separators=(",",":")).encode()
 assert descriptor["manifest_sha256"]==hashlib.sha256(canonical(pinned)).hexdigest()
 schema=descriptor["request_schema"]

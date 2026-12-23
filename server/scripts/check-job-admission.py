@@ -134,7 +134,7 @@ def main():
             closing.seed_legacy(old)
         before=facts(team);assert before[:4]==[9979,21,21,3]
         with listening(current/"orange-user-api",envs[1],"User API") as api1,listening(current/"orange-user-api",envs[2],"User API") as api2:
-            expected_schema=max(int(p.name.split("_",1)[0]) for p in (ROOT/"services/control-plane/migrations").glob("*.sql"))
+            expected_schema=max(int(p.name.split("_",1)[0]) for p in (ROOT.parent/"services/control-plane/migrations").glob("*.sql"))
             assert expected_schema>=95 and sql("SELECT max(version) FROM _sqlx_migrations WHERE success")==str(expected_schema)
             assert sql("SELECT count(*) FROM _sqlx_migrations WHERE success AND version=95")=="1"
             inventory()

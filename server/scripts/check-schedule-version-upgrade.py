@@ -25,7 +25,7 @@ def main():
     cli.add_argument("--prior",type=Path,required=True);cli.add_argument("--prior-sha256",required=True)
     cli.add_argument("--environment",type=Path,default=ROOT/".local");cli.add_argument("--bin-directory",type=Path)
     args=cli.parse_args();private=args.environment.resolve(strict=True);config=private/"identity/user-config.json"
-    expected_schema=max(int(p.name.split('_',1)[0]) for p in (ROOT/'services/control-plane/migrations').glob('*.sql'))
+    expected_schema=max(int(p.name.split('_',1)[0]) for p in (ROOT.parent/'services/control-plane/migrations').glob('*.sql'))
     uid=lambda:str(uuid.uuid4())
     with unpack_archive(args.prior.resolve(strict=True),args.prior_sha256) as prior,binaries(args.bin_directory) as current,\
          database(private/"database-url","orange_schedule_versions_") as (_,url),tempfile.TemporaryDirectory() as temp:

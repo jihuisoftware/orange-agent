@@ -97,7 +97,7 @@ def verify(sql, root, dsn, old_api, new_api, migrate, writer, successor, config,
         snapshot = sql(counts)
         assert snapshot == "0|0|0|1|15|0", snapshot
         migrate(new_api)
-        migration = Path(__file__).resolve().parents[1] / "services/control-plane/migrations/0111_observed_market_authority.sql"
+        migration = Path(__file__).resolve().parents[2] / "services/control-plane/migrations/0111_observed_market_authority.sql"
         checksum = hashlib.sha384(migration.read_bytes()).hexdigest()
         assert sql(versions) == "111" and sql(history) == original
         assert sql("SELECT encode(checksum,'hex') FROM _sqlx_migrations WHERE success AND version=111") == checksum

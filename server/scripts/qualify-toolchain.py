@@ -105,7 +105,7 @@ def inventory(roots,node):
     for binary,version in [(desk/".local/tools"/("frb-"+bridge["flutter_rust_bridge"])/"bin/flutter_rust_bridge_codegen",bridge["flutter_rust_bridge"]),
                            (desk/".local/tools"/("cargo-expand-"+bridge["cargo_expand"])/"bin/cargo-expand",bridge["cargo_expand"])]:
         require(output([binary,"--version"],desk).split()[-1]==version,"Generator version differs")
-    require(output([os.getenv("PROTOC","protoc"),"--version"],ROOT)==load(ROOT/"crates/protocol/generation.lock.json")["compiler"],"Wrong protoc")
+    require(output([os.getenv("PROTOC","protoc"),"--version"],ROOT)==load(ROOT.parent/"core/protocol/generation.lock.json")["compiler"],"Wrong protoc")
     data["native_tools"]={"flutter":flutter["version"],"flutter_revision":flutter["framework_revision"],"dart":flutter["dart_version"],
                           "frb_codegen":bridge["flutter_rust_bridge"],"cargo_expand":bridge["cargo_expand"],"node":output([node,"--version"],ROOT),
                           "protoc":output([os.getenv("PROTOC","protoc"),"--version"],ROOT)}

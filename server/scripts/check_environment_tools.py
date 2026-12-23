@@ -35,7 +35,7 @@ def doctor(root):
     if not compiler.startswith("rustc "+channel+" ") or version([stable,"--version"])!=compiler:
         raise ToolIssue("rustup","Select the installed pinned 1.97.1 compiler for the server and Worker checks")
     protoc=version([os.environ.get("PROTOC","protoc"),"--version"],"protoc")
-    if protoc!=json.loads((root/"crates/protocol/generation.lock.json").read_bytes())["compiler"]:
+    if protoc!=json.loads((root.parent/"core/protocol/generation.lock.json").read_bytes())["compiler"]:
         raise ToolIssue("protoc","Set PROTOC to the locked 36.2 executable")
     pg_root=Path(os.environ.get("ORANGE_POSTGRES_BIN") or (Path(shutil.which("pg_ctl")).parent if shutil.which("pg_ctl") else "/opt/homebrew/opt/postgresql@17/bin"))
     pg=version([pg_root/"pg_ctl","--version"])
