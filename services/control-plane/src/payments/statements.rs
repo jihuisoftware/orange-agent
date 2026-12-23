@@ -154,6 +154,46 @@ async fn compare(tx: &mut Tx<'_>, c: &Claim, ob: &PgRow) -> Result<(), Error> {
     }
     Ok(())
 }
+async fn check_lots(tx: &mut Tx<'_>, c: &Claim, rows: &[PgRow]) -> Result<(), Error> {
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let mut orders = Vec::<String>::new();
+    let mut refunds = Vec::<String>::new();
+    for row in rows {
+        let id = row.try_get("business_id")?;
+        match row.try_get::<&str, _>("flow")? {
+            "purchase" => orders.push(id),
+            "refund" => refunds.push(id),
+            _ => return Err(Error::Mismatch),
+        }
+    }
+    let mismatches = sqlx::query(include_str!("statement_lots.sql"))
+        .bind(orders)
+        .bind(refunds)
+        .bind(&c.merchant)
+        .fetch_all(&mut **tx)
+        .await?;
+    for row in mismatches {
+        let detail = json!({
+            "expected_spent":row.try_get::<&str,_>("spent")?,
+            "expected_job_held":row.try_get::<&str,_>("job_held")?,
+            "expected_refunded":row.try_get::<&str,_>("refunded")?,
+            "expected_refund_held":row.try_get::<&str,_>("refund_held")?,
+        });
+        issue(
+            tx,
+            c,
+            "purchase_lot_mismatch",
+            row.try_get("order_id")?,
+            Some(row.try_get("owner_id")?),
+            detail,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
 async fn ingest(tx: &mut Tx<'_>, c: &Claim, line: &BalanceLine) -> Result<(), Error> {
     let inserted=sqlx::query("INSERT INTO test_statement_lines(merchant_id,line_id,source_id,kind,category,created_unix,currency,gross,fee,net)
        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING").bind(&c.merchant).bind(&line.id).bind(&line.source).bind(&line.kind).bind(&line.reporting_category).bind(line.created)
@@ -351,6 +391,7 @@ async fn step(pool: &PgPool, provider: &Sandbox, c: &Claim) -> Result<(), Error>
     } else if c.phase == "local" {
         let rows=sqlx::query("SELECT *,flow||':'||business_id AS cursor FROM test_statement_obligations WHERE merchant_id=$1 AND recorded_at>=to_timestamp($2::bigint) AND recorded_at<to_timestamp($3::bigint) AND flow||':'||business_id>$4 ORDER BY flow||':'||business_id LIMIT 100")
             .bind(&c.merchant).bind(c.from).bind(c.until).bind(&c.cursor).fetch_all(&mut *tx).await?;
+        check_lots(&mut tx, c, &rows).await?;
         for ob in &rows {
             sqlx::query("INSERT INTO test_statement_run_obligations(run_id,flow,business_id,owner_id,source_id,currency,gross,units,transaction_id,recorded_at)
                SELECT $1,flow,business_id,owner_id,source_id,currency,gross,units,transaction_id,recorded_at FROM test_statement_obligations WHERE merchant_id=$2 AND flow=$3 AND business_id=$4")

@@ -47,7 +47,7 @@ def main():
     cli.add_argument("--dialogue",choices=["delivery","quality"],help="Check bilateral delivery evidence under isolated personal grants")
     cli.add_argument("--review-desktop",type=Path,help="Reviewed desktop project containing the personal review acceptance driver")
     cli.add_argument("--review-bridge",type=Path,help="Matching library for the desktop driver")
-    cli.add_argument("--settle-purchase", action="store_true", help="Desktop purchase of public capacity through provider credit release in the disposable trial")
+    cli.add_argument("--settle-purchase", action="store_true", help="Desktop purchase of public capacity, provider credit release, remaining refund and statement in the disposable trial")
     cli.add_argument("--order-desktop",type=Path,help="Desktop source tree for the --first-order or --settle-purchase private TLS bridge check")
     cli.add_argument("--order-bridge",type=Path,help="Native development library for this desktop commit")
     args=cli.parse_args()

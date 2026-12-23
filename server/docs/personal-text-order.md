@@ -52,4 +52,4 @@ python3.12 server/scripts/check-personal-order.py --first-order --settle-purchas
   --order-desktop apps/desktop --order-bridge apps/desktop/target/debug/liborange_desktop_bridge.dylib
 ```
 
-验证 Ubuntu 时将 `--first-order` 换成 `--gpu`，另外指定 `--gpu-host`、`--gpu-socket`、`--gpu-binary` 和已核验的 `--gpu-sha256`。两种模式均使用一次性数据库、测试登录与回环商户，仅在该库内推进收益时钟，保留两个不同审批身份。命令不会给日常账户充值。
+验证 Ubuntu 时将 `--first-order` 换成 `--gpu`，另外指定 `--gpu-host`、`--gpu-socket`、`--gpu-binary` 和已核验的 `--gpu-sha256`。两种模式均使用一次性数据库、测试登录与回环商户，仅在该库内推进收益时钟，保留两个不同审批身份。供给收益入账后，买家会重新授权，申请[退回全部可退余额](personal-checkout.md#已消费订单的剩余额度)，再验证退款与对账。命令不会给日常账户充值。

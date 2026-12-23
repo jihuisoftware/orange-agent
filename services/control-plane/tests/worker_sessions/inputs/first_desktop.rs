@@ -174,11 +174,26 @@ impl Desktop {
         assert!(correct);
         (order, key.to_owned(), json!({"job_id":id}))
     }
-    pub(super) async fn read_back(mut self, c: &Case, income: Option<(&str, i64)>) {
+    async fn check_cancelled(c: &Case) {
+        let refund: bool = sqlx::query_scalar(
+            "SELECT r.state='cancelled' AND r.held_units=1800 AND r.provider_refund_id IS NULL
+            AND w.reserved_purchased=0 AND w.purchased=l.available AND l.refund_held=0
+            AND l.original_units=l.spent+l.available AND l.spent>0
+            FROM test_refund_orders r JOIN test_purchase_lots l USING(order_id,owner_id)
+            JOIN wallets w ON w.owner_id=r.owner_id WHERE r.owner_id=$1",
+        )
+        .bind(&c.f.owner)
+        .fetch_one(c.f.d.store.pool())
+        .await
+        .expect("original purchase restored");
+        assert!(refund);
+    }
+    pub(super) async fn read_back(mut self, c: &Case, income: Option<Settlement<'_>>) {
         std::fs::File::create_new(self.dir.path().join("settled")).expect("committed signal");
         self.pair(c, "result", "text:result").await;
         self.pair(c, "refund", "refund:test").await;
-        if let Some((job, units)) = income {
+        if let Some(ref purchase) = income {
+            let (job, units) = (purchase.job, purchase.units);
             self.pair(c, "statement", "supply:statement").await;
             let path = self.wait_for("pending.json").await;
             let observed: String =
@@ -190,6 +205,19 @@ impl Desktop {
             income::release(c, job, units).await;
             std::fs::File::create_new(self.dir.path().join("income-ready")).expect("income signal");
             self.wait_for("credited-income.json").await;
+            Self::check_cancelled(c).await;
+            self.pair(c, "remaining", "refund:test").await;
+            let path = self.wait_for("return-held.json").await;
+            let id: String =
+                serde_json::from_slice(&std::fs::read(path).expect("refund reference"))
+                    .expect("refund id");
+            refund::dispatch(c, purchase, &id).await;
+            std::fs::File::create_new(self.dir.path().join("return-unknown"))
+                .expect("lost response");
+            self.wait_for("unknown-read.json").await;
+            refund::reconcile(c, purchase, &id).await;
+            std::fs::File::create_new(self.dir.path().join("return-complete"))
+                .expect("statement sealed");
         }
         let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
         loop {
@@ -211,29 +239,18 @@ impl Desktop {
         .fetch_one(c.f.d.store.pool())
         .await
         .expect("closed test grants");
-        assert_eq!(revoked, 4);
-        let refund: bool = sqlx::query_scalar(
-            "SELECT r.state='cancelled' AND r.held_units=1800 AND r.provider_refund_id IS NULL
-            AND w.reserved_purchased=0 AND w.purchased=l.available AND l.refund_held=0
-            AND l.original_units=l.spent+l.available AND l.spent>0
-            FROM test_refund_orders r JOIN test_purchase_lots l USING(order_id,owner_id)
-            JOIN wallets w ON w.owner_id=r.owner_id WHERE r.owner_id=$1",
-        )
-        .bind(&c.f.owner)
-        .fetch_one(c.f.d.store.pool())
-        .await
-        .expect("original purchase restored");
-        assert!(refund);
+        assert_eq!(revoked, if income.is_some() { 5 } else { 4 });
         let owner_closed:bool=sqlx::query_scalar("SELECT EXISTS(SELECT FROM personal_job_grants WHERE owner_id=$1 AND revoked AND desktop_scope='supply:sharing')").bind(&c.f.d.owner).fetch_one(c.f.d.store.pool()).await.expect("owner disconnected");
         assert!(owner_closed);
-        if let Some((_, units)) = income {
+        if let Some(Settlement { units, .. }) = income {
             let closed:bool=sqlx::query_scalar("SELECT count(*)=1 AND bool_and(revoked) FROM personal_job_grants WHERE owner_id=$1 AND desktop_scope='supply:statement'").bind(&c.f.d.owner).fetch_one(c.f.d.store.pool()).await.expect("statement disconnected");
             assert!(closed);
             println!(
-                "PERSONAL_INCOME desktop=true public=true states=pending,review,available released={units} postings=1 withdrawable=false grants_closed=6"
+                "PERSONAL_INCOME desktop=true public=true states=pending,review,available released={units} postings=1 withdrawable=false grants_closed=7"
             );
             return;
         }
+        Self::check_cancelled(c).await;
         println!(
             "PERSONAL_DESKTOP tls=true bindings=real oidc=fixture purchase_only=true original_read=true checkout=desktop owner_listing=closed refund_hold_released=1800 grants_closed=5"
         );

@@ -44,7 +44,7 @@ void main() {
           ? '/api/v1/auth/desktop-supply-statement'
           : operation == 'owner'
           ? '/api/v1/auth/desktop-supply-sharing'
-          : operation == 'refund'
+          : operation == 'refund' || operation == 'remaining'
           ? '/api/v1/auth/desktop-test-refund'
           : operation == 'checkout'
           ? '/api/v1/auth/desktop-test-checkout'
@@ -147,6 +147,8 @@ void main() {
       await host.closeHost(handle: provider.handle);
     }
     final storage = Directory('${tmp.path}/host')..createSync();
+    late final String originalOrder;
+    late final int spent;
     final session = await host.initializeHost(
       applicationDataDirectory: storage.path,
     );
@@ -181,6 +183,7 @@ void main() {
         confirmation: catalog.confirmation,
         offer: pack,
       );
+      originalOrder = record.orderId;
       expect(record.state, 'created');
       expect(record.offer.regional, pack.regional);
       final opened = await openTestCheckout(
@@ -374,6 +377,7 @@ void main() {
       );
       expect(recovered.jobId, job.jobId);
       expect(recovered.settlement, 'settled');
+      spent = int.parse(recovered.charge!);
       expect(
         int.parse(recovered.charge!),
         inInclusiveRange(1, int.parse(q.maximum)),
@@ -505,6 +509,73 @@ void main() {
         );
       } finally {
         await host.closeHost(handle: handle);
+      }
+
+      // Reopen the buyer's original profile after the provider's credits have cleared.
+      final buyer = await host.initializeHost(
+        applicationDataDirectory: storage.path,
+      );
+      try {
+        final login = await beginRefundLogin(
+          handle: buyer.handle,
+          localCertificatePem: pem,
+        );
+        final pairing = login.pairingHandle;
+        await confirmRefundLogin(
+          handle: buyer.handle,
+          pairingHandle: pairing,
+          proof: await proof(login, 'remaining'),
+        );
+        Future<RefundSnapshot> read([String? minor]) => readTestRefund(
+          handle: buyer.handle,
+          pairingHandle: pairing,
+          orderId: originalOrder,
+          amountMinor: minor,
+        );
+        final latest = await read();
+        expect(latest.latest?.state, 'cancelled');
+        final minor = (9000 - spent) ~/ 18;
+        expect(latest.maximumMinor, minor.toString());
+        await expectLater(
+          read((minor + 1).toString()),
+          throwsA(
+            isA<host.BridgeError>().having(
+              (e) => e.code,
+              'code',
+              'REFUND_CHANGED',
+            ),
+          ),
+        );
+        final quote = await read(latest.maximumMinor);
+        expect(quote.heldMicrocredits, (minor * 18).toString());
+        final pending = await decideTestRefund(
+          handle: buyer.handle,
+          pairingHandle: pairing,
+          snapshot: quote,
+          cancel: false,
+          confirmed: true,
+        );
+        expect(pending.state, 'held');
+        signal('return-held.json', pending.refundId);
+        await readSignal('return-unknown');
+        final uncertain = await read();
+        expect(uncertain.latest?.refundId, pending.refundId);
+        expect(uncertain.latest?.state, 'unknown');
+        expect(uncertain.maximumMinor, '0');
+        signal('unknown-read.json', true);
+        await readSignal('return-complete');
+        final done = await read();
+        expect(done.latest?.refundId, pending.refundId);
+        expect(done.latest?.state, 'succeeded');
+        expect(done.latest?.amountMinor, minor.toString());
+        expect(done.latest?.heldMicrocredits, quote.heldMicrocredits);
+        expect(done.maximumMinor, '0');
+        await disconnectRefundLogin(
+          handle: buyer.handle,
+          pairingHandle: pairing,
+        );
+      } finally {
+        await host.closeHost(handle: buyer.handle);
       }
     }
     RustLib.dispose();

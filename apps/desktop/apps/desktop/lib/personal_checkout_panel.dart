@@ -710,6 +710,16 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
             '最近申请 · ${states[last.state] ?? "待核对"} · ${checkoutAmount(q.currency, last.amountMinor)}',
           ),
           SelectableText('退款编号 ${last.refundId}'),
+          if (last.state == 'succeeded')
+            Text('原购买批次已退回 ${last.heldMicrocredits} 测试微积分对应的金额。已消费部分不受影响。')
+          else if (const {
+            'unknown',
+            'dispatching',
+            'pending',
+          }.contains(last.state))
+            Text(
+              '原批次仍冻结 ${last.heldMicrocredits} 微积分。系统会自动核对商户结果，请刷新原单，无需再次申请。',
+            ),
           if (!cancel &&
               const {
                 'held',
@@ -741,6 +751,12 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
             ],
           ),
         ] else if (q.maximumMinor != '0') ...[
+          TextButton(
+            key: const ValueKey('refund-preview-max'),
+            onPressed: () => _readRefund(amount: q.maximumMinor),
+            child: const Text('核对全部可退金额'),
+          ),
+          const Text('仅退原批次未用额度，按原币种最小单位计算。零头保留在钱包。'),
           TextField(
             key: const ValueKey('refund-amount'),
             controller: _amount,

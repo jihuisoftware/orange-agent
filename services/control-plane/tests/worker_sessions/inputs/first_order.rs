@@ -89,6 +89,8 @@ async fn buy(c: &Case, app: &Router, remote: &merchant::Provider) -> String {
 
 #[path = "purchase_income.rs"]
 mod income;
+#[path = "purchase_refund.rs"]
+mod refund;
 
 pub(super) fn settling() -> bool {
     std::env::var("ORANGE_TEST_SETTLE_PURCHASE").as_deref() == Ok("1")
@@ -152,7 +154,7 @@ async fn checkout_fixture(
     c: &Case,
 ) -> (
     std::sync::Arc<merchant::Provider>,
-    Router,
+    Payments,
     tokio::sync::oneshot::Sender<()>,
     tokio::task::JoinHandle<()>,
 ) {
@@ -161,8 +163,7 @@ async fn checkout_fixture(
     let app = Payments::new(
         c.f.identity.clone(),
         Sandbox::loopback_fixture(merchant::config(), addr).expect("sandbox provider"),
-    )
-    .router();
+    );
     sqlx::query(
         "INSERT INTO test_credit_offers VALUES($1,'dev-pack','price_devUnits','usd',500,9000,true)",
     )
@@ -216,7 +217,20 @@ async fn receipt(c: &Case, id: &str, order: &str) -> (i64, i64, i64, i64) {
     (charge, pending, fee, available)
 }
 
+struct Settlement<'a> {
+    job: &'a str,
+    order: &'a str,
+    charge: i64,
+    units: i64,
+    api: &'a Payments,
+    remote: &'a merchant::Provider,
+}
+
 pub(super) struct Purchase {
+    remote: std::sync::Arc<merchant::Provider>,
+    api: Payments,
+    stop: tokio::sync::oneshot::Sender<()>,
+    server: tokio::task::JoinHandle<()>,
     driver: Desktop,
     order: String,
     pub(super) job: String,
@@ -224,26 +238,38 @@ pub(super) struct Purchase {
 
 impl Purchase {
     pub(super) async fn submit(c: &Case) -> Self {
-        let (remote, app, stop, server) = checkout_fixture(c).await;
+        let (remote, api, stop, server) = checkout_fixture(c).await;
         let mut driver = Desktop::start(
             c,
             std::env::var_os("ORANGE_FIRST_DESKTOP").expect("desktop"),
-            app,
+            api.router(),
         )
         .await;
         let (order, _, job) = driver.submit(c, &remote).await;
         assert_eq!(remote.posts.load(Ordering::SeqCst), 1);
-        stop.send(()).expect("stop merchant");
-        server.await.expect("merchant exit");
         Self {
+            remote,
+            api,
+            stop,
+            server,
             driver,
             order,
             job: job["job_id"].as_str().expect("job").to_owned(),
         }
     }
     pub(super) async fn finish(self, c: &Case) {
-        let (_, units, _, _) = receipt(c, &self.job, &self.order).await;
-        self.driver.read_back(c, Some((&self.job, units))).await;
+        let (charge, units, _, _) = receipt(c, &self.job, &self.order).await;
+        let settlement = Settlement {
+            job: &self.job,
+            order: &self.order,
+            charge,
+            units,
+            api: &self.api,
+            remote: &self.remote,
+        };
+        self.driver.read_back(c, Some(settlement)).await;
+        self.stop.send(()).expect("stop merchant");
+        self.server.await.expect("merchant exit");
     }
 }
 
@@ -285,7 +311,8 @@ async fn zero_balance_purchase() {
         gateway.stop().await;
         return;
     }
-    let (remote, app, stop, server) = checkout_fixture(&c).await;
+    let (remote, api, stop, server) = checkout_fixture(&c).await;
+    let app = api.router();
     let (_, token) = grant(&c, "text:order", "ot1", &c.f.user, false).await;
     let owner = sharing_owner::Owner::authorize(&c, &token, &old_token).await;
     let (key, request) = selected(&c, &token, false).await;
