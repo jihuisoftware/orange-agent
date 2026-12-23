@@ -306,7 +306,11 @@ impl PathKey {
         })
         .await?;
         if let Some(entry) = idle {
-            if matches!(usage, Use::Call(_)) && entry.matches(self) {
+            // The cached network is always the relay-only control endpoint.
+            // Submit the revocation on the same authenticated connection while
+            // it is fresh. Re-dialing with the same caller identity can race
+            // the prior relay registration as its transport shuts down.
+            if matches!(usage, Use::Call(_) | Use::Withdraw) && entry.matches(self) {
                 return Ok(entry.net);
             }
             entry.net.close().await;

@@ -89,7 +89,7 @@
     "crates/desktop-bridge/src/host/owned_node/directory.rs": "8936a1433541a24e062b9a3e5e93a929db2d64066230458f3a8d8001d8a6c0bd",
     "crates/desktop-bridge/src/host/owned_node/hub.rs": "b616d2b4e7f41672394426a1163481541c229b591a49ca9e35bfcb5049c7150e",
     "crates/desktop-bridge/src/host/owned_node/identity.rs": "f526493f8fad455ff5534cabfbf5eac5946daf44507d7c0c1627baa4b3de4d06",
-    "crates/desktop-bridge/src/host/owned_node/network.rs": "5498c67d10d306b149d6cdb47af52c61681b936cfa73588cbcfebaaa30dd08e3",
+    "crates/desktop-bridge/src/host/owned_node/network.rs": "7b509d842c51113e577078944eb21431f7fcf052d336189480f2ee0b217e026b",
     "crates/desktop-bridge/src/host/owned_node/network_wire.rs": "7d49a5336ae3bde38138c7dd8bad816cdff0a9034a0d299f5b27d40290681770",
     "crates/desktop-bridge/src/host/owned_node/pool.rs": "c69e00a20700aa8daeef6ea4862fb3c60726d4ed3815b10b4546c34498d00d57",
     "crates/desktop-bridge/src/host/owned_node/pool_wire.rs": "137a3dff1f826f817784c420568e8e70cc49b999340c62ed185ccc72450bb608",

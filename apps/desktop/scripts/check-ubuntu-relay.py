@@ -1,12 +1,13 @@
 #!/usr/bin/env python3.12
 """Pinned desktop bridge and an uninstalled Linux personal node.
 SSH carries the isolated loopback bootstrap until registration, then only
-the private relay. No deployed peer, user task, public address or model
+the private relay. Optional direct data uses only the verified private SSH pair.
+No deployed peer, user task, public address or model
 download is used or changed. This is not an off-LAN acceptance report.
 """
 from contextlib import contextmanager,ExitStack
 from pathlib import Path
-import argparse,hashlib,json,os,re,select,shlex,signal,socket,subprocess,tempfile,time
+import argparse,hashlib,ipaddress,json,os,re,select,shlex,signal,socket,sqlite3,subprocess,tempfile,time
 ROOT=Path(__file__).resolve().parents[1]
 NINE='02d45dc1cf451ba2475ac33b301c2dd8f985abe4c182ce04a1f2f5bf0260278d'
 REMOTE=r"""
@@ -14,7 +15,8 @@ import os,sys,json,subprocess,sqlite3,hashlib,signal,tempfile,select
 from pathlib import Path
 from urllib.parse import urlsplit
 os.umask(0o077)
-release,digest,nine,size,handoff=sys.argv[1:]
+release,digest,nine,size,handoff,direct=sys.argv[1:]
+direct=direct=="yes"
 size=int(size)
 assert 0<=size<=268435456
 parent=Path.home()/'.local/share'
@@ -69,8 +71,15 @@ with tempfile.TemporaryDirectory(prefix='oa-link-',dir='/tmp') as temp:
             send(offer)
             assert receive()=='pending'
             registration,=owner('network-status')['bindings']
+            if direct:
+                assert size and owner('network-export',registration['registration']['request_id'])==registration
             send(registration)
             route=receive()
+            if direct:
+                caller_ip,_,node_ip,_=os.environ['SSH_CONNECTION'].split()
+                assert route.get('direct')==dict(caller=caller_ip,node=node_ip)
+            else:
+                assert 'direct' not in route
             req=registration['registration']
             assert route['relay'].startswith('http://127.0.0.1:') and req['device']==info['device']
             approval=dict(registration=req,route=route)
@@ -108,6 +117,12 @@ with tempfile.TemporaryDirectory(prefix='oa-link-',dir='/tmp') as temp:
                             handoff_ms=round(1000*(time.monotonic()-started))
             job=receive(230)
             assert owner('status')['peers']==[req['peer']]
+            totals=owner('network-status').get('path_totals')
+            if direct:
+                assert totals['direct_submit']==1 and not totals['relay_submit']
+                assert totals['direct_get'] and totals['relay_get']
+            elif totals:
+                assert totals['relay_submit']==1 and not totals['direct_submit'] and totals['relay_get']
             owner('revoke',req['peer'])
         finally:
             if p.poll() is None:p.send_signal(signal.SIGINT)
@@ -131,7 +146,7 @@ with tempfile.TemporaryDirectory(prefix='oa-link-',dir='/tmp') as temp:
 after=idle()
 assert after['peers']==prior['peers'] and after['device']==prior['device']
 send(dict(release=release if size else kit.name,node=digest,version=None if size else manifest['version'],
-          gpu='released',handoff_ms=handoff_ms,marker_verified=seen if size else None,retained=0,originalPeersPreserved=True))
+          gpu='released',paths=totals,handoff_ms=handoff_ms,marker_verified=seen if size else None,retained=0,originalPeersPreserved=True))
 """
 
 def receive(p,timeout=55):
@@ -155,6 +170,7 @@ def tunnel(ssh,host,kind,listen,target):
 def run(args,work):
     from urllib.parse import urlsplit
     env=dict(os.environ,ORANGE_LINK_TRIAL=str(work),ORANGE_LINK_OUTAGE='0',ORANGE_LINK_LIB=str(args.bridge.resolve(strict=True)))
+    env.update(ORANGE_LINK_DIRECT='1' if args.private_direct else '0',ORANGE_LINK_RECEIPT='0')
     if args.gpu_handoff:
         folder=args.gpu_handoff
         assert args.node and folder.resolve()==folder and folder.parent==Path('/private/tmp')
@@ -182,8 +198,19 @@ def run(args,work):
         assert 0<args.node.stat().st_size<=268435456
         data=args.node.read_bytes()
         assert data.startswith(b'\x7fELF') and hashlib.sha256(data).hexdigest()==args.node_sha256
-    program=shlex.join(['python3','-I','-u','-c',REMOTE,args.release or 'temporary-node',args.node_sha256,NINE,str(len(data)),'yes' if args.gpu_handoff else 'no'])
+    program=shlex.join(['python3','-I','-u','-c',REMOTE,args.release or 'temporary-node',args.node_sha256,NINE,str(len(data)),'yes' if args.gpu_handoff else 'no','yes' if args.private_direct else 'no'])
     subprocess.run([*ssh,'-O','check',args.host],check=True,timeout=6)
+    ips=[]
+    if args.private_direct:
+        assert args.node, 'Private direct requires the disposable current node'
+        session=subprocess.check_output([*ssh,args.host,'printf "%s" "$SSH_CONNECTION"'],text=True,timeout=8)
+        caller,_,node,_=session.split()
+        assert node==args.host.split('@')[1] and caller!=node
+        group=ipaddress.IPv4Network(node+'/24',strict=False)
+        assert any(group.subnet_of(ipaddress.IPv4Network(n)) for n in
+                   ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16'))
+        assert ipaddress.IPv4Address(caller) in group
+        ips=[caller,node]
     command=['flutter','--suppress-analytics','--no-version-check','test','--no-pub','-r','expanded','acceptance/network_link_test.dart']
     with subprocess.Popen(command,cwd=ROOT/'apps/desktop',env=env,start_new_session=True) as ui:
         try:
@@ -221,7 +248,14 @@ def run(args,work):
                         addr=urlsplit(url)
                         assert addr.hostname=='127.0.0.1' and addr.scheme=='http'
                         lifetime.enter_context(tunnel(ssh,args.host,'-R',addr.port,addr.port))
-                        send(remote,dict(relay=url,coordinator=key,binding=json.loads(binding.read_bytes())))
+                        pending=work/'pending.json'
+                        pending.write_text(json.dumps(status))
+                        approval=json.loads(subprocess.check_output([ctl,'offer',authority,binding,pending,url,*ips],timeout=8))
+                        assert approval['registration']==status['registration']
+                        approved=approval['route']
+                        assert approved['relay']==url and approved['coordinator']==key
+                        assert approved['binding']==json.loads(binding.read_bytes())
+                        send(remote,approved)
                         assert json.loads(receive(remote))=='approved'
                         publish('approved',True)
                         event('reviewed')
@@ -237,7 +271,17 @@ def run(args,work):
                             if ui.poll() is not None or time.monotonic()>deadline:raise TimeoutError('shared grant unavailable')
                             time.sleep(.02)
                         publish('worker-active',True)
-                    result=event('finished',200)
+                    try:
+                        result=event('finished',200)
+                    finally:
+                        # Preserve only aggregate state if the final receipt is lost.
+                        with sqlite3.connect((authority/'bindings.sqlite').as_uri()+'?mode=ro',uri=True) as db:
+                            record=db.execute("SELECT epoch,revoked,presence IS NOT NULL,live_until FROM bindings WHERE id=? AND caller=? AND node=?",
+                                              tuple(approved['binding'][k] for k in ('id','caller','node'))).fetchone()
+                            permits=db.execute("SELECT count(*) FROM permits").fetchone()[0]
+                        print('NETWORK_UBUNTU_STATE',json.dumps(dict(withdrawn=bool(record and record[1]),
+                              presence=bool(record and record[2]),permits=permits)),flush=True)
+                    assert record==(approved['binding']['epoch']+1,1,0,0) and permits==0
                     send(remote,result)
                     # Verify physical shutdown independently of relay exit.
                     # Both are mandatory, but neither may hide the other.
@@ -263,6 +307,7 @@ if __name__=='__main__':
     for arg in ['socket','bridge','coordinator']:parser.add_argument('--'+arg,type=Path,required=True)
     parser.add_argument("--gpu-handoff",type=Path,help="Fresh private barrier folder shared with the isolated GPU order driver")
     mode=parser.add_mutually_exclusive_group(required=True)
+    parser.add_argument('--private-direct',action='store_true',help='Enable one private same-/24 SSH pair for direct submission and relay recovery')
     mode.add_argument('--release')
     mode.add_argument('--node',type=Path,help='Transfer a locally built personal node into the temporary test directory only')
     for arg in ['node-sha256','host']:parser.add_argument('--'+arg,required=True)
