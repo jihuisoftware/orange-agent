@@ -60,9 +60,24 @@ def main():
     cli.add_argument("--write", action="store_true")
     args = cli.parse_args()
     git("merge-base", "--is-ancestor", args.revision, "HEAD")
-    for name, pin in render(args.revision).items():
-        lock = ROOT / DESKTOP / "config" / (name + ".lock.json")
-        data = json.dumps(pin, indent=2, sort_keys=True) + "\n"
+    pins = render(args.revision)
+    directory = ROOT / DESKTOP / "config"
+    # Advance a consumer binding only if the contract remains byte-identical
+    # in both the selected commit and the checked-out desktop snapshot.
+    for api in ("cancel", "directory", "media", "order", "result", "stream"):
+        name = f"personal-{api}-api"
+        pin = json.loads((directory / (name + ".lock.json")).read_bytes())
+        verify_file(ROOT / DESKTOP, pin["snapshot"], pin["sha256"])
+        verify_file(ROOT, pin["source"], pin["sha256"])
+        producer = git("rev-parse", args.revision + ":" + pin["source"])
+        snapshot = git("hash-object", str(ROOT / DESKTOP / pin["snapshot"]))
+        if producer != snapshot:
+            raise ValueError("Review changed contract before advancing " + name)
+        pin.update(producer_commit=args.revision, runtime_commit=args.revision)
+        pins[name] = pin
+    for name, pin in pins.items():
+        lock = directory / (name + ".lock.json")
+        data = json.dumps(pin, indent=2, sort_keys=name in ("runtime", "orange-network")) + "\n"
         if args.write:
             lock.write_text(data)
         elif lock.read_text() != data:

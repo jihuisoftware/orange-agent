@@ -108,6 +108,9 @@ void main() {
       });
       expect(await prefs.wasDismissed(), isFalse);
       await boot();
+      // The workbench starts unobstructed. Open help through the actual header.
+      expect(key('guide-path-local'), findsNothing);
+      await tap(key('open-first-run-guide'));
       await tap(key('guide-path-local'));
       await waitFor(
         'missing model',
