@@ -67,6 +67,37 @@ pub(super) async fn withdraw(
     Ok(Json(n.store.registration(&peer, &id, now()?)?))
 }
 
+/// An offline receipt only finishes an existing local withdrawal. Reading
+/// a private file avoids putting the proof in argv or changing IPC limits.
+pub(super) fn confirm_withdrawal(n: &mut Node, id: &str) -> Result<()> {
+    if !uuid4(id) {
+        return Err(Error::Denied);
+    }
+    let path = n
+        .offer
+        .parent()
+        .ok_or(Error::Config)?
+        .join(format!("network-{id}.receipt"));
+    if !path.try_exists()? {
+        return Err(Error::Config);
+    }
+    let mut proof = String::new();
+    Read::take(private(&path)?, 257).read_to_string(&mut proof)?;
+    if proof.len() > 256 {
+        return Err(Error::Config);
+    }
+    let row = n
+        .store
+        .links(now()?)?
+        .into_iter()
+        .find(|e| e.registration.request_id == id && e.state == "revoking")
+        .ok_or(Error::Denied)?;
+    let route = row.route.ok_or(Error::Denied)?;
+    orange_network::verify_withdrawal(&route.coordinator, &route.binding, proof.trim())
+        .map_err(|_| Error::Denied)?;
+    n.store.end_link(id, true)
+}
+
 pub(super) fn approve(n: &mut Node, id: &str) -> Result<()> {
     if !uuid4(id) || n.store.paused()? || now()? >= n.network_window {
         return Err(Error::Denied);

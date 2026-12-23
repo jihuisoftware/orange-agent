@@ -48,6 +48,24 @@ impl Authority {
             .map_err(unavailable)
     }
 
+    /// The relay may have closed before the caller saw its last reply.
+    /// Read durable state only. Never retire, reopen or replace a binding here.
+    pub fn withdrawal_receipt(
+        &self,
+        b: &Binding,
+        key: &orange_network::SecretKey,
+    ) -> Result<String> {
+        if !b.valid() || !self.withdrawn(b)? {
+            return Err(Refusal::Denied);
+        }
+        let message = orange_network::withdrawal_statement(&key.public().to_string(), b)
+            .map_err(|_| Refusal::Denied)?;
+        Ok(format!(
+            "ow1.{}",
+            hex::encode(key.sign(&message).to_bytes())
+        ))
+    }
+
     pub fn traffic_usage(&self, b: &Binding) -> Result<Option<TrafficUsage>> {
         if !b.valid() {
             return Err(Refusal::Denied);

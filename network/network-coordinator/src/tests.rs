@@ -185,3 +185,56 @@ fn relay_scope_expires_and_old_group_cannot_reopen() -> Result<()> {
     assert!(!db.relay_allowed(&b)?);
     Ok(())
 }
+
+#[test]
+fn receipt_survives_reopen_but_cannot_retire_or_cross_bindings() {
+    use orange_network::{SecretKey, verify_withdrawal};
+    let folder = tempfile::tempdir().expect("private state");
+    let path = folder.path().join("bindings.sqlite");
+    let authority = SecretKey::generate();
+    let key = authority.public().to_string();
+    let caller = SecretKey::generate().public().to_string();
+    let node = SecretKey::generate().public().to_string();
+    let mut db = Authority::open(&path).expect("open");
+    let binding = db.propose(caller.clone(), node.clone()).expect("pair");
+    assert_eq!(
+        db.withdrawal_receipt(&binding, &authority),
+        Err(Refusal::Denied)
+    );
+    assert_eq!(db.relay_allowed(&binding), Ok(true));
+    db.retire(&binding).expect("retire");
+    drop(db);
+    let mut db = Authority::open(&path).expect("reopen");
+    let replacement = db.propose(caller, node).expect("new enrollment");
+    let receipt = db
+        .withdrawal_receipt(&binding, &authority)
+        .expect("withdrawn");
+    verify_withdrawal(&key, &binding, &receipt).expect("original");
+    assert_eq!(
+        db.withdrawal_receipt(&binding, &authority),
+        Ok(receipt.clone())
+    );
+    assert_eq!(
+        db.withdrawal_receipt(&replacement, &authority),
+        Err(Refusal::Denied)
+    );
+    assert_eq!(db.relay_allowed(&replacement), Ok(true));
+    assert!(verify_withdrawal(&key, &replacement, &receipt).is_err());
+    let other = SecretKey::generate().public().to_string();
+    assert!(verify_withdrawal(&other, &binding, &receipt).is_err());
+    let mut stale = binding.clone();
+    stale.epoch += 1;
+    assert!(verify_withdrawal(&key, &stale, &receipt).is_err());
+    let mut reversed = binding.clone();
+    std::mem::swap(&mut reversed.node, &mut reversed.caller);
+    assert!(verify_withdrawal(&key, &reversed, &receipt).is_err());
+    for malformed in [
+        "",
+        "ow1.",
+        &receipt[4..],
+        &format!("{receipt}00"),
+        &receipt.to_uppercase(),
+    ] {
+        assert!(verify_withdrawal(&key, &binding, malformed).is_err());
+    }
+}

@@ -66,6 +66,42 @@ pub fn identity(id: &str) -> Result<EndpointId> {
     }
     id.parse().map_err(invalid)
 }
+/// Canonical, versioned statement for a permanent withdrawal. The signed
+/// fields come from a single binding, never from a challenge supplied by a peer.
+/// This is not an inference permit and grants no network access.
+pub fn withdrawal_statement(coordinator: &str, binding: &Binding) -> Result<Vec<u8>> {
+    if !binding.valid() || coordinator == binding.caller || coordinator == binding.node {
+        return Err(Error::Invalid);
+    }
+    identity(coordinator)?;
+    identity(&binding.caller)?;
+    identity(&binding.node)?;
+    Ok(format!(
+        "orange/network/withdrawal/v1\n{}\n{}\n{}\n{}\n{}\n",
+        coordinator, binding.id, binding.caller, binding.node, binding.epoch
+    )
+    .into_bytes())
+}
+
+/// Only the original, approved coordinator key is trusted. Receipts carry
+/// no endpoint IDs or addresses. Verification also works after relay shutdown.
+pub fn verify_withdrawal(coordinator: &str, binding: &Binding, receipt: &str) -> Result<()> {
+    let raw = receipt.strip_prefix("ow1.").ok_or(Error::Invalid)?;
+    if raw.len() != 128
+        || !raw
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+    {
+        return Err(Error::Invalid);
+    }
+    let mut bytes = [0u8; 64];
+    hex::decode_to_slice(raw, &mut bytes).map_err(invalid)?;
+    let statement = withdrawal_statement(coordinator, binding)?;
+    identity(coordinator)?
+        .verify(&statement, &iroh::Signature::from_bytes(&bytes))
+        .map_err(invalid)
+}
+
 fn private_ip(ip: Ipv4Addr) -> bool {
     ip == Ipv4Addr::LOCALHOST || (ip.is_private() && !matches!(ip.octets()[3], 0 | 255))
 }

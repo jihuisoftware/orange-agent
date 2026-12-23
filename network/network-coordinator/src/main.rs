@@ -14,7 +14,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = Path::new(folder);
     local::root(dir)?;
     let db = dir.join("bindings.sqlite");
-    const USAGE: &str = "keygen/id DIR | propose DIR CALLER NODE | managed DIR BINDING_JSON SECONDS [LOOPBACK_PORT [BYTE_LIMIT]] | traffic DIR BINDING_JSON | retire DIR BINDING_JSON CALLER NODE | serve DIR RELAY | \
+    const USAGE: &str = "keygen/id DIR | propose DIR CALLER NODE | managed DIR BINDING_JSON SECONDS [LOOPBACK_PORT [BYTE_LIMIT]] | traffic DIR BINDING_JSON | receipt DIR BINDING_JSON | retire DIR BINDING_JSON CALLER NODE | serve DIR RELAY | \
         approve/revoke DIR RELAY COORDINATOR_ID BINDING_JSON EXPECTED_PARTNER";
     match (command.as_str(), params) {
         ("keygen", []) => println!("{}", local::create(dir)?),
@@ -29,6 +29,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             let b = Authority::open(&db)?.propose(caller.clone(), node.clone())?;
             println!("{}", serde_json::to_string(&b)?);
+        }
+        ("receipt", [binding]) => {
+            let b = local::binding(Path::new(binding))?;
+            let key = local::key(dir)?;
+            let receipt = Authority::open(&db)?.withdrawal_receipt(&b, &key)?;
+            println!("{receipt}");
         }
         ("traffic", [binding]) => {
             let b = local::binding(Path::new(binding))?;

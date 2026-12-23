@@ -90,6 +90,11 @@ impl Node {
                 link::approve(self, id)?;
                 Ok(json!({"approved":id}))
             }
+            s if s.starts_with("network-confirm ") => {
+                let id = &s["network-confirm ".len()..];
+                link::confirm_withdrawal(self, id)?;
+                Ok(json!({"withdrawn":id}))
+            }
             s if s.starts_with("network-revoke ") => {
                 let id = &s["network-revoke ".len()..];
                 if !uuid4(id) {
