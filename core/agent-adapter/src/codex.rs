@@ -45,11 +45,11 @@ fn executable() -> Result<PathBuf> {
     Ok(path)
 }
 
-struct Session {
+pub(crate) struct Session {
     process: Child,
     output: BufReader<ChildStdout>,
     events: usize,
-    thread: Option<String>,
+    pub(crate) thread: Option<String>,
     turn: Option<String>,
     _private: tempfile::TempDir,
 }
@@ -103,7 +103,7 @@ fn answer(params: &Value, thread: &str, turn: &str) -> Result<String> {
 }
 
 impl Session {
-    fn start(bin: PathBuf, url: &str) -> Result<Self> {
+    fn start(bin: PathBuf, url: &str, project: Option<&crate::project::Server>) -> Result<Self> {
         let private = tempfile::Builder::new()
             .prefix("orange-codex-")
             .tempdir()
@@ -120,15 +120,27 @@ impl Session {
         for dir in [&home, &cwd] {
             std::fs::create_dir(dir).map_err(|_| Error::Unavailable)?;
         }
-        std::fs::write(
-            home.join("config.toml"),
-            include_str!("profile.toml").replace("@ORANGE_LOOPBACK@", url),
-        )
-        .map_err(|_| Error::Unavailable)?;
-        let mut process = Command::new(bin)
+        let mut profile = include_str!("profile.toml").replace("@ORANGE_LOOPBACK@", url);
+        let mut cmd = Command::new(bin);
+        cmd.env_clear();
+        if let Some(server) = project {
+            profile.push_str(&format!(
+                r#"
+[mcp_servers.orange_project]
+url = "{}"
+bearer_token_env_var = "ORANGE_PROJECT_TURN"
+required = true
+startup_timeout_sec = 5
+tool_timeout_sec = 5
+"#,
+                server.url
+            ));
+            cmd.env("ORANGE_PROJECT_TURN", server.bearer());
+        }
+        std::fs::write(home.join("config.toml"), profile).map_err(|_| Error::Unavailable)?;
+        let mut process = cmd
             .args(["app-server", "--listen", "stdio://"])
             .current_dir(&cwd)
-            .env_clear()
             .env("HOME", &home)
             .env("CODEX_HOME", &home)
             .env("TMPDIR", root)
@@ -209,7 +221,7 @@ impl Session {
         }
         Ok(frame)
     }
-    async fn call(&mut self, number: u32, method: &str, params: Value) -> Result<Value> {
+    pub(crate) async fn call(&mut self, number: u32, method: &str, params: Value) -> Result<Value> {
         self.send(json!({"id":number,"method":method,"params":params}))
             .await?;
         loop {
@@ -225,7 +237,7 @@ impl Session {
             }
         }
     }
-    async fn start_turn(&mut self, question: &str) -> Result<()> {
+    pub(crate) async fn start_thread(&mut self) -> Result<()> {
         let init = self
             .call(
                 1,
@@ -248,6 +260,9 @@ impl Session {
             )
             .await?;
         self.thread = Some(check_thread(&thread)?);
+        Ok(())
+    }
+    async fn start_turn(&mut self, question: &str) -> Result<()> {
         let started = self
             .call(
                 3,
@@ -288,10 +303,11 @@ impl Session {
     }
 }
 
-pub(super) async fn run(
+pub(super) async fn run<Fut: Future<Output = Candidate>>(
     question: &str,
     mut cancel: watch::Receiver<bool>,
-    model: impl Future<Output = Candidate>,
+    scope: Option<crate::ProjectRead>,
+    model: impl FnOnce(Vec<String>) -> Fut,
 ) -> Result<ResponseCandidate> {
     let bin = tokio::task::spawn_blocking(executable)
         .await
@@ -300,13 +316,24 @@ pub(super) async fn run(
         return Err(Error::Cancelled);
     }
     let gateway = Gateway::bind(question).await?;
-    let mut session = Session::start(bin, &gateway.url)?;
+    let project = match scope {
+        Some(s) => Some(crate::project::Server::bind(s).await?),
+        None => None,
+    };
+    let mut session = Session::start(bin, &gateway.url, project.as_ref())?;
     let result = tokio::select! {
         biased;
         _=cancel.wait_for(|v|*v)=>Err(Error::Cancelled),
         outcome=timeout(Duration::from_secs(110),async {
-            timeout(Duration::from_secs(15),session.start_turn(question)).await.map_err(|_|Error::Timeout)??;
-            gateway.exchange(model,session.completion()).await
+            let excerpts=timeout(Duration::from_secs(25),async {
+                let excerpts=match project{
+                    Some(server)=>server.read(&mut session).await?,
+                    None=>{session.start_thread().await?;Vec::new()}
+                };
+                session.start_turn(question).await?;
+                Ok::<_,Error>(excerpts)
+            }).await.map_err(|_|Error::Timeout)??;
+            gateway.exchange(async {model(excerpts).await},session.completion()).await
         })=>outcome.unwrap_or(Err(Error::Timeout)),
     };
     session.shutdown(result.is_err()).await;
@@ -322,9 +349,13 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn unexpected_exit_returns_disconnected() {
-        let mut session = Session::start(PathBuf::from("/usr/bin/false"), "http://127.0.0.1:1/v1")
-            .expect("spawn");
-        let outcome = timeout(Duration::from_secs(3), session.start_turn("empty"))
+        let mut session = Session::start(
+            PathBuf::from("/usr/bin/false"),
+            "http://127.0.0.1:1/v1",
+            None,
+        )
+        .expect("spawn");
+        let outcome = timeout(Duration::from_secs(3), session.start_thread())
             .await
             .expect("bounded");
         session.shutdown(true).await;

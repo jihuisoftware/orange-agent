@@ -42,6 +42,51 @@ async fn main() {
         assert!(answer.text.to_lowercase().contains("orange") && answer.tool_calls.is_empty());
         println!("PASS {engine:?} real_model=true text=true tools=0");
     }
+    let scope = orange_agent_adapter::ProjectRead::new(
+        "fruit".into(),
+        vec![
+            "fruit: orange".into(),
+            "not selected".into(),
+            "fruit: orange".into(),
+        ],
+        || async { true },
+    )
+    .expect("approved excerpts");
+    let local_cancel = cancel.clone();
+    let question = "What is the fruit? Reply with one word.";
+    let result =
+        orange_agent_adapter::project_turn(question, scope, cancel.clone(), |files| async move {
+            assert_eq!(files, ["fruit: orange", "fruit: orange"]);
+            let request = GenerateRequest {
+                invocation_id: uuid::Uuid::new_v4().to_string(),
+                model_version: model.into(),
+                messages: vec![Message::plain(
+                    Role::User,
+                    format!("{}\n{question}", files.join("\n")),
+                )],
+                tools: vec![],
+                max_output_tokens: 64,
+            };
+            client
+                .generate(&request, local_cancel)
+                .await
+                .map_err(GatewayIssue::from)
+        })
+        .await
+        .expect("Codex MCP transcript");
+    assert!(result.text.to_lowercase().contains("orange"));
+    println!("PASS Codex MCP search=1 reads=2 excluded=1 real_model=true");
+    let scope =
+        orange_agent_adapter::ProjectRead::new("missing".into(), vec!["fruit".into()], || async {
+            true
+        })
+        .expect("snapshot");
+    let no_match = orange_agent_adapter::project_turn(question, scope, cancel.clone(), |_| async {
+        panic!("no authorized match")
+    })
+    .await;
+    assert!(matches!(no_match, Err(AdapterError::NoMatches)));
+    println!("PASS no match stops before inference");
     let result = Engine::Codex
         .turn(question, cancel.clone(), async {
             stop.send(true).expect("cancel active generation");

@@ -1,13 +1,17 @@
 //! Orange owns the model route, input and limits. An engine may request
-//! one generation, never choose a model, authorize a tool or submit a job.
+//! one generation, never choose a model, grant project access or submit a job.
 mod codex;
 mod gateway;
+mod project;
+pub use project::ProjectRead;
 
 use orange_protocol::model::{GatewayIssue, ResponseCandidate};
 use tokio::sync::watch;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AdapterError {
+    #[error("no approved excerpts matched")]
+    NoMatches,
     #[error("unsupported or missing local engine")]
     Unavailable,
     #[error("invalid engine request")]
@@ -53,10 +57,27 @@ impl Engine {
                     return Err(AdapterError::Invalid);
                 }
 
-                codex::run(question, cancel, model).await
+                codex::run(question, cancel, None, |_| model).await
             }
         }
     }
+}
+
+/// Explicit project mode. The model future receives only validated MCP
+/// results in selection order. No fallback to broader context.
+pub async fn project_turn<Fut: Future<Output = Candidate>>(
+    question: &str,
+    scope: ProjectRead,
+    cancel: watch::Receiver<bool>,
+    model: impl FnOnce(Vec<String>) -> Fut,
+) -> Result<ResponseCandidate> {
+    if question.trim().is_empty() || question.contains('\0') || question.len() > 3000 {
+        return Err(AdapterError::Invalid);
+    }
+    if *cancel.borrow() {
+        return Err(AdapterError::Cancelled);
+    }
+    codex::run(question, cancel, Some(scope), model).await
 }
 
 #[cfg(test)]
