@@ -1238,7 +1238,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
       busy = switch (scheduled?.next ?? op) {
         'check' || 'check_set' => '正在隔离副本中编译和测试',
         'patch_set' => '正在核对原失败并复测局部补丁',
-        'repair' => '正在隔离副本中搜索运算符修改并执行原测试',
+        'repair' => '正在隔离副本中核对单文件和跨文件修改，运行原测试',
         'verify' => '正在独立复测并对照原测试清单',
         'review' => '正在核对本机记录与项目文件',
         'apply' => '正在复测候选、逐文件写入并复核',

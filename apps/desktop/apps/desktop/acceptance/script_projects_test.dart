@@ -14,6 +14,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final env = Platform.environment;
   final root = env['OA_LANGUAGE_ROOT']!;
+  final coupled = env['OA_LANGUAGE_COUPLED'] == '1';
   late HostView host;
   setUpAll(() async {
     expect(root, matches(RegExp(r'^/private/tmp/oa-languages-[a-z0-9_]+$')));
@@ -91,6 +92,13 @@ void main() {
             declarations: '',
           ),
         );
+        Future<ProjectGitView> inspect() => inspectProjectHead(
+          handle: handle,
+          scope: scope,
+          session: session.id,
+        );
+        final before = coupled ? await inspect() : null;
+        if (coupled) expect(before!.patch, isEmpty);
         final original = await run('check');
         expect(
           [original.language, original.phase, original.failed],
@@ -105,7 +113,7 @@ void main() {
             candidate.recheckedPassed,
             candidate.recheckedFailed,
           ],
-          ['proposed', 2, 0],
+          ['proposed', coupled ? 3 : 2, 0],
         );
         expect(candidate.attempts, inInclusiveRange(1, 24));
         final adds =
@@ -114,14 +122,33 @@ void main() {
                 .where((l) => l.startsWith('+') && !l.startsWith('+++'))
                 .toList()
               ..sort();
-        expect(adds, switch (lang) {
-          'python' => ['+    return items * unit'],
-          'typescript' => ['+  return stock - sold;'],
-          _ => [
-            '+pub fn product(a:i32,b:i32)->i32 { a * b }',
-            '+pub fn sum(a:i32,b:i32)->i32 { a + b }',
-          ],
-        });
+        if (coupled) {
+          expect(original.passed, 1);
+          expect(adds, switch (lang) {
+            'python' => [
+              '+    return min(value, 250)',
+              '+    return units * cents',
+            ],
+            'typescript' => [
+              '+  return Math.min(value, 250);',
+              '+  return units * cents;',
+            ],
+            _ => [
+              '+pub fn product(a:i32,b:i32)->i32 { a * b }',
+              '+pub fn sum(value:i32)->i32 { value.min(250) }',
+            ],
+          });
+          expect((await inspect()).patch, isEmpty);
+        } else {
+          expect(adds, switch (lang) {
+            'python' => ['+    return items * unit'],
+            'typescript' => ['+  return stock - sold;'],
+            _ => [
+              '+pub fn product(a:i32,b:i32)->i32 { a * b }',
+              '+pub fn sum(a:i32,b:i32)->i32 { a + b }',
+            ],
+          });
+        }
         await expectLater(run('apply', ref: candidate.fingerprint), denied);
         final editing = await authorizeEditingAccess(
           handle: handle,
@@ -135,6 +162,11 @@ void main() {
           edit: editing.sessionToken,
         );
         expect(written.phase, 'applied');
+        if (coupled) {
+          final change = await inspect();
+          expect(change.head, before!.head);
+          expect(change.patch, candidate.diff);
+        }
         await expectLater(
           run('apply', ref: candidate.fingerprint, edit: editing.sessionToken),
           denied,
@@ -146,8 +178,14 @@ void main() {
         );
         expect(restored.phase, 'reverted');
         expect(restored.recheckedFailed, 2);
+        if (coupled) {
+          final finalView = await inspect();
+          expect(finalView.head, before!.head);
+          expect(finalView.patch, isEmpty);
+          expect(restored.recheckedPassed, 1);
+        }
         stdout.writeln(
-          'LANGUAGE_DESK $lang baseline=2 failed verified=2 stale=denied unapproved=denied replay=denied rollback=true',
+          'LANGUAGE_DESK $lang baseline=2 failed verified=${coupled ? 3 : 2} coupled=$coupled stale=denied unapproved=denied replay=denied rollback=true',
         );
       } finally {
         if (id != null) await closeProjectDesk(handle: handle, session: id);

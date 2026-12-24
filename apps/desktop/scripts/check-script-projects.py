@@ -47,6 +47,60 @@ test('empty stock', () => assert.equal(remaining(9, 9), 0));
         raise ValueError(lang)
 
 
+def coupled_example(root,lang):
+    """The same two assertions fail until BOTH files are corrected."""
+    if lang=='rust':
+        example(root,lang)
+        (root/'src/product.rs').write_text('pub fn product(a:i32,b:i32)->i32 { a + b }\n')
+        (root/'src/sum.rs').write_text('pub fn sum(value:i32)->i32 { value.max(250) }\n')
+        (root/'tests/arithmetic.rs').write_text("""use demo::{sum,product};
+#[test]
+fn small(){ assert_eq!(sum(product(2,18)),36); }
+#[test]
+fn medium(){ assert_eq!(sum(product(3,20)),60); }
+#[test]
+fn capped(){ assert_eq!(sum(product(20,50)),250); }
+""")
+    else:
+        (root/'src').mkdir(parents=True)
+        (root/'tests').mkdir()
+        if lang=='python':
+            (root/'pyproject.toml').write_text('[project]\nname="basket"\nversion="1.0.0"\n')
+            (root/'src/pricing.py').write_text('def subtotal(units, cents):\n    return units + cents\n')
+            (root/'src/limit.py').write_text('def charge(value):\n    return max(value, 250)\n')
+            (root/'tests/test_basket.py').write_text("""import unittest
+from pricing import subtotal
+from limit import charge
+
+class Basket(unittest.TestCase):
+    def test_small(self):
+        self.assertEqual(charge(subtotal(2, 18)), 36)
+    def test_medium(self):
+        self.assertEqual(charge(subtotal(3, 20)), 60)
+    def test_capped(self):
+        self.assertEqual(charge(subtotal(20, 50)), 250)
+""")
+        else:
+            (root/'package.json').write_text('{"name":"basket","type":"module","private":true}\n')
+            (root/'src/pricing.ts').write_text('export function subtotal(units: number, cents: number): number {\n  return units + cents;\n}\n')
+            (root/'src/limit.ts').write_text('export function charge(value: number): number {\n  return Math.max(value, 250);\n}\n')
+            (root/'tests/basket.test.ts').write_text("""import { test } from 'node:test';
+import { strict as assert } from 'node:assert';
+import { subtotal } from '../src/pricing.ts';
+import { charge } from '../src/limit.ts';
+test('small', () => assert.equal(charge(subtotal(2, 18)), 36));
+test('medium', () => assert.equal(charge(subtotal(3, 20)), 60));
+test('capped', () => assert.equal(charge(subtotal(20, 50)), 250));
+""")
+    def git(*args):
+        subprocess.run(['/usr/bin/git','-c','core.hooksPath=/dev/null',*args],cwd=root,check=True,
+                       env={'HOME':str(Path.home()),'PATH':'/usr/bin:/bin','GIT_TERMINAL_PROMPT':'0'},
+                       stdout=subprocess.DEVNULL,timeout=12)
+    git('init','--quiet','--initial-branch=main','--template=')
+    git('add','--','.')
+    git('commit','--quiet','--no-gpg-sign','-m','Disposable basket fixture')
+
+
 def snapshot(root):
     return {str(p.relative_to(root)):p.read_bytes() for p in root.rglob('*') if p.is_file()}
 
@@ -55,7 +109,9 @@ def main():
     args=argparse.ArgumentParser()
     args.add_argument('--desktop',action='store_true')
     args.add_argument('--node',type=Path,required=True)
+    args.add_argument('--coupled',action='store_true')
     a=args.parse_args()
+    if a.coupled and not a.desktop: args.error('--coupled requires the complete desktop approval and Git check')
     os.umask(0o077)
     node=a.node.resolve(strict=True)
     verify(subprocess.check_output([node,'--version']).strip()==b'v22.23.2','use Node 22.23.2')
@@ -67,11 +123,11 @@ def main():
         files={}
         for lang in ['python','typescript','rust']:
             repo=folder/lang
-            example(repo,lang)
+            (coupled_example if a.coupled else example)(repo,lang)
             files[lang]=snapshot(repo)
         bind=dict(ORANGE_NODE=str(node),ORANGE_PYTHON=str(Path(sys.executable).resolve()),ORANGE_CARGO=str(tools['cargo']))
         if a.desktop:
-            env.update(bind,OA_LANGUAGE_ROOT=name,OA_LANGUAGE_RUNNER=str(exe),OA_LANGUAGE_BRIDGE=str(ROOT/'target/debug/liborange_desktop_bridge.dylib'))
+            env.update(bind,OA_LANGUAGE_COUPLED='1' if a.coupled else '0',OA_LANGUAGE_ROOT=name,OA_LANGUAGE_RUNNER=str(exe),OA_LANGUAGE_BRIDGE=str(ROOT/'target/debug/liborange_desktop_bridge.dylib'))
             subprocess.run([tools['flutter'],'--no-version-check','--suppress-analytics','test','--no-pub',
                             '--reporter','expanded','acceptance/script_projects_test.dart'],cwd=APP,env=env,timeout=550,check=True)
         else:
