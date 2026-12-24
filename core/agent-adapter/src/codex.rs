@@ -16,11 +16,11 @@ use tokio::{
 };
 
 // Local macOS arm64 codex-cli 0.178.0-alpha.5. No CLI or auth data vendored.
-const PIN: &str = "1edbb6ffd87170c2a35a8fa3e5672574dccc2f51666384e421094b5e23af9dd5";
+pub(super) const PIN: &str = "1edbb6ffd87170c2a35a8fa3e5672574dccc2f51666384e421094b5e23af9dd5";
 const MAX_FRAME: usize = 1024 * 1024;
 const MAX_EVENTS: usize = 256;
 
-fn executable() -> Result<PathBuf> {
+pub(super) fn executable() -> Result<PathBuf> {
     let path = PathBuf::from(std::env::var_os("ORANGE_CODEX_BIN").ok_or(Error::Unavailable)?);
     if !cfg!(all(target_os = "macos", target_arch = "aarch64"))
         || !path.is_absolute()

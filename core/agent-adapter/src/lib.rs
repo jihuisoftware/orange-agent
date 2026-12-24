@@ -41,6 +41,33 @@ pub type Candidate = std::result::Result<ResponseCandidate, GatewayIssue>;
 /// A turn is scoped to the caller's existing cancellation ticket. The
 /// host supplies a lazy future, which cannot be run twice. No fallback.
 impl Engine {
+    /// Versioned capability for a single local, tool-free text role. A
+    /// project MCP grant must never travel through the collaboration path.
+    pub fn text_profile(self) -> String {
+        use sha2::{Digest, Sha256};
+        match self {
+            Self::Orange => "orange.text.v1".into(),
+            Self::Codex => {
+                let mut hash = Sha256::new();
+                hash.update(codex::PIN);
+                hash.update(include_bytes!("profile.toml"));
+                format!("codex.text.v1.{}", hex::encode(hash.finalize()))
+            }
+        }
+    }
+
+    /// Must run before reserving a mission step. No process, socket or
+    /// provider request is created by this availability check.
+    pub fn verify_text_profile(self, expected: &str) -> Result<()> {
+        if expected != self.text_profile() {
+            return Err(AdapterError::Protocol);
+        }
+        if self == Self::Codex {
+            codex::executable()?;
+        }
+        Ok(())
+    }
+
     pub async fn turn(
         self,
         question: &str,
@@ -83,6 +110,16 @@ pub async fn project_turn<Fut: Future<Output = Candidate>>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn text_profiles_never_fall_back_to_another_engine() {
+        let native = Engine::Orange.text_profile();
+        let codex = Engine::Codex.text_profile();
+        assert!(Engine::Orange.verify_text_profile(&native).is_ok());
+        assert!(Engine::Orange.verify_text_profile(&codex).is_err());
+        assert!(Engine::Codex.verify_text_profile(&native).is_err());
+        assert!(Engine::Codex.verify_text_profile("codex.text.v0").is_err());
+    }
+
     #[tokio::test]
     async fn cancellation_and_invalid_prompts_never_call_model() {
         let (stop, cancel) = watch::channel(false);
