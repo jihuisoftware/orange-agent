@@ -19,6 +19,7 @@ import 'extension_acceptance.dart';
 import 'resource_acceptance.dart';
 import 'studio_acceptance.dart';
 import 'studio_references.dart';
+import 'codex_batch.dart';
 import 'project_report.dart';
 
 import 'package:orange_desktop/text_goal.dart';
@@ -96,6 +97,10 @@ void main() {
       RustLib.dispose();
     }
   });
+  if (stage.startsWith('batch-')) {
+    registerCodexBatch(stage, root, () => session.handle, () => gateway);
+    return;
+  }
   if (stage == 'codex') {
     test(
       'Codex delegates one local text turn through the pinned desktop bridge',

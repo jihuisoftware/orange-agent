@@ -9,7 +9,7 @@ import 'owned_node.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<CheckReport> checkWorkspaceCases({
   required String handle,
@@ -53,6 +53,15 @@ Future<ProjectReportView> inspectProjectReportV4({
 }) => RustLib.instance.api.crateApiChecksInspectProjectReportV4(
   handle: handle,
   scope: scope,
+);
+
+/// No writing authority. A completed batch may only produce an editable draft.
+Future<CodexRepairPlan?> codexRepairBatch({
+  required String handle,
+  required CodexRepairCommand command,
+}) => RustLib.instance.api.crateApiChecksCodexRepairBatch(
+  handle: handle,
+  command: command,
 );
 
 Future<OwnedReview> reviewProjectRepair({
@@ -311,6 +320,146 @@ class CheckSelection {
           scope == other.scope &&
           source == other.source &&
           cases == other.cases;
+}
+
+/// A batch is bound to one reviewed, failing Flutter suite. The host
+/// verifies the chosen line against the original, never a client file body.
+class CodexRepairChoice {
+  final String path;
+  final String sha256;
+  final String before;
+  final String goal;
+
+  const CodexRepairChoice({
+    required this.path,
+    required this.sha256,
+    required this.before,
+    required this.goal,
+  });
+
+  @override
+  int get hashCode =>
+      path.hashCode ^ sha256.hashCode ^ before.hashCode ^ goal.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CodexRepairChoice &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          sha256 == other.sha256 &&
+          before == other.before &&
+          goal == other.goal;
+}
+
+class CodexRepairCommand {
+  final ProjectRepairRequest context;
+  final String action;
+  final String revision;
+  final List<CodexRepairChoice> choices;
+  final int index;
+  final String? requestId;
+  final String? modelId;
+
+  const CodexRepairCommand({
+    required this.context,
+    required this.action,
+    required this.revision,
+    required this.choices,
+    required this.index,
+    this.requestId,
+    this.modelId,
+  });
+
+  @override
+  int get hashCode =>
+      context.hashCode ^
+      action.hashCode ^
+      revision.hashCode ^
+      choices.hashCode ^
+      index.hashCode ^
+      requestId.hashCode ^
+      modelId.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CodexRepairCommand &&
+          runtimeType == other.runtimeType &&
+          context == other.context &&
+          action == other.action &&
+          revision == other.revision &&
+          choices == other.choices &&
+          index == other.index &&
+          requestId == other.requestId &&
+          modelId == other.modelId;
+}
+
+class CodexRepairPlan {
+  final String revision;
+  final int used;
+  final int budget;
+  final List<CodexRepairStep> steps;
+  final bool stale;
+  final String? draft;
+
+  const CodexRepairPlan({
+    required this.revision,
+    required this.used,
+    required this.budget,
+    required this.steps,
+    required this.stale,
+    this.draft,
+  });
+
+  @override
+  int get hashCode =>
+      revision.hashCode ^
+      used.hashCode ^
+      budget.hashCode ^
+      steps.hashCode ^
+      stale.hashCode ^
+      draft.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CodexRepairPlan &&
+          runtimeType == other.runtimeType &&
+          revision == other.revision &&
+          used == other.used &&
+          budget == other.budget &&
+          steps == other.steps &&
+          stale == other.stale &&
+          draft == other.draft;
+}
+
+class CodexRepairStep {
+  final CodexRepairChoice choice;
+  final String phase;
+  final int attempts;
+  final String? candidate;
+
+  const CodexRepairStep({
+    required this.choice,
+    required this.phase,
+    required this.attempts,
+    this.candidate,
+  });
+
+  @override
+  int get hashCode =>
+      choice.hashCode ^ phase.hashCode ^ attempts.hashCode ^ candidate.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CodexRepairStep &&
+          runtimeType == other.runtimeType &&
+          choice == other.choice &&
+          phase == other.phase &&
+          attempts == other.attempts &&
+          candidate == other.candidate;
 }
 
 class CreatedModule {

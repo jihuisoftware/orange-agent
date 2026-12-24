@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sqlite3
 import subprocess
 
 from environment import APP, tool_environment
@@ -97,3 +98,55 @@ void main() {
     restored = run("rollback", undo)
     require("recheck passed=1 failed=2" in restored and original == snapshot(), "Rollback mismatch")
     print("CODEX_RECHECK isolated=true passed=3 failed=0 wrong_approval=denied replay=denied restored=true")
+
+
+def batch(root, run_desktop):
+    """Two independent desktop processes, one explicitly disposable, pinned fixture."""
+    require(root.parent == Path("/private/tmp") and root.name.startswith("oa-chat-test-")
+            and root.stat().st_mode & 0o077 == 0, "Private rehearsal directory required")
+    repo = root / "batch-repo"
+    repo.mkdir(mode=0o700)
+    (repo / "lib").mkdir()
+    (repo / "test").mkdir()
+    (root / "batch-home").mkdir(mode=0o700)
+    (repo / "pubspec.yaml").write_text("name: arithmetic\n")
+    (repo / "pubspec.lock").write_bytes((APP / "pubspec.lock").read_bytes())
+    (repo / "lib/add.dart").write_text(BROKEN)
+    (repo / "lib/combine.dart").write_text("int combine(int a, int b) => a - b;")
+    (repo / TEST).write_text("""import 'package:flutter_test/flutter_test.dart';
+import 'package:arithmetic/add.dart';
+import 'package:arithmetic/combine.dart';
+void main() {
+  test('identity', () { expect(add(4, 0), 4); });
+  test('sum', () { expect(add(3, 2), 5); });
+  test('product', () { expect(combine(3, 2), 6); });
+}
+""")
+    def snapshot():
+        return {p.relative_to(repo).as_posix(): p.read_bytes() for p in repo.rglob("*") if p.is_file()}
+
+    original = snapshot()
+    run_desktop()
+    require(snapshot() == original, "Multi-file rollback changed the fixture")
+    print("BATCH_RESTORE original_bytes=true processes=2")
+
+def verify_progress(root, stage):
+    """Check the actual closed desktop journal between the two stages."""
+    path = root / "client/personal-jobs.sqlite"
+    require(path.is_file() and not path.is_symlink(), "Missing desktop checkpoint")
+    db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+    try:
+        rows = db.execute("SELECT body FROM codex_repairs_v1").fetchall()
+    finally:
+        db.close()
+    if stage == "batch-start":
+        require(len(rows) == 1, "Expected one checkpoint")
+        raw = rows[0][0]
+        plan = json.loads(raw)
+        require(set(plan) == {"binding", "model", "steps"}, "Unexpected stored capability")
+        require([s["attempts"] for s in plan["steps"]] == [1, 0], "Wrong progress")
+        require(not any(s in raw for s in ("lib/", "int add(", "int combine(", "read-batch-")),
+                "Unexpected path, source line or session reference")
+    else:
+        require(stage == "batch-resume" and not rows, "Revoked repair is still in the journal")
+    print(f"BATCH_STORAGE stage={stage} rows={len(rows)}", flush=True)

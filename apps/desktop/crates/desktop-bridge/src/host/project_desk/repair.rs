@@ -1,6 +1,7 @@
 //! A device may suggest replacements only for lines shown in one approved
 //! preview. Results cannot grant access, apply patches, select new paths or
 //! start another request. The ledger contains hashes and task IDs only.
+pub(crate) mod batch;
 use super::*;
 use crate::api::{
     checks::{ProjectRepairRequest as Query, ProjectRepairStatus as Status},

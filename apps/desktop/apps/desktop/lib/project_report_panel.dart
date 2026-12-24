@@ -10,6 +10,7 @@ import 'package:flutter/services.dart'
 import 'chat_gateway.dart';
 import 'personal_navigation.dart';
 import 'project_location.dart';
+import 'project_batch.dart';
 import 'project_progress.dart';
 import 'project_steps.dart';
 import 'project_suggestion.dart';

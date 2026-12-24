@@ -17,6 +17,7 @@ bool _canReplace(String name) =>
 class _ScopeEditor extends StatefulWidget {
   const _ScopeEditor({
     required this.report,
+    required this.session,
     required this.project,
     required this.handle,
     required this.scope,
@@ -25,7 +26,7 @@ class _ScopeEditor extends StatefulWidget {
   });
   final ProjectReportView report;
   final String? project;
-  final String handle;
+  final String handle, session;
   final HostWorkspaceRef scope;
   final ValueChanged<String> onPreview;
 
@@ -65,6 +66,32 @@ class _ScopeEditorState extends State<_ScopeEditor> {
       expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const Text('每个文件填写一段唯一的原文和替换内容。测试、导入与清单不可改。通过后再审阅差异。'),
+        if (ChatGateway(widget.handle).codexPreview &&
+            widget.project != null &&
+            edits.values.every((e) => e.before.isEmpty && e.after.isEmpty))
+          ProjectBatch(
+            gateway: ChatGateway(widget.handle),
+            task: ProjectRepairRequest(
+              scope: widget.scope,
+              project: widget.project!,
+              session: widget.session,
+              reviewed: widget.report.fingerprint,
+              objective: '',
+            ),
+            paths: edits.keys.toList(),
+            rejected: widget.report.phase == 'unresolved',
+            onDraft: (patch) {
+              if (!patch.keys.every(candidates.contains)) return;
+              setState(() {
+                drafts
+                  ..clear()
+                  ..addAll(patch.keys);
+                edits
+                  ..clear()
+                  ..addAll(patch);
+              });
+            },
+          ),
         for (final path in candidates) ...[
           CheckboxListTile(
             key: ValueKey('scope-select-$path'),

@@ -59,6 +59,10 @@ def exercise(root, args, loopback=None):
     stages = ['project'] if args.project_runner else ['chat']
     if args.codex:
         stages = ['codex']
+        if args.codex_batch:
+            stages = ['batch-start','batch-resume']
+            env.update(ORANGE_BATCH_RUNNER=str(args.codex_batch.resolve(strict=True)),
+                       ORANGE_DART=str((tools['flutter'].parent/'cache/dart-sdk/bin/dart').resolve()))
         env['ORANGE_CODEX_RECHECK']='yes' if args.codex_recheck else 'no'
     if args.coding:
         stages = ['coding']
@@ -95,6 +99,9 @@ def exercise(root, args, loopback=None):
         subprocess.run([tools['flutter'], '--suppress-analytics', '--no-version-check', 'test',
                         '--no-pub', '--reporter', 'expanded', 'acceptance/chat_gateway_test.dart'],
                        env=env, cwd=APP, timeout=360, check=True)
+        if stage in ("batch-start", "batch-resume"):
+            from codex_recheck import verify_progress
+            verify_progress(root, stage)
 
 
 def local(root, args, *, run_case=exercise):
@@ -232,16 +239,19 @@ def main():
     parser.add_argument('--sdk-python', type=Path, help='Optional interpreter with the pinned MCP Python SDK 1.26.0')
     parser.add_argument('--missions', action='store_true', help='Exercise approved agent graphs through three desktop processes')
     parser.add_argument('--goal-restart', action='store_true', help='Use three separate desktop processes to test recovery')
+    parser.add_argument('--codex-batch', type=Path, help='With --codex, check two-file recovery with the local Orange-Project runner')
     parser.add_argument('--codex-recheck', type=Path, help='With --codex, validate an exact synthetic addition fix with this local Orange-Project binary')
     parser.add_argument('--codex', action='store_true', help='Isolated one-turn Codex app-server and the local 0.5B CPU fixture')
     parser.add_argument('--device')
     parser.add_argument('--endpoint')
     args = parser.parse_args()
+    if args.codex_batch and (not args.codex or args.codex_recheck):
+        parser.error('--codex-batch requires --codex without --codex-recheck')
     if args.codex_recheck and not args.codex:
         parser.error('--codex-recheck requires --codex')
     if args.codex:
         if not args.runtime or not os.environ.get("ORANGE_CODEX_BIN") or any(
-            v for k,v in vars(args).items() if k not in {"runtime","bridge","model_host","codex","codex_recheck"}
+            v for k,v in vars(args).items() if k not in {"runtime","bridge","model_host","codex","codex_recheck","codex_batch"}
         ):
             parser.error("--codex requires ORANGE_CODEX_BIN and a standalone --runtime fixture")
     if args.references and (args.pair or args.studio or args.project_runner or args.extensions or args.resources or args.missions or args.memory or args.gateway or args.goal_restart or args.workspace_checks):
@@ -299,7 +309,10 @@ def main():
         else:
             if not args.model_host:
                 parser.error('--runtime requires --model-host')
-            if args.codex_recheck:
+            if args.codex_batch:
+                from codex_recheck import batch
+                batch(root,lambda:local(root,args))
+            elif args.codex_recheck:
                 from codex_recheck import exercise as recheck
                 recheck(root,args.codex_recheck,lambda:local(root,args))
             elif args.extensions:

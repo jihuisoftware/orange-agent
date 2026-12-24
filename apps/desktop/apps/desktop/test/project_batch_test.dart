@@ -1,0 +1,239 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orange_desktop/chat_gateway.dart';
+import 'package:orange_desktop/project_batch.dart';
+import 'package:orange_desktop/src/rust/api/checks.dart';
+import 'package:orange_desktop/src/rust/api/host.dart';
+import 'package:orange_desktop/src/rust/api/studio.dart';
+import 'package:orange_desktop/src/rust/frb_generated.dart';
+
+const scope = HostWorkspaceRef(
+  workspaceId: 'fixture',
+  permissionVersion: '1',
+  sessionToken: 'new-session',
+);
+const task = ProjectRepairRequest(
+  scope: scope,
+  session: 'session',
+  reviewed: 'reviewed',
+  project: 'project',
+  objective: '',
+);
+const paths = ['lib/a.dart', 'lib/b.dart'];
+CodexRepairChoice choice(int i) => CodexRepairChoice(
+  path: paths[i],
+  sha256: 'sha$i',
+  before: 'int f$i() => 1;',
+  goal: 'Return two',
+);
+CodexRepairStep step(int i, String phase, {int attempts = 1}) =>
+    CodexRepairStep(
+      choice: choice(i),
+      phase: phase,
+      attempts: phase == 'ready' ? 0 : attempts,
+      candidate: phase == 'proposed' ? 'int f$i() => 2;' : null,
+    );
+
+class Api implements RustLibApi {
+  final log = <String>[];
+  final steps = [step(0, 'ready'), step(1, 'ready')];
+  Completer<void>? hold;
+  bool invalidFirst = false;
+  bool saved = true;
+  int revision = 0;
+  int tickets = 0;
+
+  @override
+  Future<ModelConnectionView> crateApiHostCurrentModelConnection({
+    required String handle,
+  }) async => const ModelConnectionView(
+    modelId: 'local',
+    displayName: 'model',
+    contextTokens: 4096,
+    verification: 'fixture',
+  );
+  @override
+  Future<String> crateApiChatPrepareLocalChat({required String handle}) async =>
+      'ticket-${++tickets}';
+  @override
+  Future<StudioReferencePlan> crateApiStudioStudioReferences({
+    required String handle,
+    required String projectId,
+    required HostWorkspaceRef scope,
+    required List<String> paths,
+  }) async {
+    final item = choice(paths.single == 'lib/a.dart' ? 0 : 1);
+    return StudioReferencePlan(
+      files: [
+        StudioAttachment(
+          path: item.path,
+          sha256: item.sha256,
+          text: item.before,
+          totalBytes: '14',
+          truncated: false,
+        ),
+      ],
+      fingerprint: item.sha256,
+      usedBytes: 60,
+      limitBytes: 3000,
+    );
+  }
+
+  @override
+  Future<CodexRepairPlan?> crateApiChecksCodexRepairBatch({
+    required String handle,
+    required CodexRepairCommand command,
+  }) async {
+    expect(command.context, task);
+    log.add(command.action);
+    if (command.action == 'load' && !saved) return null;
+    if (command.action == 'create') {
+      expect(command.choices.length, 2);
+      saved = true;
+    } else if (command.action != 'load') {
+      expect(command.revision, 'r$revision');
+    }
+    if ({'step', 'retry'}.contains(command.action)) {
+      expect(command.requestId, 'ticket-$tickets');
+      if (hold != null) await hold!.future;
+      final i = command.index;
+      steps[i] = step(
+        i,
+        invalidFirst && i == 0 && command.action == 'step'
+            ? 'invalid'
+            : 'proposed',
+        attempts: steps[i].attempts + 1,
+      );
+      revision++;
+    }
+    return CodexRepairPlan(
+      revision: 'r$revision',
+      steps: List.of(steps),
+      budget: 4,
+      used: steps.fold<int>(0, (n, s) => n + s.attempts),
+      stale: false,
+      draft: command.action == 'draft'
+          ? jsonEncode([
+              for (final s in steps)
+                {
+                  'key': s.choice.path,
+                  'before': s.choice.before,
+                  'after': s.candidate,
+                },
+            ])
+          : null,
+    );
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation i) =>
+      throw StateError('Unexpected operation ${i.memberName}');
+}
+
+void main() {
+  late Api api;
+  late List<RepairDraft> drafts;
+  setUp(() {
+    api = Api();
+    drafts = [];
+    RustLib.initMock(api: api);
+  });
+  tearDown(RustLib.dispose);
+  Future<void> open(WidgetTester t) async {
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: ProjectBatch(
+              gateway: const ChatGateway('handle'),
+              task: task,
+              paths: paths,
+              rejected: false,
+              onDraft: drafts.add,
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.tap(find.byKey(const ValueKey('batch-open')));
+    await t.pumpAndSettle();
+    expect(api.tickets, 0);
+  }
+
+  Future<void> tap(WidgetTester t, String label) async {
+    final button = find.text(label);
+    await t.ensureVisible(button);
+    await t.pump();
+    await t.tap(button);
+    await t.pump();
+  }
+
+  testWidgets('a new selection is split by file, saving never starts a turn', (
+    t,
+  ) async {
+    api.saved = false;
+    await open(t);
+    for (var i = 0; i < 2; i++) {
+      await tap(t, '${i + 1}. ${paths[i]}');
+      await t.pumpAndSettle();
+      await t.enterText(find.byKey(ValueKey('batch-goal-$i')), 'Return two');
+      await t.pump();
+    }
+    await tap(t, '保存计划，不运行');
+    await t.pumpAndSettle();
+    expect(api.log, ['load', 'create']);
+    expect(api.tickets, 0);
+    expect(drafts, isEmpty);
+  });
+  testWidgets(
+    'pause after first step, reload, continue, review then merge only',
+    (t) async {
+      api.hold = Completer<void>();
+      await open(t);
+      await tap(t, '批准生成剩余步骤');
+      await tap(t, '本步结束后暂停');
+      api.hold!.complete();
+      await t.pumpAndSettle();
+      expect(api.log, ['load', 'step']);
+      await t.pumpWidget(const SizedBox.shrink());
+      api.tickets = 0;
+      await open(t);
+      expect(api.log, ['load', 'step', 'load']);
+      expect(find.textContaining('已准备 1/2'), findsOneWidget);
+      await tap(t, '批准生成剩余步骤');
+      await t.pumpAndSettle();
+      expect(api.tickets, 1);
+      expect(drafts, isEmpty);
+      await tap(t, '合并为可编辑补丁草稿');
+      await t.pumpAndSettle();
+      expect(api.log, ['load', 'step', 'load', 'step', 'draft']);
+      expect(drafts.single.keys, paths);
+      expect(drafts.single[paths.last]!.after, 'int f1() => 2;');
+    },
+  );
+  testWidgets('only definite format failure gets a bounded retry', (t) async {
+    api.invalidFirst = true;
+    await open(t);
+    await tap(t, '批准生成剩余步骤');
+    await t.pumpAndSettle();
+    expect(api.log, ['load', 'step', 'retry', 'step']);
+    expect(find.textContaining('调用 3/4'), findsOneWidget);
+    expect(drafts, isEmpty);
+  });
+  testWidgets('uncertain prior dispatch does not resume or retry implicitly', (
+    t,
+  ) async {
+    api.steps[0] = step(0, 'unconfirmed');
+    await open(t);
+    await t.pump(const Duration(seconds: 12));
+    expect(api.log, ['load']);
+    expect(find.text('批准生成剩余步骤'), findsNothing);
+    await tap(t, '批准重试此步');
+    await t.pumpAndSettle();
+    expect(api.log, ['load', 'retry']);
+    expect(find.textContaining('已准备 1/2'), findsOneWidget);
+  });
+}

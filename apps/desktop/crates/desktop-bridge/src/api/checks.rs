@@ -181,6 +181,58 @@ pub struct ProjectRepairRequest {
     pub reviewed: String,
     pub objective: String,
 }
+/// A batch is bound to one reviewed, failing Flutter suite. The host
+/// verifies the chosen line against the original, never a client file body.
+#[derive(Clone)]
+pub struct CodexRepairChoice {
+    pub path: String,
+    pub sha256: String,
+    pub before: String,
+    pub goal: String,
+}
+
+pub struct CodexRepairStep {
+    pub choice: CodexRepairChoice,
+    pub phase: String,
+    pub attempts: u32,
+    pub candidate: Option<String>,
+}
+
+pub struct CodexRepairPlan {
+    pub revision: String,
+    pub used: u32,
+    pub budget: u32,
+    pub steps: Vec<CodexRepairStep>,
+    pub stale: bool,
+    pub draft: Option<String>,
+}
+
+pub struct CodexRepairCommand {
+    pub context: ProjectRepairRequest,
+    pub action: String,
+    pub revision: String,
+    pub choices: Vec<CodexRepairChoice>,
+    pub index: u32,
+    pub request_id: Option<String>,
+    pub model_id: Option<String>,
+}
+
+/// No writing authority. A completed batch may only produce an editable draft.
+pub async fn codex_repair_batch(
+    handle: String,
+    command: CodexRepairCommand,
+) -> Result<Option<CodexRepairPlan>, BridgeError> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::host::project_desk::repair::batch::run(handle, command).await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (handle, command);
+        Err(crate::host::failure("DESK_UNAVAILABLE"))
+    }
+}
+
 pub struct ProjectRepairStatus {
     pub task: String,
     pub peer: String,

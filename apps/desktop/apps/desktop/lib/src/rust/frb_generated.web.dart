@@ -108,6 +108,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   dco_decode_box_autoadd_checkpoint_history_cursor_view(dynamic raw);
 
   @protected
+  CodexRepairCommand dco_decode_box_autoadd_codex_repair_command(dynamic raw);
+
+  @protected
+  CodexRepairPlan dco_decode_box_autoadd_codex_repair_plan(dynamic raw);
+
+  @protected
   DailySummaryRequest dco_decode_box_autoadd_daily_summary_request(dynamic raw);
 
   @protected
@@ -346,6 +352,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  CodexRepairChoice dco_decode_codex_repair_choice(dynamic raw);
+
+  @protected
+  CodexRepairCommand dco_decode_codex_repair_command(dynamic raw);
+
+  @protected
+  CodexRepairPlan dco_decode_codex_repair_plan(dynamic raw);
+
+  @protected
+  CodexRepairStep dco_decode_codex_repair_step(dynamic raw);
+
+  @protected
   CreatedModule dco_decode_created_module(dynamic raw);
 
   @protected
@@ -524,6 +542,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<CheckoutRecord> dco_decode_list_checkout_record(dynamic raw);
+
+  @protected
+  List<CodexRepairChoice> dco_decode_list_codex_repair_choice(dynamic raw);
+
+  @protected
+  List<CodexRepairStep> dco_decode_list_codex_repair_step(dynamic raw);
 
   @protected
   List<CreatedModule> dco_decode_list_created_module(dynamic raw);
@@ -871,6 +895,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   CheckpointHistoryCursorView?
   dco_decode_opt_box_autoadd_checkpoint_history_cursor_view(dynamic raw);
+
+  @protected
+  CodexRepairPlan? dco_decode_opt_box_autoadd_codex_repair_plan(dynamic raw);
 
   @protected
   DeliveryDecision? dco_decode_opt_box_autoadd_delivery_decision(dynamic raw);
@@ -1498,6 +1525,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  CodexRepairCommand sse_decode_box_autoadd_codex_repair_command(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CodexRepairPlan sse_decode_box_autoadd_codex_repair_plan(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   DailySummaryRequest sse_decode_box_autoadd_daily_summary_request(
     SseDeserializer deserializer,
   );
@@ -1824,6 +1861,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  CodexRepairChoice sse_decode_codex_repair_choice(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CodexRepairCommand sse_decode_codex_repair_command(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CodexRepairPlan sse_decode_codex_repair_plan(SseDeserializer deserializer);
+
+  @protected
+  CodexRepairStep sse_decode_codex_repair_step(SseDeserializer deserializer);
+
+  @protected
   CreatedModule sse_decode_created_module(SseDeserializer deserializer);
 
   @protected
@@ -2034,6 +2087,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<CheckoutRecord> sse_decode_list_checkout_record(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<CodexRepairChoice> sse_decode_list_codex_repair_choice(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<CodexRepairStep> sse_decode_list_codex_repair_step(
     SseDeserializer deserializer,
   );
 
@@ -2491,6 +2554,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   CheckpointHistoryCursorView?
   sse_decode_opt_box_autoadd_checkpoint_history_cursor_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CodexRepairPlan? sse_decode_opt_box_autoadd_codex_repair_plan(
     SseDeserializer deserializer,
   );
 
@@ -3271,6 +3339,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_codex_repair_command(
+    CodexRepairCommand self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_codex_repair_plan(
+    CodexRepairPlan self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_daily_summary_request(
     DailySummaryRequest self,
     SseSerializer serializer,
@@ -3688,6 +3768,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_codex_repair_choice(
+    CodexRepairChoice self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_codex_repair_command(
+    CodexRepairCommand self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_codex_repair_plan(
+    CodexRepairPlan self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_codex_repair_step(
+    CodexRepairStep self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_created_module(CreatedModule self, SseSerializer serializer);
 
   @protected
@@ -3978,6 +4082,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_checkout_record(
     List<CheckoutRecord> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_codex_repair_choice(
+    List<CodexRepairChoice> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_codex_repair_step(
+    List<CodexRepairStep> self,
     SseSerializer serializer,
   );
 
@@ -4596,6 +4712,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_checkpoint_history_cursor_view(
     CheckpointHistoryCursorView? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_codex_repair_plan(
+    CodexRepairPlan? self,
     SseSerializer serializer,
   );
 
