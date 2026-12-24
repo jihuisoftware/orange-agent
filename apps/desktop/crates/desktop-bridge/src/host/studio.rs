@@ -35,7 +35,7 @@ fn name(value: &str) -> Result<&str> {
     }
     Ok(s)
 }
-fn db(root: &Path) -> Result<Connection> {
+pub(super) fn db(root: &Path) -> Result<Connection> {
     let conn = personal_jobs::open(root).map_err(storage)?;
     conn.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;
     CREATE TABLE IF NOT EXISTS studio_projects_v1(
@@ -86,7 +86,7 @@ async fn local<T: Send + 'static>(
     })
     .await
 }
-fn access(h: &Host, c: &Connection, project: &str) -> Result<Option<WorkspaceGrant>> {
+pub(super) fn access(h: &Host, c: &Connection, project: &str) -> Result<Option<WorkspaceGrant>> {
     let (workspace, version): (Option<String>, Option<String>) = c
         .query_row(
             "SELECT workspace,version FROM studio_projects_v1 WHERE id=?",

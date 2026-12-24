@@ -446,3 +446,62 @@ pub async fn approve_removal(
     })
     .await
 }
+
+/// Target versions are snapshots, not grants. The host resolves authority
+/// from the current personal profile for every operation.
+#[derive(Clone)]
+pub struct GoalMemoryTarget {
+    pub project_id: String,
+    pub project_revision: String,
+    pub goal_id: String,
+    pub goal_revision: String,
+    pub binding: Option<String>,
+}
+pub struct GoalMemoryCard {
+    pub target: GoalMemoryTarget,
+    pub title: String,
+    pub finished: u32,
+    pub total: u32,
+    pub uncertain: bool,
+    pub memory_version: Option<String>,
+    pub changed: bool,
+}
+#[derive(Clone)]
+pub struct MemoryExcerpt {
+    pub entry_id: String,
+    pub version: String,
+    pub start_byte: u32,
+    pub text: String,
+}
+
+pub async fn list_goal_memory_cards(
+    handle: String,
+    project_id: String,
+    project_revision: String,
+    include_unbound: bool,
+) -> Result<Vec<GoalMemoryCard>, BridgeError> {
+    crate::host::memory::links::cards(handle, project_id, project_revision, include_unbound).await
+}
+pub async fn bind_goal_memory(
+    handle: String,
+    target: GoalMemoryTarget,
+    selection: MemorySelection,
+    excerpt: MemoryExcerpt,
+    confirmed: bool,
+) -> Result<String, BridgeError> {
+    crate::host::memory::links::bind(handle, target, selection, excerpt, confirmed).await
+}
+pub async fn read_goal_memory(
+    handle: String,
+    target: GoalMemoryTarget,
+    selection: MemorySelection,
+) -> Result<MemoryExcerpt, BridgeError> {
+    crate::host::memory::links::resolve(handle, target, selection).await
+}
+pub async fn unlink_goal_memory(
+    handle: String,
+    target: GoalMemoryTarget,
+    confirmed: bool,
+) -> Result<(), BridgeError> {
+    crate::host::memory::links::unlink(handle, target, confirmed).await
+}

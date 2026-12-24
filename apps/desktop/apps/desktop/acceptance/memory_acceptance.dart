@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/chat_gateway.dart';
 import 'package:orange_desktop/memory_controller.dart';
+import 'package:orange_desktop/src/rust/api/memory.dart' as mem;
+import 'package:orange_desktop/src/rust/api/goals.dart' as goals;
 import 'package:orange_desktop/src/rust/api/studio.dart';
 import 'package:orange_desktop/src/rust/api/host.dart' show BridgeError;
 
@@ -15,6 +17,26 @@ void registerPersonalMemory(String stage, ChatGateway Function() get) {
     const scope = 'local-personal';
     const selected = 'The verification code is 62459.';
     const title = 'Verification note';
+    const projectName = 'Weekly reports';
+    Future<StudioProject> project() async =>
+        (await studioProjects(handle: api.handle))
+            .singleWhere((p) => p.title == projectName);
+    Future<List<mem.GoalMemoryCard>> cards(
+      StudioProject p, {
+      bool all = false,
+    }) => mem.listGoalMemoryCards(
+      handle: api.handle,
+      projectId: p.id,
+      projectRevision: p.revision,
+      includeUnbound: all,
+    );
+    Future<mem.MemoryExcerpt> resolve(mem.GoalMemoryTarget target) =>
+        mem.readGoalMemory(
+          handle: api.handle,
+          target: target,
+          selection: c.selection!,
+        );
+    final denied = throwsA(isA<BridgeError>());
     final prefix = '私人资料🍊' * 400;
     final content = '$prefix$selected\nExcluded footer';
     await c.refresh();
@@ -39,9 +61,92 @@ void registerPersonalMemory(String stage, ChatGateway Function() get) {
       expect(c.error, isNull);
       expect(c.receipt?.state, 'approved');
       expect(c.entries.single.title, title);
+      final id = await createStudioProject(
+        handle: api.handle,
+        title: projectName,
+      );
+      await createStudioSession(handle: api.handle, projectId: id);
+      final first = await project();
+      final other = (await studioProjects(handle: api.handle))
+          .singleWhere((p) => p.id == 'personal');
+      final goal = await goals.createTextGoal(
+        handle: api.handle,
+        objective: 'Weekly report',
+        criterion: 'progress',
+      );
+      final target = (await cards(first, all: true)).single.target;
+      expect(target.goalId, goal.id);
+      await c.readEntry(c.entries.single);
+      expect(
+        c.selectExcerpt(prefix.length, prefix.length + selected.length),
+        isTrue,
+      );
+      final excerpt = c.chatReference()!.excerpt!;
+      Future<String> bind(
+        mem.GoalMemoryTarget task,
+        mem.MemoryExcerpt e,
+        bool confirmed,
+      ) => mem.bindGoalMemory(
+        handle: api.handle,
+        target: task,
+        selection: c.selection!,
+        excerpt: e,
+        confirmed: confirmed,
+      );
+      await expectLater(bind(target, excerpt, false), denied);
+      await expectLater(
+        bind(
+          target,
+          mem.MemoryExcerpt(
+            entryId: excerpt.entryId,
+            version: excerpt.version,
+            startByte: 0,
+            text: excerpt.text,
+          ),
+          true,
+        ),
+        denied,
+      );
+      expect(await cards(first), isEmpty);
+      final binding = await bind(target, excerpt, true);
+      expect(await bind(target, excerpt, true), binding);
+      final stored = (await cards(first)).single.target;
+      expect(stored.binding, binding);
+      expect(await resolve(stored), excerpt);
+      expect(await cards(other, all: true), isEmpty);
+      final forged = mem.GoalMemoryTarget(
+        projectId: other.id,
+        projectRevision: other.revision,
+        goalId: goal.id,
+        goalRevision: goal.revision,
+        binding: binding,
+      );
+      await expectLater(resolve(forged), denied);
+      await expectLater(bind(forged, excerpt, true), denied);
+      await c.closeAccess();
+      await expectLater(
+        mem.readGoalMemory(
+          handle: api.handle,
+          target: stored,
+          selection: const mem.MemorySelection(
+            scopeId: scope,
+            sessionToken: 'expired',
+            sources: mem.MemorySources(workspaceIds: [], memoryTokens: []),
+          ),
+        ),
+        denied,
+      );
       return;
     }
     if (stage == 'memory-removed') {
+      final target = (await cards(await project())).single.target;
+      await expectLater(resolve(target), denied);
+      await mem.unlinkGoalMemory(
+        handle: api.handle,
+        target: target,
+        confirmed: true,
+      );
+      expect(await cards(await project()), isEmpty);
       await c.showDisabled(true);
       expect(c.error, isNull);
       expect(c.entries, isEmpty);
@@ -58,6 +163,15 @@ void registerPersonalMemory(String stage, ChatGateway Function() get) {
       return;
     }
     expect(stage, 'memory-recall');
+    final before = await project();
+    final prior = (await cards(before)).single.target;
+    await createStudioSession(handle: api.handle, projectId: before.id);
+    await expectLater(resolve(prior), denied);
+    final current = await project();
+    expect(current.sessions, 2);
+    final target = (await cards(current)).single.target;
+    final recalled = await resolve(target);
+    expect(recalled.text, selected);
     final record = c.entries.single;
     await c.readEntry(record);
     expect(c.entry?.content, content);
@@ -75,7 +189,7 @@ void registerPersonalMemory(String stage, ChatGateway Function() get) {
       'What is the verification code? Reply with only the digits.',
       remote: false,
       includeHistory: false,
-      localReference: reference.text,
+      localReference: recalled.text,
     );
     expect(input.wire, isNot(contains('私人资料')));
     expect(input.wire, isNot(contains('Excluded footer')));
@@ -88,13 +202,42 @@ void registerPersonalMemory(String stage, ChatGateway Function() get) {
     );
     expect(await reference.valid(), isTrue);
     expect(reply.text, contains('62459'));
+    final previous = c.selection!;
     await c.closeAccess();
+    await expectLater(
+      mem.readGoalMemory(
+        handle: api.handle,
+        target: target,
+        selection: previous,
+      ),
+      denied,
+    );
     expect(await reference.valid(), isFalse);
     await c.open(write: true);
     await c.readEntry(c.entries.single);
     expect(c.hasExcerpt, isFalse);
     expect(await reference.valid(), isFalse);
+    await c.prepare(title: title, content: 'Modified version', enabled: true);
+    await c.approve();
+    expect(c.error, isNull);
+    await expectLater(resolve(target), denied);
+    await c.readEntry(c.entries.single);
     final beforeDelete = c.chatReference()!;
+    final newBinding = await mem.bindGoalMemory(
+      handle: api.handle,
+      target: target,
+      selection: c.selection!,
+      excerpt: beforeDelete.excerpt!,
+      confirmed: true,
+    );
+    expect(newBinding, isNot(target.binding));
+    await expectLater(resolve(target), denied);
+    await expectLater(
+      mem.unlinkGoalMemory(handle: api.handle, target: target, confirmed: true),
+      denied,
+    );
+    final replacement = (await cards(current)).single.target;
+    expect((await resolve(replacement)).text, 'Modified version');
     expect(await beforeDelete.valid(), isTrue);
     await c.prepare(title: '', content: '', enabled: false, delete: true);
     expect(c.preview?.delete, isTrue);
@@ -103,6 +246,7 @@ void registerPersonalMemory(String stage, ChatGateway Function() get) {
     expect(c.receipt?.state, 'approved');
     expect(c.entries, isEmpty);
     expect(await beforeDelete.valid(), isFalse);
+    await expectLater(resolve(replacement), denied);
     await expectLater(
       c.commands.read(c.selection!, record.entryId, record.version, 0),
       throwsA(

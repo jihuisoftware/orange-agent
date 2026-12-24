@@ -346,6 +346,8 @@ class _LocalAgentShellState extends State<LocalAgentShell>
               }),
             ),
       memoryReference: memory.chatReference,
+      memoryAccess: () =>
+          memory.scope?.shared == false ? memory.selection : null,
       knowledgeReference: () => knowledgePanel.currentState?.chatReference(),
       toWorkspaceDraft: stageReference,
       goalSession: goalSession,

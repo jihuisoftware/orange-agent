@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import 'chat_gateway.dart';
 import 'chat_reference.dart';
+import 'src/rust/api/memory.dart' show MemorySelection;
 import 'extensions_panel.dart';
 import 'studio_sources.dart';
 import 'owned_model.dart';
@@ -37,6 +38,7 @@ class StudioPanel extends StatefulWidget {
     this.modelReady = true,
     this.localModel,
     this.memoryReference,
+    this.memoryAccess,
     this.knowledgeReference,
     this.modelInstance,
     this.coder = false,
@@ -60,6 +62,7 @@ class StudioPanel extends StatefulWidget {
   final bool modelReady;
   final ModelController? localModel;
   final ChatReference? Function()? memoryReference, knowledgeReference;
+  final MemorySelection? Function()? memoryAccess;
   final String? modelInstance;
   final bool coder;
   final bool Function(WorkspaceView)? onTask;
@@ -343,6 +346,7 @@ class StudioPanelState extends State<StudioPanel> {
         localIdentity: identity,
         protocol: choices.protocol,
         memory: widget.memoryReference,
+        memoryAccess: widget.memoryAccess,
         knowledge: widget.knowledgeReference,
       ),
     );

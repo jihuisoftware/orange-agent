@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 
 import 'chat_gateway.dart';
 import 'chat_reference.dart';
+import 'goal_memory_panel.dart';
+import 'src/rust/api/memory.dart' show MemorySelection;
 import 'src/rust/api/studio.dart';
 import 'studio_markdown.dart';
 import 'studio_search.dart';
@@ -74,6 +76,7 @@ class StudioSources extends StatefulWidget {
     required this.protocol,
     this.scope,
     this.memory,
+    this.memoryAccess,
     this.tool,
     this.knowledge,
   });
@@ -84,6 +87,7 @@ class StudioSources extends StatefulWidget {
   final String? localIdentity;
   final String protocol;
   final ChatReference? Function()? memory, knowledge;
+  final MemorySelection? Function()? memoryAccess;
   final ChatReference? tool;
 
   @override
@@ -292,6 +296,7 @@ class _StudioSourcesState extends State<StudioSources>
       final previous = items.indexWhere(
         (s) =>
             s.head == null &&
+            s.ref.binding == ref.binding &&
             s.ref.title == ref.title &&
             s.ref.text == ref.text,
       );
@@ -307,9 +312,23 @@ class _StudioSourcesState extends State<StudioSources>
       .map((i) => '[${i + 1}] ${items[i].ref.text}')
       .join('\n\n');
 
+  bool get memoryOverBudget {
+    final linked = selected
+        .map((i) => items[i].ref)
+        .where((r) => r.binding != null);
+    return linked.length > 5 ||
+        linked.fold<int>(0, (n, r) => n + utf8.encode(r.text).length) > 1200;
+  }
+
   Future<void> summarize() async {
     final identity = widget.localIdentity;
-    if (loading || asking || selected.isEmpty || identity == null) return;
+    if (loading ||
+        asking ||
+        selected.isEmpty ||
+        identity == null ||
+        memoryOverBudget) {
+      return;
+    }
     final n = epoch;
     final sources = [for (final i in selected) items[i]];
     setState(() {
@@ -339,6 +358,10 @@ class _StudioSourcesState extends State<StudioSources>
         return;
       }
       request = id;
+      if (!await validate(n, sources)) {
+        if (live(n)) clear('来源或授权已变化，本次未发送。');
+        return;
+      }
       final result = await widget.gateway.localRouted(
         id,
         identity,
@@ -458,6 +481,24 @@ class _StudioSourcesState extends State<StudioSources>
                 ],
               ),
               const SizedBox(height: 12),
+              if (widget.memoryAccess != null && widget.tool == null)
+                GoalMemoryPanel(
+                  key: ValueKey((
+                    widget.project.id,
+                    widget.project.revision,
+                    epoch,
+                  )),
+                  handle: handle,
+                  project: widget.project,
+                  current: widget.isCurrent,
+                  access: widget.memoryAccess!,
+                  source: widget.memory,
+                  busy: busy,
+                  attach: attach,
+                  changed: load,
+                ),
+              if (memoryOverBudget)
+                const Text('每次最多引用 5 条任务记忆，合计 1200 字节。请取消部分选择。'),
               Text(
                 '已选 ${selected.length} 条 · ${utf8.encode(references).length} 字节',
                 style: theme.textTheme.labelLarge,
@@ -501,7 +542,11 @@ class _StudioSourcesState extends State<StudioSources>
         FilledButton(
           key: const ValueKey('sources-ask'),
           onPressed:
-              busy || !local || selected.isEmpty || question.text.trim().isEmpty
+              busy ||
+                  !local ||
+                  selected.isEmpty ||
+                  memoryOverBudget ||
+                  question.text.trim().isEmpty
               ? null
               : summarize,
           child: const Text('本机总结'),

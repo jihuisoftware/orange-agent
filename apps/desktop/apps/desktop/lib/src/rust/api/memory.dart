@@ -8,7 +8,7 @@ import 'host.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<MemoryScopePage> listScopes({
   required String handle,
@@ -320,6 +320,132 @@ Future<RemovalReview> approveRemoval({
   digest: digest,
 );
 
+Future<List<GoalMemoryCard>> listGoalMemoryCards({
+  required String handle,
+  required String projectId,
+  required String projectRevision,
+  required bool includeUnbound,
+}) => RustLib.instance.api.crateApiMemoryListGoalMemoryCards(
+  handle: handle,
+  projectId: projectId,
+  projectRevision: projectRevision,
+  includeUnbound: includeUnbound,
+);
+
+Future<String> bindGoalMemory({
+  required String handle,
+  required GoalMemoryTarget target,
+  required MemorySelection selection,
+  required MemoryExcerpt excerpt,
+  required bool confirmed,
+}) => RustLib.instance.api.crateApiMemoryBindGoalMemory(
+  handle: handle,
+  target: target,
+  selection: selection,
+  excerpt: excerpt,
+  confirmed: confirmed,
+);
+
+Future<MemoryExcerpt> readGoalMemory({
+  required String handle,
+  required GoalMemoryTarget target,
+  required MemorySelection selection,
+}) => RustLib.instance.api.crateApiMemoryReadGoalMemory(
+  handle: handle,
+  target: target,
+  selection: selection,
+);
+
+Future<void> unlinkGoalMemory({
+  required String handle,
+  required GoalMemoryTarget target,
+  required bool confirmed,
+}) => RustLib.instance.api.crateApiMemoryUnlinkGoalMemory(
+  handle: handle,
+  target: target,
+  confirmed: confirmed,
+);
+
+class GoalMemoryCard {
+  final GoalMemoryTarget target;
+  final String title;
+  final int finished;
+  final int total;
+  final bool uncertain;
+  final String? memoryVersion;
+  final bool changed;
+
+  const GoalMemoryCard({
+    required this.target,
+    required this.title,
+    required this.finished,
+    required this.total,
+    required this.uncertain,
+    this.memoryVersion,
+    required this.changed,
+  });
+
+  @override
+  int get hashCode =>
+      target.hashCode ^
+      title.hashCode ^
+      finished.hashCode ^
+      total.hashCode ^
+      uncertain.hashCode ^
+      memoryVersion.hashCode ^
+      changed.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GoalMemoryCard &&
+          runtimeType == other.runtimeType &&
+          target == other.target &&
+          title == other.title &&
+          finished == other.finished &&
+          total == other.total &&
+          uncertain == other.uncertain &&
+          memoryVersion == other.memoryVersion &&
+          changed == other.changed;
+}
+
+/// Target versions are snapshots, not grants. The host resolves authority
+/// from the current personal profile for every operation.
+class GoalMemoryTarget {
+  final String projectId;
+  final String projectRevision;
+  final String goalId;
+  final String goalRevision;
+  final String? binding;
+
+  const GoalMemoryTarget({
+    required this.projectId,
+    required this.projectRevision,
+    required this.goalId,
+    required this.goalRevision,
+    this.binding,
+  });
+
+  @override
+  int get hashCode =>
+      projectId.hashCode ^
+      projectRevision.hashCode ^
+      goalId.hashCode ^
+      goalRevision.hashCode ^
+      binding.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GoalMemoryTarget &&
+          runtimeType == other.runtimeType &&
+          projectId == other.projectId &&
+          projectRevision == other.projectRevision &&
+          goalId == other.goalId &&
+          goalRevision == other.goalRevision &&
+          binding == other.binding;
+}
+
 class MemoryAccessView {
   final String scopeId;
   final String revision;
@@ -455,6 +581,34 @@ class MemoryEntry {
           totalBytes == other.totalBytes &&
           startByte == other.startByte &&
           nextByte == other.nextByte;
+}
+
+class MemoryExcerpt {
+  final String entryId;
+  final String version;
+  final int startByte;
+  final String text;
+
+  const MemoryExcerpt({
+    required this.entryId,
+    required this.version,
+    required this.startByte,
+    required this.text,
+  });
+
+  @override
+  int get hashCode =>
+      entryId.hashCode ^ version.hashCode ^ startByte.hashCode ^ text.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MemoryExcerpt &&
+          runtimeType == other.runtimeType &&
+          entryId == other.entryId &&
+          version == other.version &&
+          startByte == other.startByte &&
+          text == other.text;
 }
 
 class MemoryMemberPage {

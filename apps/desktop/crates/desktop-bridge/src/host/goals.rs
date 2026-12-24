@@ -58,10 +58,10 @@ fn validate(g: &Goal) -> Result<()> {
     Ok(())
 }
 
-fn db(root: &Path) -> Result<Connection> {
+pub(super) fn db(root: &Path) -> Result<Connection> {
     let conn = personal_jobs::open(root).map_err(storage)?;
     conn.execute_batch(
-        "PRAGMA synchronous=FULL;
+        "PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;
       CREATE TABLE IF NOT EXISTS local_text_goals_v1(
         id TEXT PRIMARY KEY, revision TEXT NOT NULL, updated INTEGER NOT NULL,
         body TEXT NOT NULL CHECK(length(CAST(body AS BLOB)) <= 655360)
@@ -89,7 +89,7 @@ fn decode(id: &str, rev: &str, body: &str) -> Result<Goal> {
     validate(&goal)?;
     Ok(goal)
 }
-fn read(conn: &Connection, id: &str) -> Result<Goal> {
+pub(super) fn read(conn: &Connection, id: &str) -> Result<Goal> {
     let (rev, body): (String, String) = conn
         .query_row(
             "SELECT revision,body FROM local_text_goals_v1 WHERE id=?1",

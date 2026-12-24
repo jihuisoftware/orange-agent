@@ -1,4 +1,5 @@
 //! Authenticated native memory management; no model-selected actor or policy.
+pub(crate) mod links;
 use super::*;
 use crate::api::memory as api;
 use orange_agent_runtime::{

@@ -373,16 +373,28 @@ class MemoryController extends ChangeNotifier {
     final label = excerpt == null
         ? '个人记忆'
         : '个人记忆选段 · ${utf8.encode(text).length} 字节';
-    return ChatReference('$label · ${record.title}', text, () async {
-      if (!same()) return false;
-      final fresh = await _readFull(
-        chosen,
-        record.entryId,
-        record.version,
-        same,
-      );
-      return same() && fresh != null && fresh.enabled && fresh == record;
-    });
+    return ChatReference(
+      '$label · ${record.title}',
+      text,
+      () async {
+        if (!same()) return false;
+        final fresh = await _readFull(
+          chosen,
+          record.entryId,
+          record.version,
+          same,
+        );
+        return same() && fresh != null && fresh.enabled && fresh == record;
+      },
+      excerpt: api.MemoryExcerpt(
+        entryId: record.entryId,
+        version: record.version,
+        startByte: excerpt == null
+            ? 0
+            : utf8.encode(record.content.substring(0, excerpt.start)).length,
+        text: text,
+      ),
+    );
   }
 
   void _hide() {
