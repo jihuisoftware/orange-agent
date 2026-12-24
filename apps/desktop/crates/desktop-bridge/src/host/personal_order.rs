@@ -76,10 +76,10 @@ fn price_failure(route: &str, status: u16, code: &str) -> Option<&'static str> {
         return None;
     }
     match (route, status) {
-        ("models" | "capacity" | "offers/search" | "offers/match", 503) => {
+        ("models" | "capacity" | "offers/search" | "offers/match" | "offers/check", 503) => {
             Some("ORDER_PRICING_PREFLIGHT")
         }
-        ("models" | "capacity" | "offers/search" | "offers/match", 409) => {
+        ("models" | "capacity" | "offers/search" | "offers/match" | "offers/check", 409) => {
             Some("ORDER_PRICE_CHANGED_PREFLIGHT")
         }
         ("review" | "offers/review", 503) => Some("ORDER_PRICING_REVIEW"),
@@ -183,6 +183,7 @@ impl Access {
                 return Err(failure(reason));
             }
             return Err(failure(match (code, err.code.as_str()) {
+                (409, "OFFER_CHANGED") if route == "offers/check" => "ORDER_OFFER_CHANGED",
                 (409, "FUNDING_CHANGED") => "ORDER_FUNDING_CHANGED",
                 (409, "QUOTE_EXPIRED") => "ORDER_EXPIRED",
                 (409, "INSUFFICIENT_BUDGET" | "BUDGET_EXCEEDED") => "ORDER_BUDGET",
@@ -202,7 +203,7 @@ impl Access {
 fn endpoint(route: &str) -> Result<Url> {
     let mut url = account::profile()?.0;
     match route {
-        "offers/search" | "offers/review" | "offers/status" | "offers/match" => {
+        "offers/search" | "offers/review" | "offers/status" | "offers/match" | "offers/check" => {
             url.set_path(&format!("/network/v1/{route}"))
         }
         _ => url.set_path(&format!("/api/v1/automation/text-order/{route}")),
@@ -646,6 +647,9 @@ pub(crate) async fn prepare(
             Ok((ticket, price, issued, pin, d))
         })
         .await?;
+    if pin.is_some() {
+        selection::current(&pin, &price, &[], issued)?;
+    }
     let (max_request_bytes, rows) = if let Some(pin) = &pin {
         if pin.spec.region != d.region
             && !d
@@ -655,6 +659,10 @@ pub(crate) async fn prepare(
         {
             return Err(invalid());
         }
+        // A directory result can go stale while the user compares rates.
+        // Recheck only the selected offer, before consuming an extension
+        // transfer or sending any prompt. Never rematch on the user's behalf.
+        selection::check_offer(&access, pin, &price).await?;
         placement.region_id.clone_from(&pin.spec.region);
         (pin.limit, vec![])
     } else {
@@ -1017,7 +1025,13 @@ mod tests {
     #[test]
     fn pricing_errors_never_authorize_submit_replay() {
         let kind = |route, code| price_failure(route, code, "PRICING_UNAVAILABLE");
-        for before in ["models", "capacity", "offers/search"] {
+        for before in [
+            "models",
+            "capacity",
+            "offers/search",
+            "offers/match",
+            "offers/check",
+        ] {
             assert_eq!(kind(before, 503), Some("ORDER_PRICING_PREFLIGHT"));
             assert_eq!(kind(before, 409), Some("ORDER_PRICE_CHANGED_PREFLIGHT"));
         }

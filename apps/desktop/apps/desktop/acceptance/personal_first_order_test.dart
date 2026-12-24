@@ -48,6 +48,8 @@ void main() {
           ? '/api/v1/auth/desktop-test-refund'
           : operation == 'checkout' || operation == 'appeal'
           ? '/api/v1/auth/desktop-test-checkout'
+          : operation == 'reconnect'
+          ? '/api/v1/auth/desktop-text-order'
           : '/api/v1/auth/desktop-text-$operation',
     );
     expect(uri.queryParameters.keys, unorderedEquals(['grant', 'verifier']));
@@ -152,7 +154,8 @@ void main() {
     final session = await host.initializeHost(
       applicationDataDirectory: storage.path,
     );
-    final h = session.handle;
+    var h = session.handle;
+    var open = true;
     try {
       final purchase = await beginCheckoutLogin(
         handle: h,
@@ -239,7 +242,7 @@ void main() {
       await disconnectCheckoutLogin(handle: h, pairingHandle: buyer);
 
       final o = await beginOrderLogin(handle: h, localCertificatePem: pem);
-      final pairing = o.pairingHandle;
+      var pairing = o.pairingHandle;
       await confirmOrderLogin(
         handle: h,
         pairingHandle: pairing,
@@ -308,8 +311,16 @@ void main() {
       );
       expect(quota.sandboxFunds, true);
       if (settle) {
-        expect(quota.routes.single.source, 'public_listing');
-        expect(quota.routes.single.jobsLeft, 1);
+        expect(
+          quota.routes.map((r) => r.region),
+          unorderedEquals(['us', 'jp']),
+        );
+        expect(
+          quota.routes.every(
+            (r) => r.source == 'public_listing' && r.jobsLeft == 1,
+          ),
+          true,
+        );
         expect(user.ownerId, isNot(listing.ownerId));
         expect(user.userId, isNot(listing.userId));
       } else {
@@ -323,7 +334,7 @@ void main() {
         modelSha256: m.modelSha256,
         region: 'us',
         additionalRegions: const ['hk', 'jp'],
-        preference: 'speed',
+        preference: settle ? 'cost' : 'speed',
         outputLimit: 32,
         networkScope: settle ? 'public' : 'friends',
         prompt: 'Reply only with the word orange.',
@@ -331,11 +342,40 @@ void main() {
         consentToUpload: chosen != null,
         selectionId: chosen,
       );
-      final offer = (await discoverScopedTextOffers(
+      Future<List<OrderOffer>> search() => discoverScopedTextOffers(
         handle: h,
         pairingHandle: pairing,
         draft: draft(),
-      )).single;
+      );
+      if (settle) {
+        final prior = await search();
+        expect(prior.map((o) => o.region), ['us', 'jp']);
+        expect(prior.first.inputPrice, '500');
+        signal('selection.json', true);
+        await readSignal('price-changed');
+        await expectLater(
+          prepareScopedTextOrder(
+            handle: h,
+            pairingHandle: pairing,
+            draft: draft(chosen: prior.first.selectionId),
+          ),
+          throwsA(
+            isA<host.BridgeError>().having(
+              (e) => e.code,
+              'code',
+              'ORDER_OFFER_CHANGED',
+            ),
+          ),
+        );
+        signal('stale.json', true);
+        await readSignal('retry-match');
+      }
+      final matchesNow = await search();
+      if (settle) {
+        expect(matchesNow.map((o) => o.region), ['jp', 'us']);
+        expect(matchesNow.last.inputPrice, '3500');
+      }
+      final offer = matchesNow.first;
       expect(offer.region, "jp");
       if (settle) {
         expect(offer.source, 'public_listing');
@@ -357,12 +397,77 @@ void main() {
       expect(q.gift, '0');
       expect(q.earned, '0');
       expect(BigInt.parse(q.maximum) > BigInt.zero, true);
-      final job = await submitTextOrder(
+      final submitted = submitTextOrder(
         handle: h,
         pairingHandle: pairing,
         confirmation: q.confirmation,
         consentToHold: true,
       );
+      final OrderReceipt job;
+      if (settle) {
+        await expectLater(
+          submitted,
+          throwsA(
+            isA<host.BridgeError>().having(
+              (e) => e.code,
+              'code',
+              'ORDER_UNCONFIRMED',
+            ),
+          ),
+        );
+        await disconnectOrderLogin(handle: h, pairingHandle: pairing);
+        await host.closeHost(handle: h);
+        open = false;
+        // closeHost requests shutdown. The actor releases the workspace
+        // lock asynchronously, even with no running model.
+        for (var attempt = 0; ; attempt++) {
+          try {
+            h = (await host.initializeHost(
+              applicationDataDirectory: storage.path,
+            )).handle;
+            open = true;
+            break;
+          } on host.BridgeError catch (e) {
+            if (e.code != 'HOST_BUSY' || attempt >= 20) {
+              fail('Reopen: ${e.code}');
+            }
+            await Future<void>.delayed(const Duration(milliseconds: 100));
+          }
+        }
+        final reconnect = await beginOrderLogin(
+          handle: h,
+          localCertificatePem: pem,
+        );
+        pairing = reconnect.pairingHandle;
+        await confirmOrderLogin(
+          handle: h,
+          pairingHandle: pairing,
+          proof: await proof(reconnect, 'reconnect'),
+        );
+        final restored = await readOrderContext(
+          handle: h,
+          pairingHandle: pairing,
+        );
+        expect(
+          [restored.userId, restored.ownerId],
+          [user.userId, user.ownerId],
+        );
+        final bookmark = restored.recent.single;
+        expect(bookmark.invocationId, q.invocationId);
+        expect(bookmark.jobId, isNull);
+        job = await recoverTextOrder(
+          handle: h,
+          pairingHandle: pairing,
+          invocationId: bookmark.invocationId,
+        );
+        final bound = (await readOrderContext(
+          handle: h,
+          pairingHandle: pairing,
+        )).recent.single;
+        expect(bound.jobId, job.jobId);
+      } else {
+        job = await submitted;
+      }
       expect(job.invocationId, q.invocationId);
       expect(job.reserved, q.maximum);
       signal('submitted.json', {
@@ -440,8 +545,10 @@ void main() {
         handle: h,
         pairingHandle: refund.pairingHandle,
       );
+    } on host.BridgeError catch (e) {
+      fail('Buyer: ${e.code}');
     } finally {
-      await host.closeHost(handle: h);
+      if (open) await host.closeHost(handle: h);
     }
     if (settle) {
       final income = await host.initializeHost(

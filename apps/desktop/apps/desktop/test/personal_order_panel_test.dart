@@ -347,6 +347,8 @@ class Orders implements RustLibApi {
   }
 
   bool fresh = false;
+  bool lookupOffline = false;
+  bool previousPending = false;
   int budgetsCreated = 0;
   @override
   Future<void> crateApiPersonalOrderCreateFirstOrderBudget({
@@ -387,7 +389,7 @@ class Orders implements RustLibApi {
           ? const []
           : const [OrderBudget(id: 'b', label: '工作', remaining: '500')],
       recent: [
-        if (submits > 0 || completed || queued)
+        if (submits > 0 || completed || queued || previousPending)
           const OrderReference(invocationId: 'original'),
       ],
     );
@@ -632,6 +634,12 @@ class Orders implements RustLibApi {
   }) async {
     expect(invocationId, 'original');
     reads++;
+    if (lookupOffline) {
+      throw const BridgeError(
+        code: 'ACCOUNT_CONNECTION_FAILED',
+        correlationId: 'lost',
+      );
+    }
     if (completed) {
       return const OrderReceipt(
         invocationId: 'original',
@@ -666,11 +674,13 @@ void main() {
     bool conflict = false,
     bool directory = false,
     bool fresh = false,
+    bool previousPending = false,
     SharedTaskSource? source,
     PersonalDraft? Function()? draft,
     VoidCallback? topup,
   }) async {
     final api = Orders()
+      ..previousPending = previousPending
       ..fresh = fresh
       ..directory = directory
       ..wrongOrigin = wrong
@@ -1220,6 +1230,41 @@ void main() {
       await finish(t);
     },
   );
+  testWidgets('lost submit reply is automatically read once without replay', (
+    t,
+  ) async {
+    final api = await start(t)
+      ..unconfirmed = true;
+    await fill(t);
+    await tap(t, key('upload'));
+    await t.pumpAndSettle();
+    await tap(t, key('submit'));
+    await t.pumpAndSettle();
+    await t.pump(const Duration(seconds: 3));
+    await t.pumpAndSettle();
+    expect([api.submits, api.uploads, api.reads], [1, 1, 1]);
+    expect(find.textContaining('已通过原调用编号找回订单'), findsOneWidget);
+    expect(key('recover-original'), findsNothing);
+    await finish(t);
+  });
+  testWidgets('reconnected account stops after three read-only attempts', (
+    t,
+  ) async {
+    final api = await start(t, previousPending: true)
+      ..lookupOffline = true;
+    for (final seconds in [3, 6, 12, 15]) {
+      await t.pump(Duration(seconds: seconds));
+      await t.pumpAndSettle();
+    }
+    expect([api.submits, api.uploads, api.reads], [0, 0, 3]);
+    expect(find.textContaining('已停止自动查询'), findsOneWidget);
+    api.lookupOffline = false;
+    await tap(t, key('recover-original'));
+    await t.pumpAndSettle();
+    expect([api.submits, api.reads], [0, 4]);
+    expect(find.text('服务端订单回执'), findsOneWidget);
+    await finish(t);
+  });
   testWidgets('expiry retires a quote and revocation clears all text', (
     t,
   ) async {

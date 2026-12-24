@@ -23,6 +23,10 @@ pub(super) fn routes() -> Router<Api> {
             "/network/v1/offers/match",
             post(regional_match).layer(DefaultBodyLimit::max(4096)),
         )
+        .route(
+            "/network/v1/offers/check",
+            post(check_selection).layer(DefaultBodyLimit::max(4096)),
+        )
         .route("/network/v1/offers/review", post(prepare_selected))
         .route("/api/v1/automation/text-order/budgets", get(budgets))
         .route(
@@ -217,6 +221,37 @@ async fn prepare(
         return Err(ArtifactError::Forbidden.into());
     }
     upload_and_review(api, actor, owner, r, None).await
+}
+
+/// Verify a single pinned choice without accepting text, issuing a new
+/// candidate or extending the original deadline. Review repeats the check.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CheckSelection {
+    search: orange_protocol::personal_sharing::Search,
+    selection: Selection,
+}
+async fn check_selection(
+    State(api): State<Api>,
+    headers: HeaderMap,
+    body: Result<Json<CheckSelection>, JsonRejection>,
+) -> Result<Response, Error> {
+    let (actor, owner) = text_order_actor(&api.identity, &headers).await?;
+    let Json(check) = body.map_err(|_| ArtifactError::Invalid)?;
+    let (pinned, _) = api
+        .store
+        .resolve_selection(&actor, &owner, &check.search, &check.selection)
+        .await
+        .map_err(|err| match err {
+            ArtifactError::NotReady => Error(StatusCode::CONFLICT, "OFFER_CHANGED"),
+            other => other.into(),
+        })?;
+    let offer = check.selection.offer_id;
+    let rate = request_digest("personal-match-rate-v1", &(&offer, &pinned.price_version))
+        .map_err(|_| ArtifactError::Integrity)?;
+    Ok(private(
+        Json(serde_json::json!({"offer_id":offer,"rate":rate})).into_response(),
+    ))
 }
 
 async fn prepare_selected(

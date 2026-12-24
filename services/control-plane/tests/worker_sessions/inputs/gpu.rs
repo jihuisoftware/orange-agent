@@ -155,7 +155,7 @@ async fn one_gpu_order() {
     .await
     .expect("mTLS contribution heartbeat");
     let purchase = if settle {
-        Some(first_order::Purchase::submit(&c).await)
+        Some(first_order::Purchase::submit(&c, &gateway).await)
     } else {
         None
     };

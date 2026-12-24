@@ -344,6 +344,27 @@ fn rank(rows: &mut Vec<ScopedOffer>, preference: Preference) {
     rows.truncate(10);
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CheckedOffer {
+    offer_id: String,
+    rate: String,
+}
+
+pub(super) async fn check_offer(access: &Access, pin: &Pin, price: &TextPriceView) -> Result<()> {
+    let reply: CheckedOffer = access
+        .post(
+            "offers/check",
+            &Uuid::new_v4().to_string(),
+            &serde_json::json!({"selection":pin.selection,"search":pin.spec}),
+        )
+        .await?;
+    if reply.offer_id != pin.selection.offer_id || reply.rate != price.price_version {
+        return Err(stale());
+    }
+    Ok(())
+}
+
 pub(super) fn current(
     pin: &Option<Pin>,
     price: &TextPriceView,

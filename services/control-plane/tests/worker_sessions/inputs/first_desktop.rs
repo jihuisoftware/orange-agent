@@ -6,6 +6,7 @@ use std::{path::PathBuf, process::Child};
 pub(super) struct Desktop {
     dir: tempfile::TempDir,
     process: Child,
+    traffic: std::sync::Arc<recovery::Traffic>,
     service: tokio::task::JoinHandle<std::io::Result<()>>,
 }
 impl Desktop {
@@ -33,7 +34,8 @@ impl Desktop {
                 c.f.objects.clone(),
             ),
         );
-        let api = api.merge(payments);
+        let traffic = std::sync::Arc::new(recovery::Traffic::default());
+        let api = traffic.wrap(api.merge(payments));
         let service = tokio::spawn(async move { axum::serve(listener, api).await });
         let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../server/scripts/review_desktop.py");
@@ -67,6 +69,7 @@ impl Desktop {
         Self {
             dir,
             process,
+            traffic,
             service,
         }
     }
@@ -120,6 +123,7 @@ impl Desktop {
         &mut self,
         c: &Case,
         remote: &merchant::Provider,
+        gateway: Option<&Running>,
     ) -> (String, String, Value) {
         self.pair(c, "owner", "supply:sharing").await;
         self.pair(c, "checkout", "checkout:test").await;
@@ -158,7 +162,24 @@ impl Desktop {
         .await
         .expect("no automatic purchase");
         assert!(untouched);
+        let mut alternative = if let Some(gateway) = gateway {
+            Some(recovery::Alternative::start(c, gateway).await)
+        } else {
+            None
+        };
         self.pair(c, "order", "text:order").await;
+        if let Some(other) = &mut alternative {
+            self.wait_for("selection.json").await;
+            other.reprice().await;
+            self.signal("price-changed");
+            self.wait_for("stale.json").await;
+            self.traffic.before_retry();
+            let clean:bool=sqlx::query_scalar("SELECT reserved_purchased=0 AND purchased=9000 AND NOT EXISTS(SELECT FROM jobs WHERE owner_id=$1) FROM wallets WHERE owner_id=$1")
+                .bind(&c.f.owner).fetch_one(c.f.d.store.pool()).await.expect("no stale reservation");
+            assert!(clean);
+            self.signal("retry-match");
+            self.pair(c, "reconnect", "text:order").await;
+        }
         let path = self.wait_for("submitted.json").await;
         let data: Value = serde_json::from_slice(&std::fs::read(path).expect("job reference"))
             .expect("references");
@@ -176,6 +197,9 @@ impl Desktop {
         .await
         .expect("approved purchase hold");
         assert!(correct);
+        if let Some(other) = alternative {
+            other.finish(c, id).await;
+        }
         (order, key.to_owned(), json!({"job_id":id}))
     }
     async fn check_cancelled(c: &Case) {
@@ -248,14 +272,15 @@ impl Desktop {
         .fetch_one(c.f.d.store.pool())
         .await
         .expect("closed test grants");
-        assert_eq!(revoked, if income.is_some() { 6 } else { 4 });
+        assert_eq!(revoked, if income.is_some() { 7 } else { 4 });
         let owner_closed:bool=sqlx::query_scalar("SELECT EXISTS(SELECT FROM personal_job_grants WHERE owner_id=$1 AND revoked AND desktop_scope='supply:sharing')").bind(&c.f.d.owner).fetch_one(c.f.d.store.pool()).await.expect("owner disconnected");
         assert!(owner_closed);
         if let Some(Settlement { units, .. }) = income {
             let closed:bool=sqlx::query_scalar("SELECT count(*)=1 AND bool_and(revoked) FROM personal_job_grants WHERE owner_id=$1 AND desktop_scope='supply:statement'").bind(&c.f.d.owner).fetch_one(c.f.d.store.pool()).await.expect("statement disconnected");
             assert!(closed);
+            self.traffic.verified();
             println!(
-                "PERSONAL_INCOME desktop=true public=true states=pending,review,on_hold,review,available released={units} postings=1 withdrawable=false grants_closed=8"
+                "PERSONAL_INCOME desktop=true public=true states=pending,review,on_hold,review,available released={units} postings=1 withdrawable=false grants_closed=9"
             );
             return;
         }

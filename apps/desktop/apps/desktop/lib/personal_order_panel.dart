@@ -81,6 +81,8 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
   // The native bookmark is authoritative. This shortcut never retains an
   // approval, prompt or credential and is cleared on account changes.
   String? _pendingLookup;
+  int _lookupAttempts = 0;
+  static const _maxLookups = 3;
   TextResultKey? _selected;
   _Mode _mode = _Mode.order;
   PersonalDraft? _imported;
@@ -319,6 +321,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         ? '提交结果待核对。请重新登录同一账户，在本机订单中按原调用编号只读查询，不要重复下单。'
         : message;
     _pendingLookup = null;
+    _lookupAttempts = 0;
     final login = _login;
     final mode = _mode;
     if (_cancelInFlight) {
@@ -539,7 +542,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       } else if (_selected case final key?) {
         await _readAnswer(key, epoch);
       } else {
-        await _load();
+        await _load(resumeNewest: true);
       }
     } catch (_) {
       if (_current(epoch)) {
@@ -1028,6 +1031,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
   }
 
   Future<void> _load({
+    bool resumeNewest = false,
     String? after,
     bool previous = false,
     bool next = false,
@@ -1067,6 +1071,16 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       setState(() {
         _sharing = null;
         _page = page;
+        // Only the newest unbound bookmark from this authenticated account
+        // may be resumed automatically. Other history stays user-selected.
+        if (resumeNewest &&
+            !widget.extensionOnly &&
+            page.recent.isNotEmpty &&
+            page.recent.first.jobId == null) {
+          _pendingLookup = page.recent.first.invocationId;
+          _lookupAttempts = 0;
+          _notice = '发现上次未确认的订单，正在只读核对。请不要重复下单。';
+        }
         _after = after;
         if (previous) _pages.removeLast();
         if (next) _pages.add(old);
@@ -1110,7 +1124,17 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
 
   void _poll() {
     _refresh?.cancel();
-    _refresh = Timer(const Duration(seconds: 10), () async {
+    final pending = _pendingLookup;
+    final canResume =
+        pending != null &&
+        _lookupAttempts < _maxLookups &&
+        _receipt == null &&
+        _draft == null &&
+        !widget.extensionOnly;
+    final delay = canResume
+        ? Duration(seconds: 3 << _lookupAttempts)
+        : const Duration(seconds: 10);
+    _refresh = Timer(delay, () async {
       if (!_linked || !mounted || _selected != null) return;
       if (_busy) {
         _poll();
@@ -1127,6 +1151,15 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         if (visibleIdentity != (userId: page.userId, ownerId: page.ownerId) ||
             !_compatible()) {
           setState(() => _reset(message: accountConflict));
+          return;
+        }
+        if (canResume &&
+            pending == _pendingLookup &&
+            _receipt == null &&
+            _draft == null &&
+            !_busy) {
+          _lookupAttempts++;
+          await _recover(pending, automatic: true);
           return;
         }
         final prior = _receipt;
@@ -1466,7 +1499,10 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
             'ORDER_BALANCE',
             'ORDER_INPUT_INVALID',
           }.contains(e.code);
-      if (!refused) _pendingLookup = quote.invocationId;
+      if (!refused) {
+        _pendingLookup = quote.invocationId;
+        _lookupAttempts = 0;
+      }
       _shortfall = e is BridgeError && e.code == "ORDER_BALANCE";
       message = refused
           ? _error(e)
@@ -1523,7 +1559,11 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     }
   }
 
-  Future<void> _recover(String invocation, {String? expectedJob}) async {
+  Future<void> _recover(
+    String invocation, {
+    String? expectedJob,
+    bool automatic = false,
+  }) async {
     if (_busy) return;
     final epoch = ++_epoch;
     setState(() {
@@ -1545,14 +1585,24 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         return;
       }
       _receipt = job;
-      if (_pendingLookup == invocation) _pendingLookup = null;
+      if (_pendingLookup == invocation) {
+        _pendingLookup = null;
+        _lookupAttempts = 0;
+        if (automatic) _notice = '已通过原调用编号找回订单，未重复提交。';
+      }
     } catch (e) {
       if (!_current(epoch)) return;
       if (_denied(e)) {
         setState(() => _reset(message: '下单授权已失效。'));
         return;
       }
-      _notice = _error(e);
+      if (automatic && _pendingLookup == invocation) {
+        _notice = _lookupAttempts < _maxLookups
+            ? '尚未收到原订单回执，将再次只读核对。请不要重复下单。'
+            : '仍未确认原订单，已停止自动查询。请手动核对，不要重复下单。';
+      } else {
+        _notice = _error(e);
+      }
     }
     setState(() => _busy = false);
     _poll();

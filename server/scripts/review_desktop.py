@@ -27,7 +27,7 @@ with runpy.run_path(str(ROOT/'distribution/personal/job-ingress.py'))['running']
         import http.client
         import ssl
         context=ssl.create_default_context(cafile=str(tls/"ca.pem"))
-        for path,method,expected in [('search','GET',405),('match','GET',405),('match','DELETE',405),('match/other','POST',404),('review','GET',405),('status','POST',405),('other','GET',404)]:
+        for path,method,expected in [('search','GET',405),('match','GET',405),('match','DELETE',405),('check','GET',405),('check','POST',401),('match/other','POST',404),('review','GET',405),('status','POST',405),('other','GET',404)]:
             conn=http.client.HTTPSConnection('127.0.0.1',43122,context=context,timeout=5)
             try:
                 conn.request(method,'/network/v1/offers/'+path)

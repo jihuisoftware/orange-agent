@@ -91,6 +91,8 @@ async fn buy(c: &Case, app: &Router, remote: &merchant::Provider) -> String {
 mod dispute;
 #[path = "purchase_income.rs"]
 mod income;
+#[path = "order_recovery.rs"]
+mod recovery;
 #[path = "purchase_refund.rs"]
 mod refund;
 
@@ -239,7 +241,7 @@ pub(super) struct Purchase {
 }
 
 impl Purchase {
-    pub(super) async fn submit(c: &Case) -> Self {
+    pub(super) async fn submit(c: &Case, gateway: &Running) -> Self {
         let (remote, api, stop, server) = checkout_fixture(c).await;
         let mut driver = Desktop::start(
             c,
@@ -247,7 +249,7 @@ impl Purchase {
             api.router(),
         )
         .await;
-        let (order, _, job) = driver.submit(c, &remote).await;
+        let (order, _, job) = driver.submit(c, &remote, Some(gateway)).await;
         assert_eq!(remote.posts.load(Ordering::SeqCst), 1);
         Self {
             remote,
@@ -283,7 +285,7 @@ async fn zero_balance_purchase() {
     operator(&["start", "--sandbox-funds"]);
     if settling() {
         let purchase = {
-            let submission = Purchase::submit(&c);
+            let submission = Purchase::submit(&c, &gateway);
             tokio::pin!(submission);
             loop {
                 tokio::select! {
@@ -332,7 +334,7 @@ async fn zero_balance_purchase() {
     let (order, key, job) = if let Some(driver) = desktop.as_mut() {
         // Flutter may build its native assets on a cold machine. Keep this
         // real mTLS session live, never synthesize presence or change DB time.
-        let submission = driver.submit(&c, &remote);
+        let submission = driver.submit(&c, &remote, None);
         tokio::pin!(submission);
         loop {
             tokio::select! {
