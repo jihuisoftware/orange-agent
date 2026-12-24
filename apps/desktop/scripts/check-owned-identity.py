@@ -18,7 +18,10 @@ def main():
     parser.add_argument('--receipts',action='store_true',help='Run the separate lost acknowledgement scenario')
     for name in ('node', 'bridge', 'runtime'):
         parser.add_argument('--'+name, type=Path, required=True)
+    parser.add_argument('--follow-up',action='store_true',help='With --codex, authorize and verify a second isolated question')
     args = parser.parse_args()
+    if args.follow_up and not args.codex:
+        parser.error('--follow-up requires --codex')
     if args.codex and (args.receipts or not os.getenv('ORANGE_CODEX_BIN')):
         parser.error('Use --codex on its own with a verified engine')
     if not __debug__:
@@ -37,6 +40,7 @@ def main():
                executable=str(runtime/'build/bin/llama-server'),
                executable_sha256=build['executable_sha256'],model=str(model))
     env, tools = tool_environment()
+    env['OA_CODEX_TURNS']='2' if args.follow_up else '1'
     with tempfile.TemporaryDirectory(prefix='oa-ident-',dir='/private/tmp') as tmp:
         root = Path(tmp)
         profile = root/'node'
@@ -48,7 +52,7 @@ def main():
         def phase(stage, expected):
             harness='owned_identity_test.dart'
             result = subprocess.run([tools['flutter'],'--no-version-check','--suppress-analytics',
-                'test','--no-pub','--reporter','expanded','acceptance/'+harness],
+                'test','--no-pub','--reporter','expanded',*(['--dart-define=ORANGE_CODEX_PREVIEW=true'] if args.codex else []),'acceptance/'+harness],
                 cwd=APP,env=dict(env,OA_CHECK_ROOT=tmp,OA_CHECK_BRIDGE=str(bridge),
                                  OA_CHECK_PHASE=stage,OA_CHECK_ENDPOINT=hello['endpoint']),
                 capture_output=True,text=True,timeout=300)
@@ -65,9 +69,10 @@ def main():
         if args.codex:
             with pool['running'](node,profile,cfg) as hello:
                 phase('codex','CHECK_CODEX_DEVICE')
+            count=2 if args.follow_up else 1
             with sqlite3.connect((profile/'node.sqlite').as_uri()+'?mode=ro',uri=True) as db:
-                assert db.execute('SELECT state,answer IS NOT NULL FROM tasks').fetchall()==[('completed',1)]
-            print('CHECK_CODEX_TASKS peer=loopback approved=1 submitted=1 replay=denied')
+                assert db.execute('SELECT state,answer IS NOT NULL FROM tasks').fetchall()==[('completed',1)]*count
+            print(f'CHECK_CODEX_TASKS peer=loopback approved={count} submitted={count} replay=denied')
             return
 
         if args.receipts:

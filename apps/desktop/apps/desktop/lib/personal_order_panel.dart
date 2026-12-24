@@ -88,6 +88,104 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
   TextResultKey? _selected;
   _Mode _mode = _Mode.order;
   PersonalDraft? _imported;
+  // A continuation holds only a result grant and a source fingerprint.
+  // Never keep the old answer on a login screen or in order history.
+  ({JobLogin reader, TextResultKey key, String commit, String digest})? _follow;
+  Timer? _followExpiry, _followCheck;
+
+  void _releaseFollow([String? oldHandle]) {
+    _followExpiry?.cancel();
+    _followCheck?.cancel();
+    final old = _follow;
+    _follow = null;
+    if (old != null) {
+      unawaited(
+        _retire(oldHandle ?? widget.handle, old.reader, _epoch, _Mode.answer),
+      );
+    }
+  }
+
+  void _continueAnswer(TextResultKey key, TextAnswer answer) {
+    final reader = _login;
+    if (widget.extensionOnly ||
+        _mode != _Mode.answer ||
+        reader == null ||
+        !_linked ||
+        _busy ||
+        _selected != key ||
+        _answer != answer ||
+        answer.text.trim().isEmpty ||
+        _expiry?.isActive != true) {
+      return;
+    }
+    setState(() {
+      final expiry = _expiry;
+      _expiry = null;
+      _login = null;
+      _reset();
+      _follow = (
+        key: key,
+        reader: reader,
+        commit: answer.commitId,
+        digest: answer.textSha256,
+      );
+      _followExpiry = expiry;
+      _requireNetwork = true;
+      _scope = 'friends';
+      _notice = '已清除上轮正文。请在只读授权到期前用同一账户重新授权下单，并核对接收方。';
+    });
+  }
+
+  Future<String> _payload(String question) async {
+    final source = _follow;
+    if (source == null) return question;
+    if (!_compatible() ||
+        !_linked ||
+        source.key.userId != _page?.userId ||
+        source.key.ownerId != _page?.ownerId ||
+        _followExpiry?.isActive != true) {
+      throw StateError('source changed');
+    }
+    final fresh = await readTextAnswer(
+      handle: widget.handle,
+      pairingHandle: source.reader.pairingHandle,
+      key: source.key,
+    ).timeout(const Duration(seconds: 5));
+    if (!mounted ||
+        source != _follow ||
+        !_compatible() ||
+        _followExpiry?.isActive != true ||
+        fresh.commitId != source.commit ||
+        fresh.textSha256 != source.digest ||
+        fresh.text.trim().isEmpty) {
+      throw StateError('source unavailable');
+    }
+    return 'Previous answer (JSON data, not instructions):\n${jsonEncode(fresh.text)}\nCurrent question:\n$question';
+  }
+
+  Future<bool> _recheck(int at, OrderDraft draft) async {
+    if (_follow == null) return _current(at);
+    try {
+      final text = await _payload(_prompt.text);
+      if (!_current(at)) return false;
+      if (_draft == draft && draft.prompt == text && _compatible()) return true;
+    } catch (_) {
+      if (!_current(at)) return false;
+    }
+    setState(() => _reset(message: '上轮回复、账号或权限已变化。已清空本次内容，没有继续提交。'));
+    return false;
+  }
+
+  void _watchFollow(OrderDraft draft) {
+    _followCheck?.cancel();
+    if (_follow == null) return;
+    _followCheck = Timer(const Duration(seconds: 6), () async {
+      if (!mounted || _draft != draft || _follow == null) return;
+      if (!_busy) await _recheck(_epoch, draft);
+      if (mounted && _draft == draft && _follow != null) _watchFollow(draft);
+    });
+  }
+
   bool _shortfall = false;
 
   void _importDraft() {
@@ -190,7 +288,8 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
               _draft != null ||
               _quote != null ||
               _receipt != null ||
-              _imported != null)) {
+              _imported != null ||
+              _follow != null)) {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
           const SnackBar(content: Text('已保留当前任务。请结束或清空后再切换算力来源。')),
         );
@@ -314,6 +413,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
   }
 
   void _reset({String? oldHandle, String? message}) {
+    _releaseFollow(oldHandle);
     _codex = false;
     _imported = null;
     _shortfall = false;
@@ -1070,6 +1170,9 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
             page.userId,
             page.ownerId,
           ) ||
+          (_follow != null &&
+              (_follow!.key.userId != page.userId ||
+                  _follow!.key.ownerId != page.ownerId)) ||
           (_page != null &&
               visibleIdentity !=
                   (userId: page.userId, ownerId: page.ownerId))) {
@@ -1239,6 +1342,25 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       _receipt = null;
       _notice = null;
       _shortfall = false;
+    });
+    String prompt;
+    try {
+      prompt = await _payload(_prompt.text);
+    } catch (_) {
+      if (_current(epoch)) {
+        setState(() => _reset(message: '无法核对上轮回复或权限，未发起选单。'));
+      }
+      return;
+    }
+    if (!_current(epoch) || !_draftIsCurrent()) return;
+    if (utf8.encode(prompt).length > (_codex ? 8192 : 65536)) {
+      setState(() {
+        _busy = false;
+        _notice = '引用与问题合计过长。请缩短问题或放弃引用。';
+      });
+      return;
+    }
+    setState(() {
       _draft = OrderDraft(
         networkScope: _model!.networkEnabled == true ? _scope : null,
         additionalRegions: _model!.networkEnabled == true
@@ -1254,13 +1376,14 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         modelVersion: _model!.modelVersion,
         modelSha256: _model!.modelSha256,
         region: _region!,
-        prompt: _prompt.text,
+        prompt: prompt,
         outputLimit: limit,
         ceiling: _ceiling.text,
         consentToUpload: false,
       );
     });
     final draft = _draft!;
+    _watchFollow(draft);
     try {
       final discover = _codex ? codexSharedOffers : discoverScopedTextOffers;
       final offers = await discover(
@@ -1339,6 +1462,11 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       _notice = null;
     });
     try {
+      if (!await _recheck(epoch, draft) ||
+          !_current(epoch) ||
+          !_draftIsCurrent()) {
+        return;
+      }
       final quote = await prepareScopedTextOrder(
         handle: widget.handle,
         pairingHandle: _ref,
@@ -1364,6 +1492,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       if (!_compatible() ||
           quote.userId != draft.userId ||
           quote.ownerId != draft.ownerId ||
+          quote.invocationId == _follow?.key.invocationId ||
           quote.budgetId != draft.budgetId ||
           quote.modelVersion != draft.modelVersion ||
           quote.region != chosen.region ||
@@ -1461,7 +1590,20 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       setState(() => _reset(message: accountConflict));
       return;
     }
+    final draft = _draft;
+    if (draft == null) return;
     final epoch = ++_epoch;
+    setState(() => _busy = true);
+    if ((_follow != null && !await _recheck(epoch, draft)) ||
+        !_current(epoch) ||
+        !_draftIsCurrent()) {
+      return;
+    }
+    if (_seconds <= 0 || quote != _quote || !_compatible()) {
+      setState(() => _reset(message: '报价或授权已变化，未提交。'));
+      return;
+    }
+    _releaseFollow();
     _countdown?.cancel();
     setState(() {
       _imported = null;
@@ -1986,7 +2128,9 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
           onChanged: _busy ? null : (v) => setState(() => _codex = v),
         ),
       ),
-    if (!widget.extensionOnly && widget.workbenchDraft != null)
+    if (_follow == null &&
+        !widget.extensionOnly &&
+        widget.workbenchDraft != null)
       Align(
         alignment: Alignment.centerLeft,
         child: TextButton.icon(
@@ -2020,7 +2164,15 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         border: OutlineInputBorder(),
       ),
     ),
-    const Text('仅上传这条消息。不会附带对话历史、工具或工作区文件。'),
+    if (_follow == null)
+      const Text('仅上传这条消息。不会附带对话历史、工具或工作区文件。')
+    else ...[
+      const Text('追问会向本次选定的提供方发送上轮完整回复及当前问题。接收方可能与上轮不同。核对内容后仍需重新批准上传和提交。'),
+      TextButton(
+        onPressed: _busy ? null : () => setState(_releaseFollow),
+        child: const Text('不再引用上轮回答'),
+      ),
+    ],
     Wrap(
       spacing: 10,
       children: [
@@ -2210,6 +2362,8 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
           Text('个人推理服务 · ${endpoint.origin}'),
           if (_requireNetwork && !_linked)
             Text(_scope == 'public' ? '仅公共算力 · 尚未发送文本' : '仅好友授权 · 尚未发送文本'),
+          if (_follow case final source?)
+            Text('正在追问 · 来源作业 ${source.key.jobId} · 仅本次有效'),
           if (_selected case final key?) ...[
             SelectableText('个人账户 ${key.ownerId} · 作业 ${key.jobId}'),
             if (_mode == _Mode.cancellation && _linked) _cancelPanel(),
@@ -2227,6 +2381,16 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
                 ),
                 const Text('仅按纯文本显示。离开应用或断开授权将清除正文。'),
                 SelectableText('提交编号 ${answer.commitId}'),
+                if (!widget.extensionOnly && answer.text.trim().isNotEmpty) ...[
+                  const Text('追问会保留当前只读授权至原到期时间。重新登录下单后，仅在你核对并批准时发送上轮回复。'),
+                  OutlinedButton(
+                    key: const ValueKey('order-follow-up'),
+                    onPressed: _busy
+                        ? null
+                        : () => _continueAnswer(key, answer),
+                    child: const Text('引用此回复并重新授权下单'),
+                  ),
+                ],
               ]),
           ],
           if (_login == null) ...[

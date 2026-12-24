@@ -234,9 +234,18 @@ class ChatGateway {
     required int limit,
   }) {
     if (!codexPreview ||
-        input.history.isNotEmpty ||
-        input.wire != input.question) {
-      throw const FormatException('Codex 远程请求只能包含当前提问。');
+        input.history.length > 4 ||
+        input.excerpts.isNotEmpty ||
+        input.wire != ChatInput.envelope(input.history, input.question) ||
+        input.history.any(
+          (row) =>
+              row.source != device.peer ||
+              row.receipt?.peer != device.peer ||
+              row.receipt?.result != row.answer ||
+              row.receipt?.phase != 'completed' ||
+              !validUntil(row.receipt?.expiresUnix),
+        )) {
+      throw const FormatException('请重新核对问题和当前设备上的引用。');
     }
     return gateway.codexDevicePreview(
       handle: handle,

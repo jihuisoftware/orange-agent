@@ -6,6 +6,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show ExternalLibrary;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/owned_node_panel.dart';
+import 'package:orange_desktop/chat_gateway.dart';
 import 'package:orange_desktop/src/rust/api/host.dart';
 import 'package:orange_desktop/src/rust/api/gateway.dart'
     show codexDevicePreview;
@@ -120,6 +121,47 @@ void main() {
           expect(result.approval, r.digest);
           if (result.phase == 'completed') {
             expect(result.result?.toLowerCase(), contains('orange'));
+            if (Platform.environment['OA_CODEX_TURNS'] == '2') {
+              final api = ChatGateway(handle);
+              final input = ChatInput.compose(
+                peer.peer,
+                [ChatTurn(peer.peer, prompt, result.result!, receipt: result)],
+                'Repeat your last answer. Reply with the same word only.',
+                remote: true,
+                includeHistory: true,
+              );
+              final next = await api.codexDevicePreview(peer, input, limit: 64);
+              expect(next.question, input.wire);
+              expect(next.question, contains(result.result!));
+              expect(next.reviewId, isNot(r.reviewId));
+              expect(
+                await listOwnedTasks(handle: handle, peer: peer.peer),
+                hasLength(1),
+              );
+              var submits = 0;
+              await api.confirm(
+                peer,
+                next,
+                input,
+                () => true,
+                onSubmit: () {
+                  submits++;
+                },
+              );
+              expect(submits, 1);
+              await expectLater(api.submit(next), throwsA(isA<BridgeError>()));
+              while (DateTime.now().isBefore(end)) {
+                final follow = await api.lookup(peer.peer, next.reviewId);
+                if (follow.phase == 'completed') {
+                  expect(follow.result?.toLowerCase(), contains('orange'));
+                  expect(follow.approval, next.digest);
+                  return true;
+                }
+                expect(follow.phase, 'running');
+                await Future<void>.delayed(const Duration(milliseconds: 280));
+              }
+              return false;
+            }
             return true;
           }
           expect(result.phase, 'running');

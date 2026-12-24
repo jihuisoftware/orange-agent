@@ -389,7 +389,7 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
           turns,
           draft.text,
           remote: true,
-          includeHistory: !codex && history,
+          includeHistory: history,
         );
         final next = codex
             ? await api.codexDevicePreview(device, value, limit: limit)
@@ -647,7 +647,7 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
                   codex
                       ? device == null
                             ? '每次只发送当前问题，使用本机模型。不会传入历史对话或项目文件。'
-                            : 'Codex 在本机构造单次请求。只发送本轮问题，确认后由所选设备推理。'
+                            : 'Codex 在本机准备请求。默认只发送本轮问题，可选择同一设备上的上文。每次发送前单独确认。'
                       : '默认使用 Orange。新对话可以切换引擎。',
                 ),
                 value: codex,
@@ -710,7 +710,7 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 18),
                 child: Text(
-                  codex ? '每次提问都是独立会话。' : '写下你的问题，回答后可以继续追问。',
+                  codex && device == null ? '每次提问都是独立会话。' : '写下你的问题，回答后可以继续追问。',
                   textAlign: TextAlign.center,
                 ),
               ),
@@ -785,7 +785,7 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
                   icon: const Icon(Icons.bookmark_add_outlined),
                   label: const Text('将最近一轮转到个人记忆草稿'),
                 ),
-              if (!codex && turns.isNotEmpty)
+              if ((!codex || device != null) && turns.isNotEmpty)
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: Text(device == null ? '引用本机上文' : '引用这台设备上的上文'),
