@@ -4,11 +4,12 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
+import 'gateway.dart';
 import 'host.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<MemoryScopePage> listScopes({
   required String handle,
@@ -368,6 +369,32 @@ Future<void> unlinkGoalMemory({
   handle: handle,
   target: target,
   confirmed: confirmed,
+);
+
+Future<List<ProjectRecallHit>> recallProjectMemories({
+  required String handle,
+  required ProjectRecallQuery query,
+}) => RustLib.instance.api.crateApiMemoryRecallProjectMemories(
+  handle: handle,
+  query: query,
+);
+
+/// Only opaque reviewed selections. Never accepts a model-supplied excerpt,
+/// provider URL, role, tool, or authorization to persist model output.
+Future<TextReceipt> askCodexWithRecall({
+  required String handle,
+  required String requestId,
+  required String modelId,
+  required String protocol,
+  required ProjectRecallQuery query,
+  required List<String> receipts,
+}) => RustLib.instance.api.crateApiMemoryAskCodexWithRecall(
+  handle: handle,
+  requestId: requestId,
+  modelId: modelId,
+  protocol: protocol,
+  query: query,
+  receipts: receipts,
 );
 
 class GoalMemoryCard {
@@ -986,6 +1013,78 @@ class OwnerEntry {
           entryId == other.entryId &&
           version == other.version &&
           enabled == other.enabled;
+}
+
+class ProjectRecallHit {
+  final GoalMemoryTarget target;
+  final String goalTitle;
+  final MemoryExcerpt excerpt;
+  final bool pinned;
+  final bool clipped;
+  final String receipt;
+
+  const ProjectRecallHit({
+    required this.target,
+    required this.goalTitle,
+    required this.excerpt,
+    required this.pinned,
+    required this.clipped,
+    required this.receipt,
+  });
+
+  @override
+  int get hashCode =>
+      target.hashCode ^
+      goalTitle.hashCode ^
+      excerpt.hashCode ^
+      pinned.hashCode ^
+      clipped.hashCode ^
+      receipt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectRecallHit &&
+          runtimeType == other.runtimeType &&
+          target == other.target &&
+          goalTitle == other.goalTitle &&
+          excerpt == other.excerpt &&
+          pinned == other.pinned &&
+          clipped == other.clipped &&
+          receipt == other.receipt;
+}
+
+/// Read-only, project-local lookup. A selection belongs to this open memory
+/// session and cannot be recovered from a saved project or task.
+class ProjectRecallQuery {
+  final String projectId;
+  final String projectRevision;
+  final MemorySelection selection;
+  final String question;
+
+  const ProjectRecallQuery({
+    required this.projectId,
+    required this.projectRevision,
+    required this.selection,
+    required this.question,
+  });
+
+  @override
+  int get hashCode =>
+      projectId.hashCode ^
+      projectRevision.hashCode ^
+      selection.hashCode ^
+      question.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectRecallQuery &&
+          runtimeType == other.runtimeType &&
+          projectId == other.projectId &&
+          projectRevision == other.projectRevision &&
+          selection == other.selection &&
+          question == other.question;
 }
 
 class RemovalReview {

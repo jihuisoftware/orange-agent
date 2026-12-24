@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'chat_gateway.dart';
 import 'chat_reference.dart';
 import 'goal_memory_panel.dart';
+import 'project_recall.dart';
 import 'src/rust/api/memory.dart' show MemorySelection;
 import 'src/rust/api/studio.dart';
 import 'studio_markdown.dart';
@@ -410,6 +411,30 @@ class _StudioSourcesState extends State<StudioSources>
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (widget.gateway.codexPreview &&
+                  widget.memoryAccess != null &&
+                  widget.tool == null)
+                OutlinedButton.icon(
+                  key: const ValueKey('project-recall'),
+                  onPressed: busy
+                      ? null
+                      : () {
+                          if (!widget.isCurrent()) return;
+                          showDialog<void>(
+                            context: context,
+                            builder: (_) => ProjectRecallDialog(
+                              gateway: widget.gateway,
+                              project: widget.project,
+                              current: () => mounted && widget.isCurrent(),
+                              access: widget.memoryAccess!,
+                              model: widget.localIdentity,
+                              protocol: widget.protocol,
+                            ),
+                          );
+                        },
+                  icon: const Icon(Icons.manage_search),
+                  label: const Text('询问项目记忆'),
+                ),
               const Text('按置顶和最近更新列出最多 8 条会话的末轮摘录。草稿、未确认和归档会话不参与。'),
               if (loading) const LinearProgressIndicator(),
               if (items.isEmpty && !loading) const Text('还没有可用的会话摘录。'),

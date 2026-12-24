@@ -203,6 +203,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ProjectModelIssue dco_decode_box_autoadd_project_model_issue(dynamic raw);
 
   @protected
+  ProjectRecallQuery dco_decode_box_autoadd_project_recall_query(dynamic raw);
+
+  @protected
   ProjectRepairRequest dco_decode_box_autoadd_project_repair_request(
     dynamic raw,
   );
@@ -689,6 +692,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ProjectGitFile> dco_decode_list_project_git_file(dynamic raw);
 
   @protected
+  List<ProjectRecallHit> dco_decode_list_project_recall_hit(dynamic raw);
+
+  @protected
   List<ProjectReviewStep> dco_decode_list_project_review_step(dynamic raw);
 
   @protected
@@ -1160,6 +1166,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectModelIssue dco_decode_project_model_issue(dynamic raw);
+
+  @protected
+  ProjectRecallHit dco_decode_project_recall_hit(dynamic raw);
+
+  @protected
+  ProjectRecallQuery dco_decode_project_recall_query(dynamic raw);
 
   @protected
   ProjectRepairRequest dco_decode_project_repair_request(dynamic raw);
@@ -1694,6 +1706,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectModelIssue sse_decode_box_autoadd_project_model_issue(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectRecallQuery sse_decode_box_autoadd_project_recall_query(
     SseDeserializer deserializer,
   );
 
@@ -2324,6 +2341,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<ProjectRecallHit> sse_decode_list_project_recall_hit(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<ProjectReviewStep> sse_decode_list_project_review_step(
     SseDeserializer deserializer,
   );
@@ -2911,6 +2933,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectModelIssue sse_decode_project_model_issue(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectRecallHit sse_decode_project_recall_hit(SseDeserializer deserializer);
+
+  @protected
+  ProjectRecallQuery sse_decode_project_recall_query(
     SseDeserializer deserializer,
   );
 
@@ -3591,6 +3621,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_project_model_issue(
     ProjectModelIssue self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_project_recall_query(
+    ProjectRecallQuery self,
     SseSerializer serializer,
   );
 
@@ -4432,6 +4468,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_project_recall_hit(
+    List<ProjectRecallHit> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_project_review_step(
     List<ProjectReviewStep> self,
     SseSerializer serializer,
@@ -5190,6 +5232,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_project_model_issue(
     ProjectModelIssue self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_recall_hit(
+    ProjectRecallHit self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_recall_query(
+    ProjectRecallQuery self,
     SseSerializer serializer,
   );
 

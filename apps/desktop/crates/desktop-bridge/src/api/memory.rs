@@ -519,3 +519,43 @@ pub async fn unlink_goal_memory(
 ) -> Result<(), BridgeError> {
     crate::host::memory::links::unlink(handle, target, confirmed).await
 }
+
+/// Read-only, project-local lookup. A selection belongs to this open memory
+/// session and cannot be recovered from a saved project or task.
+#[derive(Clone)]
+pub struct ProjectRecallQuery {
+    pub project_id: String,
+    pub project_revision: String,
+    pub selection: MemorySelection,
+    pub question: String,
+}
+
+pub struct ProjectRecallHit {
+    pub target: GoalMemoryTarget,
+    pub goal_title: String,
+    pub excerpt: MemoryExcerpt,
+    pub pinned: bool,
+    pub clipped: bool,
+    pub receipt: String,
+}
+
+pub async fn recall_project_memories(
+    handle: String,
+    query: ProjectRecallQuery,
+) -> Result<Vec<ProjectRecallHit>, BridgeError> {
+    crate::host::memory::links::recall::preview(handle, query).await
+}
+
+/// Only opaque reviewed selections. Never accepts a model-supplied excerpt,
+/// provider URL, role, tool, or authorization to persist model output.
+pub async fn ask_codex_with_recall(
+    handle: String,
+    request_id: String,
+    model_id: String,
+    protocol: String,
+    query: ProjectRecallQuery,
+    receipts: Vec<String>,
+) -> Result<super::gateway::TextReceipt, BridgeError> {
+    crate::host::memory::links::recall::ask(handle, request_id, model_id, protocol, query, receipts)
+        .await
+}

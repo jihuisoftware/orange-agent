@@ -548,7 +548,7 @@ pub(crate) async fn send(
         request.clone(),
         model.clone(),
         question,
-        move |h| {
+        move |h, _| {
             let mut conn = db(&h.root)?;
             let tx = conn.transaction().map_err(storage)?;
             let room = load(h, &tx, &sid)?;

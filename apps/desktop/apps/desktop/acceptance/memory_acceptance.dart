@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/chat_gateway.dart';
@@ -216,6 +218,56 @@ void registerPersonalMemory(String stage, ChatGateway Function() get) {
     expect(reference.text, selected);
     expect(await reference.valid(), isTrue);
     final model = await api.localModel();
+    const question =
+        'What is the verification code? Reply with only the digits.';
+    mem.ProjectRecallQuery query(StudioProject p, String ask) =>
+        mem.ProjectRecallQuery(
+          projectId: p.id,
+          projectRevision: p.revision,
+          selection: c.selection!,
+          question: ask,
+        );
+    Future<List<mem.ProjectRecallHit>> find(mem.ProjectRecallQuery q) =>
+        mem.recallProjectMemories(handle: api.handle, query: q);
+    final approved = query(current, question);
+    final hits = await find(approved);
+    expect(hits.single.excerpt, recalled);
+    expect(hits.single.goalTitle, 'Weekly report');
+    expect(hits.single.target, target);
+    expect(await find(query(current, 'unrelated oranges')), isEmpty);
+    final other = (await studioProjects(handle: api.handle))
+        .singleWhere((p) => p.id == 'personal');
+    expect(await find(query(other, question)), isEmpty);
+    final receipt = hits.single.receipt;
+    Future<String> ask(mem.ProjectRecallQuery q, List<String> choices) async {
+      final id = await api.prepareLocal();
+      final response = await mem.askCodexWithRecall(
+        handle: api.handle,
+        requestId: id,
+        modelId: model.modelId,
+        protocol: 'chat_completions',
+        query: q,
+        receipts: choices,
+      );
+      expect(response.requestId, id);
+      expect(response.route.location, 'managed');
+      expect(response.route.identity, model.modelId);
+      return response.text;
+    }
+
+    await expectLater(
+      ask(query(current, 'Changed verification question'), [receipt]),
+      denied,
+    );
+    await expectLater(ask(approved, [receipt, receipt]), denied);
+    if (Platform.environment.containsKey('ORANGE_CODEX_BIN')) {
+      final answer = await ask(approved, [receipt]);
+      expect(answer, contains('62459'));
+      expect(answer, isNot(contains('Excluded footer')));
+      debugPrint(
+        'RECALL_CODEX sessions=2 scope=local attribution=true stale=denied duplicate=denied',
+      );
+    }
     final input = ChatInput.compose(
       model.modelId,
       [],
@@ -246,7 +298,13 @@ void registerPersonalMemory(String stage, ChatGateway Function() get) {
       denied,
     );
     expect(await reference.valid(), isFalse);
+    await expectLater(find(approved), denied);
     await c.open(write: true);
+    await expectLater(ask(query(current, question), [receipt]), denied);
+    expect(
+      (await find(query(current, question))).single.receipt,
+      isNot(receipt),
+    );
     await c.readEntry(c.entries.single);
     expect(c.hasExcerpt, isFalse);
     expect(await reference.valid(), isFalse);
@@ -254,6 +312,7 @@ void registerPersonalMemory(String stage, ChatGateway Function() get) {
     await c.approve();
     expect(c.error, isNull);
     await expectLater(resolve(target), denied);
+    expect(await find(query(current, question)), isEmpty);
     await c.readEntry(c.entries.single);
     final beforeDelete = c.chatReference()!;
     final newBinding = await mem.bindGoalMemoryV2(

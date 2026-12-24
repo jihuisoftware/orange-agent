@@ -1,6 +1,7 @@
 //! One explicit personal memory excerpt per saved text goal. The association
 //! is project-local. A new session must supply fresh memory/source grants.
 use super::*;
+pub(crate) mod recall;
 use crate::host::runs::now;
 use api::{
     GoalMemoryCard as Card, GoalMemoryTarget as Target, MemoryExcerpt as Excerpt, MemorySelection,
