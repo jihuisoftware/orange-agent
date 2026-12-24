@@ -6,6 +6,15 @@ typedef PersonalIdentity = ({String userId, String ownerId});
 /// workspace references, history, attachments, credentials or model output.
 typedef PersonalDraft = ({String text, bool Function() current});
 
+/// Explicit selection only. The original session must still be readable
+/// before discovery, upload and spend. This object never leaves the UI.
+typedef PersonalExcerpt = ({
+  String text,
+  int count,
+  bool Function() current,
+  Future<bool> Function() verify,
+});
+
 /// A choice in the local picker grants neither catalog nor upload access.
 enum SharedTaskSource { friends, public }
 

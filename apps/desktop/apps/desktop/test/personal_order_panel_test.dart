@@ -648,7 +648,7 @@ class Orders implements RustLibApi {
       throw const BridgeError(code: 'ORDER_UNCONFIRMED', correlationId: 'x');
     }
     if (pending != null) return pending!.future;
-    if (continuation)
+    if (continuation) {
       return const OrderReceipt(
         invocationId: 'second-request',
         jobId: 'job-2',
@@ -656,6 +656,7 @@ class Orders implements RustLibApi {
         execution: 'queued',
         settlement: 'pending',
       );
+    }
     return receipt;
   }
 
@@ -710,6 +711,7 @@ void main() {
     bool previousPending = false,
     SharedTaskSource? source,
     PersonalDraft? Function()? draft,
+    PersonalExcerpt? Function()? excerpt,
     VoidCallback? topup,
   }) async {
     final api = Orders()
@@ -750,6 +752,7 @@ void main() {
             child: PersonalOrderPanel(
               handle: 'host',
               workbenchDraft: draft,
+              workbenchExcerpt: excerpt,
               onCheckout: topup,
               otherIdentity: () => api.other,
             ),
@@ -1035,6 +1038,47 @@ void main() {
       await t.pumpAndSettle();
       expect(key('exact-input'), findsOneWidget);
       current = false;
+      await tap(t, key('upload'));
+      await t.pumpAndSettle();
+      expect(key('exact-input'), findsNothing);
+      expect(api.uploads, 0);
+      expect(api.submits, 0);
+      await finish(t);
+    },
+  );
+  testWidgets(
+    'selected local turns require explicit import and fresh read before upload',
+    (t) async {
+      var reads = 0;
+      var valid = true;
+      final api = await start(
+        t,
+        excerpt: () => (
+          text: '请总结这一段文本',
+          count: 1,
+          current: () => true,
+          verify: () async {
+            reads++;
+            return valid;
+          },
+        ),
+      );
+      expect(reads, 0);
+      await tap(t, key('import-excerpt'));
+      await t.pumpAndSettle();
+      expect(reads, 1);
+      expect(t.widget<TextField>(key('prompt')).readOnly, true);
+      expect(api.uploads, 0);
+      await tap(t, find.text('推理设备地区'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('日本').last);
+      await t.pumpAndSettle();
+      await t.enterText(key('ceiling'), '300');
+      await tap(t, key('preview'));
+      await t.pumpAndSettle();
+      expect(key('exact-input'), findsOneWidget);
+      expect(reads, greaterThan(1));
+      valid = false;
       await tap(t, key('upload'));
       await t.pumpAndSettle();
       expect(key('exact-input'), findsNothing);

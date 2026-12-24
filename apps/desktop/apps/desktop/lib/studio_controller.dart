@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import 'chat_gateway.dart';
+import 'personal_inference.dart';
 import 'studio_context.dart';
 import 'src/rust/api/host.dart' show BridgeError, HostWorkspaceRef;
 import 'src/rust/api/studio.dart';
@@ -49,7 +50,7 @@ class StudioController extends ChangeNotifier {
         if (!active()) return;
         if (next != null &&
             next.length > preview.length &&
-            next.startsWith(preview)) {
+            InferenceStream.prefix(preview, next) == next) {
           preview = next;
           notifyListeners();
         } else if (next == null && preview.isNotEmpty) {
@@ -446,6 +447,7 @@ class StudioController extends ChangeNotifier {
     OwnedReview? preview;
     var dispatched = false;
     try {
+      final input = SessionInput(value, text, plan.selection);
       final result = lookup != null
           ? await reviewStudioLookup(
               handle: handle,
@@ -456,15 +458,7 @@ class StudioController extends ChangeNotifier {
               question: text.trim(),
               roots: lookup,
             )
-          : await reviewStudioDevice(
-              handle: handle,
-              id: head.id,
-              revision: head.revision,
-              peer: device.peer,
-              modelSha256: device.modelSha256,
-              question: text.trim(),
-              selection: plan.selection,
-            );
+          : await PairedTurn(input, device).run(handle);
       preview = result;
       if (!live(n)) return;
       if (device.state != 'ready' ||
@@ -480,13 +474,6 @@ class StudioController extends ChangeNotifier {
       }
       // The send gesture authorizes exactly the visible destination, question
       // and selected turns. Never use a later editor or model selection.
-      final expected = StringBuffer();
-      for (final i in plan.selection.ordinals) {
-        final t = value.turns[i - 1];
-        expected.write('用户：${t.question}\n助手：${t.answer}\n\n');
-      }
-      if (expected.isNotEmpty) expected.write('用户：');
-      expected.write(text.trim());
       if (lookup != null) {
         if (!result.question!.endsWith('\n${text.trim()}') ||
             !await approveLookup!(result) ||
@@ -494,7 +481,7 @@ class StudioController extends ChangeNotifier {
             projectId != lookup.project) {
           return;
         }
-      } else if (result.question != expected.toString()) {
+      } else if (result.question != input.payload) {
         notice = '待发送内容有变化，未发送。';
         return;
       }
@@ -634,8 +621,8 @@ class StudioController extends ChangeNotifier {
       }
       if (progress.phase == 'cancelling') stopping = true;
       final delta = progress.preview;
-      if (!stopping && delta != null && delta.startsWith(preview)) {
-        preview = delta;
+      if (!stopping && delta != null) {
+        preview = InferenceStream.prefix(preview, delta);
       }
       notifyListeners();
       await Future<void>.delayed(const Duration(milliseconds: 180));
@@ -701,15 +688,11 @@ class StudioController extends ChangeNotifier {
     }
     request = id;
     unawaited(_follow(n, id));
-    final reply = await sendStudioTurn(
-      handle: handle,
-      id: head.id,
-      revision: head.revision,
-      requestId: id,
-      modelId: model!.modelId,
-      question: text.trim(),
-      selection: plan.selection,
-    );
+    final reply = await LocalTurn(
+      SessionInput(value, text, plan.selection),
+      model!.modelId,
+      id,
+    ).run(handle);
     if (live(n)) {
       _clearStream();
       room = reply;

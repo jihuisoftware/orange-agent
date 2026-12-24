@@ -18,8 +18,10 @@ class PersonalAccountArea extends StatefulWidget {
     super.key,
     required this.handle,
     this.workbenchDraft,
+    this.workbenchExcerpt,
   });
   final PersonalDraft? Function()? workbenchDraft;
+  final PersonalExcerpt? Function()? workbenchExcerpt;
   final String handle;
   @override
   State<PersonalAccountArea> createState() => PersonalAccountAreaState();
@@ -108,6 +110,7 @@ class PersonalAccountAreaState extends State<PersonalAccountArea> {
       PersonalOrderPanel(
         key: _orders,
         workbenchDraft: widget.workbenchDraft,
+        workbenchExcerpt: widget.workbenchExcerpt,
         onCheckout: showCheckout,
         handle: widget.handle,
         otherIdentity: () =>

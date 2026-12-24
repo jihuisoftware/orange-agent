@@ -70,217 +70,227 @@ class _StudioActivityState extends State<StudioActivity> {
     final project = c.project;
     final workspace = widget.workspace;
     final section = PersonalNavigation.current(context);
-    return Material(
-      color: colors.surfaceContainerLow,
-      child: ListView(
-        primary: false,
-        padding: const EdgeInsets.all(14),
-        children: [
-          Row(
-            children: [
-              Expanded(child: Text('任务进度', style: theme.textTheme.titleMedium)),
-              IconButton(
-                tooltip: '收起任务进度',
-                onPressed: widget.close,
-                icon: const Icon(Icons.close, size: 18),
-              ),
-            ],
+    final body = ListView(
+      primary: false,
+      padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+      children: [
+        if (project != null && !project.locked && !c.hidden)
+          RecoveryIndex(
+            key: ValueKey((
+              'resume',
+              project.id,
+              project.revision,
+              room?.head.id,
+              workspace,
+            )),
+            handle: c.handle,
+            project: project,
+            current: () =>
+                mounted &&
+                !c.busy &&
+                !c.hidden &&
+                c.project == project &&
+                c.live(c.generation),
+            sources: widget.onSources,
+            goal: widget.goalSession == null
+                ? null
+                : (row) {
+                    if (widget.goalSession!.select(c.handle, row)) {
+                      go(PersonalSection.goal);
+                    }
+                  },
+            mission: widget.goalSession == null
+                ? null
+                : (row) {
+                    if (widget.goalSession!.selectMission(c.handle, row)) {
+                      go(PersonalSection.goal);
+                    }
+                  },
+            run: agent == null || workspace == null
+                ? null
+                : (row) async {
+                    if (row.workspaceId != workspace.workspaceId ||
+                        agent.busy ||
+                        agent.cancelling ||
+                        (agent.active && agent.runId != row.runId)) {
+                      return;
+                    }
+                    await agent.load(
+                      row.runId,
+                      reopen: true,
+                      expectedWorkspace: workspace.workspaceId,
+                      observedSummary: row,
+                    );
+                    if (!mounted ||
+                        c.hidden ||
+                        c.project != project ||
+                        agent.runId != row.runId) {
+                      return;
+                    }
+                    go(
+                      row.phase == 'recovery_required'
+                          ? PersonalSection.recovery
+                          : PersonalSection.task,
+                    );
+                  },
+            batch: workspace == null || widget.onProjectDraft == null
+                ? null
+                : () {
+                    widget.onProjectDraft!((
+                      handle: c.handle,
+                      project: project.id,
+                      revision: project.revision,
+                      workspace: workspace,
+                      tests: const [],
+                      text: '',
+                      origin: null,
+                      checkpoint: null,
+                    ));
+                  },
           ),
-          const Divider(),
-          if (project != null && !project.locked && !c.hidden)
-            RecoveryIndex(
+        Text('当前会话', style: theme.textTheme.labelLarge),
+        const SizedBox(height: 8),
+        Text(
+          c.sending
+              ? (c.stopping
+                    ? '正在停止'
+                    : c.preview.isEmpty
+                    ? (c.deviceTurn ? '等待设备回答' : '等待本机模型')
+                    : '生成中 · ${c.preview.runes.length} 个字符')
+              : room?.head.unconfirmed == true
+              ? '上次回答未确认'
+              : c.busy
+              ? '正在核对记录'
+              : '${room?.head.turnCount ?? 0} 轮完整问答',
+        ),
+        const SizedBox(height: 6),
+        Text(
+          widget.deviceLabel ??
+              (widget.ready
+                  ? (widget.coder ? '本机代码模型已连接' : '本机通用模型已连接')
+                  : '本机模型未就绪'),
+          style: theme.textTheme.bodySmall,
+        ),
+        if (c.sending)
+          TextButton(
+            onPressed: c.stopping ? null : c.stop,
+            child: const Text('停止本次回答'),
+          ),
+        if (widget.onTools != null)
+          TextButton.icon(
+            key: const ValueKey('studio-tools'),
+            onPressed: c.busy ? null : widget.onTools,
+            icon: const Icon(Icons.handyman_outlined, size: 18),
+            label: const Text('项目工具与插件'),
+          ),
+        if (widget.onSources != null)
+          TextButton.icon(
+            key: const ValueKey('studio-sources'),
+            onPressed: c.busy ? null : widget.onSources,
+            icon: const Icon(Icons.library_books_outlined, size: 18),
+            label: const Text('项目摘要与引用'),
+          ),
+        const Divider(height: 28),
+        Text('关联工作区任务', style: theme.textTheme.labelLarge),
+        const SizedBox(height: 8),
+        if (agent != null)
+          ListenableBuilder(
+            listenable: agent,
+            builder: (context, _) {
+              final run = agent.view;
+              if (run == null ||
+                  c.project?.locked != false ||
+                  run.workspaceId != c.project?.workspaceId ||
+                  !widget.studio.live(c.generation)) {
+                return const Text('暂无此项目的当前任务');
+              }
+              return TaskProgress(
+                view: run,
+                open: () => go(
+                  run.phase == 'recovery_required'
+                      ? PersonalSection.recovery
+                      : PersonalSection.task,
+                ),
+              );
+            },
+          ),
+        const Divider(height: 28),
+        if (project != null &&
+            project.workspaceId != null &&
+            !c.hidden &&
+            (section == null || section == PersonalSection.studio)) ...[
+          if (project.locked ||
+              workspace == null ||
+              workspace.workspaceId != project.workspaceId ||
+              !workspace.permissionActive ||
+              !workspace.sessionAccess ||
+              workspace.sessionToken == null)
+            const Text('编程目标已隐藏，请先恢复关联目录的访问权限。')
+          else
+            ProjectActivity(
               key: ValueKey((
-                'resume',
+                c.handle,
                 project.id,
                 project.revision,
-                room?.head.id,
                 workspace,
+                room?.head.id,
               )),
               handle: c.handle,
               project: project,
-              current: () =>
-                  mounted &&
-                  !c.busy &&
-                  !c.hidden &&
-                  c.project == project &&
-                  c.live(c.generation),
-              sources: widget.onSources,
-              goal: widget.goalSession == null
-                  ? null
-                  : (row) {
-                      if (widget.goalSession!.select(c.handle, row)) {
-                        go(PersonalSection.goal);
-                      }
-                    },
-              mission: widget.goalSession == null
-                  ? null
-                  : (row) {
-                      if (widget.goalSession!.selectMission(c.handle, row)) {
-                        go(PersonalSection.goal);
-                      }
-                    },
-              run: agent == null || workspace == null
-                  ? null
-                  : (row) async {
-                      if (row.workspaceId != workspace.workspaceId ||
-                          agent.busy ||
-                          agent.cancelling ||
-                          (agent.active && agent.runId != row.runId)) {
-                        return;
-                      }
-                      await agent.load(
-                        row.runId,
-                        reopen: true,
-                        expectedWorkspace: workspace.workspaceId,
-                        observedSummary: row,
-                      );
-                      if (!mounted ||
-                          c.hidden ||
-                          c.project != project ||
-                          agent.runId != row.runId) {
-                        return;
-                      }
-                      go(
-                        row.phase == 'recovery_required'
-                            ? PersonalSection.recovery
-                            : PersonalSection.task,
-                      );
-                    },
-              batch: workspace == null || widget.onProjectDraft == null
-                  ? null
-                  : () {
-                      widget.onProjectDraft!((
-                        handle: c.handle,
-                        project: project.id,
-                        revision: project.revision,
-                        workspace: workspace,
-                        tests: const [],
-                        text: '',
-                        origin: null,
-                        checkpoint: null,
-                      ));
-                    },
-            ),
-          Text('当前会话', style: theme.textTheme.labelLarge),
-          const SizedBox(height: 8),
-          Text(
-            c.sending
-                ? (c.stopping
-                      ? '正在停止'
-                      : c.preview.isEmpty
-                      ? (c.deviceTurn ? '等待设备回答' : '等待本机模型')
-                      : '生成中 · ${c.preview.runes.length} 个字符')
-                : room?.head.unconfirmed == true
-                ? '上次回答未确认'
-                : c.busy
-                ? '正在核对记录'
-                : '${room?.head.turnCount ?? 0} 轮完整问答',
-          ),
-          const SizedBox(height: 6),
-          Text(
-            widget.deviceLabel ??
-                (widget.ready
-                    ? (widget.coder ? '本机代码模型已连接' : '本机通用模型已连接')
-                    : '本机模型未就绪'),
-            style: theme.textTheme.bodySmall,
-          ),
-          if (c.sending)
-            TextButton(
-              onPressed: c.stopping ? null : c.stop,
-              child: const Text('停止本次回答'),
-            ),
-          if (widget.onTools != null)
-            TextButton.icon(
-              key: const ValueKey('studio-tools'),
-              onPressed: c.busy ? null : widget.onTools,
-              icon: const Icon(Icons.handyman_outlined, size: 18),
-              label: const Text('项目工具与插件'),
-            ),
-          if (widget.onSources != null)
-            TextButton.icon(
-              key: const ValueKey('studio-sources'),
-              onPressed: c.busy ? null : widget.onSources,
-              icon: const Icon(Icons.library_books_outlined, size: 18),
-              label: const Text('项目摘要与引用'),
+              workspace: workspace,
+              open: widget.onProjectDesk,
+              input: widget.projectInput,
+              copy: widget.onProjectDraft,
             ),
           const Divider(height: 28),
-          Text('关联工作区任务', style: theme.textTheme.labelLarge),
-          const SizedBox(height: 8),
-          if (agent != null)
-            ListenableBuilder(
-              listenable: agent,
-              builder: (context, _) {
-                final run = agent.view;
-                if (run == null ||
-                    c.project?.locked != false ||
-                    run.workspaceId != c.project?.workspaceId ||
-                    !widget.studio.live(c.generation)) {
-                  return const Text('暂无此项目的当前任务');
-                }
-                return TaskProgress(
-                  view: run,
-                  open: () => go(
-                    run.phase == 'recovery_required'
-                        ? PersonalSection.recovery
-                        : PersonalSection.task,
-                  ),
-                );
-              },
-            ),
-          const Divider(height: 28),
-          if (project != null &&
-              project.workspaceId != null &&
-              !c.hidden &&
-              (section == null || section == PersonalSection.studio)) ...[
-            if (project.locked ||
-                workspace == null ||
-                workspace.workspaceId != project.workspaceId ||
-                !workspace.permissionActive ||
-                !workspace.sessionAccess ||
-                workspace.sessionToken == null)
-              const Text('编程目标已隐藏，请先恢复关联目录的访问权限。')
-            else
-              ProjectActivity(
-                key: ValueKey((
-                  c.handle,
-                  project.id,
-                  project.revision,
-                  workspace,
-                  room?.head.id,
-                )),
-                handle: c.handle,
-                project: project,
-                workspace: workspace,
-                open: widget.onProjectDesk,
-                input: widget.projectInput,
-                copy: widget.onProjectDraft,
-              ),
-            const Divider(height: 28),
-          ],
-          DevicePlanCenter(
-            key: ValueKey(('device-plans', c.handle)),
-            handle: c.handle,
-            toWorkspaceDraft: widget.toWorkspaceDraft,
-          ),
-          const Divider(height: 28),
-          if (widget.missions != null &&
-              widget.goalSession != null &&
-              widget.missions!.handle == c.handle) ...[
-            MissionActivity(
-              key: ValueKey((widget.missions, widget.goalSession)),
-              driver: widget.missions!,
-              session: widget.goalSession!,
-              modelReady: widget.ready && !widget.coder,
-              open: () => go(PersonalSection.goal),
-            ),
-            const Divider(height: 28),
-          ],
-          _TextGoals(
-            key: ValueKey(('text-goals', c.handle)),
-            studio: c,
-            session: widget.goalSession,
+        ],
+        DevicePlanCenter(
+          key: ValueKey(('device-plans', c.handle)),
+          handle: c.handle,
+          toWorkspaceDraft: widget.toWorkspaceDraft,
+        ),
+        const Divider(height: 28),
+        if (widget.missions != null &&
+            widget.goalSession != null &&
+            widget.missions!.handle == c.handle) ...[
+          MissionActivity(
+            key: ValueKey((widget.missions, widget.goalSession)),
+            driver: widget.missions!,
+            session: widget.goalSession!,
+            modelReady: widget.ready && !widget.coder,
             open: () => go(PersonalSection.goal),
           ),
+          const Divider(height: 28),
+        ],
+        _TextGoals(
+          key: ValueKey(('text-goals', c.handle)),
+          studio: c,
+          session: widget.goalSession,
+          open: () => go(PersonalSection.goal),
+        ),
+      ],
+    );
+    return Material(
+      color: colors.surfaceContainerLow,
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 6, 6, 0),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text('任务进度', style: theme.textTheme.titleMedium),
+                ),
+                IconButton(
+                  tooltip: '收起任务进度',
+                  onPressed: widget.close,
+                  icon: const Icon(Icons.close, size: 18),
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+          Expanded(child: body),
         ],
       ),
     );

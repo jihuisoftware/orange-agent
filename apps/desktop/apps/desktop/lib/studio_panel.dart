@@ -17,7 +17,8 @@ import 'studio_lookup.dart';
 import 'text_goal_session.dart';
 import 'mission_driver.dart';
 import 'personal_navigation.dart';
-import 'personal_identity.dart' show PersonalDraft, SharedTaskSource;
+import 'personal_identity.dart'
+    show PersonalDraft, PersonalExcerpt, SharedTaskSource;
 import 'project_progress.dart';
 import 'run_phase.dart';
 import 'src/rust/api/host.dart';
@@ -30,6 +31,7 @@ import 'studio_markdown.dart';
 import 'research/desk.dart';
 import 'studio_model_picker.dart';
 import 'studio_queue.dart';
+import 'personal_inference.dart';
 
 /// Persistent local chats are deliberately separate from device and tool sessions.
 class StudioPanel extends StatefulWidget {
@@ -190,22 +192,15 @@ class StudioPanelState extends State<StudioPanel> {
       }
       final room = c.room!;
       final generation = c.generation;
-      final selection = plan.selection;
-      final parts = StringBuffer();
-      for (final index in selection.ordinals) {
-        final turn = room.turns[index - 1];
-        parts.write('用户：${turn.question}\n助手：${turn.answer}\n\n');
-      }
-      if (parts.isNotEmpty) parts.write('用户：');
-      parts.write(text.trim());
+      final input = SessionInput(room, text, plan.selection);
       final order = await showDialog<JobOrder>(
         context: context,
         builder: (_) => ReviewQueuedTurn(
           route: target == null
               ? pickerLabel
               : '$deviceName · ${target.endpoint}',
-          input: parts.toString(),
-          limit: selection.outputLimit,
+          input: input.payload,
+          limit: input.selection.outputLimit,
           parents: queue.jobs
               .where(
                 (j) =>
@@ -227,13 +222,10 @@ class StudioPanelState extends State<StudioPanel> {
           target == null && connection?.modelId != local) {
         return;
       }
-      await enqueueStudioJob(
-        handle: c.handle,
-        id: room.head.id,
-        revision: room.head.revision,
+      await input.enqueue(
+        c.handle,
+        localId: local,
         device: target,
-        modelId: local,
-        selection: selection,
         priority: order.priority,
         after: order.after,
       );
@@ -568,6 +560,7 @@ class StudioPanelState extends State<StudioPanel> {
         c.room?.head.id == room &&
         c.project?.locked == false &&
         c.room?.head.unconfirmed != true &&
+        activeJob == null &&
         c.room?.head.archived != true &&
         c.project?.workspaceId == folder &&
         (folder == null ||
@@ -582,6 +575,48 @@ class StudioPanelState extends State<StudioPanel> {
     return text.trim().isNotEmpty && current()
         ? (text: text, current: current)
         : null;
+  }
+
+  PersonalExcerpt? shareableExcerpt() {
+    final base = shareableDraft();
+    final room = c.room;
+    final selected = choices.manual;
+    if (base == null || room == null || selected == null || selected.isEmpty) {
+      return null;
+    }
+    final plan = choices.plan(room.turns, base.text);
+    if (!plan.valid) return null;
+    final input = SessionInput(room, base.text, plan.selection);
+    final refs = input.selection.ordinals;
+    // Remote replies use their original result grant, never a studio copy.
+    if (refs.any(
+      (i) => !const {
+        'chat_completions',
+        'responses',
+      }.contains(room.turns[i - 1].usage?.selection.protocol),
+    )) {
+      return null;
+    }
+    bool current() =>
+        base.current() &&
+        c.room?.head == room.head &&
+        choices.manual?.length == refs.length &&
+        refs.every((i) => choices.manual?.contains(i) == true);
+    Future<bool> verify() async {
+      if (!current()) return false;
+      final fresh = await openStudioSession(handle: c.handle, id: room.head.id);
+      return current() &&
+          fresh.head == room.head &&
+          SessionInput(fresh, base.text, input.selection).payload ==
+              input.payload;
+    }
+
+    return (
+      text: input.payload,
+      count: refs.length,
+      current: current,
+      verify: verify,
+    );
   }
 
   Future<void> chooseModel() async {

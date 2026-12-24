@@ -197,7 +197,7 @@ class _WorkbenchHeader extends StatelessWidget {
         Row(
           children: [
             if (workbench &&
-                (desktop ? width > 865 * scale : width > 385 * scale)) ...[
+                (desktop ? width > 865 * scale : width > 570 * scale)) ...[
               const Icon(
                 Icons.bubble_chart_rounded,
                 size: 28,

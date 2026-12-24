@@ -572,6 +572,7 @@ class _LocalAgentShellState extends State<LocalAgentShell>
           child: PersonalAccountArea(
             key: accountPanel,
             workbenchDraft: () => workbench.currentState?.shareableDraft(),
+            workbenchExcerpt: () => workbench.currentState?.shareableExcerpt(),
             handle: widget.host.handle,
           ),
         ),

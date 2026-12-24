@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'personal_identity.dart';
-import 'src/rust/api/gateway.dart' show codexSharedOffers;
+import 'personal_inference.dart';
 import 'src/rust/api/extensions.dart' show ExtensionComputeInput;
 import 'delivery_review_panel.dart';
 import 'order_offers.dart';
@@ -30,6 +30,7 @@ class PersonalOrderPanel extends StatefulWidget {
     this.extensionOnly = false,
     this.extensionInput,
     this.workbenchDraft,
+    this.workbenchExcerpt,
     this.onCheckout,
   });
   final String handle;
@@ -37,6 +38,7 @@ class PersonalOrderPanel extends StatefulWidget {
   final bool extensionOnly;
   final ExtensionComputeInput? extensionInput;
   final PersonalDraft? Function()? workbenchDraft;
+  final PersonalExcerpt? Function()? workbenchExcerpt;
   final VoidCallback? onCheckout;
   @override
   State<PersonalOrderPanel> createState() => PersonalOrderPanelState();
@@ -87,7 +89,54 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
   static const _maxLookups = 3;
   TextResultKey? _selected;
   _Mode _mode = _Mode.order;
-  PersonalDraft? _imported;
+  ({String text, bool Function() current})? _imported;
+  PersonalExcerpt? _excerpt;
+  bool get _hasSource => _follow != null || _excerpt != null;
+
+  Future<void> _importExcerpt() async {
+    if (_busy ||
+        _sending ||
+        _imported != null ||
+        _follow != null ||
+        widget.extensionOnly ||
+        !_compatible() ||
+        _prompt.text.isNotEmpty ||
+        _draft != null ||
+        _quote != null) {
+      return;
+    }
+    final selected = widget.workbenchExcerpt?.call();
+    final epoch = _epoch;
+    if (selected == null ||
+        !selected.current() ||
+        selected.count < 1 ||
+        selected.count > 8 ||
+        utf8.encode(selected.text).length > 3000) {
+      setState(() => _notice = '请在项目会话的上下文中手动勾选本机问答，并填写本轮问题。');
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      if (!await selected.verify() || !selected.current() || !_compatible()) {
+        throw StateError('source changed');
+      }
+      if (!_current(epoch)) return;
+      if (_prompt.text.isNotEmpty || _draft != null || _quote != null) {
+        throw StateError('new draft');
+      }
+      setState(() {
+        _excerpt = selected;
+        _imported = (text: selected.text, current: selected.current);
+        _prompt.text = selected.text;
+        _notice = '已带入手动选择的 ${selected.count} 轮本机问答与本次问题。尚未上传，请核对全部内容。';
+      });
+    } catch (_) {
+      if (_current(epoch)) setState(() => _notice = '原会话或权限已变化，未导入。');
+    } finally {
+      if (_current(epoch)) setState(() => _busy = false);
+    }
+  }
+
   // A continuation holds only a result grant and a source fingerprint.
   // Never keep the old answer on a login screen or in order history.
   ({JobLogin reader, TextResultKey key, String commit, String digest})? _follow;
@@ -137,6 +186,18 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
   }
 
   Future<String> _payload(String question) async {
+    if (_excerpt case final selected?) {
+      if (_follow != null ||
+          !selected.current() ||
+          question != selected.text ||
+          !await selected.verify() ||
+          _excerpt != selected ||
+          !selected.current() ||
+          !_compatible()) {
+        throw StateError('source changed');
+      }
+      return selected.text;
+    }
     final source = _follow;
     if (source == null) return question;
     if (!_compatible() ||
@@ -164,7 +225,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
   }
 
   Future<bool> _recheck(int at, OrderDraft draft) async {
-    if (_follow == null) return _current(at);
+    if (!_hasSource) return _current(at);
     try {
       final text = await _payload(_prompt.text);
       if (!_current(at)) return false;
@@ -178,11 +239,11 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
 
   void _watchFollow(OrderDraft draft) {
     _followCheck?.cancel();
-    if (_follow == null) return;
+    if (!_hasSource) return;
     _followCheck = Timer(const Duration(seconds: 6), () async {
-      if (!mounted || _draft != draft || _follow == null) return;
+      if (!mounted || _draft != draft || !_hasSource) return;
       if (!_busy) await _recheck(_epoch, draft);
-      if (mounted && _draft == draft && _follow != null) _watchFollow(draft);
+      if (mounted && _draft == draft && _hasSource) _watchFollow(draft);
     });
   }
 
@@ -416,6 +477,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     _releaseFollow(oldHandle);
     _codex = false;
     _imported = null;
+    _excerpt = null;
     _shortfall = false;
     ++_epoch;
     _expiry?.cancel();
@@ -940,16 +1002,13 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         return;
       }
       final binding = (fresh.connectionGeneration, fresh.streamId);
-      if (fresh.receipt.jobId != key.jobId ||
-          fresh.receipt.invocationId != key.invocationId ||
-          (_streamBinding != null && _streamBinding != binding) ||
-          (_commitPending && fresh.committed == null) ||
-          (fresh.temporary != null &&
-              (fresh.receipt.execution != 'running' ||
-                  fresh.attemptId == null ||
-                  fresh.previewSeq == null)) ||
-          (fresh.receipt.execution == 'succeeded') !=
-              (fresh.committed != null)) {
+      if (!InferenceStream.matches(
+        key,
+        fresh,
+        binding: _streamBinding,
+        commitPending: _commitPending,
+        committed: _frame?.committed,
+      )) {
         _leaveStream(key, message: '预览与原任务不一致，已清除内容。', phase: 'mismatch');
         return;
       }
@@ -1385,12 +1444,11 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     final draft = _draft!;
     _watchFollow(draft);
     try {
-      final discover = _codex ? codexSharedOffers : discoverScopedTextOffers;
-      final offers = await discover(
-        handle: widget.handle,
-        pairingHandle: _ref,
-        draft: draft,
-      );
+      final offers = await SharedSearch(
+        draft,
+        _ref,
+        codex: _codex,
+      ).run(widget.handle);
       if (!_current(epoch)) return;
       if (!_compatible() ||
           offers.isEmpty ||
@@ -1594,7 +1652,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     if (draft == null) return;
     final epoch = ++_epoch;
     setState(() => _busy = true);
-    if ((_follow != null && !await _recheck(epoch, draft)) ||
+    if ((_hasSource && !await _recheck(epoch, draft)) ||
         !_current(epoch) ||
         !_draftIsCurrent()) {
       return;
@@ -1607,6 +1665,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     _countdown?.cancel();
     setState(() {
       _imported = null;
+      _excerpt = null;
       _sending = true;
       _busy = true;
       _offers = const [];
@@ -2141,11 +2200,25 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
               ? _importDraft
               : () => setState(() {
                   _imported = null;
+                  _excerpt = null;
                   _prompt.clear();
                   _notice = null;
                 }),
           icon: Icon(_imported == null ? Icons.note_add_outlined : Icons.clear),
           label: Text(_imported == null ? "带入当前会话草稿" : "移除草稿副本"),
+        ),
+      ),
+    if (_follow == null &&
+        !widget.extensionOnly &&
+        widget.workbenchExcerpt != null &&
+        _imported == null)
+      Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton.icon(
+          key: const ValueKey('order-import-excerpt'),
+          onPressed: _busy || _prompt.text.isNotEmpty ? null : _importExcerpt,
+          icon: const Icon(Icons.checklist),
+          label: const Text('带入手动勾选的本机问答和草稿'),
         ),
       ),
     TextField(
