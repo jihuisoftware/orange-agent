@@ -317,6 +317,15 @@ class _LocalAgentShellState extends State<LocalAgentShell>
     });
   }
 
+  bool _stagePersonalDraft(String question, String answer) {
+    if (memoryPanel.currentState?.stagePersonalDraft(question, answer) !=
+        true) {
+      return false;
+    }
+    PersonalNavigation.jumpTo(context, PersonalSection.memory);
+    return true;
+  }
+
   Widget _studio() {
     Widget home() => StudioPanel(
       chooseFolder: Platform.isMacOS
@@ -346,6 +355,7 @@ class _LocalAgentShellState extends State<LocalAgentShell>
               }),
             ),
       memoryReference: memory.chatReference,
+      stageLesson: _stagePersonalDraft,
       memoryAccess: () =>
           memory.scope?.shared == false ? memory.selection : null,
       knowledgeReference: () => knowledgePanel.currentState?.chatReference(),
@@ -470,17 +480,7 @@ class _LocalAgentShellState extends State<LocalAgentShell>
             },
             gateway: ChatGateway(widget.host.handle),
             memory: memory.chatReference,
-            toMemory: (question, answer) {
-              if (memoryPanel.currentState?.stagePersonalDraft(
-                    question,
-                    answer,
-                  ) !=
-                  true) {
-                return false;
-              }
-              PersonalNavigation.jumpTo(context, PersonalSection.memory);
-              return true;
-            },
+            toMemory: _stagePersonalDraft,
             knowledge: () => knowledgePanel.currentState?.chatReference(),
           ),
         ),

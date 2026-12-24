@@ -1,6 +1,7 @@
 //! Extractive recall over the current project's approved memory bindings.
 //! Only the selected source ranges travel to the local engine. No other index,
 //! generated summaries, persistent prompt copies, or cross-project fallbacks.
+mod concepts;
 use super::*;
 use crate::api::{
     gateway::TextReceipt,
@@ -87,6 +88,7 @@ fn candidates(host: &Host, rt: &Runtime, q: &Query) -> Result<Context> {
         return Err(stale());
     }
     let terms = tokens(text);
+    let concepts = concepts::Query::new(text);
     selected(host, &q.selection)?;
     let mut db = database(host)?;
     let c = db.transaction().map_err(storage)?;
@@ -126,6 +128,7 @@ fn candidates(host: &Host, rt: &Runtime, q: &Query) -> Result<Context> {
             .iter()
             .map(|word| 2 * usize::from(body.contains(word)) + usize::from(title.contains(word)))
             .sum::<usize>();
+        let weight = weight * 16 + 2 * concepts.score(&body) + concepts.score(&title);
         if !link.pinned && weight == 0 {
             continue;
         }
@@ -148,7 +151,8 @@ fn candidates(host: &Host, rt: &Runtime, q: &Query) -> Result<Context> {
     let mut left = MAX_BYTES;
     let mut count = ranked.len();
     for (pinned, _, target, goal_title, link, mut value) in ranked {
-        let (offset, segment) = window(&value.text, &terms, left / count);
+        let anchors = concepts.anchors(&terms, &value.text);
+        let (offset, segment) = window(&value.text, &anchors, left / count);
         let clipped = segment.len() != value.text.len();
         value.start_byte = value
             .start_byte
@@ -162,7 +166,7 @@ fn candidates(host: &Host, rt: &Runtime, q: &Query) -> Result<Context> {
         }
         let receipt = hash(
             serde_json::to_vec(&(
-                "recall-v1",
+                "recall-v2",
                 &q.project_id,
                 &q.project_revision,
                 &q.selection.session_token,

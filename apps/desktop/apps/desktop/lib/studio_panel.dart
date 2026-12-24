@@ -31,6 +31,7 @@ import 'studio_markdown.dart';
 import 'research/desk.dart';
 import 'studio_model_picker.dart';
 import 'studio_queue.dart';
+import 'session_lesson.dart';
 import 'personal_inference.dart';
 
 /// Persistent local chats are deliberately separate from device and tool sessions.
@@ -52,6 +53,7 @@ class StudioPanel extends StatefulWidget {
     this.chooseFolder,
     this.onProjectDraft,
     this.onSharedTask,
+    this.stageLesson,
     this.agent,
     this.goalSession,
     this.toWorkspaceDraft,
@@ -76,6 +78,7 @@ class StudioPanel extends StatefulWidget {
   chooseFolder;
   final ValueChanged<ProjectDraft>? onProjectDraft;
   final ValueChanged<SharedTaskSource>? onSharedTask;
+  final bool Function(String, String)? stageLesson;
   @override
   State<StudioPanel> createState() => StudioPanelState();
 }
@@ -540,6 +543,66 @@ class StudioPanelState extends State<StudioPanel> {
       activity = false;
     });
     await open(id);
+  }
+
+  Future<void> reviewLesson(SessionLesson lesson) async {
+    final room = c.room;
+    final project = c.project;
+    final generation = c.generation;
+    if (room == null ||
+        project == null ||
+        project.workspaceId != null ||
+        project.locked ||
+        widget.stageLesson == null ||
+        c.busy ||
+        c.hidden) {
+      return;
+    }
+    final accepted = await confirm(
+      '提炼第 ${lesson.ordinal} 轮经验',
+      '${lesson.question}\n\n${lesson.excerpt}\n\n这是本机模型回答的原文摘录，可能有误。将复制到独立的个人记忆草稿。保存后删除会话不会删除这份副本。',
+      '带入草稿',
+    );
+    if (!accepted ||
+        !mounted ||
+        !c.live(generation) ||
+        c.busy ||
+        c.project != project ||
+        c.room?.head != room.head) {
+      return;
+    }
+    try {
+      final fresh = await openStudioSession(handle: c.handle, id: room.head.id);
+      if (!mounted ||
+          !c.live(generation) ||
+          c.busy ||
+          c.project != project ||
+          fresh.head != room.head) {
+        return;
+      }
+      final latest = SessionLesson.from(fresh, lesson.ordinal - 1);
+      if (latest == null ||
+          latest.question != lesson.question ||
+          latest.excerpt != lesson.excerpt) {
+        throw StateError('source changed');
+      }
+      final source =
+          '摘自会话 ${room.head.id.substring(0, 8)} · 第 ${lesson.ordinal} 轮';
+      if (widget.stageLesson!(
+        latest.question,
+        '${latest.excerpt}\n\n$source',
+      )) {
+        return;
+      }
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(content: Text('请先在个人记忆中授权写入，并保存或清空已有编辑。')),
+      );
+    } catch (_) {
+      if (mounted && !c.hidden) {
+        ScaffoldMessenger.maybeOf(context)
+            ?.showSnackBar(const SnackBar(content: Text('原会话已变化，未复制内容。')));
+      }
+    }
   }
 
   PersonalDraft? shareableDraft() {
@@ -2155,6 +2218,15 @@ class StudioPanelState extends State<StudioPanel> {
                       );
                     }
                     final t = rows[index];
+                    final lesson =
+                        widget.stageLesson != null &&
+                            c.project?.workspaceId == null &&
+                            !locked &&
+                            !c.sending &&
+                            !c.hidden &&
+                            c.room != null
+                        ? SessionLesson.from(c.room!, index)
+                        : null;
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -2187,6 +2259,18 @@ class StudioPanelState extends State<StudioPanel> {
                                 style: TextStyle(fontWeight: FontWeight.w600),
                               ),
                             ),
+                            if (lesson != null)
+                              IconButton(
+                                key: ValueKey('studio-lesson-$index'),
+                                tooltip: '提炼为个人记忆草稿',
+                                onPressed: c.busy
+                                    ? null
+                                    : () => reviewLesson(lesson),
+                                icon: const Icon(
+                                  Icons.bookmark_add_outlined,
+                                  size: 17,
+                                ),
+                              ),
                             IconButton(
                               tooltip: '编辑问题并另开会话',
                               onPressed: c.busy

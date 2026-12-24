@@ -234,10 +234,17 @@ void registerPersonalMemory(String stage, ChatGateway Function() get) {
     expect(hits.single.excerpt, recalled);
     expect(hits.single.goalTitle, 'Weekly report');
     expect(hits.single.target, target);
+    final conceptHits = await find(query(current, '每周总结'));
+    expect(conceptHits.single.excerpt, recalled);
+    expect(conceptHits.single.receipt, isNot(hits.single.receipt));
     expect(await find(query(current, 'unrelated oranges')), isEmpty);
     final other = (await studioProjects(handle: api.handle))
         .singleWhere((p) => p.id == 'personal');
     expect(await find(query(other, question)), isEmpty);
+    expect(await find(query(other, '每周总结')), isEmpty);
+    debugPrint(
+      'CONCEPT_RECALL crossLanguage=true crossProject=false sourceBound=true',
+    );
     final receipt = hits.single.receipt;
     Future<String> ask(mem.ProjectRecallQuery q, List<String> choices) async {
       final id = await api.prepareLocal();
