@@ -59,6 +59,7 @@ def exercise(root, args, loopback=None):
     stages = ['project'] if args.project_runner else ['chat']
     if args.codex:
         stages = ['codex']
+        env['ORANGE_CODEX_RECHECK']='yes' if args.codex_recheck else 'no'
     if args.coding:
         stages = ['coding']
     if args.workspace_checks:
@@ -231,13 +232,16 @@ def main():
     parser.add_argument('--sdk-python', type=Path, help='Optional interpreter with the pinned MCP Python SDK 1.26.0')
     parser.add_argument('--missions', action='store_true', help='Exercise approved agent graphs through three desktop processes')
     parser.add_argument('--goal-restart', action='store_true', help='Use three separate desktop processes to test recovery')
+    parser.add_argument('--codex-recheck', type=Path, help='With --codex, validate an exact synthetic addition fix with this local Orange-Project binary')
     parser.add_argument('--codex', action='store_true', help='Isolated one-turn Codex app-server and the local 0.5B CPU fixture')
     parser.add_argument('--device')
     parser.add_argument('--endpoint')
     args = parser.parse_args()
+    if args.codex_recheck and not args.codex:
+        parser.error('--codex-recheck requires --codex')
     if args.codex:
         if not args.runtime or not os.environ.get("ORANGE_CODEX_BIN") or any(
-            v for k,v in vars(args).items() if k not in {"runtime","bridge","model_host","codex"}
+            v for k,v in vars(args).items() if k not in {"runtime","bridge","model_host","codex","codex_recheck"}
         ):
             parser.error("--codex requires ORANGE_CODEX_BIN and a standalone --runtime fixture")
     if args.references and (args.pair or args.studio or args.project_runner or args.extensions or args.resources or args.missions or args.memory or args.gateway or args.goal_restart or args.workspace_checks):
@@ -295,7 +299,10 @@ def main():
         else:
             if not args.model_host:
                 parser.error('--runtime requires --model-host')
-            if args.extensions:
+            if args.codex_recheck:
+                from codex_recheck import exercise as recheck
+                recheck(root,args.codex_recheck,lambda:local(root,args))
+            elif args.extensions:
                 from extensions_fixture import fixtures
                 with fixtures(root,args.sdk_python):
                     local(root,args)

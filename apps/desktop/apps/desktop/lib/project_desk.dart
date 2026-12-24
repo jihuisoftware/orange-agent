@@ -2086,6 +2086,9 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
               _ScopeEditor(
                 key: ValueKey(result!.fingerprint),
                 report: result!,
+                project: linkedProject,
+                handle: widget.handle,
+                scope: scope,
                 onPreview: (payload) => run('patch_set', patch: payload),
               ),
             ],

@@ -411,7 +411,37 @@ pub async fn ask_studio_references(
     question: String,
 ) -> Result<String, BridgeError> {
     studio::references::ask(
-        handle, project_id, scope, plan, request_id, model_id, question,
+        handle,
+        project_id,
+        scope,
+        plan,
+        request_id,
+        model_id,
+        studio::references::Question::Plain(question),
+    )
+    .await
+}
+
+/// Isolated local search over explicitly approved Studio excerpts only.
+/// This command never accepts a directory, executable, model URL or write grant.
+pub async fn search_studio_references(
+    handle: String,
+    project_id: String,
+    scope: HostWorkspaceRef,
+    plan: StudioReferencePlan,
+    request_id: String,
+    model_id: String,
+    question: String,
+    term: String,
+) -> Result<String, BridgeError> {
+    studio::references::ask(
+        handle,
+        project_id,
+        scope,
+        plan,
+        request_id,
+        model_id,
+        studio::references::Question::Search { question, term },
     )
     .await
 }

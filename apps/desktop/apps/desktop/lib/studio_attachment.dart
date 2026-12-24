@@ -9,7 +9,7 @@ import 'src/rust/api/studio.dart';
 import 'studio_markdown.dart';
 
 /// A temporary selection under one project grant. Neither excerpts nor answers
-/// are submitted to the saved conversation, a tool or a remote destination.
+/// are submitted to the saved conversation or a remote destination.
 class StudioAttachmentDialog extends StatefulWidget {
   const StudioAttachmentDialog({
     super.key,
@@ -29,6 +29,19 @@ class _StudioAttachmentDialogState extends State<StudioAttachmentDialog>
   static const maximum = 6;
   final path = TextEditingController();
   final question = TextEditingController();
+  final keyword = TextEditingController();
+  bool codex = false;
+  String get term => keyword.text.trim();
+  bool get validTerm =>
+      term.isNotEmpty &&
+      utf8.encode(term).length <= 128 &&
+      !RegExp(r'[\x00-\x1f\x7f-\x9f]').hasMatch(term);
+  List<int> get hits => [
+    for (final (index, file) in files.indexed)
+      if (validTerm && file.text.contains(term)) index,
+  ];
+  bool get canAsk =>
+      question.text.trim().isNotEmpty && !over && (!codex || hits.isNotEmpty);
   final scroll = ScrollController();
   List<String> matches = const [];
   StudioReferencePlan? selection;
@@ -69,6 +82,7 @@ class _StudioAttachmentDialogState extends State<StudioAttachmentDialog>
     reset();
     path.dispose();
     question.dispose();
+    keyword.dispose();
     scroll.dispose();
     super.dispose();
   }
@@ -108,6 +122,8 @@ class _StudioAttachmentDialogState extends State<StudioAttachmentDialog>
     asking = false;
     path.clear();
     question.clear();
+    keyword.clear();
+    codex = false;
   }
 
   void withdraw([String message = '文件内容或访问权限已变化。请重新选择文件。']) {
@@ -295,7 +311,9 @@ class _StudioAttachmentDialogState extends State<StudioAttachmentDialog>
   Future<void> ask() async {
     final bundle = selection;
     final text = question.text.trim();
-    if (busy || bundle == null || text.isEmpty || over || adding) return;
+    if (busy || bundle == null || !canAsk || adding) return;
+    final search = codex;
+    final approvedTerm = term;
     final gateway = widget.gateway;
     final n = start(infer: true);
     try {
@@ -307,15 +325,26 @@ class _StudioAttachmentDialogState extends State<StudioAttachmentDialog>
         return;
       }
       request = id;
-      final output = await askStudioReferences(
-        handle: handle,
-        projectId: widget.projectId,
-        scope: widget.scope,
-        plan: bundle,
-        requestId: id,
-        modelId: model.modelId,
-        question: text,
-      );
+      final output = search
+          ? await searchStudioReferences(
+              handle: handle,
+              projectId: widget.projectId,
+              scope: widget.scope,
+              plan: bundle,
+              requestId: id,
+              modelId: model.modelId,
+              question: text,
+              term: approvedTerm,
+            )
+          : await askStudioReferences(
+              handle: handle,
+              projectId: widget.projectId,
+              scope: widget.scope,
+              plan: bundle,
+              requestId: id,
+              modelId: model.modelId,
+              question: text,
+            );
       if (!live(n)) return;
       setState(() => answer = output);
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -325,7 +354,11 @@ class _StudioAttachmentDialogState extends State<StudioAttachmentDialog>
       });
     } on BridgeError catch (e) {
       if (!live(n)) return;
-      if (e.code == 'CHAT_LIMIT') {
+      if (e.code == 'STUDIO_NO_MATCHES') {
+        setState(() => notice = '所选片段中没有命中内容，本次未调用模型。');
+      } else if (e.code.startsWith('CODEX_')) {
+        withdraw('未能核对 Codex 检索结果。已清除本次引用，没有改用其他引擎。');
+      } else if (e.code == 'CHAT_LIMIT') {
         setState(() => notice = '当前模型的可用上下文不足，请缩短问题或移除附件。');
       } else if (e.code.startsWith('MODEL_') ||
           e.code.startsWith('CHAT_') ||
@@ -490,6 +523,50 @@ class _StudioAttachmentDialogState extends State<StudioAttachmentDialog>
           ),
         ),
         const SizedBox(height: 14),
+        if (widget.gateway.codexPreview) ...[
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            key: const ValueKey('attachment-codex'),
+            title: const Text('Codex 只读检索'),
+            subtitle: const Text('仅检索已预览的片段。命中的整段文字会交给本机 Codex 和模型，不读取其他文件。'),
+            value: codex,
+            onChanged: busy
+                ? null
+                : (value) => setState(() {
+                    codex = value;
+                    keyword.clear();
+                    answer = null;
+                    notice = null;
+                  }),
+          ),
+          if (codex) ...[
+            TextField(
+              key: const ValueKey('attachment-keyword'),
+              controller: keyword,
+              autocorrect: false,
+              enableSuggestions: false,
+              enabled: !busy,
+              decoration: const InputDecoration(
+                labelText: '关键词（区分大小写）',
+                border: OutlineInputBorder(),
+              ),
+              onChanged: (_) => setState(() {
+                answer = null;
+                notice = null;
+              }),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              !validTerm
+                  ? '请输入最多 128 字节的单行关键词。'
+                  : hits.isEmpty
+                  ? '预览中没有匹配内容。'
+                  : '本次读取 ${hits.map((i) => "[${i + 1}]").join("、")}，共 ${hits.length} 份。',
+              key: const ValueKey('attachment-hits'),
+            ),
+            const SizedBox(height: 12),
+          ],
+        ],
         TextField(
           key: const ValueKey('attachment-question'),
           controller: question,
@@ -503,7 +580,7 @@ class _StudioAttachmentDialogState extends State<StudioAttachmentDialog>
             notice = null;
           }),
           decoration: InputDecoration(
-            labelText: '向本机模型提问 · ${files.length} 份文件',
+            labelText: '向本机模型提问 · ${codex ? hits.length : files.length} 份文件',
             border: const OutlineInputBorder(),
           ),
         ),
@@ -527,17 +604,18 @@ class _StudioAttachmentDialogState extends State<StudioAttachmentDialog>
           const SizedBox(height: 10),
           Text('本次提供的片段', style: styles.titleSmall),
           for (final (i, f) in files.indexed)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                onPressed: () {
-                  setState(() => focused = i);
-                  top();
-                },
-                icon: const Icon(Icons.description_outlined, size: 16),
-                label: Text('查看 [${i + 1}] ${f.path}'),
+            if (!codex || hits.contains(i))
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: () {
+                    setState(() => focused = i);
+                    top();
+                  },
+                  icon: const Icon(Icons.description_outlined, size: 16),
+                  label: Text('查看 [${i + 1}] ${f.path}'),
+                ),
               ),
-            ),
         ],
       ],
     );
@@ -568,6 +646,8 @@ class _StudioAttachmentDialogState extends State<StudioAttachmentDialog>
               Text(
                 bundle == null
                     ? '在已授权项目中选择最多 6 份文本或代码。可直接输入相对路径，或点击列出文件。'
+                    : codex
+                    ? '请核对命中编号和片段内容。本次授权只对当前问题有效。'
                     : '仅将已选片段和本次问题交给本机模型，不保存问答。增减文件后会重新分配片段长度。',
               ),
               const SizedBox(height: 14),
@@ -611,8 +691,8 @@ class _StudioAttachmentDialogState extends State<StudioAttachmentDialog>
           ),
         if (!adding && bundle != null && !busy)
           FilledButton(
-            onPressed: question.text.trim().isEmpty || over ? null : ask,
-            child: const Text('仅批准本次本机问答'),
+            onPressed: canAsk ? ask : null,
+            child: Text(codex ? '批准本次检索并提问' : '仅批准本次本机问答'),
           ),
       ],
     );

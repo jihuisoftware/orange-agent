@@ -9,6 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show ExternalLibrary;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/chat_gateway.dart';
+import 'package:orange_desktop/project_suggestion.dart';
 
 import 'workspace_checks.dart';
 import 'gateway_acceptance.dart';
@@ -25,6 +26,7 @@ import 'package:orange_desktop/goal_journal.dart';
 import 'package:orange_desktop/text_goal_panel.dart';
 import 'package:orange_desktop/chat_panel.dart';
 import 'package:orange_desktop/src/rust/api/host.dart' as host;
+import 'package:orange_desktop/src/rust/api/studio.dart' as studio;
 import 'package:orange_desktop/src/rust/api/owned_node.dart' as owned;
 import 'package:orange_desktop/src/rust/frb_generated.dart';
 
@@ -112,6 +114,129 @@ void main() {
         expect(reply.route.location, 'managed');
         expect(reply.route.identity, model.modelId);
         expect(reply.outputLimit, 64);
+      },
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
+    test(
+      'Codex MCP only reads current approved excerpts and honors revocation',
+      () async {
+        final dir = Directory('$root/mcp-reference')..createSync();
+        final selected = File('${dir.path}/a.txt')
+          ..writeAsStringSync('Project fruit: orange.');
+        File('${dir.path}/b.txt').writeAsStringSync('Other answer: banana.');
+        File('${dir.path}/c.md').writeAsStringSync('Project fruit: orange.');
+        final handle = session.handle;
+        final grant = await host.authorizeWorkspace(
+          handle: handle,
+          requestId: 'codex-read',
+          selectedDirectory: dir.path,
+        );
+        final scope = host.HostWorkspaceRef(
+          workspaceId: grant.workspaceId,
+          permissionVersion: grant.permissionVersion,
+          sessionToken: grant.sessionToken!,
+        );
+        final project = await studio.createStudioProject(
+          handle: handle,
+          title: 'MCP project',
+          workspace: scope,
+        );
+        final model = await gateway.localModel();
+        Future<studio.StudioReferencePlan> plan(List<String> paths) =>
+            studio.studioReferences(
+              handle: handle,
+              projectId: project,
+              scope: scope,
+              paths: paths,
+            );
+        final approved = await plan(['a.txt', 'b.txt', 'c.md']);
+        Future<String> ask(String query, {String? token}) async =>
+            studio.searchStudioReferences(
+              handle: handle,
+              projectId: project,
+              scope: scope,
+              plan: approved,
+              requestId: token ?? await gateway.prepareLocal(),
+              modelId: model.modelId,
+              term: query,
+              question: 'What is the project fruit? Reply with only its name.',
+            );
+        final rejected = throwsA(isA<host.BridgeError>());
+        await expectLater(plan(['../client/service/profile.json']), rejected);
+        final id = await gateway.prepareLocal();
+        final output = await ask('Project fruit', token: id);
+        expect(output.toLowerCase(), contains('orange'));
+        expect(output.toLowerCase(), isNot(contains('banana')));
+        await expectLater(ask('Project fruit', token: id), rejected);
+        await expectLater(
+          ask('not-found'),
+          throwsA(
+            isA<host.BridgeError>().having(
+              (e) => e.code,
+              'missing',
+              'STUDIO_NO_MATCHES',
+            ),
+          ),
+        );
+        const broken = 'int add(int a, int b) => a - b;';
+        final source = File('${dir.path}/math.dart')..writeAsStringSync(broken);
+        final code = await plan(['math.dart']);
+        final line = repairLines(code.files.single.text).single;
+        final candidate = await studio.searchStudioReferences(
+          handle: handle,
+          projectId: project,
+          scope: scope,
+          plan: code,
+          requestId: await gateway.prepareLocal(),
+          modelId: model.modelId,
+          term: line,
+          question: repairQuestion(
+            line,
+            'Return the sum of a and b, not the difference.',
+          ),
+        );
+        final replacement = replacementLine(line, candidate);
+        expect(replacement?.replaceAll(' ', ''), 'intadd(inta,intb)=>a+b;');
+        expect(source.readAsStringSync(), broken);
+        if (env['ORANGE_CODEX_RECHECK'] == 'yes') {
+          final artifact = File('$root/codex-draft.json')
+            ..createSync(exclusive: true);
+          artifact.writeAsStringSync(
+            jsonEncode({'before': line, 'after': replacement}),
+            flush: true,
+          );
+        }
+        debugPrint('CODEX_DRAFT single_line=true original_unchanged=true');
+        selected.writeAsStringSync('Changed after approval.');
+        await expectLater(
+          ask('Project fruit'),
+          throwsA(
+            isA<host.BridgeError>().having(
+              (e) => e.code,
+              'changed',
+              'STUDIO_FILE_CHANGED',
+            ),
+          ),
+        );
+        selected.writeAsStringSync('Project fruit: orange.');
+        expect(
+          await studio.studioSessions(
+            handle: handle,
+            projectId: project,
+            query: '',
+            archived: false,
+          ),
+          isEmpty,
+        );
+        await host.revokeWorkspace(
+          handle: handle,
+          workspaceId: grant.workspaceId,
+          expectedVersion: grant.permissionVersion,
+        );
+        await expectLater(ask('Project fruit'), rejected);
+        debugPrint(
+          'CODEX_PROJECT approved=3 matched=2 replay=denied stale=denied revoked=denied sessions=0',
+        );
       },
       timeout: const Timeout(Duration(minutes: 2)),
     );

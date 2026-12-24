@@ -358,6 +358,28 @@ Future<String> askStudioReferences({
   question: question,
 );
 
+/// Isolated local search over explicitly approved Studio excerpts only.
+/// This command never accepts a directory, executable, model URL or write grant.
+Future<String> searchStudioReferences({
+  required String handle,
+  required String projectId,
+  required HostWorkspaceRef scope,
+  required StudioReferencePlan plan,
+  required String requestId,
+  required String modelId,
+  required String question,
+  required String term,
+}) => RustLib.instance.api.crateApiStudioSearchStudioReferences(
+  handle: handle,
+  projectId: projectId,
+  scope: scope,
+  plan: plan,
+  requestId: requestId,
+  modelId: modelId,
+  question: question,
+  term: term,
+);
+
 class SessionHead {
   final String id;
   final String projectId;

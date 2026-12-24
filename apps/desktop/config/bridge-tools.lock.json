@@ -728,7 +728,8 @@
         "studioAttachment",
         "askStudioAttachment",
         "studioReferences",
-        "askStudioReferences"
+        "askStudioReferences",
+        "searchStudioReferences"
       ]
     },
     "gateway": {

@@ -159,6 +159,41 @@ fn input(bundle: &StudioReferencePlan, question: &str) -> Result<String> {
     Ok(prompt)
 }
 
+pub(crate) enum Question {
+    Plain(String),
+    Search { question: String, term: String },
+}
+
+/// The response text uses the same numbered excerpts shown by the client.
+/// Filtering never renumbers a file or sends a pathname to the model.
+pub(in crate::host) fn matched_input(
+    files: &[StudioAttachment],
+    term: &str,
+    read: &[String],
+    question: &str,
+) -> Option<String> {
+    let mut prompt = String::from("Reference excerpts (JSON strings):\n");
+    let mut rows = read.iter();
+    for (i, file) in files
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| f.text.contains(term))
+    {
+        let text = rows.next()?;
+        if *text != file.text {
+            return None;
+        }
+        prompt.push_str(&format!(
+            "[{}] {}\n",
+            i + 1,
+            serde_json::to_string(text).ok()?
+        ));
+    }
+    prompt.push_str("Question: ");
+    prompt.push_str(question);
+    (rows.next().is_none() && !read.is_empty() && prompt.len() <= LIMIT).then_some(prompt)
+}
+
 pub(crate) async fn ask(
     handle: String,
     project: String,
@@ -166,7 +201,7 @@ pub(crate) async fn ask(
     approved: StudioReferencePlan,
     request: String,
     model: String,
-    question: String,
+    question: Question,
 ) -> Result<String> {
     let answer = async {
         if approved.files.len() > COUNT {
@@ -178,7 +213,19 @@ pub(crate) async fn ask(
         if fresh != approved {
             return Err(failure("STUDIO_FILE_CHANGED"));
         }
-        let prompt = input(&fresh, &question)?;
+        let (prompt, delivery) = match question {
+            Question::Plain(text) => (
+                input(&fresh, &text)?,
+                chat::Delivery::Attachment(g.clone(), fresh.files.clone()),
+            ),
+            Question::Search { question, term } => {
+                input(&fresh, &question)?;
+                (
+                    question.trim().to_owned(),
+                    chat::Delivery::ProjectSearch(g.clone(), fresh.files.clone(), term),
+                )
+            }
+        };
         linked(handle.clone(), project.clone(), scope.clone()).await?;
         check(&g, &fresh.files).await?;
         let output = chat::perform(
@@ -187,7 +234,7 @@ pub(crate) async fn ask(
             model,
             vec![],
             prompt,
-            chat::Delivery::Attachment(g.clone(), fresh.files.clone()),
+            delivery,
         )
         .await?;
         let current = linked(handle.clone(), project, scope).await?;

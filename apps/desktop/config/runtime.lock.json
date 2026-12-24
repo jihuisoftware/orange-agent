@@ -52,11 +52,12 @@
   },
   "core": {
     "core/agent-adapter/Cargo.toml": "02e3e345fbc9e966a4f86c85b1459b25c992471651eae06bb7974f19a0077643",
-    "core/agent-adapter/examples/local_turn.rs": "f686d251ade2c382af4b47e8c1e91504f5584cec0ff434b6daf586c2cc564642",
-    "core/agent-adapter/src/codex.rs": "8d7038ee48f615ab7214271ba3c537afe252139791950ce3834203adefabc17c",
+    "core/agent-adapter/examples/local_turn.rs": "4ea7fb533af79b514dab383dbc015b446f3380b61920c68ad84888d73ea7a34a",
+    "core/agent-adapter/src/codex.rs": "fec299d4b5582a82c4c215bf43a4082d42bfd2074e416d2863eb75eafc72a420",
     "core/agent-adapter/src/gateway.rs": "a4e96803a491ee335d1e538f051bd88f8dcd2e6c59d5a1aed62da800fd09d2f2",
-    "core/agent-adapter/src/lib.rs": "e004c222b85126caae42cafd7b7f3db4d590e3260dc23b3f3d773e0c13e823ad",
+    "core/agent-adapter/src/lib.rs": "8170ccc6ce19925bfee131caa3bc3ecbc473f3a8ca8ff6aed8fbd440a9566ea2",
     "core/agent-adapter/src/profile.toml": "375fc9ef991ac3d714089da1489b7c24bf32b1c3887c83b2d947541267ad01e1",
+    "core/agent-adapter/src/project.rs": "e8a28def3a378f94b2719264242892b90bbbc042b3001d1dd6f9bafcb66dde1b",
     "core/agent-runtime/Cargo.toml": "b2ef5af891594cd3b782adc610cd6358bbba93ab8361193936835426b3f5c6d1",
     "core/agent-runtime/examples/local-agent.rs": "34db550cfed4c3b308ca2c84077f402955e69d8a2ca071ca1c38f2224b2c29f6",
     "core/agent-runtime/examples/local-agent/verified_model.rs": "06697b30f4311405b718875d2bd44743bb9b29957a9c628ebe7a5285ba0041fc",
@@ -325,7 +326,7 @@
     "core/protocol/tests/pricing_units.rs": "c17270067ebeb44747ef2c484eef159421ab6268e330328c6535ee0ceee2e7de",
     "core/protocol/tests/worker_wire_vectors.rs": "65f77ea48443b9f86933afae7c75618b9b79746394739ec892d929be5afda0c5"
   },
-  "origin_commit": "2cf1c7319fe6fa7fd528e38ea17275f7cf844a7d",
+  "origin_commit": "41c5d63d7efb3ee65425532fc9ff5dfd3180b358",
   "schema": "orange-workspace-runtime-v1",
   "version": "0.1.0"
 }

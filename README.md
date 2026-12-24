@@ -6,7 +6,7 @@
 
 在“项目与会话”中选择本机或已配对设备的模型。编程操作通过 Orange-Project 连接本机项目，先审阅变更，再批准写入。[个人设备配对与撤权](network/network-coordinator/README.md)介绍默认中继、可选私网直连和断网后的恢复。真实异地网络与外部支付渠道仍待验证，个人交易试点仅用测试积分。
 
-[Codex 适配器开发预览](apps/desktop/docs/codex-adapter.md)可在临时对话中用本机模型验证一次文本请求。默认仍使用 Orange。
+[Codex 适配器开发预览](apps/desktop/docs/codex-adapter.md)支持本机单轮问答、已授权片段的 MCP 检索和 Dart 单行补丁建议。默认仍使用 Orange。
 
 ## 单仓开发
 

@@ -17,10 +17,16 @@ bool _canReplace(String name) =>
 class _ScopeEditor extends StatefulWidget {
   const _ScopeEditor({
     required this.report,
+    required this.project,
+    required this.handle,
+    required this.scope,
     required this.onPreview,
     super.key,
   });
   final ProjectReportView report;
+  final String? project;
+  final String handle;
+  final HostWorkspaceRef scope;
   final ValueChanged<String> onPreview;
 
   @override
@@ -28,6 +34,7 @@ class _ScopeEditor extends StatefulWidget {
 }
 
 class _ScopeEditorState extends State<_ScopeEditor> {
+  final drafts = <String>{};
   final Map<String, ({String before, String after})> edits = {};
   @override
   Widget build(BuildContext context) {
@@ -70,12 +77,33 @@ class _ScopeEditorState extends State<_ScopeEditor> {
                       edits[path] = (before: '', after: '');
                     } else {
                       edits.remove(path);
+                      drafts.remove(path);
                     }
                   }),
           ),
           if (edits.containsKey(path)) ...[
+            if (ChatGateway(widget.handle).codexPreview &&
+                widget.project != null &&
+                edits.length == 1 &&
+                edits[path]!.before.isEmpty &&
+                edits[path]!.after.isEmpty)
+              LocalRepairSuggestion(
+                key: ValueKey('suggest-$path'),
+                handle: widget.handle,
+                project: widget.project!,
+                scope: widget.scope,
+                path: path,
+                onDraft: (before, after) => setState(() {
+                  edits[path] = (before: before, after: after);
+                  drafts.add(path);
+                }),
+              ),
             TextFormField(
-              key: ValueKey('scope-from-$path'),
+              key: ValueKey(
+                drafts.contains(path)
+                    ? 'suggested-from-$path'
+                    : 'scope-from-$path',
+              ),
               minLines: 1,
               maxLines: 6,
               initialValue: edits[path]!.before,
@@ -85,7 +113,9 @@ class _ScopeEditorState extends State<_ScopeEditor> {
               ),
             ),
             TextFormField(
-              key: ValueKey('scope-to-$path'),
+              key: ValueKey(
+                drafts.contains(path) ? 'suggested-to-$path' : 'scope-to-$path',
+              ),
               minLines: 1,
               maxLines: 6,
               initialValue: edits[path]!.after,
