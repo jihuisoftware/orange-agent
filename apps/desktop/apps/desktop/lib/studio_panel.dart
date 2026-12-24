@@ -105,6 +105,7 @@ class StudioPanelState extends State<StudioPanel> {
   String get modelLabel => widget.coder ? '代码 0.5B' : '通用 0.5B';
 
   OwnedDevice? remote;
+  String? _initializedBlankProject;
   Timer? _saveTimer;
   int _observedWrites = 0;
   bool _dispatching = false;
@@ -410,11 +411,16 @@ class StudioPanelState extends State<StudioPanel> {
     }
     final origin = c.room?.head, project = c.projectId, local = connection;
     final before = remote, handle = c.handle;
+    final activeProject = c.project;
     final compatible = !differentModel && !_wrongProfile;
     final choice = await showDialog<Object>(
       context: context,
       builder: (_) => StudioModelPicker(
         selected: before,
+        projectName: activeProject?.locked == false
+            ? activeProject?.title
+            : null,
+        preferred: activeProject?.preferredDevice,
         sharedTasks: widget.onSharedTask != null,
         localName: modelLabel,
         localSettings: widget.localModel != null,
@@ -437,7 +443,36 @@ class StudioPanelState extends State<StudioPanel> {
         remote != before) {
       return;
     }
-    if (choice is StudioModelOption) {
+    if (choice is ProjectModelChoice) {
+      if (activeProject == null ||
+          activeProject.locked ||
+          c.project != activeProject) {
+        return;
+      }
+      final device = choice.device;
+      await c.setPreferred(activeProject, device);
+      if (!mounted ||
+          c.hidden ||
+          c.busy ||
+          c.projectId != project ||
+          c.project?.locked != false ||
+          c.project?.preferredDevice != device ||
+          c.notice != null ||
+          c.room?.head != origin ||
+          remote != before) {
+        return;
+      }
+      if (device != null) selectDevice(device);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            device == null
+                ? '新会话恢复使用本机，当前会话不变。'
+                : '此项目新会话将首选 ${ownedModelLabel(device.modelSha256)}，仅发送你提交的内容。',
+          ),
+        ),
+      );
+    } else if (choice is StudioModelOption) {
       if (choice.device == null &&
           (local == null ||
               connection != local ||
@@ -605,10 +640,25 @@ class StudioPanelState extends State<StudioPanel> {
         }
       });
     }
+    if (room != null) {
+      _initializedBlankProject = null;
+    } else if (!c.busy &&
+        !c.hidden &&
+        c.project?.locked == false &&
+        _initializedBlankProject != c.projectId) {
+      _initializedBlankProject = c.projectId;
+      if (draft.text.isEmpty &&
+          remote == null &&
+          _preferredLocal == 'current') {
+        remote = c.project?.preferredDevice;
+        resetChoices();
+      }
+    }
     setState(() {});
   }
 
   void hide() {
+    _initializedBlankProject = null;
     _saveTimer?.cancel();
     debounce?.cancel();
     c.suspend();
@@ -671,6 +721,7 @@ class StudioPanelState extends State<StudioPanel> {
   }
 
   void cleanEditor() {
+    _initializedBlankProject = null;
     _saveTimer?.cancel();
     editingModel = null;
     _restoreDefaults(null);

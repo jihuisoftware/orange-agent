@@ -4,6 +4,7 @@ use crate::host::studio;
 
 #[derive(Debug, Clone)]
 pub struct StudioProject {
+    pub preferred_device: Option<super::owned_node::OwnedDevice>,
     pub id: String,
     pub revision: String,
     pub title: String,
@@ -87,6 +88,7 @@ pub struct StudioDeviceProgress {
 /// One concrete choice. The catalog is read-only and grants no right to send.
 #[derive(Debug, Clone)]
 pub struct StudioModelOption {
+    pub free_mib: Option<u32>,
     pub local_model_id: Option<String>,
     pub device: Option<super::owned_node::OwnedDevice>,
     pub model_sha256: String,
@@ -96,13 +98,23 @@ pub struct StudioModelOption {
     pub recommended: bool,
 }
 
-/// Without explicit opt-in the directory never touches a paired endpoint.
+/// Opening a list may query paired endpoints. This never submits a turn.
 pub async fn studio_model_directory(
     handle: String,
     local_model_id: Option<String>,
     include_owned: bool,
 ) -> Result<Vec<StudioModelOption>, BridgeError> {
     crate::host::owned_node::directory::options(handle, local_model_id, include_owned).await
+}
+
+/// A default for new sessions only. No history selection or authorization is stored.
+pub async fn set_studio_preferred_device(
+    handle: String,
+    project_id: String,
+    revision: String,
+    device: Option<super::owned_node::OwnedDevice>,
+) -> Result<(), BridgeError> {
+    studio::editor::set_preferred(handle, project_id, revision, device).await
 }
 
 pub async fn studio_device_models(

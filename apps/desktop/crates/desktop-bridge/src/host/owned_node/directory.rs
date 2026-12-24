@@ -14,6 +14,7 @@ fn local_entry(h: &Host, id: &str) -> Result<Entry> {
         return Err(changed());
     }
     Ok(Entry {
+        free_mib: None,
         local_model_id: Some(id.into()),
         device: None,
         model_sha256: identity.model_sha256.clone(),
@@ -31,6 +32,7 @@ fn observed(d: OwnedDevice, state: &str, free: Option<u32>, latency: Option<u32>
         state => state,
     };
     Entry {
+        free_mib: free,
         local_model_id: None,
         model_sha256: d.model_sha256.clone(),
         device: Some(d),
@@ -157,8 +159,10 @@ mod tests {
         rank(&mut entries);
         assert_eq!(entries[0].device.as_ref().expect("gpu").peer, "b");
         assert_eq!(entries[2].availability, "memory_low");
+        assert_eq!(entries[2].free_mib, Some(10499));
         assert_eq!(entries.iter().filter(|x| x.recommended).count(), 1);
         entries.push(Entry {
+            free_mib: None,
             local_model_id: Some("local".into()),
             device: None,
             model_sha256: MODEL.into(),

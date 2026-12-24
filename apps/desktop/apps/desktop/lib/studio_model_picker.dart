@@ -11,6 +11,11 @@ typedef StudioDirectoryLoader = Future<List<StudioModelOption>> Function(
 
 enum ModelSetup { local, settings, devices, sharedTask, publicTask }
 
+class ProjectModelChoice {
+  const ProjectModelChoice(this.device);
+  final OwnedDevice? device;
+}
+
 class StudioModelPicker extends StatefulWidget {
   const StudioModelPicker({
     required this.load,
@@ -20,10 +25,14 @@ class StudioModelPicker extends StatefulWidget {
     required this.localSettings,
     required this.localCompatible,
     this.sharedTasks = false,
+    this.projectName,
+    this.preferred,
     super.key,
   });
   final StudioDirectoryLoader load;
   final OwnedDevice? selected;
+  final String? projectName;
+  final OwnedDevice? preferred;
   final String localName;
   final bool localConnected, localSettings, localCompatible, sharedTasks;
 
@@ -38,6 +47,7 @@ class _PickerState extends State<StudioModelPicker> {
   void reload(bool includeOwned) {
     setState(() {
       owned = includeOwned;
+      localRequest = null;
       request = widget.load(owned);
     });
   }
@@ -78,6 +88,13 @@ class _PickerState extends State<StudioModelPicker> {
         option.availability == 'unsupported' ||
         (option.availability == 'owner_wait' &&
             d?.backend == 'nvidia-llama.cpp');
+    final free = option.freeMib;
+    final info = [
+      if (!nested) place(option),
+      status(option),
+      if (free != null) '空闲显存 $free MiB',
+    ].join(' · ');
+    final pinned = d != null && d == widget.preferred;
     return ListTile(
       key: ValueKey(
         d == null
@@ -87,23 +104,49 @@ class _PickerState extends State<StudioModelPicker> {
       enabled: enabled,
       leading: Icon(d == null ? Icons.laptop_mac_outlined : Icons.dns_outlined),
       title: Text(nested ? place(option) : name(option)),
-      subtitle: Text(
-        nested ? status(option) : '${place(option)} · ${status(option)}',
+      subtitle: Text(info),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (selected) const Icon(Icons.check_circle_outline, size: 19),
+          if (d != null && widget.projectName != null)
+            IconButton(
+              key: ValueKey('studio-pin-${d.peer}-${d.modelSha256}'),
+              tooltip: pinned ? '取消项目首选' : '选用并设为本项目新会话首选',
+              icon: Icon(pinned ? Icons.star : Icons.star_border),
+              onPressed: !enabled && !pinned
+                  ? null
+                  : () => Navigator.pop(
+                      context,
+                      ProjectModelChoice(pinned ? null : d),
+                    ),
+            ),
+        ],
       ),
-      trailing: selected
-          ? const Icon(Icons.check_circle_outline, size: 19)
-          : null,
       onTap: enabled ? () => Navigator.pop(context, option) : null,
     );
   }
 
-  Widget catalog(List<StudioModelOption> list) {
+  Widget catalog(List<StudioModelOption> list, {bool localOnly = false}) {
     final visible = list
-        .where((e) => e.device == null ? widget.localCompatible : owned)
+        .where(
+          (e) =>
+              e.device == null ? widget.localCompatible : owned && !localOnly,
+        )
         .toList();
-    final best = visible
-        .where((e) => e.recommended && e.availability == 'idle')
+    final pinned = visible
+        .where(
+          (e) =>
+              e.device != null &&
+              e.device == widget.preferred &&
+              e.availability == 'idle',
+        )
         .firstOrNull;
+    final best =
+        pinned ??
+        visible
+            .where((e) => e.recommended && e.availability == 'idle')
+            .firstOrNull;
     final groups = <(String, int), List<StudioModelOption>>{};
     for (final entry in visible) {
       (groups[(entry.modelSha256, entry.contextTokens)] ??= []).add(entry);
@@ -119,7 +162,11 @@ class _PickerState extends State<StudioModelPicker> {
           child: ListTile(
             key: const ValueKey('studio-recommend'),
             leading: const Icon(Icons.auto_awesome_outlined),
-            title: Text(best == null ? '暂无可推荐的模型' : '自动选择 · ${name(best)}'),
+            title: Text(
+              best == null
+                  ? '暂无可推荐的模型'
+                  : '${pinned == null ? "推荐" : "项目首选"} · ${name(best)}',
+            ),
             subtitle: Text(
               best == null
                   ? owned
@@ -163,11 +210,35 @@ class _PickerState extends State<StudioModelPicker> {
             ),
             onTap: () => Navigator.pop(context, ModelSetup.local),
           ),
-        if (owned && !visible.any((e) => e.device != null))
+        if (owned && !localOnly && !visible.any((e) => e.device != null))
           const ListTile(title: Text('还没有已配对设备')),
       ],
     );
   }
+
+  // The paired-device snapshot can take seconds on an unreachable network.
+  // Never reuse an earlier peer list while the new request is unresolved.
+  Future<List<StudioModelOption>>? localRequest;
+
+  Widget localWhileWaiting(bool failed) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      if (failed)
+        const Text('暂时无法核对其他设备，请刷新重试。')
+      else ...[
+        const LinearProgressIndicator(),
+        const Text('正在查询已配对设备…'),
+      ],
+      FutureBuilder<List<StudioModelOption>>(
+        future: localRequest ??= widget.load(false),
+        builder: (_, local) {
+          if (local.hasError) return const Text('本机模型状态已变化，请刷新。');
+          if (!local.hasData) return const SizedBox.shrink();
+          return catalog(local.requireData, localOnly: true);
+        },
+      ),
+    ],
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -201,11 +272,31 @@ class _PickerState extends State<StudioModelPicker> {
                 value: owned,
                 onChanged: reload,
               ),
+              if (widget.preferred case final device?)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text('新会话首选 · ${ownedModelLabel(device.modelSha256)}'),
+                  subtitle: Text(
+                    device.state == 'ready'
+                        ? '${widget.projectName} · ${device.endpoint}'
+                        : '原设备已不可用，请重新选择',
+                  ),
+                  trailing: TextButton(
+                    onPressed: () =>
+                        Navigator.pop(context, const ProjectModelChoice(null)),
+                    child: const Text('取消首选'),
+                  ),
+                )
+              else if (widget.projectName != null && owned)
+                const Text('点星标可将设备设为本项目新会话首选。'),
               // A key change drops any snapshot from the previous scope immediately.
               FutureBuilder<List<StudioModelOption>>(
                 key: ObjectKey(request),
                 future: request,
                 builder: (ctx, snapshot) {
+                  if (owned && !snapshot.hasData) {
+                    return localWhileWaiting(snapshot.hasError);
+                  }
                   if (snapshot.hasError) {
                     return const ListTile(title: Text('设备或模型状态变化，请刷新后重新选择。'));
                   }

@@ -29,7 +29,7 @@ Future<StudioSession> checkpointStudioEditor({
   preferences: preferences,
 );
 
-/// Without explicit opt-in the directory never touches a paired endpoint.
+/// Opening a list may query paired endpoints. This never submits a turn.
 Future<List<StudioModelOption>> studioModelDirectory({
   required String handle,
   String? localModelId,
@@ -38,6 +38,19 @@ Future<List<StudioModelOption>> studioModelDirectory({
   handle: handle,
   localModelId: localModelId,
   includeOwned: includeOwned,
+);
+
+/// A default for new sessions only. No history selection or authorization is stored.
+Future<void> setStudioPreferredDevice({
+  required String handle,
+  required String projectId,
+  required String revision,
+  OwnedDevice? device,
+}) => RustLib.instance.api.crateApiStudioSetStudioPreferredDevice(
+  handle: handle,
+  projectId: projectId,
+  revision: revision,
+  device: device,
 );
 
 Future<List<OwnedDevice>> studioDeviceModels({
@@ -666,6 +679,7 @@ class StudioMatch {
 
 /// One concrete choice. The catalog is read-only and grants no right to send.
 class StudioModelOption {
+  final int? freeMib;
   final String? localModelId;
   final OwnedDevice? device;
   final String modelSha256;
@@ -675,6 +689,7 @@ class StudioModelOption {
   final bool recommended;
 
   const StudioModelOption({
+    this.freeMib,
     this.localModelId,
     this.device,
     required this.modelSha256,
@@ -686,6 +701,7 @@ class StudioModelOption {
 
   @override
   int get hashCode =>
+      freeMib.hashCode ^
       localModelId.hashCode ^
       device.hashCode ^
       modelSha256.hashCode ^
@@ -699,6 +715,7 @@ class StudioModelOption {
       identical(this, other) ||
       other is StudioModelOption &&
           runtimeType == other.runtimeType &&
+          freeMib == other.freeMib &&
           localModelId == other.localModelId &&
           device == other.device &&
           modelSha256 == other.modelSha256 &&
@@ -745,6 +762,7 @@ class StudioPreferences {
 }
 
 class StudioProject {
+  final OwnedDevice? preferredDevice;
   final String id;
   final String revision;
   final String title;
@@ -754,6 +772,7 @@ class StudioProject {
   final int sessions;
 
   const StudioProject({
+    this.preferredDevice,
     required this.id,
     required this.revision,
     required this.title,
@@ -765,6 +784,7 @@ class StudioProject {
 
   @override
   int get hashCode =>
+      preferredDevice.hashCode ^
       id.hashCode ^
       revision.hashCode ^
       title.hashCode ^
@@ -778,6 +798,7 @@ class StudioProject {
       identical(this, other) ||
       other is StudioProject &&
           runtimeType == other.runtimeType &&
+          preferredDevice == other.preferredDevice &&
           id == other.id &&
           revision == other.revision &&
           title == other.title &&

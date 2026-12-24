@@ -305,6 +305,14 @@ class StudioController extends ChangeNotifier {
   }
 
   Future<void> choose(String project) => _run((_) async => _reset(project));
+  Future<void> setPreferred(StudioProject project, OwnedDevice? device) => _run(
+    (_) => setStudioPreferredDevice(
+      handle: handle,
+      projectId: project.id,
+      revision: project.revision,
+      device: device,
+    ),
+  );
   Future<void> addProject(String name, HostWorkspaceRef? scope) =>
       _run((n) async {
         final id = await createStudioProject(

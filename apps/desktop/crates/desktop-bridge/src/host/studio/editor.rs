@@ -32,6 +32,84 @@ fn lookup(c: &Connection, peer: &str, device: &str, sha: &str) -> Result<OwnedDe
     Ok(target)
 }
 
+pub(super) fn preferred(c: &Connection, project: &str) -> Result<Option<OwnedDevice>> {
+    let row: Option<(String, String, String)> = c
+        .query_row(
+            "SELECT peer,device,model_sha FROM studio_preferred_device_v1 WHERE project=?",
+            [project],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(storage)?;
+    row.map(|(peer, device, sha)| lookup(c, &peer, &device, &sha))
+        .transpose()
+}
+
+pub(super) fn seed_preferred(c: &Connection, project: &str, id: &str) -> Result<()> {
+    c.execute(
+        "INSERT INTO studio_editor_v1(session,peer,device,model_sha,local_profile,protocol,output_limit,recent_device)
+         SELECT s.id,p.peer,p.device,p.model_sha,'current',?,256,0
+         FROM studio_preferred_device_v1 p JOIN studio_sessions_v1 s ON p.project=s.project
+         WHERE p.project=? AND s.id=? AND s.pending IS NULL AND s.draft='' AND s.archived=0
+           AND NOT EXISTS(SELECT 1 FROM studio_turns_v1 WHERE session=s.id)",
+        params![super::super::gateway::CHAT,project,id],
+    ).map_err(storage)?;
+    Ok(())
+}
+
+fn write_preferred(
+    c: &Connection,
+    project: &str,
+    revision: &str,
+    target: Option<&OwnedDevice>,
+) -> Result<()> {
+    if let Some(d) = target {
+        let actual = lookup(c, &d.peer, &d.device, &d.model_sha256)?;
+        if actual.state != "ready"
+            || d.state != "ready"
+            || actual.endpoint != d.endpoint
+            || actual.backend != d.backend
+        {
+            return Err(failure("STUDIO_DEVICE_UNAVAILABLE"));
+        }
+    }
+    ensure(
+        c.execute(
+            "UPDATE studio_projects_v1 SET revision=? WHERE id=? AND revision=?",
+            params![key(), project, revision],
+        )
+        .map_err(storage)?,
+    )?;
+    if let Some(d) = target {
+        c.execute(
+            "INSERT OR REPLACE INTO studio_preferred_device_v1(project,peer,device,model_sha)
+          VALUES(?,?,?,?)",
+            params![project, d.peer, d.device, d.model_sha256],
+        )
+        .map_err(storage)?;
+    } else {
+        c.execute(
+            "DELETE FROM studio_preferred_device_v1 WHERE project=?",
+            [project],
+        )
+        .map_err(storage)?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn set_preferred(
+    handle: String,
+    project: String,
+    revision: String,
+    device: Option<OwnedDevice>,
+) -> Result<()> {
+    local(handle, move |h, c| {
+        access(h, c, &project)?;
+        write_preferred(c, &project, &revision, device.as_ref())
+    })
+    .await
+}
+
 pub(super) fn read_defaults(c: &Connection, id: &str) -> Result<Option<StudioPreferences>> {
     let row = c
         .query_row(
@@ -194,6 +272,52 @@ mod tests {
             output_limit: 128,
             recent_device: false,
         }
+    }
+    #[test]
+    fn project_default_pins_pair_and_model_without_copying_consent() {
+        let tmp = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+        let c = db(tmp.path()).unwrap();
+        c.execute_batch("CREATE TABLE owned_peers(peer TEXT,device TEXT,endpoint TEXT,state TEXT,backend TEXT,model_sha256 TEXT);
+          INSERT INTO owned_peers VALUES('p','box','https://127.0.0.1:43138','ready','nvidia-llama.cpp','74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db');
+          INSERT INTO studio_projects_v1(id,revision,title) VALUES('other','initial','other');").unwrap();
+        let digest = "02d45dc1cf451ba2475ac33b301c2dd8f985abe4c182ce04a1f2f5bf0260278d";
+        let gpu = lookup(&c, "p", "box", digest).unwrap();
+        write_preferred(&c, "personal", "initial", Some(&gpu)).unwrap();
+        assert!(write_preferred(&c, "personal", "initial", None).is_err());
+        assert!(preferred(&c, "other").unwrap().is_none());
+        let id = insert(&c, "personal", "empty").unwrap();
+        seed_preferred(&c, "personal", &id).unwrap();
+        drop(c);
+        let c = db(tmp.path()).unwrap();
+        let session = read(&c, &id).unwrap();
+        let p = session.preferences.unwrap();
+        assert_eq!(p.device.unwrap().model_sha256, digest);
+        assert!(!p.recent_device && !session.head.unconfirmed && session.turns.is_empty());
+        c.execute("UPDATE owned_peers SET state='revoked'", [])
+            .unwrap();
+        assert_eq!(
+            preferred(&c, "personal").unwrap().unwrap().state,
+            "unavailable"
+        );
+        assert!(write_preferred(&c, "other", "initial", Some(&gpu)).is_err());
+        let rev: String = c
+            .query_row(
+                "SELECT revision FROM studio_projects_v1 WHERE id='personal'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        write_preferred(&c, "personal", &rev, None).unwrap();
+        assert!(preferred(&c, "personal").unwrap().is_none());
+        assert_eq!(
+            read_defaults(&c, &id)
+                .unwrap()
+                .unwrap()
+                .device
+                .unwrap()
+                .state,
+            "unavailable"
+        );
     }
     #[test]
     fn stale_and_pending_writes_fail_and_deleting_a_session_removes_its_preferences() {

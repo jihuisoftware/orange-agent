@@ -734,6 +734,7 @@
         "studioPreview",
         "checkpointStudioEditor",
         "studioModelDirectory",
+        "setStudioPreferredDevice",
         "studioDeviceModels",
         "reviewStudioDevice",
         "submitStudioDevice",

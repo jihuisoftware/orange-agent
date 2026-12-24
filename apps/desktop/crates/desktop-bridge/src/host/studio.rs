@@ -43,6 +43,9 @@ pub(super) fn db(root: &Path) -> Result<Connection> {
       id TEXT PRIMARY KEY,revision TEXT NOT NULL,title TEXT NOT NULL,pinned INTEGER NOT NULL DEFAULT 0,
       workspace TEXT,version TEXT,CHECK((workspace IS NULL)=(version IS NULL)));
     INSERT OR IGNORE INTO studio_projects_v1(id,revision,title) VALUES('personal','initial','个人会话');
+    CREATE TABLE IF NOT EXISTS studio_preferred_device_v1(
+      project TEXT PRIMARY KEY REFERENCES studio_projects_v1(id) ON DELETE CASCADE,
+      peer TEXT NOT NULL,device TEXT NOT NULL,model_sha TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS studio_sessions_v1(
       id TEXT PRIMARY KEY,project TEXT NOT NULL REFERENCES studio_projects_v1(id) ON DELETE CASCADE,
       revision TEXT NOT NULL,title TEXT NOT NULL,pinned INTEGER NOT NULL DEFAULT 0,
@@ -126,6 +129,11 @@ pub(crate) async fn projects(handle: String) -> Result<Vec<StudioProject>> {
             let id: String = row.get(0).map_err(storage)?;
             let locked = access(h, c, &id).is_err();
             out.push(StudioProject {
+                preferred_device: if locked {
+                    None
+                } else {
+                    editor::preferred(c, &id)?
+                },
                 id,
                 locked,
                 revision: row.get(1).map_err(storage)?,
@@ -339,7 +347,9 @@ pub(crate) async fn sessions(
 pub(crate) async fn create_session(handle: String, project: String) -> Result<StudioSession> {
     local(handle, move |h, c| {
         access(h, c, &project)?;
-        read(c, &insert(c, &project, "新会话")?)
+        let id = insert(c, &project, "新会话")?;
+        editor::seed_preferred(c, &project, &id)?;
+        read(c, &id)
     })
     .await
 }
