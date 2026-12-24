@@ -4,6 +4,7 @@ use super::super::{gateway, local_txt};
 use super::*;
 use crate::actor::{LiveChat, Signals};
 use crate::api::owned_node::{OwnedDevice, OwnedReview};
+use orange_agent_adapter::Engine;
 use sha2::{Digest, Sha256};
 use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
@@ -18,11 +19,25 @@ pub(super) fn install(c: &Connection) -> Result<()> {
       selection TEXT NOT NULL,ordinal INTEGER NOT NULL,priority INTEGER NOT NULL,
       dependency TEXT,owner TEXT NOT NULL,expires INTEGER NOT NULL,request TEXT UNIQUE,
       phase TEXT NOT NULL CHECK(phase IN ('queued','paused','running','stopping','done','failed','cancelled','unknown')),
-      issue TEXT);
+      issue TEXT,engine TEXT NOT NULL);
       CREATE UNIQUE INDEX IF NOT EXISTS studio_job_session ON studio_jobs_v1(session)
       WHERE phase IN ('queued','paused','running','stopping','unknown');
       CREATE UNIQUE INDEX IF NOT EXISTS studio_job_lane ON studio_jobs_v1(lane)
-      WHERE phase IN ('running','stopping');").map_err(storage)
+      WHERE phase IN ('running','stopping');").map_err(storage)?;
+    if !c
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('studio_jobs_v1') WHERE name='engine')",
+            [],
+            |r| r.get::<_, bool>(0),
+        )
+        .map_err(storage)?
+    {
+        c.execute_batch(
+            "ALTER TABLE studio_jobs_v1 ADD COLUMN engine TEXT NOT NULL DEFAULT 'orange.text.v1'",
+        )
+        .map_err(storage)?;
+    }
+    Ok(())
 }
 
 async fn tx<T: Send + 'static>(
@@ -103,6 +118,7 @@ pub(super) fn bind_device(
 }
 
 struct Job {
+    engine: String,
     id: String,
     session: String,
     revision: String,
@@ -115,7 +131,7 @@ struct Job {
     request: Option<String>,
 }
 fn get(c: &Connection, id: &str) -> Result<Job> {
-    let mut q=c.prepare("SELECT session,revision,lane,model,route,selection,phase,owner,request FROM studio_jobs_v1 WHERE id=?").map_err(storage)?;
+    let mut q=c.prepare("SELECT session,revision,lane,model,route,selection,phase,owner,request,engine FROM studio_jobs_v1 WHERE id=?").map_err(storage)?;
     let mut rows = q.query([id]).map_err(storage)?;
     let r = rows.next().map_err(storage)?.ok_or_else(changed)?;
     Ok(Job {
@@ -130,6 +146,7 @@ fn get(c: &Connection, id: &str) -> Result<Job> {
         phase: r.get(6).map_err(storage)?,
         owner: r.get(7).map_err(storage)?,
         request: r.get(8).map_err(storage)?,
+        engine: r.get(9).map_err(storage)?,
     })
 }
 fn validate(h: &Host, job: &Job, room: &StudioSession) -> Result<Option<OwnedDevice>> {
@@ -194,9 +211,9 @@ fn add(
         }
     }
     let selected = serde_json::to_string(&j.selection).map_err(storage)?;
-    let n=c.execute("INSERT INTO studio_jobs_v1(id,session,revision,lane,model,route,selection,ordinal,priority,dependency,owner,expires,phase)
-        SELECT ?,?,?,?,?,?,?,?,?,?,?,?,'queued' WHERE (SELECT count(*) FROM studio_jobs_v1 WHERE phase IN ('queued','paused','running','stopping'))<32",
-        params![j.id,j.session,j.revision,j.lane,j.model,j.route,selected,ordinal,priority,after,j.owner,now+LIFETIME]).map_err(storage)?;
+    let n=c.execute("INSERT INTO studio_jobs_v1(id,session,revision,lane,model,route,selection,ordinal,priority,dependency,owner,expires,engine,phase)
+        SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,'queued' WHERE (SELECT count(*) FROM studio_jobs_v1 WHERE phase IN ('queued','paused','running','stopping'))<32",
+        params![j.id,j.session,j.revision,j.lane,j.model,j.route,selected,ordinal,priority,after,j.owner,now+LIFETIME,j.engine]).map_err(storage)?;
     if n == 0 {
         return Err(failure("STUDIO_QUEUE_FULL"));
     }
@@ -212,6 +229,7 @@ pub(crate) async fn enqueue(
     selection: StudioContext,
     priority: bool,
     after: Option<String>,
+    codex: bool,
 ) -> Result<String> {
     local(handle, move |h, c| {
         let room = load(h, c, &id)?;
@@ -224,6 +242,7 @@ pub(crate) async fn enqueue(
             _ => return Err(invalid()),
         };
         let j = Job {
+            engine: if codex { Engine::Codex } else { Engine::Orange }.text_profile(),
             id: key(),
             session: id,
             revision,
@@ -288,7 +307,7 @@ fn claim(c: &Connection, current: &str, now: i64) -> Result<Option<Job>> {
 pub(crate) async fn list(handle: String) -> Result<Vec<StudioJob>> {
     tx(handle,|h,c,signals|{
         recover(c,&owner(h),runs::now()?)?;
-        let mut q=c.prepare("SELECT j.id,s.id,s.project,s.title,j.phase,j.priority,j.dependency,j.model,j.lane,j.ordinal,j.selection,j.issue
+        let mut q=c.prepare("SELECT j.id,s.id,s.project,s.title,j.phase,j.priority,j.dependency,j.model,j.lane,j.ordinal,j.selection,j.issue,j.engine
            FROM studio_jobs_v1 j JOIN studio_sessions_v1 s ON s.id=j.session
            ORDER BY j.phase IN ('done','failed','cancelled'),j.rowid DESC").map_err(storage)?;
         let mut rows=q.query([]).map_err(storage)?;
@@ -307,7 +326,7 @@ pub(crate) async fn list(handle: String) -> Result<Vec<StudioJob>> {
                 })
             } else {None};
             let selection:StudioContext=serde_json::from_str(&r.get::<_,String>(10).map_err(storage)?).map_err(storage)?;
-            jobs.push(StudioJob{id,session:r.get(1).map_err(storage)?,project,
+            jobs.push(StudioJob{codex:r.get::<_,String>(12).map_err(storage)?!=Engine::Orange.text_profile(),id,session:r.get(1).map_err(storage)?,project,
                 title:r.get(3).map_err(storage)?,phase,priority:r.get(5).map_err(storage)?,
                 after:r.get(6).map_err(storage)?,model:r.get(7).map_err(storage)?,
                 device:r.get::<_,String>(8).map_err(storage)?!="local",ordinal:r.get(9).map_err(storage)?,
@@ -367,7 +386,7 @@ async fn run_local(handle: String, id: String) -> Result<()> {
         ensure(c.execute("UPDATE studio_jobs_v1 SET request=? WHERE id=? AND phase='running' AND request IS NULL AND expires>?",
            params![request,j.id,runs::now()?]).map_err(storage)?)?;
         let (rev,history)=reserve(c,&j.session,&j.revision,&request,&j.model,&question,&j.selection)?;
-        let work=chat::SavedWork{id:request.clone(),model:local_txt::model(h)?.clone(),question,history,selection:j.selection,grant:grant.clone()};
+        let work=chat::SavedWork{engine:codex_turn::engine(&j.engine)?,id:request.clone(),model:local_txt::model(h)?.clone(),question,history,selection:j.selection,grant:grant.clone()};
         let (cancel,stop)=watch::channel(false);
         let (stream,receiver)=watch::channel(String::new());
         signals.lock().map_err(storage)?.background.insert(j.id,(cancel,LiveChat{request,receiver,grant}));
@@ -407,16 +426,34 @@ async fn run_local(handle: String, id: String) -> Result<()> {
 }
 async fn run_device(handle: String, id: String) -> Result<()> {
     let job_id = id.clone();
-    let (room, device, selection) = local(handle.clone(), move |h, c| {
+    let (room, device, selection, engine) = local(handle.clone(), move |h, c| {
         let j = get(c, &job_id)?;
         if j.phase != "running" || j.owner != owner(h) {
             return Err(changed());
         }
         let room = load(h, c, &j.session)?;
         let device = validate(h, &j, &room)?.ok_or_else(changed)?;
-        Ok((room, device, j.selection))
+        Ok((room, device, j.selection, codex_turn::engine(&j.engine)?))
     })
     .await?;
+    if engine == Engine::Codex {
+        let question = device::queued_text(&room, &selection)?;
+        return codex_turn::drive(question, |gate| {
+            dispatch_device(handle, id, room, device, selection, Some(gate))
+        })
+        .await;
+    }
+    dispatch_device(handle, id, room, device, selection, None).await
+}
+
+async fn dispatch_device(
+    handle: String,
+    id: String,
+    room: StudioSession,
+    device: OwnedDevice,
+    selection: StudioContext,
+    mut gate: Option<codex_turn::Gate>,
+) -> Result<()> {
     let sid = room.head.id.clone();
     device::submit_queued(handle.clone(), id.clone(), room, device, selection).await?;
     let mut cancelled = false;
@@ -447,7 +484,8 @@ async fn run_device(handle: String, id: String) -> Result<()> {
         };
         let cancel = stopping && !cancelled;
         cancelled |= cancel;
-        let progress = device::sync(handle.clone(), sid.clone(), revision, cancel).await?;
+        let progress =
+            device::sync_bound(handle.clone(), sid.clone(), revision, cancel, &mut gate).await?;
         if progress.session.pending_peer.is_none() {
             return Ok(());
         }
@@ -545,6 +583,7 @@ mod tests {
     fn room(c: &Connection, lane: &str, after: Option<&str>, priority: bool) -> Job {
         let session = insert(c, "personal", "task").unwrap();
         let j = Job {
+            engine: Engine::Orange.text_profile(),
             id: key(),
             revision: read(c, &session).unwrap().head.revision,
             session,

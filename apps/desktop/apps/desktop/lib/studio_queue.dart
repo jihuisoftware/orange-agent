@@ -252,7 +252,7 @@ class _StudioQueueDialogState extends State<StudioQueueDialog> {
                         ),
                         subtitle: Text(
                           [
-                            '${jobPhase(j)} · $source · 上限 ${j.outputLimit} tokens',
+                            '${jobPhase(j)} · ${j.codex ? "Codex · " : ""}$source · 上限 ${j.outputLimit} tokens',
                             if (j.after case final parent?)
                               '前置任务 · ${queue.jobs.where((v) => v.id == parent).firstOrNull?.title ?? "已移除"}',
                             if (expired) '请先移出队列，再回原会话核对后提交。',
@@ -294,7 +294,7 @@ class _StudioQueueDialogState extends State<StudioQueueDialog> {
   );
 }
 
-typedef JobOrder = ({bool priority, String? after});
+typedef JobOrder = ({bool priority, String? after, bool codex});
 
 class ReviewQueuedTurn extends StatefulWidget {
   const ReviewQueuedTurn({
@@ -312,7 +312,7 @@ class ReviewQueuedTurn extends StatefulWidget {
 }
 
 class _ReviewQueuedTurnState extends State<ReviewQueuedTurn> {
-  bool priority = false;
+  bool priority = false, codex = false;
   String? after;
   @override
   Widget build(BuildContext context) => AlertDialog(
@@ -349,6 +349,15 @@ class _ReviewQueuedTurnState extends State<ReviewQueuedTurn> {
                 ],
                 onChanged: (v) => setState(() => after = v == '' ? null : v),
               ),
+            if (const bool.fromEnvironment('ORANGE_CODEX_PREVIEW'))
+              SwitchListTile(
+                key: const ValueKey('queue-use-codex'),
+                contentPadding: EdgeInsets.zero,
+                title: const Text('本轮使用 Codex'),
+                subtitle: const Text('引擎运行在本机。仅向上方模型请求一次回答，不授予目录或命令执行权限。'),
+                value: codex,
+                onChanged: (v) => setState(() => codex = v),
+              ),
             CheckboxListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('优先处理'),
@@ -367,8 +376,11 @@ class _ReviewQueuedTurnState extends State<ReviewQueuedTurn> {
       ),
       FilledButton(
         key: const ValueKey('studio-enqueue-confirm'),
-        onPressed: () =>
-            Navigator.pop(context, (priority: priority, after: after)),
+        onPressed: () => Navigator.pop(context, (
+          priority: priority,
+          after: after,
+          codex: codex,
+        )),
         child: const Text('加入队列'),
       ),
     ],

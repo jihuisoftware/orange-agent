@@ -95,7 +95,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1275740514;
+  int get rustContentHash => -879871660;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -1088,7 +1088,7 @@ abstract class RustLibApi extends BaseApi {
     List<String>? approvedSteps,
   });
 
-  Future<String> crateApiStudioEnqueueStudioJob({
+  Future<String> crateApiStudioEnqueueStudioJobV2({
     required String handle,
     required String id,
     required String revision,
@@ -1097,6 +1097,7 @@ abstract class RustLibApi extends BaseApi {
     required StudioContext selection,
     required bool priority,
     String? after,
+    required bool codex,
   });
 
   Future<VirtualProject> crateApiOwnedNodeExecuteVirtualProject({
@@ -8866,7 +8867,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
-  Future<String> crateApiStudioEnqueueStudioJob({
+  Future<String> crateApiStudioEnqueueStudioJobV2({
     required String handle,
     required String id,
     required String revision,
@@ -8875,6 +8876,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required StudioContext selection,
     required bool priority,
     String? after,
+    required bool codex,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -8888,6 +8890,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_box_autoadd_studio_context(selection, serializer);
           sse_encode_bool(priority, serializer);
           sse_encode_opt_String(after, serializer);
+          sse_encode_bool(codex, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -8899,7 +8902,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_String,
           decodeErrorData: sse_decode_bridge_error,
         ),
-        constMeta: kCrateApiStudioEnqueueStudioJobConstMeta,
+        constMeta: kCrateApiStudioEnqueueStudioJobV2ConstMeta,
         argValues: [
           handle,
           id,
@@ -8909,15 +8912,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           selection,
           priority,
           after,
+          codex,
         ],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiStudioEnqueueStudioJobConstMeta =>
+  TaskConstMeta get kCrateApiStudioEnqueueStudioJobV2ConstMeta =>
       const TaskConstMeta(
-        debugName: "enqueue_studio_job",
+        debugName: "enqueue_studio_job_v2",
         argNames: [
           "handle",
           "id",
@@ -8927,6 +8931,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           "selection",
           "priority",
           "after",
+          "codex",
         ],
       );
 
@@ -23487,22 +23492,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   StudioJob dco_decode_studio_job(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 13)
-      throw Exception('unexpected arr length: expect 13 but see ${arr.length}');
+    if (arr.length != 14)
+      throw Exception('unexpected arr length: expect 14 but see ${arr.length}');
     return StudioJob(
-      id: dco_decode_String(arr[0]),
-      session: dco_decode_String(arr[1]),
-      project: dco_decode_String(arr[2]),
-      title: dco_decode_String(arr[3]),
-      phase: dco_decode_String(arr[4]),
-      priority: dco_decode_bool(arr[5]),
-      after: dco_decode_opt_String(arr[6]),
-      model: dco_decode_String(arr[7]),
-      device: dco_decode_bool(arr[8]),
-      ordinal: dco_decode_u_32(arr[9]),
-      outputLimit: dco_decode_u_32(arr[10]),
-      issue: dco_decode_opt_String(arr[11]),
-      preview: dco_decode_opt_String(arr[12]),
+      codex: dco_decode_bool(arr[0]),
+      id: dco_decode_String(arr[1]),
+      session: dco_decode_String(arr[2]),
+      project: dco_decode_String(arr[3]),
+      title: dco_decode_String(arr[4]),
+      phase: dco_decode_String(arr[5]),
+      priority: dco_decode_bool(arr[6]),
+      after: dco_decode_opt_String(arr[7]),
+      model: dco_decode_String(arr[8]),
+      device: dco_decode_bool(arr[9]),
+      ordinal: dco_decode_u_32(arr[10]),
+      outputLimit: dco_decode_u_32(arr[11]),
+      issue: dco_decode_opt_String(arr[12]),
+      preview: dco_decode_opt_String(arr[13]),
     );
   }
 
@@ -30685,6 +30691,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   StudioJob sse_decode_studio_job(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_codex = sse_decode_bool(deserializer);
     var var_id = sse_decode_String(deserializer);
     var var_session = sse_decode_String(deserializer);
     var var_project = sse_decode_String(deserializer);
@@ -30699,6 +30706,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_issue = sse_decode_opt_String(deserializer);
     var var_preview = sse_decode_opt_String(deserializer);
     return StudioJob(
+      codex: var_codex,
       id: var_id,
       session: var_session,
       project: var_project,
@@ -36658,6 +36666,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_studio_job(StudioJob self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_bool(self.codex, serializer);
     sse_encode_String(self.id, serializer);
     sse_encode_String(self.session, serializer);
     sse_encode_String(self.project, serializer);

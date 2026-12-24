@@ -68,10 +68,12 @@ class SessionInput {
     String? localId,
     OwnedDevice? device,
     required bool priority,
+    required bool codex,
     String? after,
   }) {
     if ((localId == null) == (device == null)) throw StateError('请选择一个执行位置');
-    return enqueueStudioJob(
+    return enqueueStudioJobV2(
+      codex: codex,
       handle: handle,
       id: head.id,
       revision: head.revision,

@@ -1,5 +1,5 @@
-// Bounded local read/answer loop. The only model-selected tool is a literal
-// find in the already approved snapshot. Never treat model text as a URL.
+// Bounded local read/answer loop. Tools read only the approved snapshot.
+// Model output is never treated as a URL, file name or executable command.
 import 'dart:async';
 import 'dart:convert';
 
@@ -7,7 +7,13 @@ import '../chat_gateway.dart';
 import 'reader.dart';
 
 class ResearchAnswer {
-  const ResearchAnswer(this.answer, this.sources, this.search);
+  const ResearchAnswer(
+    this.answer,
+    this.sources,
+    this.search, {
+    this.steps = const [],
+  });
+  final List<String> steps;
   final String answer;
   final List<int> sources;
   final String? search;
@@ -110,6 +116,7 @@ class ReadingSession {
     String question,
     Set<int> selected, {
     required bool allowFind,
+    bool explore = false,
   }) async {
     if (_used ||
         question.trim().isEmpty ||
@@ -121,6 +128,10 @@ class ReadingSession {
     final data = page.extract(sources);
     if (utf8.encode(data).length > 1700) {
       throw const FormatException('请将所选资料缩减到 1700 字节以内。');
+    }
+    if (explore) {
+      if (!allowFind) throw const FormatException('请先允许在当前快照内查找。');
+      return _explore(question, sources);
     }
     const instructions =
         'Answer from these excerpts in the user’s language. Preserve paragraph numbers and identify any missing evidence.';
@@ -187,5 +198,88 @@ class ReadingSession {
       throw const FormatException('已达到页内查找次数上限。');
     }
     return ResearchAnswer(finalText, ids..sort(), term);
+  }
+
+  // A user may separately authorize adjacent reads and counts. The fourth
+  // call is always a final answer; neither tool failure nor correction extends
+  // this bound. Results from the last action are shown first after compression.
+  Future<ResearchAnswer> _explore(String question, List<int> selected) async {
+    final seen = selected.toSet();
+    final sources = List<int>.of(selected);
+    final actions = <String>{};
+    final trace = <String>[];
+    final searches = <String>[];
+    var cursor = selected.last;
+    var corrected = false;
+    var observation = '';
+    for (var step = 1; step <= 4; step++) {
+      check();
+      final data = page.extract(sources);
+      final prompt = step == 4
+          ? 'Answer now from the evidence. No tools. State what is missing.'
+          : 'Answer if sufficient. Otherwise return ONE command: FIND word, COUNT word, NEXT or PREV. Use literal words in the question or excerpts. No other tools.';
+      progress('分析 $step / 4${observation.isEmpty ? "" : " · ${trace.last}"}');
+      final raw = await _turn('$question\n$prompt\n$observation', data);
+      check();
+      final command = raw.trim();
+      final verb = command.split(RegExp(r'\s+')).first;
+      if (!const {'FIND', 'COUNT', 'NEXT', 'PREV'}.contains(verb)) {
+        return ResearchAnswer(
+          raw,
+          List.of(sources)..sort(),
+          searches.isEmpty ? null : searches.join('、'),
+          steps: List.unmodifiable(trace),
+        );
+      }
+      if (step == 4) throw const FormatException('已达到本次分析上限，未生成最终回答。');
+      int? next;
+      if (verb == 'NEXT' || verb == 'PREV') {
+        if (command != verb) throw const FormatException('相邻段落指令不能带参数。');
+        final candidate = cursor + (verb == 'NEXT' ? 1 : -1);
+        if (candidate >= 0 &&
+            candidate < page.blocks.length &&
+            !seen.contains(candidate)) {
+          next = candidate;
+        }
+      } else {
+        if (command == verb) throw const FormatException('查找指令缺少关键词。');
+        final term = findRequest(
+          'FIND ${command.substring(verb.length).trim()}',
+          '$question\n${sources.map((i) => page.blocks[i]).join("\n")}',
+        )!;
+        final hits = page.find(term);
+        if (verb == 'COUNT' && actions.add('count:${term.toLowerCase()}')) {
+          trace.add('“$term”匹配 ${hits.length} 段');
+          observation = 'COUNT result: ${hits.length} matching paragraphs.';
+          continue;
+        }
+        if (verb == 'FIND') {
+          next = hits.where((i) => !seen.contains(i)).firstOrNull;
+          if (next != null) searches.add(term);
+        }
+      }
+      if (next == null) {
+        if (corrected) throw const FormatException('没有更多匹配资料，已停止重复操作。');
+        corrected = true;
+        trace.add('未发现新段落，重新评估');
+        observation =
+            'No new paragraph. Reconsider once or answer with limitations.';
+        continue;
+      }
+      seen.add(next);
+      cursor = next;
+      final retained = [next];
+      for (final id in sources) {
+        if (utf8.encode(page.extract([...retained, id])).length <= 1700) {
+          retained.add(id);
+        }
+      }
+      sources
+        ..clear()
+        ..addAll(retained);
+      trace.add('第 ${next + 1} 段 · $verb');
+      observation = 'Read paragraph ${next + 1}. Review the added evidence.';
+    }
+    throw StateError('analysis exhausted');
   }
 }

@@ -100,6 +100,7 @@ pub(super) enum Delivery {
         limit: u32,
     },
     Saved {
+        engine: Engine,
         grant: Option<orange_agent_runtime::workspace::WorkspaceGrant>,
         protocol: String,
         limit: u32,
@@ -332,6 +333,7 @@ pub(super) fn agents(
 
 /// No Host, SQLite connection or actor lock survives the model await.
 pub(super) struct SavedWork {
+    pub engine: Engine,
     pub id: String,
     pub model: super::runs::ModelConnection,
     pub history: Vec<String>,
@@ -351,6 +353,7 @@ impl SavedWork {
             history: self.history,
             question: self.question,
             delivery: Delivery::Saved {
+                engine: self.engine,
                 grant: self.grant,
                 protocol: self.selection.protocol,
                 limit: self.selection.output_limit,
@@ -408,7 +411,7 @@ impl Invocation {
             Delivery::Recall { .. } | Delivery::Codex { .. } | Delivery::ProjectSearch(..) => {
                 Engine::Codex
             }
-            Delivery::Agent { engine, .. } => *engine,
+            Delivery::Agent { engine, .. } | Delivery::Saved { engine, .. } => *engine,
             _ => Engine::Orange,
         };
         let (protocol, limit) = match &delivery {

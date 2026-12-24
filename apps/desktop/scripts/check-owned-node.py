@@ -23,7 +23,10 @@ def main():
     parser.add_argument('--truncation',action='store_true',help='Run an extra intentionally capped question in the private Studio test')
     parser.add_argument('--bridge',type=Path,default=ROOT/'target/debug/liborange_desktop_bridge.dylib')
     parser.add_argument('--queue-model-host',type=Path,help='Run the workbench queue with a separate local 0.5B service')
+    parser.add_argument('--queue-codex',action='store_true',help='Use the pinned local adapter for both queue turns')
     args=parser.parse_args()
+    if args.queue_codex and (not args.queue_model_host or not os.getenv('ORANGE_CODEX_BIN')):
+        parser.error('Pinned CLI and --queue-model-host are required')
     if args.queue_model_host and (not args.studio or args.truncation or args.flutter):
         parser.error('Use --queue-model-host together with --studio only')
     if args.truncation and not args.studio:parser.error('--truncation requires --studio')
@@ -53,9 +56,11 @@ def main():
                 env,tools=tool_environment()
                 env['ORANGE_TEST_TRUNCATION']='1' if args.truncation else '0'
                 env.update(ORANGE_OWNED_FIXTURE=str(root),ORANGE_OWNED_BRIDGE=str(args.bridge.resolve(strict=True)))
+                env['ORANGE_QUEUE_CODEX']='1' if args.queue_codex else '0'
+                preview=['--dart-define=ORANGE_CODEX_PREVIEW=true'] if args.queue_codex else []
                 def exercise_queue():
                     return subprocess.run([tools['flutter'],'--no-version-check','--suppress-analytics','test',
-                    '--no-pub','--reporter','expanded','acceptance/studio_device_test.dart' if args.studio else 'acceptance/owned_node_test.dart'],env=env,cwd=APP,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=480)
+                    '--no-pub','--reporter','expanded',*preview,'acceptance/studio_device_test.dart' if args.studio else 'acceptance/owned_node_test.dart'],env=env,cwd=APP,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=480)
                 if args.queue_model_host:
                     import runpy
                     env['ORANGE_TEST_QUEUE']='1'
@@ -72,6 +77,7 @@ def main():
                     test.check_returncode()
                 if args.queue_model_host:
                     marker,=[l for l in output.splitlines() if 'STUDIO_QUEUE dual=true independent=true parallel=true replay=false' in l]
+                    assert 'codex='+str(args.queue_codex).lower() in marker
                     print(marker)
                 elif args.studio:
                     count=2 if args.truncation else 1

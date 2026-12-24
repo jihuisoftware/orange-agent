@@ -146,8 +146,10 @@ void main() {
           ),
         ),
       );
+      final codex = Platform.environment['ORANGE_QUEUE_CODEX'] == '1';
       final localId = await native(
-        () => enqueueStudioJob(
+        () => enqueueStudioJobV2(
+          codex: codex,
           handle: handle,
           id: localDraft.head.id,
           revision: localDraft.head.revision,
@@ -168,6 +170,7 @@ void main() {
       final remoteId = c.room!.head.id;
       await click('studio-add');
       await click('studio-extra-queue');
+      if (codex) await click('queue-use-codex');
       await click('studio-enqueue-confirm');
       final queue = state.currentState!.queue;
       await wait(
@@ -201,6 +204,7 @@ void main() {
             queue.jobs.every((v) => v.phase == 'done'),
       );
       expect(await native(() => advanceStudioQueue(handle: handle)), isFalse);
+      expect(queue.jobs.every((j) => j.codex == codex), isTrue);
       final first = await native(
         () => openStudioSession(handle: handle, id: remoteId),
       );
@@ -227,7 +231,7 @@ void main() {
       );
       await t.pumpWidget(const SizedBox.shrink());
       debugPrint(
-        'STUDIO_QUEUE dual=true independent=true parallel=true replay=false',
+        'STUDIO_QUEUE dual=true independent=true parallel=true replay=false codex=$codex',
       );
       return;
     }

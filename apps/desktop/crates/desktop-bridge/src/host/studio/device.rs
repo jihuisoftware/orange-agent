@@ -31,8 +31,15 @@ fn payload(room: &StudioSession, link: &Link) -> Result<String> {
         }
         return lookup::prompt(&link.question, roots);
     }
+    render_history(history, &link.question)
+}
+pub(super) fn queued_text(room: &StudioSession, selection: &StudioContext) -> Result<String> {
+    let text = room.draft.trim();
+    render_history(selected_history(&room.turns, text, selection)?, text)
+}
+fn render_history(history: Vec<String>, question: &str) -> Result<String> {
     if history.is_empty() {
-        return Ok(link.question.clone());
+        return Ok(question.to_owned());
     }
     let mut out = String::new();
     let (pairs, remainder) = history.as_chunks::<2>();
@@ -43,7 +50,7 @@ fn payload(room: &StudioSession, link: &Link) -> Result<String> {
         out.push_str(&format!("用户：{}\n助手：{}\n\n", pair[0], pair[1]));
     }
     out.push_str("用户：");
-    out.push_str(&link.question);
+    out.push_str(question);
     if out.len() > 3000 {
         return Err(failure("CHAT_LIMIT"));
     }
@@ -191,6 +198,16 @@ pub(crate) async fn sync(
     revision: String,
     cancel: bool,
 ) -> Result<StudioDeviceProgress> {
+    sync_bound(handle, id, revision, cancel, &mut None).await
+}
+
+pub(super) async fn sync_bound(
+    handle: String,
+    id: String,
+    revision: String,
+    cancel: bool,
+    gate: &mut Option<codex_turn::Gate>,
+) -> Result<StudioDeviceProgress> {
     let sid = id.clone();
     let rev = revision.clone();
     let (peer, task, phase): (String, String, String) = local(handle.clone(), move |h, c| {
@@ -218,6 +235,38 @@ pub(crate) async fn sync(
     };
     let (receipt, detail) =
         owned_node::task_detail(handle.clone(), peer.clone(), task.clone(), action).await?;
+    if receipt.phase == "completed" {
+        let sid = id.clone();
+        let rev = revision.clone();
+        let request = task.clone();
+        let proof = receipt.approval.clone();
+        let via = gate.is_some();
+        let input=local(handle.clone(),move|h,c|{
+            let room=load(h,c,&sid)?;
+            if room.head.revision!=rev||room.head.archived||!room.head.unconfirmed{return Err(changed())}
+            let valid:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM studio_device_pending_v1 d JOIN owned_peers p ON p.peer=d.peer AND p.state='ready' WHERE d.session=? AND d.task=? AND d.proof=?)",
+                params![sid,request,proof],|r|r.get(0)).map_err(storage)?;
+            if !valid{return Err(changed())}
+            let row:Option<(String,String,String)>=c.query_row("SELECT engine,phase,selection FROM studio_jobs_v1 WHERE session=? AND request=?",
+                params![sid,request],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(storage)?;
+            let Some((pin,phase,selection))=row else{
+                return if via{Err(changed())}else{Ok(None)}
+            };
+            if codex_turn::engine(&pin)?==orange_agent_adapter::Engine::Orange {
+                return if via{Err(changed())}else{Ok(None)}
+            }
+            if via && phase!="running" || !via && phase!="unknown" {return Err(changed())}
+            Ok(Some(queued_text(&room,&serde_json::from_str(&selection).map_err(storage)?)?))
+        }).await?;
+        if let Some(question) = input {
+            let text = receipt.result.as_deref().ok_or_else(changed)?;
+            if let Some(pending) = gate.take() {
+                pending.verify(&task, text).await?;
+            } else {
+                codex_turn::recover(question, &task, text).await?;
+            }
+        }
+    }
     let preview = if !cancel && receipt.phase == "running" {
         owned_node::prefix(&handle, &peer, &task).await
     } else {
@@ -235,6 +284,8 @@ pub(crate) async fn sync(
              |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(storage)?.ok_or_else(changed)?;
         let session=match receipt.phase.as_str(){
             "completed"=>{
+                let stopping:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM studio_jobs_v1 WHERE request=? AND phase='stopping')",[&task],|r|r.get(0)).map_err(storage)?;
+                if stopping{return Err(changed())}
                 let answer=receipt.result.ok_or_else(changed)?;
                 let mut selection:StudioContext=serde_json::from_str(&encoded).map_err(storage)?;
                 if !selection.protocol.starts_with("owned:") {

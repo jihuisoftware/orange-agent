@@ -1,5 +1,6 @@
 //! The saved session journal is separate from temporary chat, workspace grants
 //! and the remote task ledger. Opening it never starts or retries inference.
+mod codex_turn;
 pub(crate) mod device;
 pub(crate) mod editor;
 pub(crate) mod index;
@@ -577,6 +578,7 @@ pub(crate) async fn send(
             let (rev, history) = reserve(&tx, &sid, &revision, &req, &mid, &text, &selection)?;
             tx.commit().map_err(storage)?;
             let delivery = chat::Delivery::Saved {
+                engine: orange_agent_adapter::Engine::Orange,
                 grant,
                 protocol: selection.protocol.clone(),
                 limit: selection.output_limit,

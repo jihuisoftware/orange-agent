@@ -48,7 +48,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
   final selected = <int>{};
   String lang = 'zh';
   String? message;
-  bool busy = false, allowFind = false, codex = false;
+  bool busy = false, allowFind = false, explore = false, codex = false;
   ReadingSession? session;
   ResearchAnswer? result;
   Timer? poll;
@@ -74,6 +74,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
     question.clear();
     limit = 12;
     allowFind = false;
+    explore = false;
     result = null;
   }
 
@@ -248,6 +249,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
         question.text.trim(),
         Set.of(selected),
         allowFind: allowFind,
+        explore: explore,
       );
       if (live(n)) {
         result = answer;
@@ -483,18 +485,37 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
                     ),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: const Text('允许模型在当前快照中再查找一次'),
-                    subtitle: const Text(
-                      '可追加一个匹配段落。最多两次本机推理，每次上限 256 tokens。不访问其他文件或网页。',
+                    title: Text(explore ? '允许在当前快照内查找' : '允许模型在当前快照中再查找一次'),
+                    subtitle: Text(
+                      explore
+                          ? '仅在本机读取本次快照，不访问其他文件或网页。'
+                          : '可追加一个匹配段落。最多两次本机推理，每次上限 256 tokens。不访问其他文件或网页。',
                     ),
                     value: allowFind,
                     onChanged: busy
                         ? null
                         : (v) => setState(() {
                             allowFind = v;
+                            if (!v) explore = false;
                             result = null;
                           }),
                   ),
+                  if (allowFind)
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      key: const ValueKey('research-explore'),
+                      title: const Text('多步查证'),
+                      subtitle: const Text(
+                        '允许模型查词、统计匹配段数、阅读相邻段落。最多三次操作、四次本机推理，每次上限 256 tokens。',
+                      ),
+                      value: explore,
+                      onChanged: busy
+                          ? null
+                          : (v) => setState(() {
+                              explore = v;
+                              result = null;
+                            }),
+                    ),
                   if (widget.model == null) const Text('如需提问，请先选择本机模型。'),
                   if (size > 1700) const Text('提问的选段上限为 1700 字节。'),
                   FilledButton(
@@ -508,6 +529,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
                     child: const Text('在本机分析'),
                   ),
                   if (result case final report?) ...[
+                    if (report.steps.isNotEmpty) Text(report.steps.join(' → ')),
                     if (report.search != null) Text('追加查找：${report.search}'),
                     Text(
                       '本次依据 · ${report.sources.map((i) => "段 ${i + 1}").join("、")}',

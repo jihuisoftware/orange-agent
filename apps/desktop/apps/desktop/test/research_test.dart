@@ -25,6 +25,8 @@ ReadingPage sample() => ReadingPage.snapshot(
 );
 
 class _Assistant extends Fixture {
+  _Assistant([this.script = const ['FIND prices', '12 [段 2]']]);
+  final List<String> script;
   final inputs = <String>[];
   @override
   Future<TextReceipt> codexLocal(
@@ -49,7 +51,7 @@ class _Assistant extends Fixture {
         permitsReferences: true,
       ),
       requestId: id,
-      text: inputs.length == 1 ? 'FIND prices' : '12 [段 2]',
+      text: script[inputs.length - 1],
       outputLimit: limit,
       elapsedMs: 4,
     );
@@ -158,6 +160,46 @@ void main() {
       );
     },
   );
+  test('multi-step snapshot analysis updates evidence and stops at the approved budget', () async {
+    ReadingSession session(_Assistant model) => ReadingSession(
+      api: model,
+      page: sample(),
+      identity: 'local',
+      codex: true,
+      current: () => true,
+      progress: (_) {},
+    );
+    final model = _Assistant(['COUNT prices', 'FIND prices', 'PREV', '12']);
+    final result = await session(model)
+        .run('Which prices?', {0}, allowFind: true, explore: true);
+    expect(result.answer, '12');
+    expect(result.sources, [0, 1]);
+    expect(result.steps, hasLength(3));
+    expect(model.inputs[1], contains('COUNT result: 2'));
+    expect(model.inputs[2], contains('start at 12'));
+    expect(model.inputs.last, contains('No new paragraph'));
+    expect(model.inputs.join(), isNot(contains('Not selected')));
+    final denied = _Assistant(['FIND secret']);
+    await expectLater(
+      session(denied).run('prices', {0}, allowFind: true, explore: true),
+      throwsFormatException,
+    );
+    expect(denied.inputs, hasLength(1));
+    final exhausted = _Assistant(['NEXT', 'PREV', 'COUNT prices', 'NEXT']);
+    await expectLater(
+      session(exhausted).run('prices', {0}, allowFind: true, explore: true),
+      throwsFormatException,
+    );
+    expect(exhausted.inputs, hasLength(4));
+    expect(exhausted.inputs.join(), isNot(contains('Not selected')));
+    final unauthorized = _Assistant();
+    await expectLater(
+      session(unauthorized).run('prices', {0}, allowFind: false, explore: true),
+      throwsFormatException,
+    );
+    expect(unauthorized.inputs, isEmpty);
+  });
+
   testWidgets(
     'reader requires per-address approval and clears the page on focus loss',
     (t) async {

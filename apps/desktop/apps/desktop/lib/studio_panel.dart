@@ -227,6 +227,7 @@ class StudioPanelState extends State<StudioPanel> {
         localId: local,
         device: target,
         priority: order.priority,
+        codex: order.codex,
         after: order.after,
       );
       if (!mounted || c.hidden) return;

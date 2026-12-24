@@ -405,7 +405,7 @@ Future<String> searchStudioReferences({
   term: term,
 );
 
-Future<String> enqueueStudioJob({
+Future<String> enqueueStudioJobV2({
   required String handle,
   required String id,
   required String revision,
@@ -414,7 +414,8 @@ Future<String> enqueueStudioJob({
   required StudioContext selection,
   required bool priority,
   String? after,
-}) => RustLib.instance.api.crateApiStudioEnqueueStudioJob(
+  required bool codex,
+}) => RustLib.instance.api.crateApiStudioEnqueueStudioJobV2(
   handle: handle,
   id: id,
   revision: revision,
@@ -423,6 +424,7 @@ Future<String> enqueueStudioJob({
   selection: selection,
   priority: priority,
   after: after,
+  codex: codex,
 );
 
 Future<List<StudioJob>> studioJobs({required String handle}) =>
@@ -623,6 +625,7 @@ class StudioDeviceProgress {
 
 /// Metadata only. Job inputs and final answers stay in their original session.
 class StudioJob {
+  final bool codex;
   final String id;
   final String session;
   final String project;
@@ -638,6 +641,7 @@ class StudioJob {
   final String? preview;
 
   const StudioJob({
+    required this.codex,
     required this.id,
     required this.session,
     required this.project,
@@ -655,6 +659,7 @@ class StudioJob {
 
   @override
   int get hashCode =>
+      codex.hashCode ^
       id.hashCode ^
       session.hashCode ^
       project.hashCode ^
@@ -674,6 +679,7 @@ class StudioJob {
       identical(this, other) ||
       other is StudioJob &&
           runtimeType == other.runtimeType &&
+          codex == other.codex &&
           id == other.id &&
           session == other.session &&
           project == other.project &&

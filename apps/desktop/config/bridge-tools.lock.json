@@ -723,7 +723,7 @@
       ],
       "functions": [
         "studioJobs",
-        "enqueueStudioJob",
+        "enqueueStudioJobV2",
         "advanceStudioQueue",
         "controlStudioJob",
         "studioProjects",

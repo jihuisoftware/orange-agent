@@ -485,6 +485,7 @@ pub async fn search_studio_references(
 /// Metadata only. Job inputs and final answers stay in their original session.
 #[derive(Debug, Clone)]
 pub struct StudioJob {
+    pub codex: bool,
     pub id: String,
     pub session: String,
     pub project: String,
@@ -500,7 +501,7 @@ pub struct StudioJob {
     pub preview: Option<String>,
 }
 
-pub async fn enqueue_studio_job(
+pub async fn enqueue_studio_job_v2(
     handle: String,
     id: String,
     revision: String,
@@ -509,9 +510,10 @@ pub async fn enqueue_studio_job(
     selection: StudioContext,
     priority: bool,
     after: Option<String>,
+    codex: bool,
 ) -> Result<String, BridgeError> {
     studio::queue::enqueue(
-        handle, id, revision, model_id, device, selection, priority, after,
+        handle, id, revision, model_id, device, selection, priority, after, codex,
     )
     .await
 }

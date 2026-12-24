@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1275740514;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -879871660;
 
 // Section: executor
 
@@ -6859,7 +6859,7 @@ fn wire__crate__api__goals__edit_text_goal_impl(
         },
     )
 }
-fn wire__crate__api__studio__enqueue_studio_job_impl(
+fn wire__crate__api__studio__enqueue_studio_job_v2_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -6867,7 +6867,7 @@ fn wire__crate__api__studio__enqueue_studio_job_impl(
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "enqueue_studio_job",
+            debug_name: "enqueue_studio_job_v2",
             port: Some(port_),
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
@@ -6890,11 +6890,12 @@ fn wire__crate__api__studio__enqueue_studio_job_impl(
             let api_selection = <crate::api::studio::StudioContext>::sse_decode(&mut deserializer);
             let api_priority = <bool>::sse_decode(&mut deserializer);
             let api_after = <Option<String>>::sse_decode(&mut deserializer);
+            let api_codex = <bool>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, crate::api::host::BridgeError>(
                     (move || async move {
-                        let output_ok = crate::api::studio::enqueue_studio_job(
+                        let output_ok = crate::api::studio::enqueue_studio_job_v2(
                             api_handle,
                             api_id,
                             api_revision,
@@ -6903,6 +6904,7 @@ fn wire__crate__api__studio__enqueue_studio_job_impl(
                             api_selection,
                             api_priority,
                             api_after,
+                            api_codex,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)
@@ -23814,6 +23816,7 @@ impl SseDecode for crate::api::studio::StudioDeviceProgress {
 impl SseDecode for crate::api::studio::StudioJob {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_codex = <bool>::sse_decode(deserializer);
         let mut var_id = <String>::sse_decode(deserializer);
         let mut var_session = <String>::sse_decode(deserializer);
         let mut var_project = <String>::sse_decode(deserializer);
@@ -23828,6 +23831,7 @@ impl SseDecode for crate::api::studio::StudioJob {
         let mut var_issue = <Option<String>>::sse_decode(deserializer);
         let mut var_preview = <Option<String>>::sse_decode(deserializer);
         return crate::api::studio::StudioJob {
+            codex: var_codex,
             id: var_id,
             session: var_session,
             project: var_project,
@@ -25577,7 +25581,9 @@ fn pde_ffi_dispatcher_primary_impl(
             data_len,
         ),
         159 => wire__crate__api__goals__edit_text_goal_impl(port, ptr, rust_vec_len, data_len),
-        160 => wire__crate__api__studio__enqueue_studio_job_impl(port, ptr, rust_vec_len, data_len),
+        160 => {
+            wire__crate__api__studio__enqueue_studio_job_v2_impl(port, ptr, rust_vec_len, data_len)
+        }
         161 => wire__crate__api__owned_node__execute_virtual_project_impl(
             port,
             ptr,
@@ -31488,6 +31494,7 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::studio::StudioDeviceProgress>
 impl flutter_rust_bridge::IntoDart for crate::api::studio::StudioJob {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.codex.into_into_dart().into_dart(),
             self.id.into_into_dart().into_dart(),
             self.session.into_into_dart().into_dart(),
             self.project.into_into_dart().into_dart(),
@@ -36584,6 +36591,7 @@ impl SseEncode for crate::api::studio::StudioDeviceProgress {
 impl SseEncode for crate::api::studio::StudioJob {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.codex, serializer);
         <String>::sse_encode(self.id, serializer);
         <String>::sse_encode(self.session, serializer);
         <String>::sse_encode(self.project, serializer);
