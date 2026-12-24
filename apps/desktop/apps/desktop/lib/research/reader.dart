@@ -8,6 +8,8 @@ import 'dart:isolate';
 import 'package:crypto/crypto.dart';
 import 'package:html/parser.dart' as html;
 
+import 'workbook.dart';
+
 typedef PageLink = ({String label, Uri url});
 const _wiki = {'zh.wikipedia.org', 'en.wikipedia.org'};
 const researchHosts = {
@@ -58,18 +60,23 @@ class ReadingPage {
     this.blocks,
     this.links,
     this.truncated,
+    this.sheet,
+    this.tableWarning,
   );
   final String name, digest;
   final Uri? url;
   final List<String> blocks;
   final List<PageLink> links;
   final bool truncated;
+  final CsvSheet? sheet;
+  final String? tableWarning;
 
   static ReadingPage snapshot({
     required String name,
     required String text,
     required String digest,
     bool markup = false,
+    bool csv = false,
     Uri? url,
   }) {
     if (name.isEmpty ||
@@ -161,6 +168,15 @@ class ReadingPage {
       }
     }
     if (sections.isEmpty) throw const FormatException('没有可读取的文本。');
+    CsvSheet? sheet;
+    String? warning;
+    if (csv && url == null && !markup) {
+      try {
+        sheet = CsvSheet.parse(text);
+      } on FormatException catch (e) {
+        warning = e.message;
+      }
+    }
     return ReadingPage._(
       String.fromCharCodes(title.runes.take(140)),
       url,
@@ -168,6 +184,8 @@ class ReadingPage {
       List.unmodifiable(sections),
       List.unmodifiable(links),
       truncated,
+      sheet,
+      warning,
     );
   }
 

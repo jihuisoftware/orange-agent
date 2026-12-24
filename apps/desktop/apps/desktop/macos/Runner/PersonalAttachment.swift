@@ -138,8 +138,30 @@ enum PersonalAttachment {
     throw Failure.oversize
   }
 
+  static func fileIndex(_ urls: [URL]) throws -> [[String: String]] {
+    guard (1...8).contains(urls.count) else { throw Failure.oversize }
+    var rows = [[String: String]]()
+    var total = 0
+    for url in urls {
+      let ext = url.pathExtension.lowercased()
+      guard ["pdf","md","txt","csv"].contains(ext) else { throw Failure.invalid }
+      let granted = url.startAccessingSecurityScopedResource()
+      defer { if granted { url.stopAccessingSecurityScopedResource() } }
+      let (text, digest) = try documentText(url)
+      total += text.utf8.count
+      guard total <= 1024 * 1024 else { throw Failure.oversize }
+      rows.append(["name":url.lastPathComponent,"extension":ext,"sha256":digest,"text":text])
+    }
+    return rows
+  }
+
   static func save(_ bytes: Data, to url: URL, ext: String, digest: String) throws {
-    let bound = try limit(ext)
+    let bound: Int
+    if ["md","csv"].contains(ext) {
+      guard bytes.count <= 65536, let text = String(data: bytes, encoding: .utf8),
+            !text.contains("\0") else { throw Failure.invalid }
+      bound = 65536
+    } else { bound = try limit(ext) }
     guard url.isFileURL, url.pathExtension.lowercased() == ext,
           !bytes.isEmpty, bytes.count <= bound,
           SHA256.hash(data: bytes).map({ String(format: "%02x", $0) }).joined() == digest
@@ -183,7 +205,8 @@ final class PersonalAttachmentPicker {
 
   func perform(_ call: FlutterMethodCall, on window: NSWindow, result: @escaping FlutterResult) {
     let invalid = FlutterError(code: "MEDIA_DESTINATION", message: nil, details: nil)
-    let document = call.method == "selectResearchDocument"
+    let batch = call.method == "selectResearchFiles"
+    let document = batch || call.method == "selectResearchDocument"
     let vision = call.method == "selectVisionSnapshot"
     let extensionInput = call.method == "selectExtensionInput"
     if document || vision || call.method == "selectPersonalAttachment" || call.method == "selectLocalMedia" || extensionInput {
@@ -197,14 +220,30 @@ final class PersonalAttachmentPicker {
       panel.allowedContentTypes = formats.compactMap { UTType(filenameExtension: $0) }
       panel.canChooseFiles = true
       panel.canChooseDirectories = false
-      panel.allowsMultipleSelection = false
+      panel.allowsMultipleSelection = batch
       panel.resolvesAliases = false
       panel.message = call.method == "selectLocalMedia" ? "仅在本机检查所选文件。不会上传或调用模型。" : "仅在本机检查文件。确认上传之前不会发送内容。"
       if document { panel.message = "只在本机提取文本快照。不会上传、运行脚本或改动原文件。" }
+      if batch { panel.message = "选择最多 8 个文件生成本机索引。只读，不会移动、删除或上传文件。" }
       if vision { panel.message = "仅读取一张本机图片并去除元数据。确认后才会在本机识别。" }
       if extensionInput { panel.message = "将选中文本复制到工具参数中。核对并批准前不会发送内容。" }
       panel.beginSheetModal(for: window) { response in
         guard response == .OK, let url = panel.url else { result(nil); return }
+        if batch {
+          let files = panel.urls
+          guard (1...8).contains(files.count),
+                files.allSatisfy({formats.contains($0.pathExtension.lowercased())}) else { result(invalid); return }
+          DispatchQueue.global(qos: .userInitiated).async {
+            do {
+              let rows = try PersonalAttachment.fileIndex(files)
+              DispatchQueue.main.async { result(rows) }
+            } catch {
+              let code = (error as? PersonalAttachment.Failure) == .oversize ? "MEDIA_TOO_LARGE" : "MEDIA_FILE_UNAVAILABLE"
+              DispatchQueue.main.async { result(FlutterError(code: code, message: nil, details: nil)) }
+            }
+          }
+          return
+        }
         let ext = url.pathExtension.lowercased()
         guard formats.contains(ext) else { result(FlutterError(code: "MEDIA_FORMAT", message: nil, details: nil)); return }
         let scoped = url.startAccessingSecurityScopedResource()
@@ -231,8 +270,10 @@ final class PersonalAttachmentPicker {
       return
     }
     guard let args = call.arguments as? [String: Any] else { result(invalid); return }
-    if call.method == "choosePersonalAttachmentDestination" {
-      guard let ext = args["extension"] as? String, ["png", "wav", "txt"].contains(ext),
+    let research = call.method == "chooseResearchDestination"
+    if research || call.method == "choosePersonalAttachmentDestination" {
+      let permitted = research ? ["md","csv"] : ["png","wav","txt"]
+      guard let ext = args["extension"] as? String, permitted.contains(ext),
             let type = UTType(filenameExtension: ext), let digest = args["sha256"] as? String,
             digest.utf8.count == 64, digest.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
       else { result(invalid); return }

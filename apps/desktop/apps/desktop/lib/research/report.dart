@@ -1,0 +1,119 @@
+import 'dart:convert';
+
+import 'reader.dart';
+
+class ResearchNote {
+  ResearchNote(
+    ReadingPage page,
+    List<int> indexes, {
+    this.answer,
+    this.question,
+  }) : name = page.name,
+       source = page.url?.toString() ?? '本机文件',
+       digest = page.digest,
+       evidence = page.extract(indexes);
+  final String name, source, digest, evidence;
+  final String? answer, question;
+}
+
+class ResearchReport {
+  final _items = <ResearchNote>[];
+  List<ResearchNote> get items => List.unmodifiable(_items);
+
+  void add(ResearchNote item) {
+    if (_items.length >= 12) throw const FormatException('一份报告最多收录 12 条摘录。');
+    if (_items.any(
+      (v) =>
+          v.digest == item.digest &&
+          v.source == item.source &&
+          v.evidence == item.evidence &&
+          v.answer == item.answer &&
+          v.question == item.question,
+    )) {
+      throw const FormatException('这份内容已加入报告。');
+    }
+    if (utf8.encode(_render([..._items, item])).length > 65536) {
+      throw const FormatException('报告已超过 64 KiB，请减少选段。');
+    }
+    _items.add(item);
+  }
+
+  void remove(int index) => _items.removeAt(index);
+  void clear() => _items.clear();
+  String render() => _render(_items);
+
+  // Indent every untrusted line so neither linked images nor embedded HTML
+  // from files, pages or answers become active Markdown in the exported file.
+  static String _literal(String value) => value
+      .replaceAll(
+        RegExp(r'[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\u202a-\u202e\u2066-\u2069]'),
+        '',
+      )
+      .split(RegExp(r'\r\n?|\n'))
+      .map((s) => '    $s')
+      .join('\n');
+  static String _render(List<ResearchNote> notes) {
+    final out = StringBuffer(
+      '# 资料研究报告\n\n共 ${notes.length} 条摘录，${notes.map((v) => v.digest).toSet().length} 份不同内容。\n',
+    );
+    for (final (i, n) in notes.indexed) {
+      out.writeln('\n## 资料 ${i + 1}\n');
+      out.writeln(_literal('${n.name}\n${n.source}\nSHA-256 ${n.digest}'));
+      if (n.question != null) {
+        out.writeln('\n### 问题\n\n${_literal(n.question!)}');
+      }
+      if (n.answer != null) {
+        out.writeln('\n### 本机分析（待核实）\n\n${_literal(n.answer!)}');
+      }
+      out.writeln('\n### 原文依据\n\n${_literal(n.evidence)}');
+    }
+    return out.toString();
+  }
+
+  static String index(List<Map> records) {
+    if (records.isEmpty || records.length > 8) {
+      throw const FormatException('请选择 1 至 8 份资料。');
+    }
+    final sorted = [...records]
+      ..sort(
+        (a, b) => '${a["extension"]}:${a["name"]}'.compareTo(
+          '${b["extension"]}:${b["name"]}',
+        ),
+      );
+    final seen = <String, int>{};
+    final out = StringBuffer();
+    for (final (i, row) in sorted.indexed) {
+      final digest = row['sha256'] as String;
+      if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(digest)) {
+        throw const FormatException('资料摘要无效。');
+      }
+      out.writeln('\n## 文件 ${i + 1}\n');
+      out.writeln(
+        _literal('${row["name"]}\n${row["extension"]} · SHA-256 $digest'),
+      );
+      if (seen.containsKey(digest)) {
+        out.writeln('\n与文件 ${seen[digest]} 内容相同，未重复提取。');
+        continue;
+      }
+      seen[digest] = i + 1;
+      final text = row['text'] as String;
+      final lines = const LineSplitter().convert(text);
+      final headings = lines.where(
+        (s) =>
+            RegExp(r'^\s*(?:#{1,6} |[-*] \[[ xX]\] |第 [0-9]+ 页)').hasMatch(s),
+      );
+      final brief =
+          (headings.isEmpty
+                  ? lines.where((s) => s.trim().isNotEmpty).take(2)
+                  : headings.take(10))
+              .map((s) => String.fromCharCodes(s.runes.take(120)));
+      out.writeln('\n${_literal(brief.join("\n"))}');
+    }
+    final index =
+        '# 本机文件索引\n\n${sorted.length} 个文件，${seen.length} 份不同内容。\n$out';
+    if (utf8.encode(index).length > 65536) {
+      throw const FormatException('索引过大，请分批处理。');
+    }
+    return index;
+  }
+}

@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import CoreGraphics
 import CoreText
 
@@ -27,11 +28,24 @@ enum DocumentChecks {
     try Data("# 个人任务".utf8).write(to: file)
     let (content, _) = try PersonalAttachment.documentText(file)
     precondition(content == "# 个人任务")
+    let index = try PersonalAttachment.fileIndex([file,pdf])
+    precondition(index.count == 2 && index[1]["sha256"] == hash && index[0]["name"] == "sample.md")
+    precondition((try? PersonalAttachment.fileIndex(Array(repeating: file, count: 9))) == nil)
+    for ext in ["md","csv"] {
+      let output = folder.appendingPathComponent("report." + ext)
+      let data = Data((ext == "csv" ? "department,total\nOrange,3" : "# 研究摘要\n").utf8)
+      let digest = SHA256.hash(data:data).map { String(format:"%02x",$0) }.joined()
+      precondition((try? PersonalAttachment.save(data,to:output,ext:ext,digest:"wrong")) == nil)
+      try PersonalAttachment.save(data,to:output,ext:ext,digest:digest)
+      let actual = try Data(contentsOf:output)
+      precondition(actual == data)
+      precondition((try? PersonalAttachment.save(data,to:output,ext:ext,digest:digest)) == nil)
+    }
     let link = folder.appendingPathComponent("link.txt")
     try fm.createSymbolicLink(at: link, withDestinationURL: file)
     precondition((try? PersonalAttachment.documentText(link)) == nil)
     try Data(repeating: 65, count: 524289).write(to: file)
     precondition((try? PersonalAttachment.documentText(file)) == nil)
-    print("PASS two-page PDF, Markdown, denied symlink and oversized input")
+    print("PASS two-page PDF, batch index, Markdown and CSV saves, denied overwrite, drift, symlink and oversized input")
   }
 }

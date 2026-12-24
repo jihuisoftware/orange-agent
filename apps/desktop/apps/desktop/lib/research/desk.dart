@@ -11,6 +11,8 @@ import '../chat_gateway.dart';
 import '../studio_markdown.dart';
 import 'analysis.dart';
 import 'reader.dart';
+import 'report.dart';
+import 'sheet_view.dart';
 
 class ResearchDesk extends StatefulWidget {
   const ResearchDesk({
@@ -33,6 +35,7 @@ ReadingPage readDocument(Map data) => ReadingPage.snapshot(
   text: data['text'] as String,
   digest: data['sha256'] as String,
   markup: const {'html', 'htm'}.contains(data['extension']),
+  csv: data['extension'] == 'csv',
 );
 
 class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
@@ -42,6 +45,8 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
       filter = TextEditingController(),
       question = TextEditingController();
   final history = <ReadingPage>[];
+  final brief = ResearchReport();
+  String? fileIndex;
   int index = -1, epoch = 0, limit = 12;
   ReadingPage? get page => index < 0 ? null : history[index];
   List<PageLink> results = const [];
@@ -90,6 +95,8 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
     address.clear();
     results = const [];
     history.clear();
+    brief.clear();
+    fileIndex = null;
     index = -1;
     busy = false;
     codex = false;
@@ -260,6 +267,33 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> indexFiles(int n) async {
+    final records = await native.invokeListMethod<Map>('selectResearchFiles', [
+      'pdf',
+      'md',
+      'txt',
+      'csv',
+    ]);
+    if (!live(n) || records == null) return;
+    final content = await Isolate.run(() => ResearchReport.index(records));
+    if (live(n)) fileIndex = content;
+  }
+
+  Future<void> collect(int n) async {
+    final doc = page!;
+    final analysis = result;
+    if (!live(n)) return;
+    brief.add(
+      ResearchNote(
+        doc,
+        analysis?.sources ?? selected.toList(),
+        answer: analysis?.answer,
+        question: analysis == null ? null : question.text,
+      ),
+    );
+    message = '已加入报告 · 共 ${brief.items.length} 条。';
+  }
+
   Future<void> save(int n) async {
     final value = page!;
     final body = result == null
@@ -270,10 +304,19 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
         '${value.name}\n${value.url ?? "本机文件"}\nSHA-256 ${value.digest}\n\n$body',
       ),
     );
+    await saveBytes(n, bytes, 'txt');
+  }
+
+  Future<void> export(int n, String text, String ext) =>
+      saveBytes(n, Uint8List.fromList(utf8.encode(text)), ext);
+  Future<void> saveBytes(int n, Uint8List bytes, String ext) async {
+    if (!live(n)) return;
     if (bytes.length > 65536) throw const FormatException('导出超过 64 KiB，请减少选段。');
     final token = await native.invokeMethod<String>(
-      'choosePersonalAttachmentDestination',
-      {'extension': 'txt', 'sha256': sha256.convert(bytes).toString()},
+      ext == 'txt'
+          ? 'choosePersonalAttachmentDestination'
+          : 'chooseResearchDestination',
+      {'extension': ext, 'sha256': sha256.convert(bytes).toString()},
     );
     if (token == null) return;
     if (!live(n)) {
@@ -286,7 +329,11 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
       'token': token,
       'content': bytes,
     });
-    if (live(n)) message = ok == true ? '已另存为本机文本。' : '保存结果未确认，请核对文件。';
+    if (live(n)) {
+      message = ok == true
+          ? '已另存为本机 ${ext.toUpperCase()} 文件。'
+          : '保存结果未确认，请核对文件。';
+    }
   }
 
   Widget link(PageLink item) => ListTile(
@@ -329,6 +376,12 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
                       onPressed: busy ? null : () => perform(document),
                       icon: const Icon(Icons.description_outlined),
                       label: const Text('选择本机文件'),
+                    ),
+                  if (Platform.isMacOS)
+                    TextButton.icon(
+                      onPressed: busy ? null : () => perform(indexFiles),
+                      icon: const Icon(Icons.folder_copy_outlined),
+                      label: const Text('批量整理文件'),
                     ),
                   IconButton(
                     tooltip: '后退',
@@ -397,8 +450,66 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
                 ),
               if (busy && message != null) const LinearProgressIndicator(),
               if (message != null) Text(message!),
+              if (fileIndex case final catalog?)
+                ExpansionTile(
+                  title: const Text('本机文件索引'),
+                  children: [
+                    SelectableText(catalog),
+                    TextButton(
+                      onPressed: busy
+                          ? null
+                          : () => perform((n) => export(n, catalog, 'md')),
+                      child: const Text('另存索引 Markdown'),
+                    ),
+                    TextButton(
+                      onPressed: busy
+                          ? null
+                          : () => setState(() => fileIndex = null),
+                      child: const Text('清除索引'),
+                    ),
+                  ],
+                ),
+              if (brief.items.isNotEmpty)
+                ExpansionTile(
+                  title: Text('多来源报告 · ${brief.items.length} 条'),
+                  children: [
+                    for (final (i, note) in brief.items.indexed)
+                      ListTile(
+                        title: Text(note.name),
+                        subtitle: Text(
+                          note.evidence,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        trailing: IconButton(
+                          tooltip: '移除摘录',
+                          onPressed: busy
+                              ? null
+                              : () => setState(() => brief.remove(i)),
+                          icon: const Icon(Icons.remove_circle_outline),
+                        ),
+                      ),
+                    SelectableText(brief.render()),
+                    TextButton(
+                      onPressed: busy
+                          ? null
+                          : () =>
+                                perform((n) => export(n, brief.render(), 'md')),
+                      child: const Text('另存报告 Markdown'),
+                    ),
+                  ],
+                ),
               if (doc != null) ...[
                 const Divider(height: 28),
+                if (doc.tableWarning case final warning?)
+                  Text('无法汇总，仍可阅读原文。$warning'),
+                if (doc.sheet case final sheet?)
+                  SheetView(
+                    key: ObjectKey(sheet),
+                    sheet: sheet,
+                    busy: busy,
+                    onExport: (text) => perform((n) => export(n, text, 'csv')),
+                  ),
                 Text(doc.name, style: theme.textTheme.titleMedium),
                 SelectableText(
                   '${doc.url ?? "本机导入"} · 快照 ${doc.digest.substring(0, 12)}',
@@ -536,6 +647,12 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
                     ),
                     StudioMarkdown(report.answer),
                   ],
+                  if (Platform.isMacOS)
+                    TextButton.icon(
+                      onPressed: busy ? null : () => perform(collect),
+                      icon: const Icon(Icons.playlist_add),
+                      label: const Text('加入多来源报告'),
+                    ),
                   if (Platform.isMacOS)
                     TextButton(
                       onPressed: busy ? null : () => perform(save),
