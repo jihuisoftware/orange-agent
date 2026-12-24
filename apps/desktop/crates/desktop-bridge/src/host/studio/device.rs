@@ -1,9 +1,13 @@
 //! A device review holds its selected input in memory. Persist the original
 //! question and task identity atomically before POST. Recovery performs GET only.
 use super::*;
-use crate::{api::owned_node::OwnedReview, host::owned_node};
+use crate::{
+    api::owned_node::{OwnedDevice, OwnedReview},
+    host::owned_node,
+};
 
 pub(crate) struct Link {
+    queued: Option<String>,
     pub id: String,
     pub model_sha256: String,
     revision: String,
@@ -46,6 +50,27 @@ fn payload(room: &StudioSession, link: &Link) -> Result<String> {
     Ok(out)
 }
 
+pub(super) async fn submit_queued(
+    handle: String,
+    job: String,
+    room: StudioSession,
+    device: OwnedDevice,
+    selection: StudioContext,
+) -> Result<()> {
+    let link = Link {
+        queued: Some(job),
+        id: room.head.id.clone(),
+        model_sha256: device.model_sha256.clone(),
+        revision: room.head.revision.clone(),
+        question: room.draft.trim().to_owned(),
+        selection,
+        lookup: None,
+    };
+    let text = payload(&room, &link)?;
+    owned_node::preflight(&handle, &device.peer, &device.model_sha256).await?;
+    owned_node::submit_queued(handle, device.peer, text, link.selection.output_limit, link).await
+}
+
 pub(crate) async fn review(
     handle: String,
     id: String,
@@ -57,6 +82,7 @@ pub(crate) async fn review(
 ) -> Result<OwnedReview> {
     owned_node::preflight(&handle, &peer, &model_sha256).await?;
     let link = Link {
+        queued: None,
         id,
         model_sha256,
         revision,
@@ -84,6 +110,7 @@ pub(crate) async fn review_lookup(
     .await?;
     owned_node::preflight(&handle, &peer, &model_sha256).await?;
     let link = Link {
+        queued: None,
         id,
         revision,
         model_sha256,
@@ -119,6 +146,9 @@ pub(in crate::host) fn reserve_turn(
         || v.model_sha256 != link.model_sha256
     {
         return Err(changed());
+    }
+    if let Some(job) = link.queued.as_ref() {
+        queue::bind_device(c, job, &room, v)?;
     }
     if let Some(roots) = &link.lookup {
         lookup::reserve(h, c, &room, v, roots)?;
@@ -215,6 +245,7 @@ pub(crate) async fn sync(
                 finish(c,&id,&revision,&task,room.model_id.as_deref().ok_or_else(changed)?,&answer,&usage)?
             }
             "cancelled"|"expired"|"failed"|"deleted"=>{
+                queue::terminal(c,&id,&task,if receipt.phase=="cancelled"{"cancelled"}else{"failed"})?;
                 ensure(c.execute("UPDATE studio_sessions_v1 SET pending=NULL,revision=? WHERE id=? AND pending=? AND revision=?",
                     params![key(),id,task,revision]).map_err(storage)?)?;
                 read(c,&id)?

@@ -173,6 +173,7 @@ fn store(
     local_model: Option<&str>,
 ) -> Result<()> {
     validate(prefs)?;
+    queue::before_edit(c, &room.head.id, "draft")?;
     if room.head.archived || room.head.unconfirmed || draft.len() > 3000 || draft.contains('\0') {
         return Err(invalid());
     }

@@ -481,3 +481,51 @@ pub async fn search_studio_references(
     )
     .await
 }
+
+/// Metadata only. Job inputs and final answers stay in their original session.
+#[derive(Debug, Clone)]
+pub struct StudioJob {
+    pub id: String,
+    pub session: String,
+    pub project: String,
+    pub title: String,
+    pub phase: String,
+    pub priority: bool,
+    pub after: Option<String>,
+    pub model: String,
+    pub device: bool,
+    pub ordinal: u32,
+    pub output_limit: u32,
+    pub issue: Option<String>,
+    pub preview: Option<String>,
+}
+
+pub async fn enqueue_studio_job(
+    handle: String,
+    id: String,
+    revision: String,
+    model_id: Option<String>,
+    device: Option<super::owned_node::OwnedDevice>,
+    selection: StudioContext,
+    priority: bool,
+    after: Option<String>,
+) -> Result<String, BridgeError> {
+    studio::queue::enqueue(
+        handle, id, revision, model_id, device, selection, priority, after,
+    )
+    .await
+}
+pub async fn studio_jobs(handle: String) -> Result<Vec<StudioJob>, BridgeError> {
+    studio::queue::list(handle).await
+}
+pub async fn control_studio_job(
+    handle: String,
+    id: String,
+    action: String,
+) -> Result<(), BridgeError> {
+    studio::queue::control(handle, id, action).await
+}
+/// Run at most one ready job. The native journal arbitrates concurrent callers.
+pub async fn advance_studio_queue(handle: String) -> Result<bool, BridgeError> {
+    studio::queue::advance(handle).await
+}

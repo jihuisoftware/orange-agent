@@ -330,6 +330,37 @@ pub(super) fn agents(
     result
 }
 
+/// No Host, SQLite connection or actor lock survives the model await.
+pub(super) struct SavedWork {
+    pub id: String,
+    pub model: super::runs::ModelConnection,
+    pub history: Vec<String>,
+    pub question: String,
+    pub selection: crate::api::studio::StudioContext,
+    pub grant: Option<orange_agent_runtime::workspace::WorkspaceGrant>,
+}
+impl SavedWork {
+    pub(super) async fn generate(
+        self,
+        mut stop: watch::Receiver<bool>,
+        preview: watch::Sender<String>,
+    ) -> Result<TextReceipt, BridgeError> {
+        Invocation {
+            id: self.id,
+            model: self.model.view.model_id.clone(),
+            history: self.history,
+            question: self.question,
+            delivery: Delivery::Saved {
+                grant: self.grant,
+                protocol: self.selection.protocol,
+                limit: self.selection.output_limit,
+            },
+        }
+        .connected(&self.model, None, &mut stop, Some(preview))
+        .await
+    }
+}
+
 struct Invocation {
     id: String,
     model: String,
@@ -353,6 +384,16 @@ impl Invocation {
         signals: &std::sync::Mutex<crate::actor::Signals>,
         stop: &mut watch::Receiver<bool>,
     ) -> Result<TextReceipt, BridgeError> {
+        self.connected(local_txt::model(host)?, Some(signals), stop, None)
+            .await
+    }
+    async fn connected(
+        self,
+        connection: &super::runs::ModelConnection,
+        signals: Option<&std::sync::Mutex<crate::actor::Signals>>,
+        stop: &mut watch::Receiver<bool>,
+        background: Option<watch::Sender<String>>,
+    ) -> Result<TextReceipt, BridgeError> {
         let Self {
             id,
             model,
@@ -360,7 +401,6 @@ impl Invocation {
             question,
             delivery,
         } = self;
-        let connection = local_txt::model(host)?;
         if connection.view.model_id != model {
             return Err(failure("CHAT_MODEL_CHANGED"));
         }
@@ -434,7 +474,9 @@ impl Invocation {
         if *stop.borrow() || revoked() {
             return Err(failure("CHAT_CANCELLED"));
         }
-        let live = if let Delivery::Saved { grant: g, .. } = &delivery {
+        let live = if background.is_some() {
+            background
+        } else if let Delivery::Saved { grant: g, .. } = &delivery {
             let (sender, receiver) = watch::channel(String::new());
             let preview = crate::actor::LiveChat {
                 request: id.clone(),
@@ -442,6 +484,7 @@ impl Invocation {
                 grant: g.clone(),
             };
             signals
+                .ok_or_else(|| failure("HOST_INTERNAL"))?
                 .lock()
                 .map_err(|_| failure("HOST_INTERNAL"))?
                 .live_chat = Some(preview);

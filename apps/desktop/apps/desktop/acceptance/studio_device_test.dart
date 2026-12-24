@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:orange_desktop/studio_panel.dart';
 import 'package:orange_desktop/src/rust/api/studio.dart';
@@ -125,6 +126,111 @@ void main() {
       await native(() => node.listOwnedTasks(handle: handle, peer: peer)),
       isEmpty,
     );
+    if (Platform.environment['ORANGE_TEST_QUEUE'] == '1') {
+      final model = await native(
+        () => host.connectLocalModel(
+          handle: handle,
+          selectedDirectory: '$folder/client/service',
+        ),
+      );
+      final localDraft = await native(
+        () => checkpointStudioEditor(
+          handle: handle,
+          projectId: 'personal',
+          draft: 'List ten countries, one per line.',
+          preferences: const StudioPreferences(
+            localProfile: 'general',
+            protocol: 'chat_completions',
+            outputLimit: 256,
+            recentDevice: false,
+          ),
+        ),
+      );
+      final localId = await native(
+        () => enqueueStudioJob(
+          handle: handle,
+          id: localDraft.head.id,
+          revision: localDraft.head.revision,
+          modelId: model.modelId,
+          selection: StudioContext(
+            ordinals: Uint32List(0),
+            protocol: 'chat_completions',
+            outputLimit: 256,
+          ),
+          priority: false,
+        ),
+      );
+      await t.runAsync(
+        () => controlStudioJob(handle: handle, id: localId, action: 'pause'),
+      );
+      expect(await native(() => advanceStudioQueue(handle: handle)), isFalse);
+      await wait('saved prompt', () => !c.busy && c.room?.draft == prompt);
+      final remoteId = c.room!.head.id;
+      await click('studio-add');
+      await click('studio-extra-queue');
+      await click('studio-enqueue-confirm');
+      final queue = state.currentState!.queue;
+      await wait(
+        'background dispatch',
+        () =>
+            !c.busy &&
+            c.room == null &&
+            queue.jobs.any((j) => j.session == remoteId),
+      );
+      await t.runAsync(
+        () => controlStudioJob(handle: handle, id: localId, action: 'resume'),
+      );
+      await t.runAsync(queue.refresh);
+      await wait(
+        'two live reservations',
+        () => queue.jobs.where((j) => j.phase == 'running').length == 2,
+      );
+      await t.enterText(
+        key('studio-input'),
+        'Unrelated draft that must never be submitted',
+      );
+      await wait(
+        'concurrent draft',
+        () => c.room?.draft == 'Unrelated draft that must never be submitted',
+      );
+      await click('studio-background');
+      await wait(
+        'both receipts',
+        () =>
+            queue.jobs.length == 2 &&
+            queue.jobs.every((v) => v.phase == 'done'),
+      );
+      expect(await native(() => advanceStudioQueue(handle: handle)), isFalse);
+      final first = await native(
+        () => openStudioSession(handle: handle, id: remoteId),
+      );
+      final second = await native(
+        () => openStudioSession(handle: handle, id: localDraft.head.id),
+      );
+      expect(first.turns.single.question, prompt);
+      expect(
+        first.turns.single.usage?.selection.protocol,
+        'owned:$peer:$digest',
+      );
+      expect(second.turns.single.question, localDraft.draft);
+      expect(second.turns.single.usage?.selection.protocol, 'chat_completions');
+      expect(c.room?.turns, isEmpty);
+      expect(c.room?.draft, 'Unrelated draft that must never be submitted');
+      final task = (await native(
+        () => node.listOwnedTasks(handle: handle, peer: peer),
+      )).single;
+      await t.runAsync(
+        () => node.forgetOwnedTask(handle: handle, peer: peer, id: task.id),
+      );
+      await t.runAsync(
+        () => node.revokeOwnedDevice(handle: handle, peer: peer),
+      );
+      await t.pumpWidget(const SizedBox.shrink());
+      debugPrint(
+        'STUDIO_QUEUE dual=true independent=true parallel=true replay=false',
+      );
+      return;
+    }
     await click('studio-send');
     expect(find.byType(AlertDialog), findsNothing);
     await wait('started', () => c.sending || !c.busy);

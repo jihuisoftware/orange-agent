@@ -4,6 +4,7 @@ pub(crate) mod device;
 pub(crate) mod editor;
 pub(crate) mod index;
 pub(crate) mod lookup;
+pub(crate) mod queue;
 pub(crate) mod recovery;
 pub(crate) mod references;
 pub(crate) mod snapshots;
@@ -74,6 +75,7 @@ pub(super) fn db(root: &Path) -> Result<Connection> {
       session TEXT NOT NULL,ordinal INTEGER NOT NULL,usage TEXT NOT NULL,
       PRIMARY KEY(session,ordinal),
       FOREIGN KEY(session,ordinal) REFERENCES studio_turns_v1(session,ordinal) ON DELETE CASCADE);").map_err(storage)?;
+    queue::install(&conn)?;
     Ok(conn)
 }
 async fn local<T: Send + 'static>(
@@ -366,6 +368,7 @@ pub(crate) async fn change_session(
     local(handle,move|h,c|{
         let room=load(h,c,&id)?;
         if room.head.revision!=revision{return Err(changed());}
+        queue::before_edit(c,&id,&action)?;
         match action.as_str(){
             "delete"=>{ensure(c.execute("DELETE FROM studio_sessions_v1 WHERE id=? AND revision=?",params![id,revision]).map_err(storage)?)?;}
             "pin"|"unpin"|"archive"|"restore"|"rename"|"draft"|"clear_pending"=>{
@@ -451,6 +454,7 @@ fn reserve(
     question: &str,
     selection: &StudioContext,
 ) -> Result<(String, Vec<String>)> {
+    queue::check_request(c, id, request)?;
     let room = read(c, id)?;
     if room.head.revision != revision || room.head.archived || room.head.unconfirmed {
         return Err(changed());
@@ -540,6 +544,7 @@ fn finish(
         ],
     )
     .map_err(storage)?;
+    queue::terminal(c, id, request, "done")?;
     touch(c, &room.head.project_id)?;
     read(c, id)
 }

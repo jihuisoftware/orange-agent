@@ -85,7 +85,7 @@ impl Fixture {
                 verification: "test-only".into(),
             },
             identity: Some(identity),
-            gateway: Box::new(Transport(self.calls.clone())),
+            gateway: std::sync::Arc::new(Transport(self.calls.clone())),
         });
     }
     fn host(&mut self) -> &mut Host {
@@ -249,7 +249,7 @@ async fn cancellation_or_revocation_during_dispatch_never_replays() {
         let mut f = Fixture::new();
         let started = Arc::new(tokio::sync::Notify::new());
         f.host().model.as_mut().expect("fixture model").gateway =
-            Box::new(Suspended(started.clone()));
+            std::sync::Arc::new(Suspended(started.clone()));
         let scope = f.scope.clone();
         let grant = access(f.host(), &scope).expect("grant");
         let (r, tx) = f.review(None).await.expect("review");

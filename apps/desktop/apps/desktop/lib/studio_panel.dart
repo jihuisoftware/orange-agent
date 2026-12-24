@@ -29,6 +29,7 @@ import 'vision_dialog.dart';
 import 'studio_markdown.dart';
 import 'research/desk.dart';
 import 'studio_model_picker.dart';
+import 'studio_queue.dart';
 
 /// Persistent local chats are deliberately separate from device and tool sessions.
 class StudioPanel extends StatefulWidget {
@@ -79,6 +80,187 @@ class StudioPanel extends StatefulWidget {
 
 class StudioPanelState extends State<StudioPanel> {
   late final c = StudioController(widget.gateway);
+  late final queue = StudioQueue(c.handle);
+  Map<String, String> _lastPhases = {};
+  StudioJob? get activeJob => queue.jobs
+      .where(
+        (job) =>
+            job.session == c.room?.head.id && workingPhases.contains(job.phase),
+      )
+      .firstOrNull;
+
+  void _queueChanged() {
+    if (!mounted || c.hidden) return;
+    final ended = queue.jobs
+        .where(
+          (j) =>
+              workingPhases.contains(_lastPhases[j.id]) &&
+              !workingPhases.contains(j.phase),
+        )
+        .toList();
+    _lastPhases = {for (final j in queue.jobs) j.id: j.phase};
+    setState(() {});
+    if (ended.isEmpty) return;
+    if (!c.busy &&
+        !_dispatching &&
+        !dirty &&
+        ended.any((j) => j.session == displayed)) {
+      unawaited(c.open(displayed!));
+    }
+    if (ModalRoute.of(context)?.isCurrent == true) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          content: Text(
+            ended.length == 1
+                ? '后台任务 · ${jobPhase(ended.first)}'
+                : '有 ${ended.length} 个后台任务已更新',
+          ),
+          action: SnackBarAction(
+            label: '查看',
+            onPressed: () {
+              if (mounted) unawaited(openQueue());
+            },
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> openQueue() async {
+    if (!mounted || c.hidden || c.busy || _dispatching) return;
+    unawaited(queue.refresh());
+    final target = await showDialog<StudioJob>(
+      context: context,
+      builder: (_) => StudioQueueDialog(queue: queue, project: c.projectId),
+    );
+    if (target == null ||
+        !mounted ||
+        c.hidden ||
+        c.busy ||
+        !await leave() ||
+        !mounted ||
+        c.hidden) {
+      return;
+    }
+    cleanEditor();
+    clearSearch();
+    if (target.project != c.projectId) await c.choose(target.project);
+    if (!mounted ||
+        c.hidden ||
+        c.project?.locked != false ||
+        c.projectId != target.project) {
+      return;
+    }
+    setState(() {
+      showList = false;
+      activity = false;
+    });
+    await c.open(target.session);
+  }
+
+  Future<void> enqueue() async {
+    if (_dispatching ||
+        !canSend ||
+        c.busy ||
+        c.hidden ||
+        c.project?.locked != false ||
+        activeJob != null ||
+        draft.text.trim().isEmpty) {
+      return;
+    }
+    final text = draft.text;
+    final target = remote;
+    final local = target == null ? connection?.modelId : null;
+    final prefs = _preferences;
+    final plan = choices.plan(turns, text);
+    if (!plan.valid) {
+      setState(() => choosing = true);
+      return;
+    }
+    setState(() => _dispatching = true);
+    try {
+      if (!await _saveEditor() ||
+          !mounted ||
+          c.hidden ||
+          c.busy ||
+          c.room == null ||
+          draft.text != text ||
+          _preferences != prefs) {
+        return;
+      }
+      final room = c.room!;
+      final generation = c.generation;
+      final selection = plan.selection;
+      final parts = StringBuffer();
+      for (final index in selection.ordinals) {
+        final turn = room.turns[index - 1];
+        parts.write('用户：${turn.question}\n助手：${turn.answer}\n\n');
+      }
+      if (parts.isNotEmpty) parts.write('用户：');
+      parts.write(text.trim());
+      final order = await showDialog<JobOrder>(
+        context: context,
+        builder: (_) => ReviewQueuedTurn(
+          route: target == null
+              ? pickerLabel
+              : '$deviceName · ${target.endpoint}',
+          input: parts.toString(),
+          limit: selection.outputLimit,
+          parents: queue.jobs
+              .where(
+                (j) =>
+                    j.project == c.projectId &&
+                    j.session != room.head.id &&
+                    const {'queued', 'running', 'paused'}.contains(j.phase),
+              )
+              .toList(),
+        ),
+      );
+      if (order == null ||
+          !mounted ||
+          !c.live(generation) ||
+          c.busy ||
+          !canSend ||
+          draft.text != text ||
+          c.room?.head != room.head ||
+          _preferences != prefs ||
+          target == null && connection?.modelId != local) {
+        return;
+      }
+      await enqueueStudioJob(
+        handle: c.handle,
+        id: room.head.id,
+        revision: room.head.revision,
+        device: target,
+        modelId: local,
+        selection: selection,
+        priority: order.priority,
+        after: order.after,
+      );
+      if (!mounted || c.hidden) return;
+      if (c.live(generation) &&
+          !c.busy &&
+          c.room?.head == room.head &&
+          draft.text == text) {
+        cleanEditor();
+        clearSearch();
+        await c.choose(room.head.projectId);
+      }
+      if (mounted && !c.hidden) {
+        unawaited(queue.refresh());
+        editor.requestFocus();
+      }
+    } catch (e) {
+      if (mounted && !c.hidden) {
+        unawaited(queue.refresh());
+        ScaffoldMessenger.maybeOf(context)
+            ?.showSnackBar(SnackBar(content: Text(c.describe(e))));
+      }
+    } finally {
+      if (mounted) setState(() => _dispatching = false);
+    }
+  }
+
   final search = TextEditingController(), draft = TextEditingController();
   final editor = FocusNode(), finder = FocusNode();
   final scroll = ScrollController();
@@ -551,6 +733,8 @@ class StudioPanelState extends State<StudioPanel> {
 
     HardwareKeyboard.instance.addHandler(shortcuts);
     c.addListener(sync);
+    queue.addListener(_queueChanged);
+    unawaited(queue.refresh());
     unawaited(inspectModel());
     unawaited(c.refresh());
   }
@@ -608,6 +792,7 @@ class StudioPanelState extends State<StudioPanel> {
 
   void sync() {
     if (!mounted) return;
+    if (!c.hidden && queue.concealed) queue.reveal();
     final room = c.room;
     if (c.sending &&
         (!scroll.hasClients || scroll.position.extentAfter < 100)) {
@@ -661,6 +846,7 @@ class StudioPanelState extends State<StudioPanel> {
     _initializedBlankProject = null;
     _saveTimer?.cancel();
     debounce?.cancel();
+    queue.conceal();
     c.suspend();
     _observedWrites = c.editorWrites;
     editingModel = null;
@@ -679,6 +865,8 @@ class StudioPanelState extends State<StudioPanel> {
 
     debounce?.cancel();
     _saveTimer?.cancel();
+    queue.removeListener(_queueChanged);
+    queue.dispose();
     c.removeListener(sync);
     c.dispose();
     search.dispose();
@@ -712,6 +900,7 @@ class StudioPanelState extends State<StudioPanel> {
   }
 
   Future<bool> leave() async {
+    if (activeJob != null && !dirty) return true;
     if (c.room?.head.unconfirmed == true || c.room?.head.archived == true) {
       return true;
     }
@@ -779,6 +968,7 @@ class StudioPanelState extends State<StudioPanel> {
   }
 
   Future<void> compose(bool send, {StudioLookupScope? lookup}) async {
+    if (activeJob != null) return;
     if (c.busy ||
         c.hidden ||
         c.project == null ||
@@ -1712,6 +1902,7 @@ class StudioPanelState extends State<StudioPanel> {
   }
 
   Widget conversation(bool compact) {
+    final background = activeJob;
     final h = c.room?.head;
     final rows = c.room?.turns ?? const <StudioTurn>[];
     final locked = c.project?.locked == true;
@@ -1745,6 +1936,16 @@ class StudioPanelState extends State<StudioPanel> {
                   icon: const Icon(Icons.add_comment_outlined),
                   onPressed: c.busy || locked ? null : create,
                 ),
+              IconButton(
+                key: const ValueKey('studio-background'),
+                tooltip: '后台任务',
+                onPressed: c.busy || _dispatching ? null : openQueue,
+                icon: Badge.count(
+                  count: queue.pending,
+                  isLabelVisible: queue.pending > 0,
+                  child: const Icon(Icons.playlist_play_outlined),
+                ),
+              ),
               if (linked != null && !locked && widget.onProjectDesk != null)
                 headerAction(
                   'studio-project-desk',
@@ -2006,13 +2207,28 @@ class StudioPanelState extends State<StudioPanel> {
             icon: const Icon(Icons.add_comment_outlined),
             label: Text('此会话绑定其他模型。用$modelLabel 新建空白会话'),
           ),
-        if (c.room?.pendingPeer != null && !c.sending && !locked)
+        if (background == null &&
+            c.room?.pendingPeer != null &&
+            !c.sending &&
+            !locked)
           FilledButton.tonalIcon(
             onPressed: c.busy ? null : c.resumeDevice,
             icon: const Icon(Icons.sync),
             label: const Text('查询原设备回答'),
           ),
-        if (h?.unconfirmed == true && !c.sending)
+        if (background != null && !locked)
+          ListTile(
+            leading: const Icon(Icons.playlist_play),
+            title: Text('后台任务 · ${jobPhase(background)}'),
+            subtitle: Text(
+              background.preview ?? '可切换会话，结果将保存到这里。',
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+            ),
+            onTap: openQueue,
+            trailing: const Icon(Icons.chevron_right),
+          )
+        else if (h?.unconfirmed == true && !c.sending)
           TextButton(
             onPressed: c.busy ? null : () => sessionAction('clear_pending'),
             child: const Text('上次结果未确认 · 恢复草稿'),
@@ -2291,6 +2507,9 @@ class StudioPanelState extends State<StudioPanel> {
     if (c.busy || c.hidden || !mounted) return;
     final folder = linkedFolder;
     switch (action) {
+      case 'queue':
+        await enqueue();
+        return;
       case 'research':
         final project = c.project;
         if (project == null || project.locked) return;
@@ -2367,6 +2586,8 @@ class StudioPanelState extends State<StudioPanel> {
       onSelected: extra,
       itemBuilder: (_) => [
         for (final (id, title, icon) in [
+          if (canSend && draft.text.trim().isNotEmpty)
+            ('queue', '后台执行这一轮', Icons.playlist_add),
           if (widget.chooseFolder != null)
             ('folder', '打开文件夹', Icons.folder_open_outlined),
           if (remote == null && !widget.coder && linked != null)

@@ -116,10 +116,11 @@ async fn advance_base(
     .map_err(engine_error)?;
     Ok(())
 }
+#[derive(Clone)]
 pub(super) struct ModelConnection {
     pub identity: Option<orange_protocol::local_model::LocalModelIdentity>,
     pub view: ModelConnectionView,
-    pub gateway: Box<dyn ModelGateway + Sync>,
+    pub gateway: std::sync::Arc<dyn ModelGateway + Send + Sync>,
 }
 struct LocalGateway {
     id: String,
@@ -599,7 +600,7 @@ impl HostRegistry {
             host.model = Some(ModelConnection {
                 identity: Some(identity),
                 view: view.clone(),
-                gateway: Box::new(LocalGateway { id, alias, client }),
+                gateway: std::sync::Arc::new(LocalGateway { id, alias, client }),
             });
             Ok(view)
         }

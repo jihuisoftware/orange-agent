@@ -117,6 +117,7 @@ pub(crate) struct Signals {
     pub chat: Option<(String, watch::Sender<bool>)>,
     pub mission: Option<MissionFlight>,
     pub live_chat: Option<LiveChat>,
+    pub background: HashMap<String, (watch::Sender<bool>, LiveChat)>,
     pub loopback: Option<(String, watch::Sender<bool>)>,
     pub txt: Option<(String, watch::Sender<bool>)>,
     pub workflow: Option<(String, watch::Sender<bool>)>,
@@ -156,6 +157,9 @@ pub(crate) struct Signals {
 }
 impl Signals {
     pub fn stop_all(&self) {
+        for (stop, _) in self.background.values() {
+            stop.send_replace(true);
+        }
         if let Some((_, stop)) = &self.vision {
             stop.send_replace(true);
         }

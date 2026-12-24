@@ -1,0 +1,376 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+
+import 'owned_model.dart';
+import 'src/rust/api/studio.dart';
+
+const workingPhases = {'queued', 'running', 'stopping', 'paused'};
+String jobPhase(StudioJob job) => switch (job.phase) {
+  'queued' => job.after == null ? '排队中' : '等待调度',
+  'running' => '执行中',
+  'stopping' => '正在停止',
+  'paused' => job.issue == 'APPROVAL_EXPIRED' ? '需重新确认' : '已暂停',
+  'done' => '回答已保存',
+  'cancelled' => '已取消',
+  'failed' => job.issue == 'DEPENDENCY_FAILED' ? '前置任务未完成' : '执行失败',
+  _ => '结果待核对',
+};
+
+/// Flutter drives only a bounded number of requests. SQLite owns admission,
+/// per-device capacity, ordering and completion. Never retry a failed dispatch.
+class StudioQueue extends ChangeNotifier {
+  StudioQueue(this.handle);
+  final String handle;
+  List<StudioJob> jobs = const [];
+  Timer? _timer;
+  bool _closed = false, _reading = false, _again = false;
+  int _active = 0;
+  String? issue;
+  int get pending => jobs
+      .where((j) => workingPhases.contains(j.phase) || j.phase == 'unknown')
+      .length;
+  bool concealed = false;
+  int _epoch = 0;
+  void conceal() {
+    _epoch++;
+    concealed = true;
+    jobs = const [];
+    _timer?.cancel();
+    notifyListeners();
+  }
+
+  void reveal() {
+    concealed = false;
+    unawaited(refresh());
+  }
+
+  bool get _live => !_closed && !concealed;
+
+  Future<void> refresh() async {
+    if (!_live) return;
+    if (_reading) {
+      _again = true;
+      return;
+    }
+    _reading = true;
+    final epoch = _epoch;
+    _timer?.cancel();
+    try {
+      final rows = await studioJobs(handle: handle);
+      if (!_live || epoch != _epoch) return;
+      final dirty = issue != null || !listEquals(rows, jobs);
+      issue = null;
+      jobs = rows;
+      if (dirty) notifyListeners();
+      if (!_live) return;
+      final ready = jobs.where(
+        (j) =>
+            j.phase == 'queued' &&
+            (j.after == null ||
+                jobs.any((p) => p.id == j.after && p.phase == 'done')),
+      );
+      final slots = (2 - _active).clamp(0, 2);
+      for (final _ in ready.take(slots)) {
+        unawaited(_advance());
+      }
+    } catch (_) {
+      if (_live) {
+        jobs = const [];
+        issue = '无法核对后台任务，请刷新。';
+        notifyListeners();
+      }
+    } finally {
+      _reading = false;
+      if (_live) {
+        if (_again) {
+          _again = false;
+          unawaited(refresh());
+        } else if (_active > 0 ||
+            jobs.any(
+              (j) => const {'running', 'stopping', 'queued'}.contains(j.phase),
+            )) {
+          _timer = Timer(
+            Duration(milliseconds: _active > 0 ? 550 : 2500),
+            refresh,
+          );
+        }
+      }
+    }
+  }
+
+  Future<void> _advance() async {
+    _active++;
+    var claimed = false;
+    try {
+      claimed = await advanceStudioQueue(handle: handle);
+    } catch (_) {
+      if (_live) {
+        issue = '任务状态待核对。请查看原会话。';
+        notifyListeners();
+      }
+    } finally {
+      _active--;
+      if (_live && claimed) unawaited(refresh());
+    }
+  }
+
+  Future<void> control(StudioJob job, String action) async {
+    try {
+      await controlStudioJob(handle: handle, id: job.id, action: action);
+      await refresh();
+    } catch (_) {
+      if (_live) {
+        issue = '无法执行该操作。请刷新，或打开原会话核对。';
+        notifyListeners();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _closed = true;
+    _timer?.cancel();
+    super.dispose();
+  }
+}
+
+class StudioQueueDialog extends StatefulWidget {
+  const StudioQueueDialog({
+    super.key,
+    required this.queue,
+    required this.project,
+  });
+  final StudioQueue queue;
+  final String project;
+  @override
+  State<StudioQueueDialog> createState() => _StudioQueueDialogState();
+}
+
+class _StudioQueueDialogState extends State<StudioQueueDialog> {
+  bool all = false;
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.queue,
+    builder: (context, _) {
+      final queue = widget.queue;
+      final visible = queue.jobs
+          .where((j) => all || j.project == widget.project)
+          .toList();
+      return AlertDialog(
+        title: Row(
+          children: [
+            const Expanded(child: Text('后台任务')),
+            IconButton(
+              tooltip: '刷新任务',
+              onPressed: queue.refresh,
+              icon: const Icon(Icons.refresh),
+            ),
+            IconButton(
+              tooltip: '关闭',
+              onPressed: () => Navigator.pop(context),
+              icon: const Icon(Icons.close),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: 530,
+          height: 430,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Wrap(
+                spacing: 8,
+                children: [
+                  ChoiceChip(
+                    label: const Text('当前项目'),
+                    selected: !all,
+                    onSelected: (_) => setState(() => all = false),
+                  ),
+                  ChoiceChip(
+                    label: const Text('所有项目'),
+                    selected: all,
+                    onSelected: (_) => setState(() => all = true),
+                  ),
+                ],
+              ),
+              if (queue.issue case final notice?) Text(notice),
+              const SizedBox(height: 8),
+              if (visible.isEmpty)
+                const Expanded(child: Center(child: Text('还没有后台任务'))),
+              if (visible.isNotEmpty)
+                Expanded(
+                  child: ListView.separated(
+                    itemCount: visible.length,
+                    separatorBuilder: (_, _) => const Divider(height: 1),
+                    itemBuilder: (_, index) {
+                      final j = visible[index];
+                      final waiting =
+                          j.phase == 'queued' || j.phase == 'paused';
+                      final expired =
+                          j.phase == 'paused' && j.issue == 'APPROVAL_EXPIRED';
+                      final closeable = const {
+                        'done',
+                        'failed',
+                        'cancelled',
+                      }.contains(j.phase);
+                      final actions = <String, String>{
+                        if (j.phase == 'queued') 'pause': '暂停排队',
+                        if (j.phase == 'paused' && !expired) 'resume': '继续排队',
+                        if (waiting && !expired)
+                          (j.priority ? 'normal' : 'prioritize'): j.priority
+                              ? '取消优先'
+                              : '优先处理',
+                        if (waiting || j.phase == 'running')
+                          'cancel': expired ? '移出队列，保留草稿' : '取消任务',
+                        if (closeable &&
+                            !queue.jobs.any(
+                              (child) =>
+                                  child.after == j.id &&
+                                  workingPhases.contains(child.phase),
+                            ))
+                          'dismiss': '移除记录',
+                      };
+                      final source = j.device ? ownedModelLabel(j.model) : '本机';
+                      return ListTile(
+                        key: ValueKey('job-${j.id}'),
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(
+                          j.phase == 'done'
+                              ? Icons.check_circle_outline
+                              : j.phase == 'running'
+                              ? Icons.play_circle_outline
+                              : j.phase == 'unknown' || j.phase == 'failed'
+                              ? Icons.info_outline
+                              : Icons.schedule,
+                        ),
+                        title: Text(
+                          '${j.priority ? '↑ ' : ''}${j.title} · 第 ${j.ordinal} 轮',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text(
+                          [
+                            '${jobPhase(j)} · $source · 上限 ${j.outputLimit} tokens',
+                            if (j.after case final parent?)
+                              '前置任务 · ${queue.jobs.where((v) => v.id == parent).firstOrNull?.title ?? "已移除"}',
+                            if (expired) '请先移出队列，再回原会话核对后提交。',
+                            if (j.phase == 'unknown') '打开原会话核对，未自动重发。',
+                            if (j.phase == 'failed' && j.issue != null)
+                              j.issue!,
+                            ?j.preview,
+                          ].join('\n'),
+                          maxLines: 4,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        trailing: actions.isEmpty
+                            ? null
+                            : PopupMenuButton<String>(
+                                tooltip: '管理后台任务',
+                                onSelected: (v) => queue.control(j, v),
+                                itemBuilder: (_) => [
+                                  for (final a in actions.entries)
+                                    PopupMenuItem(
+                                      value: a.key,
+                                      child: Text(a.value),
+                                    ),
+                                ],
+                              ),
+                        onTap: () => Navigator.pop(context, j),
+                      );
+                    },
+                  ),
+                ),
+              const Text(
+                '点任务查看原会话。退出应用会中断执行，重开后不会自动重发。',
+                style: TextStyle(fontSize: 12),
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+}
+
+typedef JobOrder = ({bool priority, String? after});
+
+class ReviewQueuedTurn extends StatefulWidget {
+  const ReviewQueuedTurn({
+    super.key,
+    required this.route,
+    required this.input,
+    required this.limit,
+    required this.parents,
+  });
+  final String route, input;
+  final int limit;
+  final List<StudioJob> parents;
+  @override
+  State<ReviewQueuedTurn> createState() => _ReviewQueuedTurnState();
+}
+
+class _ReviewQueuedTurnState extends State<ReviewQueuedTurn> {
+  bool priority = false;
+  String? after;
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('后台执行这一轮'),
+    content: SizedBox(
+      width: 480,
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(widget.route, style: Theme.of(context).textTheme.titleSmall),
+            Text('最多 ${widget.limit} tokens · 不使用积分'),
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(12),
+              color: Theme.of(context).colorScheme.surfaceContainerLow,
+              child: SelectableText(widget.input),
+            ),
+            if (widget.parents.isNotEmpty)
+              DropdownButton<String>(
+                isExpanded: true,
+                value: after ?? '',
+                items: [
+                  const DropdownMenuItem(value: '', child: Text('无前置任务')),
+                  for (final j in widget.parents)
+                    DropdownMenuItem(
+                      value: j.id,
+                      child: Text(
+                        '等待 ${j.title} · ${j.id.substring(0, 6)} 完成',
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: (v) => setState(() => after = v == '' ? null : v),
+              ),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('优先处理'),
+              value: priority,
+              onChanged: (v) => setState(() => priority = v == true),
+            ),
+            const Text('允许应用在 15 分钟内开始本次请求。只等待前置任务完成，不传递它的内容。'),
+          ],
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('返回'),
+      ),
+      FilledButton(
+        key: const ValueKey('studio-enqueue-confirm'),
+        onPressed: () =>
+            Navigator.pop(context, (priority: priority, after: after)),
+        child: const Text('加入队列'),
+      ),
+    ],
+  );
+}

@@ -511,6 +511,81 @@ pub(super) async fn review_bound(
     )
     .await
 }
+fn build_pending(
+    h: &Host,
+    peer: String,
+    text: String,
+    limit: u32,
+    purpose: Purpose,
+) -> Result<Pending> {
+    let a = access(&db(h)?, &peer)?;
+    if a.view.state != "ready" {
+        return Err(changed());
+    }
+    let q = Question {
+        id: Uuid::new_v4().to_string(),
+        device: a.view.device,
+        peer,
+        purpose: PURPOSE.into(),
+        backend: a.view.backend,
+        model_sha256: purpose.model(&a.view.model_sha256),
+        text,
+        max_tokens: limit,
+        expires: approval_deadline(now()?),
+    };
+    if !q.valid() {
+        return Err(invalid());
+    }
+    let view = OwnedReview {
+        review_id: q.id.clone(),
+        digest: q.approval(),
+        device: q.device.clone(),
+        peer: q.peer.clone(),
+        endpoint: a.view.endpoint,
+        backend: q.backend.clone(),
+        model_sha256: q.model_sha256.clone(),
+        expires_unix: q.expires.to_string(),
+        question: Some(q.text.clone()),
+        output_limit: Some(q.max_tokens),
+    };
+    Ok(Pending {
+        view,
+        issued: Instant::now(),
+        // The credential is bound to the original pairing profile.
+        // The approval is bound to the selected per-turn model.
+        action: Command::Submit {
+            question: q,
+            paired_model: a.view.model_sha256,
+        },
+        purpose,
+    })
+}
+
+/// An explicitly queued turn owns its own single-use review. Do not replace
+/// a foreground approval while background work is preparing its payload.
+pub(super) async fn submit_queued(
+    handle: String,
+    peer: String,
+    text: String,
+    limit: u32,
+    link: super::studio::device::Link,
+) -> Result<()> {
+    super::gateway::budget(limit)?;
+    let session = link.id.clone();
+    let pending = local(&handle, move |h| {
+        build_pending(h, peer, text, limit, Purpose::Chat(Box::new(link)))
+    })
+    .await?;
+    confirm_impl(
+        handle,
+        pending.view.review_id.clone(),
+        pending.view.digest.clone(),
+        Some(session),
+        Some(pending),
+    )
+    .await
+}
+
 async fn prepare_review(
     handle: String,
     peer: String,
@@ -521,47 +596,9 @@ async fn prepare_review(
     super::gateway::budget(limit)?;
     local(&handle, move |h| {
         h.owned_review = None;
-        let a = access(&db(h)?, &peer)?;
-        if a.view.state != "ready" {
-            return Err(changed());
-        }
-        let q = Question {
-            id: Uuid::new_v4().to_string(),
-            device: a.view.device,
-            peer,
-            purpose: PURPOSE.into(),
-            backend: a.view.backend,
-            model_sha256: purpose.model(&a.view.model_sha256),
-            text,
-            max_tokens: limit,
-            expires: approval_deadline(now()?),
-        };
-        if !q.valid() {
-            return Err(invalid());
-        }
-        let view = OwnedReview {
-            review_id: q.id.clone(),
-            digest: q.approval(),
-            device: q.device.clone(),
-            peer: q.peer.clone(),
-            endpoint: a.view.endpoint,
-            backend: q.backend.clone(),
-            model_sha256: q.model_sha256.clone(),
-            expires_unix: q.expires.to_string(),
-            question: Some(q.text.clone()),
-            output_limit: Some(q.max_tokens),
-        };
-        h.owned_review = Some(Pending {
-            view: view.clone(),
-            issued: Instant::now(),
-            // The credential is bound to the original pairing profile.
-            // The approval is bound to the selected per-turn model.
-            action: Command::Submit {
-                question: q,
-                paired_model: a.view.model_sha256,
-            },
-            purpose,
-        });
+        let pending = build_pending(h, peer, text, limit, purpose)?;
+        let view = pending.view.clone();
+        h.owned_review = Some(pending);
         Ok(view)
     })
     .await
@@ -587,11 +624,23 @@ pub(crate) async fn confirm_bound(
     proof: String,
     session: Option<String>,
 ) -> Result<()> {
+    confirm_impl(handle, id, proof, session, None).await
+}
+
+async fn confirm_impl(
+    handle: String,
+    id: String,
+    proof: String,
+    session: Option<String>,
+    queued: Option<Pending>,
+) -> Result<()> {
     let host_id = handle.clone();
     let (action,a)=crate::actor::call(handle.clone(),move|registry,_rt|{
         let h=registry.current(&host_id)?;
-        if h.owned_review.as_ref().is_none_or(|p|p.view.review_id!=id){return Err(changed())}
-        let pending=h.owned_review.take().ok_or_else(changed)?;
+        let pending=if let Some(pending)=queued {pending} else {
+            if h.owned_review.as_ref().is_none_or(|p|p.view.review_id!=id){return Err(changed())}
+            h.owned_review.take().ok_or_else(changed)?
+        };
         if pending.purpose.studio_id()!=session.as_ref(){return Err(changed())}
         let v=pending.view;
         if proof!=v.digest||pending.issued.elapsed()>=Duration::from_secs(CLIENT_TTL as u64)||

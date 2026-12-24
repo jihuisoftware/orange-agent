@@ -717,10 +717,15 @@
         "StudioLookupScope",
         "StudioLookupResult",
         "StudioDeviceProgress",
+        "StudioJob",
         "StudioModelOption",
         "StudioPreferences"
       ],
       "functions": [
+        "studioJobs",
+        "enqueueStudioJob",
+        "advanceStudioQueue",
+        "controlStudioJob",
         "studioProjects",
         "studioRecovery",
         "createStudioProject",

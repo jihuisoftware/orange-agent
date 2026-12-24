@@ -11,7 +11,7 @@ import 'owned_node.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<StudioSession> checkpointStudioEditor({
   required String handle,
@@ -405,6 +405,43 @@ Future<String> searchStudioReferences({
   term: term,
 );
 
+Future<String> enqueueStudioJob({
+  required String handle,
+  required String id,
+  required String revision,
+  String? modelId,
+  OwnedDevice? device,
+  required StudioContext selection,
+  required bool priority,
+  String? after,
+}) => RustLib.instance.api.crateApiStudioEnqueueStudioJob(
+  handle: handle,
+  id: id,
+  revision: revision,
+  modelId: modelId,
+  device: device,
+  selection: selection,
+  priority: priority,
+  after: after,
+);
+
+Future<List<StudioJob>> studioJobs({required String handle}) =>
+    RustLib.instance.api.crateApiStudioStudioJobs(handle: handle);
+
+Future<void> controlStudioJob({
+  required String handle,
+  required String id,
+  required String action,
+}) => RustLib.instance.api.crateApiStudioControlStudioJob(
+  handle: handle,
+  id: id,
+  action: action,
+);
+
+/// Run at most one ready job. The native journal arbitrates concurrent callers.
+Future<bool> advanceStudioQueue({required String handle}) =>
+    RustLib.instance.api.crateApiStudioAdvanceStudioQueue(handle: handle);
+
 class RepairProgress {
   final String revision;
   final int total;
@@ -581,6 +618,74 @@ class StudioDeviceProgress {
           runtimeType == other.runtimeType &&
           session == other.session &&
           phase == other.phase &&
+          preview == other.preview;
+}
+
+/// Metadata only. Job inputs and final answers stay in their original session.
+class StudioJob {
+  final String id;
+  final String session;
+  final String project;
+  final String title;
+  final String phase;
+  final bool priority;
+  final String? after;
+  final String model;
+  final bool device;
+  final int ordinal;
+  final int outputLimit;
+  final String? issue;
+  final String? preview;
+
+  const StudioJob({
+    required this.id,
+    required this.session,
+    required this.project,
+    required this.title,
+    required this.phase,
+    required this.priority,
+    this.after,
+    required this.model,
+    required this.device,
+    required this.ordinal,
+    required this.outputLimit,
+    this.issue,
+    this.preview,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      session.hashCode ^
+      project.hashCode ^
+      title.hashCode ^
+      phase.hashCode ^
+      priority.hashCode ^
+      after.hashCode ^
+      model.hashCode ^
+      device.hashCode ^
+      ordinal.hashCode ^
+      outputLimit.hashCode ^
+      issue.hashCode ^
+      preview.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StudioJob &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          session == other.session &&
+          project == other.project &&
+          title == other.title &&
+          phase == other.phase &&
+          priority == other.priority &&
+          after == other.after &&
+          model == other.model &&
+          device == other.device &&
+          ordinal == other.ordinal &&
+          outputLimit == other.outputLimit &&
+          issue == other.issue &&
           preview == other.preview;
 }
 

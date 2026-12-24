@@ -111,7 +111,7 @@ async fn install_tool(
                 context_tokens: 4096,
                 verification: "test-substitute".into(),
             },
-            gateway: Box::new(FixtureGateway(model)),
+            gateway: std::sync::Arc::new(FixtureGateway(model)),
         });
         Ok(())
     })
@@ -1066,7 +1066,7 @@ fn install_question_gateway(registry: &mut HostRegistry, handle: &str, calls: Ar
             context_tokens: 4096,
             verification: "test-substitute".into(),
         },
-        gateway: Box::new(QuestionGateway(calls)),
+        gateway: std::sync::Arc::new(QuestionGateway(calls)),
     });
 }
 #[tokio::test]
@@ -1415,7 +1415,7 @@ async fn protected_unicode_aliases_never_reach_desktop_approval() {
                 context_tokens: 4096,
                 verification: "test-substitute".into(),
             },
-            gateway: Box::new(FixtureGateway(model.clone())),
+            gateway: std::sync::Arc::new(FixtureGateway(model.clone())),
         });
         let run = registry
             .start_run(

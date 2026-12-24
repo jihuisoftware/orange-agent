@@ -22,7 +22,10 @@ def main():
     parser.add_argument('--studio',action='store_true')
     parser.add_argument('--truncation',action='store_true',help='Run an extra intentionally capped question in the private Studio test')
     parser.add_argument('--bridge',type=Path,default=ROOT/'target/debug/liborange_desktop_bridge.dylib')
+    parser.add_argument('--queue-model-host',type=Path,help='Run the workbench queue with a separate local 0.5B service')
     args=parser.parse_args()
+    if args.queue_model_host and (not args.studio or args.truncation or args.flutter):
+        parser.error('Use --queue-model-host together with --studio only')
     if args.truncation and not args.studio:parser.error('--truncation requires --studio')
     if not __debug__:raise RuntimeError('Assertions required')
     os.umask(0o077)
@@ -50,14 +53,27 @@ def main():
                 env,tools=tool_environment()
                 env['ORANGE_TEST_TRUNCATION']='1' if args.truncation else '0'
                 env.update(ORANGE_OWNED_FIXTURE=str(root),ORANGE_OWNED_BRIDGE=str(args.bridge.resolve(strict=True)))
-                test=subprocess.run([tools['flutter'],'--no-version-check','--suppress-analytics','test',
+                def exercise_queue():
+                    return subprocess.run([tools['flutter'],'--no-version-check','--suppress-analytics','test',
                     '--no-pub','--reporter','expanded','acceptance/studio_device_test.dart' if args.studio else 'acceptance/owned_node_test.dart'],env=env,cwd=APP,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=480)
+                if args.queue_model_host:
+                    import runpy
+                    env['ORANGE_TEST_QUEUE']='1'
+                    profile=argparse.Namespace(runtime=runtime,model_host=args.queue_model_host,references=False,gateway=False)
+                    results=[]
+                    runpy.run_path(str(ROOT/'scripts/check-chat.py'))['local'](root,profile,run_case=lambda *_:results.append(exercise_queue()))
+                    test,=results
+                else:
+                    test=exercise_queue()
                 output=test.stdout
                 if test.returncode:
                     if args.studio:print(output[-3000:])
                     print('\n'.join(line[:240] for line in output.splitlines() if 'Expected:' in line or 'Actual:' in line or 'Error:' in line or 'owned_node_test.dart:' in line or 'Timed out' in line))
                     test.check_returncode()
-                if args.studio:
+                if args.queue_model_host:
+                    marker,=[l for l in output.splitlines() if 'STUDIO_QUEUE dual=true independent=true parallel=true replay=false' in l]
+                    print(marker)
+                elif args.studio:
                     count=2 if args.truncation else 1
                     marker,=[l for l in output.splitlines() if f'STUDIO_DEVICE persisted=true inactive=true approved={count} draft=true preview=' in l]
                     if args.truncation:

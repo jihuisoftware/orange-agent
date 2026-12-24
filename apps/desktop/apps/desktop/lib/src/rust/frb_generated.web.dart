@@ -739,6 +739,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<StudioAttachment> dco_decode_list_studio_attachment(dynamic raw);
 
   @protected
+  List<StudioJob> dco_decode_list_studio_job(dynamic raw);
+
+  @protected
   List<StudioMatch> dco_decode_list_studio_match(dynamic raw);
 
   @protected
@@ -1327,6 +1330,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StudioDeviceProgress dco_decode_studio_device_progress(dynamic raw);
+
+  @protected
+  StudioJob dco_decode_studio_job(dynamic raw);
 
   @protected
   StudioLookupResult dco_decode_studio_lookup_result(dynamic raw);
@@ -2410,6 +2416,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<StudioJob> sse_decode_list_studio_job(SseDeserializer deserializer);
+
+  @protected
   List<StudioMatch> sse_decode_list_studio_match(SseDeserializer deserializer);
 
   @protected
@@ -3144,6 +3153,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StudioDeviceProgress sse_decode_studio_device_progress(
     SseDeserializer deserializer,
   );
+
+  @protected
+  StudioJob sse_decode_studio_job(SseDeserializer deserializer);
 
   @protected
   StudioLookupResult sse_decode_studio_lookup_result(
@@ -4558,6 +4570,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_studio_job(
+    List<StudioJob> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_studio_match(
     List<StudioMatch> self,
     SseSerializer serializer,
@@ -5504,6 +5522,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     StudioDeviceProgress self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_studio_job(StudioJob self, SseSerializer serializer);
 
   @protected
   void sse_encode_studio_lookup_result(
