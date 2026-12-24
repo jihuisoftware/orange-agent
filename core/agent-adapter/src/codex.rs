@@ -1,4 +1,4 @@
-//! Pinned external development CLI, one ephemeral thread per turn. The
+//! Pinned CLI, one ephemeral thread per turn. The
 //! product does not import the user's Codex profile, account or extensions.
 use crate::{
     AdapterError as Error, Candidate, Result,
@@ -15,13 +15,31 @@ use tokio::{
     time::timeout,
 };
 
-// Local macOS arm64 codex-cli 0.178.0-alpha.5. No CLI or auth data vendored.
-pub(super) const PIN: &str = "1edbb6ffd87170c2a35a8fa3e5672574dccc2f51666384e421094b5e23af9dd5";
+// The runtime environment may locate an executable, never authorize new bytes.
+// Changing the build pin also rotates Engine::text_profile for saved missions.
+const BUILD_PIN: Option<&str> = option_env!("ORANGE_CODEX_BUILD_SHA256");
+pub(super) const PIN: &str = match BUILD_PIN {
+    Some(value) => value,
+    None => "codex-unconfigured",
+};
 const MAX_FRAME: usize = 1024 * 1024;
 const MAX_EVENTS: usize = 256;
 
 pub(super) fn executable() -> Result<PathBuf> {
-    let path = PathBuf::from(std::env::var_os("ORANGE_CODEX_BIN").ok_or(Error::Unavailable)?);
+    if BUILD_PIN.is_none() || PIN.len() != 64 {
+        return Err(Error::Unavailable);
+    }
+    let path = match std::env::var_os("ORANGE_CODEX_BIN") {
+        Some(value) => PathBuf::from(value),
+        None => {
+            let exe = std::env::current_exe().map_err(|_| Error::Unavailable)?;
+            let macos = exe.parent().ok_or(Error::Unavailable)?;
+            if macos.file_name() != Some(std::ffi::OsStr::new("MacOS")) {
+                return Err(Error::Unavailable);
+            }
+            macos.with_file_name("Helpers").join("codex")
+        }
+    };
     if !cfg!(all(target_os = "macos", target_arch = "aarch64"))
         || !path.is_absolute()
         || !path.is_file()
@@ -346,6 +364,13 @@ pub(super) async fn run<Fut: Future<Output = Candidate>>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_runtime_path_cannot_enable_an_unconfigured_build() {
+        if BUILD_PIN.is_none() {
+            assert!(matches!(executable(), Err(Error::Unavailable)));
+        }
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn unexpected_exit_returns_disconnected() {

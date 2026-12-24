@@ -5,7 +5,6 @@ import json
 import os
 from pathlib import Path
 import secrets
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -28,9 +27,9 @@ def main():
     weight = runtime / (model["sha256"] + ".gguf")
     build = json.loads((runtime / "build.json").read_bytes())
     engine = runtime / "build/bin/llama-server"
-    codex = os.getenv("ORANGE_CODEX_BIN") or shutil.which("codex")
-    if not codex:
-        raise SystemExit("Set ORANGE_CODEX_BIN to the pinned CLI")
+    codex = os.getenv("ORANGE_CODEX_BIN")
+    if not codex or not Path(codex).is_absolute() or digest(Path(codex)) != os.getenv("ORANGE_CODEX_BUILD_SHA256"):
+        raise SystemExit("Use ./dev engine check codex to test a pinned local build")
     if (build["gpu_enabled"] or build["backend_commit"] != lock["backend"]["commit"]
             or model["repository"] != "Qwen/Qwen2.5-0.5B-Instruct-GGUF"
             or digest(engine) != build["executable_sha256"] or digest(weight) != model["sha256"]):

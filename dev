@@ -1,4 +1,8 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
+if [ "${1:-}" = engine ]; then
+    shift
+    exec python3.12 -IB scripts/engine.py "$@"
+fi
 exec python3.12 -IB scripts/ubuntu_deploy.py "$@"

@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "codex": {
+    "version": "0.180.0",
+    "commit": "cc8ab2ea5654c15673ca3095fee461c88429a0c3",
+    "tree": "50f6bb9acd1de7aaf1275b376b4755e9282883d3",
+    "cargo_lock_sha256": "169a68a2814a9c7a7c19991fc332e6d9aecb7bcaf1ebfe19eb201b1506940c62",
+    "rust": "1.99.1",
+    "build_lock_sha256": "7c5ca6be121cd2e6001b89aa8dcdd4d49ff589f340ac97823bbf0f8e33a8eb60"
+  }
+}

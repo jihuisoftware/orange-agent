@@ -1,0 +1,7 @@
+# Independent of the Orange Rust workspace. Upstream Cargo.lock is mandatory.
+repository = "https://github.com/openai/codex.git"
+package = "codex-cli"
+binary = "codex"
+target = "aarch64-apple-darwin"
+profile = "dev-small"
+jobs = 2
