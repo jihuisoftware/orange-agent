@@ -8,6 +8,7 @@ import 'personal_navigation.dart';
 import 'project_progress.dart';
 import 'project_activity.dart';
 import 'run_phase.dart';
+import 'recovery_index.dart';
 import 'src/rust/api/goals.dart';
 import 'src/rust/api/host.dart';
 import 'studio_controller.dart';
@@ -86,6 +87,80 @@ class _StudioActivityState extends State<StudioActivity> {
             ],
           ),
           const Divider(),
+          if (project != null && !project.locked && !c.hidden)
+            RecoveryIndex(
+              key: ValueKey((
+                'resume',
+                project.id,
+                project.revision,
+                room?.head.id,
+                workspace,
+              )),
+              handle: c.handle,
+              project: project,
+              current: () =>
+                  mounted &&
+                  !c.busy &&
+                  !c.hidden &&
+                  c.project == project &&
+                  c.live(c.generation),
+              sources: widget.onSources,
+              goal: widget.goalSession == null
+                  ? null
+                  : (row) {
+                      if (widget.goalSession!.select(c.handle, row)) {
+                        go(PersonalSection.goal);
+                      }
+                    },
+              mission: widget.goalSession == null
+                  ? null
+                  : (row) {
+                      if (widget.goalSession!.selectMission(c.handle, row)) {
+                        go(PersonalSection.goal);
+                      }
+                    },
+              run: agent == null || workspace == null
+                  ? null
+                  : (row) async {
+                      if (row.workspaceId != workspace.workspaceId ||
+                          agent.busy ||
+                          agent.cancelling ||
+                          (agent.active && agent.runId != row.runId)) {
+                        return;
+                      }
+                      await agent.load(
+                        row.runId,
+                        reopen: true,
+                        expectedWorkspace: workspace.workspaceId,
+                        observedSummary: row,
+                      );
+                      if (!mounted ||
+                          c.hidden ||
+                          c.project != project ||
+                          agent.runId != row.runId) {
+                        return;
+                      }
+                      go(
+                        row.phase == 'recovery_required'
+                            ? PersonalSection.recovery
+                            : PersonalSection.task,
+                      );
+                    },
+              batch: workspace == null || widget.onProjectDraft == null
+                  ? null
+                  : () {
+                      widget.onProjectDraft!((
+                        handle: c.handle,
+                        project: project.id,
+                        revision: project.revision,
+                        workspace: workspace,
+                        tests: const [],
+                        text: '',
+                        origin: null,
+                        checkpoint: null,
+                      ));
+                    },
+            ),
           Text('当前会话', style: theme.textTheme.labelLarge),
           const SizedBox(height: 8),
           Text(

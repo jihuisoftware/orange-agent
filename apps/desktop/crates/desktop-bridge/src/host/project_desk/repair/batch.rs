@@ -65,10 +65,14 @@ pub(crate) fn forget(root: &Path, workspace: &str) -> Result<()> {
 }
 
 fn read(conn: &Connection, ctx: &Query) -> Result<Option<(String, Batch)>> {
+    stored(conn, &ctx.project, &ctx.scope.workspace_id)
+}
+
+fn stored(conn: &Connection, project: &str, workspace: &str) -> Result<Option<(String, Batch)>> {
     let saved: Option<(String, String)> = conn
         .query_row(
             "SELECT revision,body FROM codex_repairs_v1 WHERE project=? AND workspace=?",
-            params![ctx.project, ctx.scope.workspace_id],
+            params![project, workspace],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()
@@ -76,6 +80,32 @@ fn read(conn: &Connection, ctx: &Query) -> Result<Option<(String, Batch)>> {
     saved
         .map(|(rev, body)| Ok((rev, serde_json::from_str(&body).map_err(storage)?)))
         .transpose()
+}
+
+pub(crate) fn progress(
+    conn: &Connection,
+    project: &str,
+    workspace: &str,
+) -> Result<Option<crate::api::studio::RepairProgress>> {
+    let Some((revision, batch)) = stored(conn, project, workspace)? else {
+        return Ok(None);
+    };
+    batch.validate()?;
+    Ok(Some(crate::api::studio::RepairProgress {
+        revision,
+        used: batch.used(),
+        budget: batch.budget(),
+        total: batch.steps.len() as u32,
+        completed: batch
+            .steps
+            .iter()
+            .filter(|s| matches!(s.phase, Phase::Proposed(_)))
+            .count() as u32,
+        uncertain: batch
+            .steps
+            .iter()
+            .any(|s| matches!(s.phase, Phase::Unconfirmed)),
+    }))
 }
 
 fn save(conn: &Connection, ctx: &Query, prior: &str, batch: &Batch) -> Result<String> {

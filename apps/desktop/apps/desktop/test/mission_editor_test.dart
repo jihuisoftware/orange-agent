@@ -39,6 +39,38 @@ void main() {
     await t.pumpAndSettle();
   }
 
+  if (const bool.fromEnvironment('ORANGE_CODEX_PREVIEW')) {
+    testWidgets(
+      'explicit Codex selection creates two separately scoped branches',
+      (t) async {
+        MissionPlan? saved;
+        await mount(t, (plan) => saved = plan);
+        await tap(t, find.byKey(const ValueKey('mission-codex')));
+        await tap(t, find.byKey(const ValueKey('mission-split')));
+        expect(saved, isNull);
+        await tap(t, find.text('保存并核对计划'));
+        final plan = saved!;
+        expect(plan.engine, 'codex');
+        expect(plan.automatic, false);
+        final steps = plan.assignments;
+        expect(steps.map((a) => a.role), [
+          'planner',
+          'writer',
+          'writer',
+          'critic',
+          'editor',
+        ]);
+        for (final i in [1, 2]) {
+          expect(steps[i].inputs, [steps[0].slot]);
+        }
+        expect(steps[3].inputs, containsAll([steps[1].slot, steps[2].slot]));
+        expect(
+          steps.last.inputs,
+          containsAll([steps[1].slot, steps[2].slot, steps[3].slot]),
+        );
+      },
+    );
+  }
   testWidgets(
     'independent branches meet in a reviewed editor and manual mode is the default',
     (t) async {

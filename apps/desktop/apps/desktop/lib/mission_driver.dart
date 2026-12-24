@@ -6,6 +6,9 @@ import 'src/rust/api/collaboration.dart';
 import 'src/rust/api/host.dart' show BridgeError;
 
 String missionMessage(Object e) => switch (e) {
+  BridgeError(code: 'MISSION_ENGINE_CHANGED') =>
+    '原引擎版本与批准的计划不一致。请核对原记录，未改用其他引擎。',
+  BridgeError(code: 'CODEX_UNAVAILABLE') => '未找到已核验的本机 Codex。请恢复原引擎后再继续。',
   BridgeError(code: 'RESOURCE_DISK_LOW') => '磁盘空间不足，尚未开始执行。请在“存储与备份”中核对可用空间。',
   BridgeError(code: 'RESOURCE_STORAGE') => '无法核对本机存储，已停止本次操作。',
   BridgeError(code: 'MISSION_CHANGED') => '记录已改变，已停止本次操作。请重新核对进度。',
@@ -37,10 +40,12 @@ class MissionDriver extends ChangeNotifier with WidgetsBindingObserver {
   Timer? _timer;
   bool _disposed = false,
       _foreground = true,
+      _focused = true,
       _observing = false,
       _waiting = false;
   int _generation = 0;
   String? running, _pause, error;
+  String? _stopping;
   String? _last;
   final Map<String, ({String revision, String reason})> _blocked = {};
   int _view = 0;
@@ -54,16 +59,16 @@ class MissionDriver extends ChangeNotifier with WidgetsBindingObserver {
   // A read must never alter a pending timer, unblock a failed attempt,
   // or offer a step for dispatch. The scheduler owns its own snapshot.
   Future<void> browse() async {
-    if (!foreground) return;
+    if (!visible) return;
     final n = ++_view;
     try {
       final current = await listMissions(handle: handle);
-      if (!foreground || n != _view) return;
+      if (!visible || n != _view) return;
       rows = current;
       _snapshot++;
       notifyListeners();
     } catch (_) {
-      if (!foreground || n != _view) return;
+      if (!visible || n != _view) return;
       rows = const [];
       _snapshot++;
       notifyListeners();
@@ -74,14 +79,18 @@ class MissionDriver extends ChangeNotifier with WidgetsBindingObserver {
   List<MissionSummary> rows = const [];
   Mission? _update;
   Mission? get update => _update;
-  bool get busy => _waiting || running != null;
+  bool get busy => _waiting || running != null || _stopping != null;
   bool get foreground => _foreground && !_disposed;
+
+  bool get visible => foreground && _focused;
 
   void start() {
     if (_disposed || _observing) return;
     _observing = true;
     WidgetsBinding.instance.addObserver(this);
-    _foreground = _runnable(WidgetsBinding.instance.lifecycleState);
+    final state = WidgetsBinding.instance.lifecycleState;
+    _foreground = _runnable(state);
+    _focused = state == null || state == AppLifecycleState.resumed;
     unawaited(refresh());
   }
 
@@ -92,19 +101,35 @@ class MissionDriver extends ChangeNotifier with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (_foreground == _runnable(state)) return;
+    final wasRunnable = foreground;
+    final focused = state == AppLifecycleState.resumed;
+    if (_foreground == _runnable(state) && _focused == focused) return;
+    _focused = focused;
     _foreground = _runnable(state);
     if (!_foreground) {
       _generation++;
-      _view++;
       _timer?.cancel();
+    }
+    if (!visible) {
+      _view++;
       rows = const [];
       _snapshot++;
       _update = null;
       error = null;
-      notifyListeners();
-    } else {
+    }
+    notifyListeners();
+    if (foreground && !wasRunnable) {
       unawaited(refresh());
+    } else if (visible) {
+      // Restoring focus must not reschedule or retry an approved step.
+      unawaited(
+        browse().catchError((Object e) {
+          if (visible) {
+            error = missionMessage(e);
+            notifyListeners();
+          }
+        }),
+      );
     }
   }
 
@@ -130,7 +155,7 @@ class MissionDriver extends ChangeNotifier with WidgetsBindingObserver {
     try {
       final all = await listMissions(handle: handle);
       if (!foreground || n != _generation) return;
-      if (view == _view) {
+      if (visible && view == _view) {
         rows = all;
         _snapshot++;
       }
@@ -142,7 +167,7 @@ class MissionDriver extends ChangeNotifier with WidgetsBindingObserver {
       _schedule(all);
     } catch (e) {
       if (!foreground || n != _generation) return;
-      error = missionMessage(e);
+      if (visible) error = missionMessage(e);
     }
     notifyListeners();
   }
@@ -187,6 +212,30 @@ class MissionDriver extends ChangeNotifier with WidgetsBindingObserver {
     });
   }
 
+  bool stopping(String id) => _stopping == id;
+  Future<void> stopNow(String id, String revision) async {
+    if (!foreground || running != id || _stopping != null) return;
+    _stopping = id;
+    notifyListeners();
+    try {
+      final value = await controlMission(
+        handle: handle,
+        id: id,
+        revision: revision,
+        action: 'cancel',
+      );
+      if (foreground && value.id == id) _announce(value);
+    } catch (e) {
+      if (visible) error = missionMessage(e);
+    } finally {
+      _stopping = null;
+      if (foreground) {
+        notifyListeners();
+        await refresh();
+      }
+    }
+  }
+
   void pauseAfterStep(String id) {
     if (running != id) return;
     _pause = id;
@@ -221,6 +270,7 @@ class MissionDriver extends ChangeNotifier with WidgetsBindingObserver {
         revision: revision,
         automatic: automatic,
       );
+      if (_stopping == id) return;
       if (_pause == id && value.state == 'active') {
         value = await controlMission(
           handle: handle,
@@ -235,7 +285,7 @@ class MissionDriver extends ChangeNotifier with WidgetsBindingObserver {
       // Browsing never retries. Only an active, matching revision can be
       // scheduled again. Rust rejects unresolved invocation intents.
       _blocked[id] = (revision: revision, reason: missionMessage(e));
-      if (foreground) error = missionMessage(e);
+      if (visible) error = missionMessage(e);
     } finally {
       _waiting = false;
       running = null;

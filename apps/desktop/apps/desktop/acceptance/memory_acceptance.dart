@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/chat_gateway.dart';
 import 'package:orange_desktop/memory_controller.dart';
@@ -24,7 +25,7 @@ void registerPersonalMemory(String stage, ChatGateway Function() get) {
     Future<List<mem.GoalMemoryCard>> cards(
       StudioProject p, {
       bool all = false,
-    }) => mem.listGoalMemoryCards(
+    }) => mem.listGoalMemoryCardsV2(
       handle: api.handle,
       projectId: p.id,
       projectRevision: p.revision,
@@ -86,7 +87,7 @@ void registerPersonalMemory(String stage, ChatGateway Function() get) {
         mem.GoalMemoryTarget task,
         mem.MemoryExcerpt e,
         bool confirmed,
-      ) => mem.bindGoalMemory(
+      ) => mem.bindGoalMemoryV2(
         handle: api.handle,
         target: task,
         selection: c.selection!,
@@ -108,7 +109,39 @@ void registerPersonalMemory(String stage, ChatGateway Function() get) {
         denied,
       );
       expect(await cards(first), isEmpty);
+      final deadline = DateTime.now().millisecondsSinceEpoch ~/ 1000 + 2;
+      final temporary = await mem.bindGoalMemoryV2(
+        handle: api.handle,
+        target: target,
+        selection: c.selection!,
+        excerpt: excerpt,
+        confirmed: true,
+        pinned: true,
+        expiresUnix: deadline.toString(),
+      );
+      final timed = (await cards(first)).single;
+      expect(timed.target.binding, temporary);
+      expect(timed.pinned, isTrue);
+      expect(timed.expiresUnix, deadline.toString());
+      expect(await resolve(timed.target), excerpt);
+      await Future<void>.delayed(
+        Duration(
+          milliseconds:
+              deadline * 1000 - DateTime.now().millisecondsSinceEpoch + 100,
+        ),
+      );
+      expect((await cards(first)).single.expired, isTrue);
+      await expectLater(resolve(timed.target), denied);
+      await mem.unlinkGoalMemory(
+        handle: api.handle,
+        target: timed.target,
+        confirmed: true,
+      );
+      expect(await cards(first), isEmpty);
       final binding = await bind(target, excerpt, true);
+      expect((await cards(first)).single.pinned, isFalse);
+      await expectLater(resolve(timed.target), denied);
+      debugPrint('MEMORY_BINDING expired=denied pinned=true stale=denied');
       expect(await bind(target, excerpt, true), binding);
       final stored = (await cards(first)).single.target;
       expect(stored.binding, binding);
@@ -223,7 +256,7 @@ void registerPersonalMemory(String stage, ChatGateway Function() get) {
     await expectLater(resolve(target), denied);
     await c.readEntry(c.entries.single);
     final beforeDelete = c.chatReference()!;
-    final newBinding = await mem.bindGoalMemory(
+    final newBinding = await mem.bindGoalMemoryV2(
       handle: api.handle,
       target: target,
       selection: c.selection!,

@@ -269,6 +269,9 @@ class Mission {
 }
 
 class MissionPlan {
+  /// None selects the original Orange execution path. "codex" is
+  /// resolved to a concrete capability fingerprint before approval.
+  final String? engine;
   final String objective;
   final List<AgentAssignment> assignments;
   final int budget;
@@ -277,6 +280,7 @@ class MissionPlan {
   final int windowSeconds;
 
   const MissionPlan({
+    this.engine,
     required this.objective,
     required this.assignments,
     required this.budget,
@@ -287,6 +291,7 @@ class MissionPlan {
 
   @override
   int get hashCode =>
+      engine.hashCode ^
       objective.hashCode ^
       assignments.hashCode ^
       budget.hashCode ^
@@ -299,6 +304,7 @@ class MissionPlan {
       identical(this, other) ||
       other is MissionPlan &&
           runtimeType == other.runtimeType &&
+          engine == other.engine &&
           objective == other.objective &&
           assignments == other.assignments &&
           budget == other.budget &&

@@ -1,5 +1,8 @@
 // Synthetic arithmetic fixture only. No writes outside the temporary test tree.
 import 'dart:async';
+
+import 'codex_roles.dart';
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -124,6 +127,8 @@ void registerCodexBatch(
       }
 
       final denied = throwsA(isA<BridgeError>());
+      final roles = RoleFixture(handle, project);
+      await roles.setup(resume);
       if (!resume) {
         sessionFile.writeAsStringSync(project);
         expect(await call('load'), isNull);
@@ -233,12 +238,13 @@ void registerCodexBatch(
       report = await operation(
         'patch_set',
         reviewed: report.fingerprint,
-        draft: finalDraft,
+        draft: roles.verifyWriters(finalDraft),
       );
       expect(
         [report.phase, report.recheckedPassed, report.recheckedFailed],
         ['proposed', 3, 0],
       );
+      await roles.finish(report);
       await expectLater(
         operation('apply', reviewed: report.fingerprint),
         denied,
@@ -285,6 +291,7 @@ void registerCodexBatch(
         expectedVersion: grant.permissionVersion,
       );
       await expectLater(call('load'), denied);
+      await expectLater(roles.index(), denied);
     } finally {
       if (linked != null) {
         try {

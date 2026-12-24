@@ -8,6 +8,8 @@ import 'package:orange_desktop/src/rust/api/studio.dart';
 import 'package:orange_desktop/src/rust/frb_generated.dart';
 import 'package:orange_desktop/studio_sources.dart';
 
+import 'chat_gateway_test.dart' as chat show Fixture;
+
 const project = StudioProject(
   id: 'a',
   revision: 'r',
@@ -121,6 +123,53 @@ void main() {
       expect(find.text('private note'), findsNothing);
       expect(find.text('private page'), findsNothing);
       expect(find.textContaining('授权已变化'), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'revocation during inference drops the answer before the next timer tick',
+    (t) async {
+      RustLib.initMock(api: Fixture());
+      addTearDown(RustLib.dispose);
+      final gateway = chat.Fixture();
+      var allowed = true;
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StudioSources(
+              gateway: gateway,
+              project: project,
+              isCurrent: () => true,
+              localIdentity: 'local',
+              protocol: 'chat_completions',
+              memory: () => ChatReference(
+                'goal',
+                'selected rule',
+                () async => allowed,
+                binding: 'approved',
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      final attach = find.text('引用已打开的个人记忆');
+      await t.ensureVisible(attach);
+      await t.tap(attach);
+      await t.pumpAndSettle();
+      expect(gateway.localInput, isNull);
+      await t.tap(find.byKey(const ValueKey('sources-ask')));
+      await t.pump();
+      expect(gateway.localInput?.wire, contains('selected rule'));
+      allowed = false;
+      gateway.answer.complete('private derived answer');
+      await t.pump();
+      await t.pump();
+      expect(find.textContaining('无法确认回复来源'), findsOneWidget);
+      expect(find.textContaining('private derived answer'), findsNothing);
+      expect(find.text('selected rule'), findsNothing);
+      expect(gateway.sent, 0);
       await t.pumpWidget(const SizedBox());
     },
   );

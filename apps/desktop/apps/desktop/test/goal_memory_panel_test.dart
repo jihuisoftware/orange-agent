@@ -31,7 +31,7 @@ class Store implements RustLibApi {
   bool allowed = true;
   int reads = 0;
   @override
-  Future<List<GoalMemoryCard>> crateApiMemoryListGoalMemoryCards({
+  Future<List<GoalMemoryCard>> crateApiMemoryListGoalMemoryCardsV2({
     required String handle,
     required String projectId,
     required String projectRevision,
@@ -54,20 +54,29 @@ class Store implements RustLibApi {
           total: 3,
           uncertain: false,
           changed: false,
+          pinned: false,
+          expired: false,
           memoryVersion: bound ? '2' : null,
         ),
     ];
   }
 
   @override
-  Future<String> crateApiMemoryBindGoalMemory({
+  Future<String> crateApiMemoryBindGoalMemoryV2({
     required String handle,
     required GoalMemoryTarget target,
     required MemorySelection selection,
     required MemoryExcerpt excerpt,
     required bool confirmed,
+    bool? pinned,
+    String? expiresUnix,
   }) async {
     expect(confirmed, isTrue);
+    expect(pinned, isTrue);
+    expect(
+      int.parse(expiresUnix!),
+      greaterThan(DateTime.now().millisecondsSinceEpoch ~/ 1000),
+    );
     expect(excerpt.startByte, 7);
     expect(target.goalId, 'goal');
     bound = true;
@@ -142,6 +151,8 @@ void main() {
       await tap(t, find.text('选择'));
       expect(find.text(excerpt.text), findsOneWidget);
       expect(api.bound, isFalse);
+      await tap(t, find.text('在本项目的任务记忆中置顶'));
+      await tap(t, find.text('7 天后到期'));
       await tap(t, find.text('确认绑定到此任务'));
       expect(api.bound, isTrue);
       await t.pumpWidget(const SizedBox.shrink());

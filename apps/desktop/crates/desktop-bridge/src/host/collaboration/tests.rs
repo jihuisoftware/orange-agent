@@ -15,6 +15,7 @@ fn assignment(slot: &str, role: &str, inputs: &[&str]) -> AgentAssignment {
 }
 fn plan() -> MissionPlan {
     MissionPlan {
+        engine: None,
         objective: "Compose a report".into(),
         budget: 512,
         automatic: true,
@@ -340,4 +341,37 @@ fn in_place_edits_rotate_approval_and_never_replace_live_or_deleted_records() {
         read(&c, &live.id).expect("preserved").revision,
         live.revision
     );
+}
+
+#[test]
+fn codex_profile_is_approved_and_cannot_downgrade_or_cross_roles() {
+    let mut p = plan();
+    p.engine = Some("codex".into());
+    let mut m = active(p);
+    assert_eq!(m.plan.engine, Some(Engine::Codex.text_profile()));
+    let mut modified = m.clone();
+    modified.plan.engine = None;
+    assert!(validate(&modified).is_err());
+    let mut unavailable = m.plan.clone();
+    unavailable.engine = Some(format!("codex.text.v1.{}", "0".repeat(64)));
+    assert_eq!(
+        ready_engine(&unavailable).expect_err("stale engine").code,
+        "MISSION_ENGINE_CHANGED"
+    );
+    let mut invalid_engine = plan();
+    invalid_engine.engine = Some("unsupported".into());
+    assert!(pin(invalid_engine).is_err());
+    step(&mut m, "ok outline");
+    step(&mut m, "ok private first draft");
+    step(&mut m, "ok reviewed");
+    let independent = start(&mut m);
+    assert_eq!(independent.index, 3);
+    assert!(!independent.prompt.contains("private first draft"));
+    let charged = m.spent;
+    command(&mut m, "cancel", 127).expect("cancel");
+    assert!(finish(&mut m, &independent, "late", Some(1), 128).is_err());
+    assert!(reserve(&mut m, false, 129).is_err());
+    assert_eq!(m.spent, charged);
+    assert!(m.progress[3].output.is_none());
+    validate(&m).expect("cancelled with no replay");
 }

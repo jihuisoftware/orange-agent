@@ -1,8 +1,8 @@
 {
   "producer_repository": "orange-agent",
-  "producer_commit": "41c5d63d7efb3ee65425532fc9ff5dfd3180b358",
+  "producer_commit": "c979e7e974e2ddccc6e342525331763c9c4fd109",
   "source": "server/contracts/openapi/personal-text-result.v1.json",
   "sha256": "1d634dcfd6bb714e555c4a62d07edc4cbec91a066e24d9de34eb4954467061ce",
   "snapshot": "contracts/personal-account/text-result.v1.json",
-  "runtime_commit": "41c5d63d7efb3ee65425532fc9ff5dfd3180b358"
+  "runtime_commit": "c979e7e974e2ddccc6e342525331763c9c4fd109"
 }

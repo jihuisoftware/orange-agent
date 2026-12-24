@@ -115,6 +115,7 @@ pub(crate) enum ModelTransferSource {
 pub(crate) struct Signals {
     pub vision: Option<(String, watch::Sender<bool>)>,
     pub chat: Option<(String, watch::Sender<bool>)>,
+    pub mission: Option<MissionFlight>,
     pub live_chat: Option<LiveChat>,
     pub loopback: Option<(String, watch::Sender<bool>)>,
     pub txt: Option<(String, watch::Sender<bool>)>,
@@ -611,6 +612,44 @@ pub(crate) fn studio_preview(handle: &str, request: &str) -> Result<Option<Strin
     Ok(signals.visible_chat(request))
 }
 
+pub(crate) struct MissionFlight {
+    pub mission: String,
+    pub expected: String,
+    pub claimed: String,
+    pub request: String,
+}
+
+impl Signals {
+    fn interrupt_mission(&self, id: &str, revision: &str) -> Option<String> {
+        let active = self.mission.as_ref()?;
+        let (request, stop) = self.chat.as_ref()?;
+        if active.mission != id || active.expected != revision || request != &active.request {
+            return None;
+        }
+        stop.send_replace(true);
+        Some(active.claimed.clone())
+    }
+}
+
+/// Request cancellation outside the serialized journal actor so the current
+/// model turn can stop before the cancellation record reaches the queue.
+pub(crate) fn cancel_mission(
+    handle: &str,
+    id: &str,
+    rev: &str,
+) -> Result<Option<String>, BridgeError> {
+    let registry = SESSION.lock().map_err(|_| failure("HOST_INTERNAL"))?;
+    let session = registry
+        .as_ref()
+        .filter(|s| s.view.handle == handle && !s.closed.load(Ordering::Acquire))
+        .ok_or_else(|| failure("STALE_HOST_HANDLE"))?;
+    let signals = session
+        .signals
+        .lock()
+        .map_err(|_| failure("HOST_INTERNAL"))?;
+    Ok(signals.interrupt_mission(id, rev))
+}
+
 pub(crate) fn cancel_chat(handle: &str, request: &str) -> Result<(), BridgeError> {
     let registry = SESSION.lock().map_err(|_| failure("HOST_INTERNAL"))?;
     let session = registry
@@ -859,6 +898,30 @@ pub(crate) fn signal_release_selection(
 #[cfg(test)]
 mod live_chat_tests {
     use super::*;
+    #[test]
+    fn interrupt_is_scoped_to_exact_mission_revision_and_request() {
+        let (stop, rx) = watch::channel(false);
+        let mut state = Signals {
+            chat: Some(("other".into(), stop.clone())),
+            mission: Some(MissionFlight {
+                mission: "id".into(),
+                expected: "before".into(),
+                claimed: "after".into(),
+                request: "turn".into(),
+            }),
+            ..Signals::default()
+        };
+        assert_eq!(state.interrupt_mission("id", "before"), None);
+        state.chat = Some(("turn".into(), stop));
+        assert_eq!(state.interrupt_mission("another", "before"), None);
+        assert_eq!(state.interrupt_mission("id", "stale"), None);
+        assert!(!*rx.borrow());
+        assert_eq!(
+            state.interrupt_mission("id", "before").as_deref(),
+            Some("after")
+        );
+        assert!(*rx.borrow());
+    }
     #[test]
     fn only_current_uncancelled_ticket_can_read_a_preview() {
         let (stop, _) = watch::channel(false);

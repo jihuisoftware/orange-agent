@@ -84,6 +84,7 @@ pub(super) enum Delivery {
     },
     Final,
     Agent {
+        engine: Engine,
         system: String,
         limit: u32,
     },
@@ -248,11 +249,11 @@ pub(super) fn agent(
     host: &super::Host,
     rt: &tokio::runtime::Runtime,
     signals: &std::sync::Mutex<crate::actor::Signals>,
-    id: String,
-    question: String,
-    system: String,
-    limit: u32,
+    work: &super::collaboration::Work,
+    flight: crate::actor::MissionFlight,
+    engine: Engine,
 ) -> Result<TextReceipt, BridgeError> {
+    let id = work.request.clone();
     let model = local_txt::model(host)?.view.model_id.clone();
     let (tx, mut rx) = watch::channel(false);
     {
@@ -261,16 +262,26 @@ pub(super) fn agent(
             return Err(failure("MISSION_BUSY"));
         }
         s.chat = Some((id.clone(), tx));
+        s.mission = Some(flight);
     }
     let response = Invocation {
         id,
         model,
         history: vec![],
-        question,
-        delivery: Delivery::Agent { system, limit },
+        question: work.prompt.clone(),
+        delivery: Delivery::Agent {
+            engine,
+            system: work.system.clone(),
+            limit: work.limit,
+        },
     }
     .run(host, rt, signals, &mut rx);
-    signals.lock().map_err(|_| failure("HOST_INTERNAL"))?.chat = None;
+    let mut state = signals.lock().map_err(|_| failure("HOST_INTERNAL"))?;
+    state.mission = None;
+    state.chat = None;
+    if *rx.borrow() {
+        return Err(failure("CHAT_CANCELLED"));
+    }
     response
 }
 
@@ -300,13 +311,10 @@ impl Invocation {
         if connection.view.model_id != model {
             return Err(failure("CHAT_MODEL_CHANGED"));
         }
-        let engine = if matches!(
-            delivery,
-            Delivery::Codex { .. } | Delivery::ProjectSearch(..)
-        ) {
-            Engine::Codex
-        } else {
-            Engine::Orange
+        let engine = match &delivery {
+            Delivery::Codex { .. } | Delivery::ProjectSearch(..) => Engine::Codex,
+            Delivery::Agent { engine, .. } => *engine,
+            _ => Engine::Orange,
         };
         let (protocol, limit) = match &delivery {
             Delivery::Codex { protocol, limit }

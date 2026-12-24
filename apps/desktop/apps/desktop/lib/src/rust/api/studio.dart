@@ -4,12 +4,14 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
+import 'collaboration.dart';
+import 'goals.dart';
 import 'host.dart';
 import 'owned_node.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<StudioSession> checkpointStudioEditor({
   required String handle,
@@ -118,6 +120,16 @@ Future<StudioDeviceProgress> syncStudioDevice({
   id: id,
   revision: revision,
   cancel: cancel,
+);
+
+Future<StudioRecovery> studioRecovery({
+  required String handle,
+  required String projectId,
+  required String revision,
+}) => RustLib.instance.api.crateApiStudioStudioRecovery(
+  handle: handle,
+  projectId: projectId,
+  revision: revision,
 );
 
 Future<List<StudioProject>> studioProjects({required String handle}) =>
@@ -379,6 +391,45 @@ Future<String> searchStudioReferences({
   question: question,
   term: term,
 );
+
+class RepairProgress {
+  final String revision;
+  final int total;
+  final int completed;
+  final int used;
+  final int budget;
+  final bool uncertain;
+
+  const RepairProgress({
+    required this.revision,
+    required this.total,
+    required this.completed,
+    required this.used,
+    required this.budget,
+    required this.uncertain,
+  });
+
+  @override
+  int get hashCode =>
+      revision.hashCode ^
+      total.hashCode ^
+      completed.hashCode ^
+      used.hashCode ^
+      budget.hashCode ^
+      uncertain.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RepairProgress &&
+          runtimeType == other.runtimeType &&
+          revision == other.revision &&
+          total == other.total &&
+          completed == other.completed &&
+          used == other.used &&
+          budget == other.budget &&
+          uncertain == other.uncertain;
+}
 
 class SessionHead {
   final String id;
@@ -734,6 +785,36 @@ class StudioProject {
           workspaceId == other.workspaceId &&
           locked == other.locked &&
           sessions == other.sessions;
+}
+
+/// Derived on demand from the original journals. Contains no prompt,
+/// generated answer, approval or grant. Never claims or dispatches work.
+class StudioRecovery {
+  final List<GoalSummary> goals;
+  final List<MissionSummary> missions;
+  final List<RunSummary> runs;
+  final RepairProgress? batch;
+
+  const StudioRecovery({
+    required this.goals,
+    required this.missions,
+    required this.runs,
+    this.batch,
+  });
+
+  @override
+  int get hashCode =>
+      goals.hashCode ^ missions.hashCode ^ runs.hashCode ^ batch.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StudioRecovery &&
+          runtimeType == other.runtimeType &&
+          goals == other.goals &&
+          missions == other.missions &&
+          runs == other.runs &&
+          batch == other.batch;
 }
 
 /// Exact transient excerpts and UTF-8 byte cost of the user message before the question.

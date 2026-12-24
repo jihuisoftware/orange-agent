@@ -37,6 +37,19 @@ class _GoalMemoryState extends State<GoalMemoryPanel> {
   bool working = false;
   String query = '';
   bool showAll = false;
+  bool pinned = false;
+  String? expires;
+  String date(String seconds) =>
+      DateTime.fromMillisecondsSinceEpoch(int.parse(seconds) * 1000)
+          .toLocal()
+          .toString()
+          .substring(0, 16);
+
+  void choose(GoalMemoryCard row) => setState(() {
+    target = row;
+    pinned = row.pinned;
+    expires = row.expiresUnix;
+  });
   Timer? guard;
   @override
   void dispose() {
@@ -98,7 +111,7 @@ class _GoalMemoryState extends State<GoalMemoryPanel> {
       setState(() => notice = '请在个人记忆中选择不超过 1200 字节的片段。');
       return;
     }
-    final rows = await listGoalMemoryCards(
+    final rows = await listGoalMemoryCardsV2(
       handle: widget.handle,
       projectId: widget.project.id,
       projectRevision: widget.project.revision,
@@ -131,11 +144,13 @@ class _GoalMemoryState extends State<GoalMemoryPanel> {
       if (access == null || !await source.valid() || !active) {
         throw StateError('access changed');
       }
-      await bindGoalMemory(
+      await bindGoalMemoryV2(
         handle: widget.handle,
         target: row.target,
         selection: access,
         excerpt: source.excerpt!,
+        pinned: pinned,
+        expiresUnix: expires,
         confirmed: true,
       );
     } else {
@@ -223,11 +238,45 @@ class _GoalMemoryState extends State<GoalMemoryPanel> {
             if (pending case final source?) ...[
               Text('${source.title} · v${source.excerpt!.version}'),
               SelectableText(source.text),
+              CheckboxListTile(
+                title: const Text('在本项目的任务记忆中置顶'),
+                contentPadding: EdgeInsets.zero,
+                value: pinned,
+                onChanged: locked ? null : (v) => setState(() => pinned = v!),
+              ),
+              Text(
+                expires == null ? '此引用不设到期时间' : '引用到期时间 · ${date(expires!)}',
+              ),
+              Wrap(
+                children: [
+                  for (final days in [7, 30, 0])
+                    TextButton(
+                      onPressed: locked
+                          ? null
+                          : () => setState(() {
+                              expires = days == 0
+                                  ? null
+                                  : (DateTime.now().millisecondsSinceEpoch ~/
+                                                1000 +
+                                            days * 86400)
+                                        .toString();
+                            }),
+                      child: Text(days == 0 ? '不设期限' : '$days 天后到期'),
+                    ),
+                ],
+              ),
               const Text('只保存版本引用，不复制正文。以后每次引用仍需授权，不会自动发送。'),
             ] else
               const Text('解除关联会清除本页已选资料，不删除原记忆或任务。'),
             FilledButton(
-              onPressed: locked ? null : () => invoke(confirm),
+              onPressed:
+                  locked ||
+                      (pending != null &&
+                          expires != null &&
+                          int.parse(expires!) <=
+                              DateTime.now().millisecondsSinceEpoch ~/ 1000)
+                  ? null
+                  : () => invoke(confirm),
               child: Text(
                 pending == null
                     ? '确认解除绑定'
@@ -254,32 +303,30 @@ class _GoalMemoryState extends State<GoalMemoryPanel> {
             for (final row in filtered.take(showAll ? filtered.length : 5))
               ListTile(
                 contentPadding: EdgeInsets.zero,
-                title: Text(row.title),
+                title: Text(row.pinned ? "置顶 · ${row.title}" : row.title),
                 subtitle: Text(
-                  row.changed
+                  row.expired
+                      ? '引用已过期，请重新绑定'
+                      : row.changed
                       ? '目标已修改，请重新绑定'
-                      : '进度 ${row.finished}/${row.total}${row.uncertain ? " · 待核对" : ""}${row.memoryVersion == null ? "" : " · 记忆 v${row.memoryVersion}"}',
+                      : '进度 ${row.finished}/${row.total}${row.uncertain ? " · 待核对" : ""}${row.memoryVersion == null ? "" : " · 记忆 v${row.memoryVersion}"}${row.expiresUnix == null ? "" : " · ${date(row.expiresUnix!)} 到期"}',
                 ),
                 trailing: pending != null
                     ? TextButton(
-                        onPressed: locked
-                            ? null
-                            : () => setState(() => target = row),
+                        onPressed: locked ? null : () => choose(row),
                         child: Text(row.target.binding == null ? '选择' : '替换'),
                       )
                     : Wrap(
                         children: [
                           TextButton(
-                            onPressed: locked || row.changed
+                            onPressed: locked || row.expired || row.changed
                                 ? null
                                 : () => invoke(() => use(row)),
                             child: const Text('引用'),
                           ),
                           IconButton(
                             tooltip: '解除绑定',
-                            onPressed: locked
-                                ? null
-                                : () => setState(() => target = row),
+                            onPressed: locked ? null : () => choose(row),
                             icon: const Icon(Icons.link_off),
                           ),
                         ],
@@ -291,7 +338,7 @@ class _GoalMemoryState extends State<GoalMemoryPanel> {
               onPressed: locked
                   ? null
                   : () => setState(() => showAll = !showAll),
-              child: Text(showAll ? '只看最近 5 项' : '显示全部匹配任务'),
+              child: Text(showAll ? '只看前 5 项' : '显示全部匹配任务'),
             ),
           TextButton(
             onPressed: locked ? null : close,

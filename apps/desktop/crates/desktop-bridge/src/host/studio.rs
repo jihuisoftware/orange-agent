@@ -4,6 +4,7 @@ pub(crate) mod device;
 pub(crate) mod editor;
 pub(crate) mod index;
 pub(crate) mod lookup;
+pub(crate) mod recovery;
 pub(crate) mod references;
 pub(crate) mod snapshots;
 pub(crate) mod source;

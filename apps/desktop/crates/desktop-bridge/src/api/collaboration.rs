@@ -19,6 +19,10 @@ pub struct AgentAssignment {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MissionPlan {
+    /// None selects the original Orange execution path. "codex" is
+    /// resolved to a concrete capability fingerprint before approval.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<String>,
     pub objective: String,
     pub assignments: Vec<AgentAssignment>,
     pub budget: u32,

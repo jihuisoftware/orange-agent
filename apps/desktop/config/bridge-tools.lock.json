@@ -201,8 +201,8 @@
         "prepareRemoval",
         "previewRunMemory",
         "readEntry",
-        "listGoalMemoryCards",
-        "bindGoalMemory",
+        "listGoalMemoryCardsV2",
+        "bindGoalMemoryV2",
         "readGoalMemory",
         "unlinkGoalMemory",
         "reconcileTaskWrite",
@@ -697,6 +697,8 @@
     "studio": {
       "classes": [
         "StudioProject",
+        "StudioRecovery",
+        "RepairProgress",
         "StudioSession",
         "StudioTurn",
         "StudioContext",
@@ -715,6 +717,7 @@
       ],
       "functions": [
         "studioProjects",
+        "studioRecovery",
         "createStudioProject",
         "changeStudioProject",
         "studioSessions",

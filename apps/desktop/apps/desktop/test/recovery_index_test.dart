@@ -1,0 +1,102 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orange_desktop/src/rust/api/host.dart';
+import 'package:orange_desktop/src/rust/api/studio.dart';
+import 'package:orange_desktop/src/rust/frb_generated.dart';
+import 'package:orange_desktop/recovery_index.dart';
+
+class Journal implements RustLibApi {
+  bool changed = false;
+  bool locked = false;
+  int reads = 0;
+  @override
+  Future<StudioRecovery> crateApiStudioStudioRecovery({
+    required String handle,
+    required String projectId,
+    required String revision,
+  }) async {
+    reads++;
+    expect(projectId, 'p');
+    expect(revision, 'r');
+    if (locked) throw StateError('revoked');
+    return StudioRecovery(
+      goals: const [],
+      missions: const [],
+      runs: const [
+        RunSummary(
+          runId: 'run',
+          workspaceId: 'w',
+          phase: 'recovery_required',
+          steps: 2,
+          invocations: 1,
+          active: true,
+        ),
+      ],
+      batch: RepairProgress(
+        revision: changed ? 'b' : 'a',
+        total: 2,
+        completed: changed ? 2 : 1,
+        used: 2,
+        budget: 4,
+        uncertain: !changed,
+      ),
+    );
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation i) =>
+      throw StateError('unexpected dispatch ${i.memberName}');
+}
+
+void main() {
+  testWidgets(
+    'read-only recovery index refreshes changed rows and hides revoked projects',
+    (t) async {
+      final api = Journal();
+      RustLib.initMock(api: api);
+      addTearDown(RustLib.dispose);
+      var visits = 0;
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: RecoveryIndex(
+                handle: 'h',
+                project: const StudioProject(
+                  id: 'p',
+                  revision: 'r',
+                  title: 'current',
+                  pinned: false,
+                  locked: false,
+                  sessions: 1,
+                  workspaceId: 'w',
+                ),
+                current: () => true,
+                batch: () => visits++,
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(api.reads, 0);
+      await t.tap(find.byKey(const ValueKey('resume-index')));
+      await t.pumpAndSettle();
+      expect(find.textContaining('结果未确认'), findsOneWidget);
+      expect(api.reads, 1);
+      api.changed = true;
+      await t.tap(find.text('项目修复 · 1/2 步'));
+      await t.pumpAndSettle();
+      expect(visits, 0);
+      expect(find.textContaining('记录已经变化'), findsOneWidget);
+      await t.tap(find.text('项目修复 · 2/2 步'));
+      await t.pumpAndSettle();
+      expect(visits, 1);
+      api.locked = true;
+      await t.pump(const Duration(seconds: 6));
+      await t.pumpAndSettle();
+      expect(find.textContaining('工作区 · run'), findsNothing);
+      expect(find.textContaining('无法确认项目版本'), findsOneWidget);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+}

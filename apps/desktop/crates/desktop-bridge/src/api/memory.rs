@@ -464,6 +464,9 @@ pub struct GoalMemoryCard {
     pub total: u32,
     pub uncertain: bool,
     pub memory_version: Option<String>,
+    pub pinned: bool,
+    pub expires_unix: Option<String>,
+    pub expired: bool,
     pub changed: bool,
 }
 #[derive(Clone)]
@@ -474,7 +477,7 @@ pub struct MemoryExcerpt {
     pub text: String,
 }
 
-pub async fn list_goal_memory_cards(
+pub async fn list_goal_memory_cards_v2(
     handle: String,
     project_id: String,
     project_revision: String,
@@ -482,14 +485,25 @@ pub async fn list_goal_memory_cards(
 ) -> Result<Vec<GoalMemoryCard>, BridgeError> {
     crate::host::memory::links::cards(handle, project_id, project_revision, include_unbound).await
 }
-pub async fn bind_goal_memory(
+pub async fn bind_goal_memory_v2(
     handle: String,
     target: GoalMemoryTarget,
     selection: MemorySelection,
     excerpt: MemoryExcerpt,
     confirmed: bool,
+    pinned: Option<bool>,
+    expires_unix: Option<String>,
 ) -> Result<String, BridgeError> {
-    crate::host::memory::links::bind(handle, target, selection, excerpt, confirmed).await
+    crate::host::memory::links::bind(
+        handle,
+        target,
+        selection,
+        excerpt,
+        confirmed,
+        pinned.unwrap_or(false),
+        expires_unix,
+    )
+    .await
 }
 pub async fn read_goal_memory(
     handle: String,

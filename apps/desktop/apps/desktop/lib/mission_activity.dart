@@ -34,7 +34,7 @@ class _MissionActivityState extends State<MissionActivity> {
   Timer? clock;
   int epoch = 0;
   MissionDriver get driver => widget.driver;
-  bool get active => driver.foreground && widget.session.matches(driver.handle);
+  bool get active => driver.visible && widget.session.matches(driver.handle);
 
   @override
   void initState() {

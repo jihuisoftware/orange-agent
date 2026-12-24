@@ -52,6 +52,7 @@ String missionTime(String s) =>
 /// Summarise fields to review without keeping the replaced instructions.
 List<String> draftChanges(MissionPlan before, MissionPlan after) {
   final changes = <String>[];
+  if (before.engine != after.engine) changes.add('执行引擎已变化，请重新核对模型与权限。');
   if (before.objective != after.objective) changes.add('目标描述已修改');
   if (before.budget != after.budget) {
     changes.add('预算 ${before.budget} → ${after.budget} tokens');
@@ -155,15 +156,18 @@ class _PanelState extends State<MissionPanel> {
 
   void changed() {
     if (!mounted) return;
-    if (!driver.foreground) {
+    if (!driver.visible) {
       epoch++;
       selected = null;
-      editing = false;
+      // Keep unsaved editor input on a desktop focus change only.
+      if (!driver.foreground) {
+        editing = false;
+        copy = null;
+        revising = null;
+        changes = const [];
+      }
       working = false;
       note = null;
-      copy = null;
-      revising = null;
-      changes = const [];
       confirmation = null;
     } else if (driver.update case final m?) {
       if (m.id == selected?.id) {
@@ -172,7 +176,7 @@ class _PanelState extends State<MissionPanel> {
         note = null;
       }
     }
-    if (observed != driver.snapshot) {
+    if (driver.visible && observed != driver.snapshot) {
       observed = driver.snapshot;
       final draft = revising;
       if (draft != null &&
@@ -214,7 +218,7 @@ class _PanelState extends State<MissionPanel> {
 
   // Reading a summary is not approval, model activation, or a scheduler retry.
   Future<void> showRevision(GoalLink link) async {
-    if (working || !driver.foreground) return;
+    if (working || !driver.visible) return;
     final n = ++epoch;
     final snapshot = driver.snapshot;
     changes = const [];
@@ -264,7 +268,7 @@ class _PanelState extends State<MissionPanel> {
     });
   }
 
-  bool current(int n) => mounted && driver.foreground && epoch == n;
+  bool current(int n) => mounted && driver.visible && epoch == n;
   void index() {
     setState(() {
       ++epoch;
@@ -342,7 +346,7 @@ class _PanelState extends State<MissionPanel> {
   }
 
   Future<void> action(Future<Mission> Function() operation) async {
-    if (working || !driver.foreground) return;
+    if (working || !driver.visible) return;
     final n = ++epoch;
     var reschedule = false;
     setState(() {
@@ -451,65 +455,69 @@ class _PanelState extends State<MissionPanel> {
   @override
   Widget build(BuildContext context) {
     final m = selected;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          key: top,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Text(
-                  '多 Agent 协作',
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-                if (!editing && widget.returnToStudio != null)
-                  TextButton.icon(
-                    key: const ValueKey('mission-back-studio'),
-                    onPressed: working ? null : widget.returnToStudio,
-                    icon: const Icon(Icons.space_dashboard_outlined),
-                    label: const Text('返回工作台'),
+    return Visibility(
+      visible: driver.visible,
+      maintainState: true,
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            key: top,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    '多 Agent 协作',
+                    style: Theme.of(context).textTheme.titleLarge,
                   ),
-                if (!editing)
-                  TextButton.icon(
-                    onPressed: working
-                        ? null
-                        : m == null
-                        ? widget.close
-                        : index,
-                    icon: const Icon(Icons.arrow_back_rounded),
-                    label: Text(m == null ? '返回文本目标' : '全部协作目标'),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            if (note != null)
-              Text(note!)
-            else if (m != null &&
-                driver.blockedReason(m.id, m.revision) != null)
-              Text(driver.blockedReason(m.id, m.revision)!)
-            else if (m == null && driver.error != null)
-              Text(driver.error!),
-            if (working || driver.busy) const LinearProgressIndicator(),
-            if (editing)
-              MissionEditor(
-                objective: widget.objective,
-                requiredText: widget.requiredText,
-                instructions: widget.instructions,
-                key: ValueKey(revising?.revision),
-                source: revising?.plan ?? copy,
-                editExisting: revising != null,
-                cancel: discardEdits,
-                save: saveDraft,
-              )
-            else if (m == null)
-              ...listing()
-            else
-              ...details(m),
-          ],
+                  if (!editing && widget.returnToStudio != null)
+                    TextButton.icon(
+                      key: const ValueKey('mission-back-studio'),
+                      onPressed: working ? null : widget.returnToStudio,
+                      icon: const Icon(Icons.space_dashboard_outlined),
+                      label: const Text('返回工作台'),
+                    ),
+                  if (!editing)
+                    TextButton.icon(
+                      onPressed: working
+                          ? null
+                          : m == null
+                          ? widget.close
+                          : index,
+                      icon: const Icon(Icons.arrow_back_rounded),
+                      label: Text(m == null ? '返回文本目标' : '全部协作目标'),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              if (note != null)
+                Text(note!)
+              else if (m != null &&
+                  driver.blockedReason(m.id, m.revision) != null)
+                Text(driver.blockedReason(m.id, m.revision)!)
+              else if (m == null && driver.error != null)
+                Text(driver.error!),
+              if (working || driver.busy) const LinearProgressIndicator(),
+              if (editing)
+                MissionEditor(
+                  objective: widget.objective,
+                  requiredText: widget.requiredText,
+                  instructions: widget.instructions,
+                  key: ValueKey(revising?.revision),
+                  source: revising?.plan ?? copy,
+                  editExisting: revising != null,
+                  cancel: discardEdits,
+                  save: saveDraft,
+                )
+              else if (m == null)
+                ...listing()
+              else
+                ...details(m),
+            ],
+          ),
         ),
       ),
     );
@@ -635,7 +643,10 @@ class _PanelState extends State<MissionPanel> {
     yield Text(
       '${running ? "正在执行" : phaseLabel(m.state)} · $passed/${p.assignments.length} 步 · 已用或预留 ${m.spent}/${p.budget} 输出 tokens',
     );
-    yield Text('${m.modelLabel} · ${p.automatic ? "自动执行" : "手动逐步执行"}');
+    yield Text(
+      '${p.engine == null ? "Orange" : "Codex"} · ${m.modelLabel} · ${p.automatic ? "自动执行" : "手动逐步执行"}',
+    );
+    if (p.engine != null) yield const Text('每步仅共享声明的文本。协作意见不能替代项目复测或写入批准。');
     if (m.state == 'draft') {
       yield Text(
         '批准后等待 ${_duration(p.delaySeconds)}，执行窗口 ${_duration(p.windowSeconds)}。请核对下方每步的指令、依赖和检查规则。',
@@ -652,7 +663,14 @@ class _PanelState extends State<MissionPanel> {
     }
     if (running) {
       yield TextButton(
-        onPressed: driver.pausing(m.id)
+        key: const ValueKey('mission-interrupt'),
+        onPressed: driver.stopping(m.id)
+            ? null
+            : () => driver.stopNow(m.id, m.revision),
+        child: Text(driver.stopping(m.id) ? '正在取消' : '取消当前调用及后续步骤'),
+      );
+      yield TextButton(
+        onPressed: driver.stopping(m.id) || driver.pausing(m.id)
             ? null
             : () => driver.pauseAfterStep(m.id),
         child: Text(driver.pausing(m.id) ? '本步结束后暂停' : '本步结束后暂停执行'),

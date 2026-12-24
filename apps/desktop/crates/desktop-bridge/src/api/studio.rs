@@ -189,6 +189,30 @@ pub async fn sync_studio_device(
     studio::device::sync(handle, id, revision, cancel).await
 }
 
+/// Derived on demand from the original journals. Contains no prompt,
+/// generated answer, approval or grant. Never claims or dispatches work.
+pub struct StudioRecovery {
+    pub goals: Vec<super::goals::GoalSummary>,
+    pub missions: Vec<super::collaboration::MissionSummary>,
+    pub runs: Vec<super::host::RunSummary>,
+    pub batch: Option<RepairProgress>,
+}
+#[derive(Debug, Clone)]
+pub struct RepairProgress {
+    pub revision: String,
+    pub total: u32,
+    pub completed: u32,
+    pub used: u32,
+    pub budget: u32,
+    pub uncertain: bool,
+}
+pub async fn studio_recovery(
+    handle: String,
+    project_id: String,
+    revision: String,
+) -> Result<StudioRecovery, BridgeError> {
+    studio::recovery::inspect(handle, project_id, revision).await
+}
 pub async fn studio_projects(handle: String) -> Result<Vec<StudioProject>, BridgeError> {
     studio::projects(handle).await
 }

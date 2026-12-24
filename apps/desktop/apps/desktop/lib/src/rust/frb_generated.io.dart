@@ -235,6 +235,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RemovalTarget dco_decode_box_autoadd_removal_target(dynamic raw);
 
   @protected
+  RepairProgress dco_decode_box_autoadd_repair_progress(dynamic raw);
+
+  @protected
   RepairRequest dco_decode_box_autoadd_repair_request(dynamic raw);
 
   @protected
@@ -1002,6 +1005,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RemovalReview? dco_decode_opt_box_autoadd_removal_review(dynamic raw);
 
   @protected
+  RepairProgress? dco_decode_opt_box_autoadd_repair_progress(dynamic raw);
+
+  @protected
   ReviewTicket? dco_decode_opt_box_autoadd_review_ticket(dynamic raw);
 
   @protected
@@ -1228,6 +1234,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RemovalTarget dco_decode_removal_target(dynamic raw);
 
   @protected
+  RepairProgress dco_decode_repair_progress(dynamic raw);
+
+  @protected
   RepairRequest dco_decode_repair_request(dynamic raw);
 
   @protected
@@ -1322,6 +1331,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StudioProject dco_decode_studio_project(dynamic raw);
+
+  @protected
+  StudioRecovery dco_decode_studio_recovery(dynamic raw);
 
   @protected
   StudioReferencePlan dco_decode_studio_reference_plan(dynamic raw);
@@ -1728,6 +1740,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RemovalTarget sse_decode_box_autoadd_removal_target(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RepairProgress sse_decode_box_autoadd_repair_progress(
     SseDeserializer deserializer,
   );
 
@@ -2713,6 +2730,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RepairProgress? sse_decode_opt_box_autoadd_repair_progress(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ReviewTicket? sse_decode_opt_box_autoadd_review_ticket(
     SseDeserializer deserializer,
   );
@@ -2993,6 +3015,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RemovalTarget sse_decode_removal_target(SseDeserializer deserializer);
 
   @protected
+  RepairProgress sse_decode_repair_progress(SseDeserializer deserializer);
+
+  @protected
   RepairRequest sse_decode_repair_request(SseDeserializer deserializer);
 
   @protected
@@ -3111,6 +3136,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StudioProject sse_decode_studio_project(SseDeserializer deserializer);
+
+  @protected
+  StudioRecovery sse_decode_studio_recovery(SseDeserializer deserializer);
 
   @protected
   StudioReferencePlan sse_decode_studio_reference_plan(
@@ -3621,6 +3649,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_removal_target(
     RemovalTarget self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_repair_progress(
+    RepairProgress self,
     SseSerializer serializer,
   );
 
@@ -4927,6 +4961,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_repair_progress(
+    RepairProgress? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_review_ticket(
     ReviewTicket? self,
     SseSerializer serializer,
@@ -5287,6 +5327,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_removal_target(RemovalTarget self, SseSerializer serializer);
 
   @protected
+  void sse_encode_repair_progress(
+    RepairProgress self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_repair_request(RepairRequest self, SseSerializer serializer);
 
   @protected
@@ -5432,6 +5478,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_studio_project(StudioProject self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_studio_recovery(
+    StudioRecovery self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_studio_reference_plan(

@@ -49,6 +49,7 @@ class _Editor extends State<MissionEditor> {
   final steps = <_Task>[];
   late String objective;
   bool auto = false, saving = false;
+  bool codex = false;
   int delay = 0, window = 86400, budget = 2048;
   String? error;
   @override
@@ -56,6 +57,7 @@ class _Editor extends State<MissionEditor> {
     super.initState();
     final p = widget.source;
     objective = p?.objective ?? widget.objective;
+    codex = p?.engine != null;
     if (p != null) {
       for (final a in p.assignments) {
         steps.add(
@@ -116,6 +118,27 @@ class _Editor extends State<MissionEditor> {
         ),
       );
     }
+  }
+
+  bool get canBranch =>
+      codex &&
+      widget.source == null &&
+      widget.instructions.isEmpty &&
+      steps.map((t) => t.role).join(',') == 'planner,writer,critic,editor' &&
+      steps[1].parents.length == 1 &&
+      steps[1].parents.contains(0);
+
+  void branch() {
+    if (!canBranch) return;
+    final writer = _Task('writer', '独立完成第二部分，说明依据与限制，不读取第一分支的输出。', {0});
+    final critic = steps[2], editor = steps[3];
+    restructure([steps[0], steps[1], writer, critic, editor]);
+    // Keep existing instructions, output IDs and dependencies. Both
+    // writers consume only the plan. The reviewer sees both artifacts.
+    setState(() {
+      critic.parents.addAll([1, 2]);
+      editor.parents.addAll([1, 2, 3]);
+    });
   }
 
   String slot(int i) => steps[i].output ?? 'step_${i + 1}';
@@ -194,6 +217,7 @@ class _Editor extends State<MissionEditor> {
       return;
     }
     final plan = MissionPlan(
+      engine: codex ? 'codex' : null,
       objective: widget.editExisting ? objective : objective.trim(),
       automatic: auto,
       budget: budget,
@@ -410,6 +434,27 @@ class _Editor extends State<MissionEditor> {
             style: Theme.of(context).textTheme.titleLarge,
           ),
           const Text('每个角色单独调用本机模型，只读取目标和指定产出。所有分支需汇入最后一步。保存后还需单独批准。'),
+          if (const bool.fromEnvironment('ORANGE_CODEX_PREVIEW') ||
+              widget.source?.engine != null)
+            SwitchListTile(
+              key: const ValueKey('mission-codex'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('本机 Codex 协作'),
+              subtitle: Text(
+                codex
+                    ? '每步使用独立的临时上下文，仅读取声明的文本，不运行命令或读写项目。'
+                    : '默认使用 Orange。引擎与模型会随计划一起确认。',
+              ),
+              value: codex,
+              onChanged: (value) => setState(() => codex = value),
+            ),
+          if (canBranch)
+            TextButton.icon(
+              key: const ValueKey('mission-split'),
+              onPressed: branch,
+              icon: const Icon(Icons.account_tree_outlined),
+              label: const Text('增加独立分支，分五步协作'),
+            ),
           field(
             'objective',
             '希望完成什么？',

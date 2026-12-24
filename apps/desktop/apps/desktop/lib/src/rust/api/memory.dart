@@ -320,30 +320,34 @@ Future<RemovalReview> approveRemoval({
   digest: digest,
 );
 
-Future<List<GoalMemoryCard>> listGoalMemoryCards({
+Future<List<GoalMemoryCard>> listGoalMemoryCardsV2({
   required String handle,
   required String projectId,
   required String projectRevision,
   required bool includeUnbound,
-}) => RustLib.instance.api.crateApiMemoryListGoalMemoryCards(
+}) => RustLib.instance.api.crateApiMemoryListGoalMemoryCardsV2(
   handle: handle,
   projectId: projectId,
   projectRevision: projectRevision,
   includeUnbound: includeUnbound,
 );
 
-Future<String> bindGoalMemory({
+Future<String> bindGoalMemoryV2({
   required String handle,
   required GoalMemoryTarget target,
   required MemorySelection selection,
   required MemoryExcerpt excerpt,
   required bool confirmed,
-}) => RustLib.instance.api.crateApiMemoryBindGoalMemory(
+  bool? pinned,
+  String? expiresUnix,
+}) => RustLib.instance.api.crateApiMemoryBindGoalMemoryV2(
   handle: handle,
   target: target,
   selection: selection,
   excerpt: excerpt,
   confirmed: confirmed,
+  pinned: pinned,
+  expiresUnix: expiresUnix,
 );
 
 Future<MemoryExcerpt> readGoalMemory({
@@ -373,6 +377,9 @@ class GoalMemoryCard {
   final int total;
   final bool uncertain;
   final String? memoryVersion;
+  final bool pinned;
+  final String? expiresUnix;
+  final bool expired;
   final bool changed;
 
   const GoalMemoryCard({
@@ -382,6 +389,9 @@ class GoalMemoryCard {
     required this.total,
     required this.uncertain,
     this.memoryVersion,
+    required this.pinned,
+    this.expiresUnix,
+    required this.expired,
     required this.changed,
   });
 
@@ -393,6 +403,9 @@ class GoalMemoryCard {
       total.hashCode ^
       uncertain.hashCode ^
       memoryVersion.hashCode ^
+      pinned.hashCode ^
+      expiresUnix.hashCode ^
+      expired.hashCode ^
       changed.hashCode;
 
   @override
@@ -406,6 +419,9 @@ class GoalMemoryCard {
           total == other.total &&
           uncertain == other.uncertain &&
           memoryVersion == other.memoryVersion &&
+          pinned == other.pinned &&
+          expiresUnix == other.expiresUnix &&
+          expired == other.expired &&
           changed == other.changed;
 }
 
