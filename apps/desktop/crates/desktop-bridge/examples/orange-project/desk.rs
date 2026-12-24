@@ -112,6 +112,42 @@ fn operate(
                 None => workset::check_pinned(root, &before)?,
             }
         }
+        Request::Repair { snapshot, suite } => {
+            if !(lang == "rust" || script_manifest(lang).is_some())
+                || !orange_protocol::valid_digest(&suite)
+            {
+                return Err("unsupported repair scope".into());
+            }
+            let before = read_tree(root, lang)?;
+            let files = hashes(&before);
+            if scope::snapshot(&files) != snapshot {
+                return Err("stale change".into());
+            }
+            before_test(&before)?;
+            let baseline = runner::verify(&before, lang)?;
+            if baseline.failed == 0 || coding::suite(&baseline)? != suite {
+                return Err("test selection changed".into());
+            }
+            let (candidate, attempts, verified) = search(&before, lang, &baseline)?;
+            let script = script_manifest(lang).is_some();
+            let mut report = Report {
+                version: if script { SCRIPT_REPORT } else { 1 },
+                scoped_suite: script.then_some(suite),
+                language: lang.into(),
+                phase: "unresolved".into(),
+                files,
+                baseline,
+                verified,
+                attempts,
+                diff: String::new(),
+                receipt: None,
+                coding: None,
+            };
+            if report.verified.is_some() {
+                state.propose(root, &before, &candidate, &mut report)?;
+            }
+            report
+        }
         Request::Review => state.review(root)?,
         Request::Check => preview(root, lang, &state, "check", None, Default::default())?,
         Request::Code { input } if coder => preview(
@@ -194,9 +230,10 @@ fn reason(error: &str) -> String {
 
 pub(super) fn serve(root: &Path, lang: &str) -> Result<()> {
     let identity = wire::identity(root)?;
-    let coder = ["ORANGE_CODER_GGUF", "ORANGE_LLAMA_SERVER"]
-        .iter()
-        .all(|k| env::var_os(k).is_some_and(|p| Path::new(&p).is_file()));
+    let coder = script_manifest(lang).is_none()
+        && ["ORANGE_CODER_GGUF", "ORANGE_LLAMA_SERVER"]
+            .iter()
+            .all(|k| env::var_os(k).is_some_and(|p| Path::new(&p).is_file()));
     let secret = wire::random::<24>()?;
     let server = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     server.set_nonblocking(true)?;

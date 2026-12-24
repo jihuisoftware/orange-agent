@@ -7,6 +7,30 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
+pub const SCRIPT_REPORT: u8 = 7;
+pub fn script_manifest(lang: &str) -> Option<&'static str> {
+    match lang {
+        "python" => Some("pyproject.toml"),
+        "typescript" => Some("package.json"),
+        _ => None,
+    }
+}
+pub fn script_source(path: &str) -> bool {
+    path.starts_with("src/")
+        && (path.ends_with(".py") || path.ends_with(".ts"))
+        && !path.ends_with(".test.ts")
+        && !path.ends_with(".spec.ts")
+        && !path
+            .rsplit('/')
+            .next()
+            .is_some_and(|file| file.starts_with("test_") || file == "__init__.py")
+        && !path.split('/').any(|s| {
+            matches!(
+                s,
+                "tests" | "__tests__" | "test" | "node_modules" | "__pycache__"
+            )
+        })
+}
 pub const REPORT: &str = "orange-project.json";
 pub const FILE_LIMIT: usize = 128 * 1024;
 pub const TOTAL_LIMIT: usize = 2 * 1024 * 1024;
@@ -27,6 +51,15 @@ pub fn supported(path: &str, language: &str) -> bool {
         return false;
     }
     match language {
+        "python" | "typescript" => {
+            script_manifest(language) == Some(path)
+                || ((path.starts_with("src/") || path.starts_with("tests/"))
+                    && if language == "python" {
+                        path.ends_with(".py")
+                    } else {
+                        path.ends_with(".ts")
+                    })
+        }
         "rust" => cargo_layout::relative(path).is_some_and(|name| {
             matches!(name, "Cargo.toml" | "Cargo.lock")
                 || ((name.starts_with("src/") || name.starts_with("tests/"))
@@ -361,7 +394,7 @@ impl Report {
                 && o.cases.is_empty()
                 && o.diagnostics.len() <= 6000
         };
-        if (self.version == scope::VERSION) != self.scoped_suite.is_some() {
+        if matches!(self.version, scope::VERSION | SCRIPT_REPORT) != self.scoped_suite.is_some() {
             return false;
         }
         let schema = match (self.version, &self.coding) {
@@ -383,7 +416,26 @@ impl Report {
                         _ => false,
                     }
             }
-            (1, None) => true,
+            (SCRIPT_REPORT, None) => {
+                script_manifest(&self.language).is_some_and(|f| self.files.contains_key(f))
+                    && self.files.keys().any(|k| script_source(k))
+                    && self.files.keys().any(|k| k.starts_with("tests/"))
+                    && self.scoped_suite.as_deref().is_some_and(hash)
+                    && match self.phase.as_str() {
+                        "checked" => self.attempts == 0,
+                        "unresolved" => self.baseline.failed > 0,
+                        "proposed" | "applied" | "reverted" => {
+                            self.attempts > 0
+                                && self.baseline.failed > 0
+                                && self.verified.as_ref().is_some_and(|v| {
+                                    v.passed + v.failed
+                                        == self.baseline.passed + self.baseline.failed
+                                })
+                        }
+                        _ => false,
+                    }
+            }
+            (1, None) => matches!(self.language.as_str(), "rust" | "dart"),
             (5, None) if old_dart_rollback => true,
             (3 | 5, None) => self.phase == "checked" && self.attempts == 0,
             (2..=5, Some(c)) => {

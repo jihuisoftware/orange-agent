@@ -261,6 +261,13 @@ pub(super) async fn validate_files(
             let hash = files.get("Cargo.toml").ok_or_else(changed)?;
             layout = Some(cargo_inventory(g, Some(hash), &mut expected).await?);
         }
+        "python" | "typescript" => {
+            listing(g, ".").await?;
+            expected.insert(script_manifest(language).ok_or_else(changed)?.to_string());
+            for dir in ["src", "tests"] {
+                inventory(g, dir.into(), &mut expected).await?;
+            }
+        }
         "dart" => {
             listing(g, ".").await?;
             expected.insert("pubspec.yaml".to_string());

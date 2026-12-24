@@ -128,7 +128,9 @@ pub(crate) async fn pair(
         let mut wire = Wire::new(stream, &key, &root, false)?;
         wire.send(&"pair")?;
         match wire.receive::<Reply<Report>>(Duration::from_secs(5), 1024)? {
-            Reply::Ready { language, coder } if matches!(language.as_str(), "rust" | "dart") => {
+            Reply::Ready { language, coder }
+                if matches!(language.as_str(), "rust" | "dart" | "python" | "typescript") =>
+            {
                 Ok((wire, language, coder))
             }
             _ => Err(std::io::ErrorKind::InvalidData.into()),
@@ -440,7 +442,36 @@ pub(crate) async fn run(handle: String, mut q: ProjectDeskRequest) -> Result<Pro
             return Err(failure("DESK_MODEL"));
         }
         let s = session(host, &q.session, &q.scope)?;
-        let req = if matches!(q.operation.as_str(), "check_set" | "patch_set") {
+        let req = if q.operation == "repair" {
+            if ticket.is_some()
+                || q.goal_revision.is_some()
+                || !q.goal.is_empty()
+                || !q.declarations.is_empty()
+                || q.editing_token.is_some()
+                || q.creation_token.is_some()
+            {
+                return Err(invalid());
+            }
+            let report = s
+                .review
+                .as_ref()
+                .filter(|r| {
+                    r.phase == "checked"
+                        && r.baseline.failed > 0
+                        && r.language == language
+                        && matches!(language.as_str(), "python" | "typescript" | "rust")
+                        && matches!(r.version, 1 | project_schema::SCRIPT_REPORT)
+                })
+                .ok_or_else(invalid)?;
+            if fingerprint(report)? != q.reviewed {
+                return Err(invalid());
+            }
+            rt.block_on(project_report::validate_tree(&read, report))?;
+            Request::Repair {
+                snapshot: project_schema::scope::snapshot(&report.files),
+                suite: s.suite.clone().ok_or_else(invalid)?,
+            }
+        } else if matches!(q.operation.as_str(), "check_set" | "patch_set") {
             if ticket.is_some() {
                 return Err(invalid());
             }
@@ -507,6 +538,14 @@ pub(crate) async fn run(handle: String, mut q: ProjectDeskRequest) -> Result<Pro
                 return Err(e);
             }
         };
+        if let Request::Repair { snapshot, suite } = &req.request {
+            if project_schema::scope::snapshot(&report.files) != *snapshot
+                || !matches!(report.phase.as_str(), "proposed" | "unresolved")
+                || (report.language != "rust" && report.scoped_suite.as_ref() != Some(suite))
+            {
+                return Err(invalid());
+            }
+        }
         if let Request::FlutterSet {
             snapshot, patch, ..
         } = &req.request

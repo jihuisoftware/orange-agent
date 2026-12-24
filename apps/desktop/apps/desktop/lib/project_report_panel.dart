@@ -50,6 +50,17 @@ class ProjectReportPanel extends StatefulWidget {
   State<ProjectReportPanel> createState() => _ProjectReportPanelState();
 }
 
+String projectLanguage(String id) => switch (id) {
+  'dart' => 'Dart',
+  'rust' => 'Rust',
+  'typescript' => 'TypeScript',
+  'python' => 'Python',
+  _ => '未知语言',
+};
+
+bool supportsTestRepair(String? language) =>
+    const {'python', 'typescript', 'rust'}.contains(language);
+
 String visibleDiagnostics(ProjectReportView report) {
   if (report.phase != 'unresolved' || report.language != 'dart') {
     return report.diagnostics;
@@ -424,7 +435,7 @@ class _ProjectReportPanelState extends State<ProjectReportPanel>
             if (r != null) ...[
               const Divider(),
               Text(
-                '${r.language == "rust" ? "Rust" : "Dart"} · ${r.paths.length} 个文件已核对',
+                '${projectLanguage(r.language)} · ${r.paths.length} 个文件已核对',
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               if (members.isNotEmpty) ...[

@@ -15,6 +15,17 @@ select_local_cargo() {
     fi
   fi
 }
+# Resolve installed interpreters from trusted paths before entering a selected project.
+if [[ -z "${ORANGE_PYTHON:-}" ]]; then
+  for exe in "$HOME/.local/bin/python3.12" /opt/homebrew/bin/python3.12; do
+    if [[ -x "$exe" ]]; then export ORANGE_PYTHON="$exe"; break; fi
+  done
+fi
+if [[ -z "${ORANGE_NODE:-}" ]]; then
+  for exe in "$HOME/.nvm/versions/node/v22.23.2/bin/node" /opt/homebrew/opt/node@22/bin/node; do
+    if [[ -x "$exe" ]]; then export ORANGE_NODE="$exe"; break; fi
+  done
+fi
 if [[ -f "$here/PROGRAMS.sha256" ]]; then
   (cd "$here" && /usr/bin/shasum -a 256 -c PROGRAMS.sha256 > /dev/null) || {
     echo "程序摘要不符。请停止使用并重新核对原始工具包。"; exit 1
@@ -68,7 +79,7 @@ case "$n" in
   9) root="$here/compile/dart";;
   10) root="$here/application"; export ORANGE_CRATE_DIR="$here/archives";;
   6) root="$here/workspace"; export ORANGE_CRATE_DIR="$here/archives";;
-  d|3) root=$(/usr/bin/osascript -e 'POSIX path of (choose folder with prompt "选择 Cargo 工作区、Rust 应用、Rust 库或 Dart 包")');;
+  d|3) root=$(/usr/bin/osascript -e 'POSIX path of (choose folder with prompt "选择 Cargo、Dart、Python 或 TypeScript 工程根目录")');;
   *) exit 1;;
 esac
 if [[ "$n" = d ]]; then
@@ -117,11 +128,24 @@ if [[ "$op" != retire ]]; then
     ORANGE_DART=$(/usr/bin/osascript -e 'POSIX path of (choose file with prompt "选择本机 Dart SDK 中的 bin/dart")')
     export ORANGE_DART
   fi
+  if [[ ! -f "$root/Cargo.toml" && ! -f "$root/pubspec.yaml" ]]; then
+    if [[ -f "$root/pyproject.toml" && ! -x "${ORANGE_PYTHON:-}" ]]; then
+      echo "需要独立安装的 Python 3.12，请设置 ORANGE_PYTHON。"; exit 1
+    fi
+    if [[ -f "$root/package.json" && ! -x "${ORANGE_NODE:-}" ]]; then
+      echo "需要支持 TypeScript 的 Node 22，请设置 ORANGE_NODE。"; exit 1
+    fi
+  fi
   if [[ "$op" = desk ]]; then
     printf '本次目录  %s\n' "$root"
     echo "仅为此目录开放一次本机配对。可从桌面主动比较当前源码和清单在本机 Git HEAD 中的内容。配对桌面可以在隔离副本运行项目测试、读取提案、单独批准写入或回滚。"
     echo "不导出项目报告。请仅对可信项目使用，不要分享配对码。"
-    read -r -p "输入 y 启用本机编程，输入 t 只连接测试与已有提案，回车取消  " mode
+    if [[ ! -f "$root/Cargo.toml" && ! -f "$root/pubspec.yaml" ]]; then
+      read -r -p "输入 t 启用隔离测试和运算符修复，回车取消  " mode
+      [[ "$mode" = t ]] || exit 1
+    else
+      read -r -p "输入 y 启用编程模型，输入 t 启用测试与受控修复，回车取消  " mode
+    fi
     case "$mode" in
       y)
         if [[ ! -f "$ORANGE_CODER_GGUF" ]]; then

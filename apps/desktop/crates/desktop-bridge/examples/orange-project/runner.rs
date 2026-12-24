@@ -2,6 +2,7 @@ pub(crate) mod compiler;
 mod dart;
 pub(super) mod flutter;
 mod registry;
+mod scripts;
 use super::*;
 use rustix::process::{Pid, Signal, kill_process_group};
 use std::{
@@ -68,9 +69,35 @@ fn run_scoped(
     if tools.parent().is_none() || !tools.is_dir() {
         return Err("invalid tool directory".into());
     }
+    if matches!(
+        tool.file_name().and_then(|s| s.to_str()),
+        Some("python3.12" | "node")
+    ) {
+        if tool
+            .parent()
+            .and_then(Path::file_name)
+            .is_none_or(|s| s != "bin")
+            || work.starts_with(tools)
+            || tools.parent() == Some(Path::new("/"))
+            || env::var_os("HOME").is_some_and(|h| Path::new(&h).starts_with(tools))
+        {
+            return Err("invalid standalone interpreter root".into());
+        }
+    }
     let mut cmd = Command::new("/usr/bin/sandbox-exec");
     let log = tempfile::tempfile()?;
     let mut policy = profile(work, tools)?;
+    if matches!(
+        tool.file_name().and_then(|s| s.to_str()),
+        Some("python3.12" | "node")
+    ) {
+        for name in ["src", "tests", "package.json", "pyproject.toml"] {
+            policy.push_str(&format!(
+                "(deny file-write* (subpath {}))\n",
+                serde_json::to_string(&work.join(name))?
+            ));
+        }
+    }
     if let Some(extra) = flutter {
         for name in [
             "lib",
@@ -312,6 +339,9 @@ pub fn verify(files: &Files, language: &str) -> Result<Outcome> {
         .tempdir_in("/private/tmp")?;
     let work = dir.path();
     materialize(work, files)?;
+    if script_manifest(language).is_some() {
+        return scripts::test(work, files, language);
+    }
     if language == "rust" {
         let cargo = tool("ORANGE_CARGO", "cargo")?;
         registry::prepare(work, files)?;

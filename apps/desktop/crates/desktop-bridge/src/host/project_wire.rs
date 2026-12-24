@@ -50,6 +50,10 @@ pub enum Request {
         prompt: String,
     },
     Check,
+    Repair {
+        snapshot: String,
+        suite: String,
+    },
     Code {
         input: String,
     },

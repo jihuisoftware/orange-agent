@@ -77,7 +77,19 @@ fn scan(
 fn read_tree(root: &Path, lang: &str) -> Result<Files> {
     let mut out = Files::new();
     let mut budget = 256;
-    if lang == "rust" {
+    if let Some(manifest) = script_manifest(lang) {
+        for path in [manifest, "src", "tests"] {
+            scan(root, path, lang, &mut out, &mut budget)?;
+        }
+        if !out.keys().any(|k| script_source(k)) {
+            return Err("missing source files".into());
+        }
+        if lang == "typescript"
+            && serde_json::from_str::<serde_json::Value>(&out[manifest])?["type"] != "module"
+        {
+            return Err("expected a TypeScript ES module package".into());
+        }
+    } else if lang == "rust" {
         for path in ["Cargo.toml", "Cargo.lock"] {
             scan(root, path, lang, &mut out, &mut budget)?;
         }
@@ -162,12 +174,22 @@ fn language(root: &Path) -> Result<&'static str> {
     ) {
         (true, false) => Ok("rust"),
         (false, true) => Ok("dart"),
+        (false, false) => match (
+            root.join("pyproject.toml").try_exists()?,
+            root.join("package.json").try_exists()?,
+        ) {
+            (true, false) => Ok("python"),
+            (false, true) => Ok("typescript"),
+            _ => Err("select one Python or TypeScript package".into()),
+        },
         _ => Err("select one package with Cargo.toml or pubspec.yaml".into()),
     }
 }
 
 fn is_editable(name: &str, body: &str) -> bool {
-    (cargo_layout::source(name) || (name.starts_with("lib/") && name.ends_with(".dart")))
+    (script_source(name)
+        || cargo_layout::source(name)
+        || (name.starts_with("lib/") && name.ends_with(".dart")))
         && !name.ends_with("_test.dart")
         && !body.contains("#[test]")
         && !body.contains("cfg(test)")
@@ -186,10 +208,22 @@ fn neighbors(files: &Files) -> Vec<(String, String)> {
         }
         for ops in [
             &[" + ", " - ", " * ", " / "][..],
+            &[" == ", " != "][..],
             &[" < ", " <= ", " > ", " >= "][..],
         ] {
             for old in ops {
                 for (offset, _) in body.match_indices(old) {
+                    if script_source(name) {
+                        let prefix = body[..offset].rsplit('\n').next().unwrap_or_default();
+                        if prefix.contains(['#', '\'', '"', '`'])
+                            || prefix.contains("//")
+                            || !(prefix.contains("return ")
+                                || prefix.contains("=> ")
+                                || prefix.trim_start().starts_with("if "))
+                        {
+                            continue;
+                        }
+                    }
                     for new in ops {
                         if old == new {
                             continue;
@@ -294,8 +328,8 @@ fn execute() -> Result<bool> {
     }
     let state = changes::State::open(&root)?;
     let report = match (action.as_str(), rest) {
-        ("check-set", tests) => workset::check(&root, tests)?,
-        ("patch-set", tests) => {
+        ("check-set", tests) if lang == "dart" => workset::check(&root, tests)?,
+        ("patch-set", tests) if lang == "dart" => {
             let mut data = Vec::new();
             std::io::stdin()
                 .take(24 * 1024 + 1)
@@ -407,10 +441,23 @@ fn preview(
     desk::before_test(&initial)?;
     let (baseline, issues) = runner::compiler::inspect(&initial, lang)?;
     let blocked = !issues.is_empty();
+    if script_manifest(lang).is_some() && (goal.is_some() || blocked) {
+        return Err("unsupported script operation".into());
+    }
     let blocked_version = if lang == "dart" { 5 } else { 3 };
     let mut report = Report {
-        scoped_suite: None,
-        version: if blocked { blocked_version } else { 1 },
+        scoped_suite: if script_manifest(lang).is_some() {
+            Some(coding::suite(&baseline)?)
+        } else {
+            None
+        },
+        version: if script_manifest(lang).is_some() {
+            SCRIPT_REPORT
+        } else if blocked {
+            blocked_version
+        } else {
+            1
+        },
         coding: None,
         phase: "checked".into(),
         language: lang.into(),

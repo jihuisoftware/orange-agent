@@ -1199,6 +1199,14 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     final write = op == 'apply' || op == 'rollback';
     final scheduled = op == 'scheduled' ? plan?.schedule : null;
     final r = result;
+    if (op == 'repair' &&
+        (r == null ||
+            r.phase != 'checked' ||
+            r.failed == 0 ||
+            !supportsTestRepair(r.language) ||
+            plan != null)) {
+      return;
+    }
     if (op == 'patch_set' && (!_scoped(r) || patch == null || r!.failed == 0)) {
       return;
     }
@@ -1230,6 +1238,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
       busy = switch (scheduled?.next ?? op) {
         'check' || 'check_set' => '正在隔离副本中编译和测试',
         'patch_set' => '正在核对原失败并复测局部补丁',
+        'repair' => '正在隔离副本中搜索运算符修改并执行原测试',
         'verify' => '正在独立复测并对照原测试清单',
         'review' => '正在核对本机记录与项目文件',
         'apply' => '正在复测候选、逐文件写入并复核',
@@ -1244,7 +1253,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     try {
       final next = await issue(
         op,
-        hash: write || op == 'patch_set'
+        hash: write || op == 'patch_set' || op == 'repair'
             ? r!.fingerprint
             : scheduled?.confirmation ?? '',
         patch: patch,
@@ -1393,6 +1402,8 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
       'checked' when report!.failed == 0 && report.passed > 0 =>
         '先补充可复现问题的测试，再重新运行。',
       'checked' when _scoped(report) => '可让自有设备分析失败原因，或手动预览修改。',
+      'checked' when supportsTestRepair(link.language) =>
+        '可以在临时副本中尝试修改生产代码里的运算符。最多核对 24 个候选，不会改动测试和原件。',
       'checked' when !link.coder => '修复需要启用编程模型并重新配对。',
       'checked' => '可直接生成，也可先保存目标并设置模型调用上限。',
       'proposed' || 'applied' when missing => '需要在工作区授权文件操作。重新配对后可核对上次修改。',
@@ -1947,7 +1958,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
             Text(
               link == null
                   ? '连接本机编程工具'
-                  : '${link.language == "dart" ? "Dart" : "Rust"} · 本机编程',
+                  : '${projectLanguage(link.language)} · 本机编程',
               style: Theme.of(context).textTheme.titleMedium,
             ),
             TextButton(
@@ -2130,6 +2141,15 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
                   icon: const Icon(Icons.science_outlined),
                   label: const Text('运行测试'),
                 ),
+                if (result?.phase == 'checked' &&
+                    (result?.failed ?? 0) > 0 &&
+                    supportsTestRepair(link.language))
+                  FilledButton.tonalIcon(
+                    key: const ValueKey('desk-repair'),
+                    onPressed: () => run('repair'),
+                    icon: const Icon(Icons.build_outlined),
+                    label: const Text('隔离修复并复测'),
+                  ),
                 OutlinedButton(
                   key: const ValueKey('desk-restore'),
                   onPressed: () => run('review'),
@@ -2137,7 +2157,15 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
                 ),
               ],
             ),
-            if (result?.phase != 'applied' && result?.phase != 'proposed')
+            if (link.language == 'python' || link.language == 'typescript')
+              Text(
+                link.language == 'python'
+                    ? '隔离终端 · Python 3.12 unittest · src/ 与 tests/test_*.py'
+                    : '隔离终端 · Node 22 · ES 模块与 tests/*.test.ts',
+              ),
+            if ((link.language == 'dart' || link.language == 'rust') &&
+                result?.phase != 'applied' &&
+                result?.phase != 'proposed')
               ExpansionTile(
                 key: const ValueKey('scope-tests'),
                 title: const Text('大型仓库 · 限定 Flutter 测试'),

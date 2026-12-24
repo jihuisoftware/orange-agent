@@ -10,6 +10,8 @@
 
 在「项目与会话」点「＋ → 文档与网页」可[查阅文件和公开网页、提取段落并在本机分析](apps/desktop/docs/research.md)。
 
+项目工具还可以[隔离测试与修复 Rust、Python 和 TypeScript 工程](apps/desktop/docs/portable-projects.md)。
+
 ## 单仓开发
 
 V0.5 个人版使用根目录的 `Cargo.toml` 和 `Cargo.lock`。13 个 Rust 工程共用一套源码。Web、Admin、企业和团队仍暂停。
