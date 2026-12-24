@@ -321,6 +321,23 @@ tool_timeout_sec = 5
     }
 }
 
+pub(super) async fn handoff(question: &str) -> Result<String> {
+    let bin = tokio::task::spawn_blocking(executable)
+        .await
+        .map_err(|_| Error::Unavailable)??;
+    let gateway = Gateway::bind(question).await?;
+    let mut session = Session::start(bin, &gateway.url, None)?;
+    let result = timeout(Duration::from_secs(25), async {
+        session.start_thread().await?;
+        session.start_turn(question).await?;
+        gateway.handoff(session.completion()).await
+    })
+    .await
+    .unwrap_or(Err(Error::Timeout));
+    session.shutdown(true).await;
+    result
+}
+
 pub(super) async fn run<Fut: Future<Output = Candidate>>(
     question: &str,
     mut cancel: watch::Receiver<bool>,

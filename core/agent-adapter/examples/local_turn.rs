@@ -23,6 +23,9 @@ async fn main() {
     let question = "Reply only with the word orange.";
     let (stop, cancel) = watch::channel(false);
     for engine in [Engine::Orange, Engine::Codex] {
+        let outgoing = engine.deferred_text(question).await.expect("deferred text");
+        assert_eq!(outgoing, question);
+        println!("PASS {engine:?} deferred input exact=true remote_dispatch=false");
         let request = GenerateRequest {
             invocation_id: uuid::Uuid::new_v4().to_string(),
             model_version: model.into(),

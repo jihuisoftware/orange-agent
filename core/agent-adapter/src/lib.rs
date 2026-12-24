@@ -68,6 +68,19 @@ impl Engine {
         Ok(())
     }
 
+    /// Prepare a text-only request for an asynchronous inference provider.
+    /// Never include CLI metadata, history, or any credential in the transfer.
+    /// The caller must still obtain a fresh provider-specific approval.
+    pub async fn deferred_text(self, question: &str) -> Result<String> {
+        if question.trim().is_empty() || question.len() > 8192 || question.contains('\0') {
+            return Err(AdapterError::Invalid);
+        }
+        match self {
+            Self::Orange => Ok(question.to_owned()),
+            Self::Codex => codex::handoff(question).await,
+        }
+    }
+
     pub async fn turn(
         self,
         question: &str,

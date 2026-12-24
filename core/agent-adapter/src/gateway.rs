@@ -13,13 +13,16 @@ use tokio::{net::TcpListener, sync::oneshot};
 use uuid::Uuid;
 
 pub(crate) const MODEL: &str = "orange-local";
-type Reply = oneshot::Sender<String>;
+struct Request {
+    question: String,
+    reply: oneshot::Sender<String>,
+}
 
 pub(crate) struct Gateway {
     pub url: String,
     listener: TcpListener,
     app: Router,
-    request: oneshot::Receiver<Reply>,
+    request: oneshot::Receiver<Request>,
 }
 
 fn matches(v: &Value, question: &str) -> bool {
@@ -65,7 +68,7 @@ impl Gateway {
             .local_addr()
             .map_err(|_| AdapterError::Unavailable)?;
         let path = format!("/{}/v1", Uuid::new_v4().simple());
-        let (tx, request) = oneshot::channel::<Reply>();
+        let (tx, request) = oneshot::channel::<Request>();
         let send = Arc::new(Mutex::new(Some(tx)));
         let text = Arc::<str>::from(question);
         let app = Router::new()
@@ -84,7 +87,17 @@ impl Gateway {
                             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
                             .take()
                             .ok_or(StatusCode::CONFLICT)?;
-                        slot.send(tx).map_err(|_| StatusCode::GONE)?;
+                        let question = body["input"]
+                            .as_array()
+                            .and_then(|a| a.last())
+                            .and_then(|v| v["content"][0]["text"].as_str())
+                            .ok_or(StatusCode::BAD_REQUEST)?
+                            .to_owned();
+                        slot.send(Request {
+                            question,
+                            reply: tx,
+                        })
+                        .map_err(|_| StatusCode::GONE)?;
                         let answer = rx.await.map_err(|_| StatusCode::BAD_GATEWAY)?;
                         Ok::<_, StatusCode>(
                             (
@@ -108,6 +121,18 @@ impl Gateway {
         })
     }
 
+    // Deferred providers issue an approval/quote, not a synchronous model
+    // reply. Detach the verified prompt only. The app-server stream is closed
+    // without a synthetic message and no remote side effect has happened yet.
+    pub async fn handoff(self, protocol: impl Future<Output = Result<String>>) -> Result<String> {
+        tokio::select! {
+            biased;
+            _=axum::serve(self.listener,self.app).into_future()=>Err(AdapterError::Disconnected),
+            _=protocol=>Err(AdapterError::Protocol),
+            event=self.request => Ok(event.map_err(|_|AdapterError::Disconnected)?.question),
+        }
+    }
+
     pub async fn exchange(
         self,
         model: impl Future<Output = Candidate>,
@@ -115,7 +140,11 @@ impl Gateway {
     ) -> Result<ResponseCandidate> {
         let serve = axum::serve(self.listener, self.app).into_future();
         let generate = async {
-            let reply = self.request.await.map_err(|_| AdapterError::Disconnected)?;
+            let reply = self
+                .request
+                .await
+                .map_err(|_| AdapterError::Disconnected)?
+                .reply;
             let result = model.await.map_err(AdapterError::Model)?;
             if result.finish_reason != "stop"
                 || result.text.trim().is_empty()
