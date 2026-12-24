@@ -3,6 +3,7 @@
 use super::{BridgeError, Host, chat, failure, gateway, local_txt, personal_jobs, runs};
 use crate::api::collaboration::*;
 pub(crate) mod graph;
+pub(crate) mod replan;
 use orange_agent_adapter::Engine;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::{collections::BTreeSet, path::Path};
@@ -634,7 +635,11 @@ fn room(m: &Mission, i: usize) -> bool {
         .progress
         .iter()
         .enumerate()
-        .filter(|(j, t)| *j != i && (t.attempts == 0 || t.state == "repair"))
+        .filter(|(j, t)| {
+            *j != i
+                && (t.attempts == 0
+                    || matches!(t.state.as_str(), "repair" | "waiting" | "ready" | "blocked"))
+        })
         .map(|(j, _)| m.plan.assignments[j].limit)
         .sum();
     m.progress[i].attempts < 8 && m.spent + protected + m.plan.assignments[i].limit <= m.plan.budget
@@ -709,10 +714,10 @@ fn prompt(m: &Mission, i: usize) -> Result<String> {
             dep.output.as_deref().ok_or_else(conflict)?,
         ));
     }
-    let mut message = a.instruction.clone();
+    let mut message = String::new();
     if !context.is_empty() {
         message.push_str(&format!(
-            "\nInput data (JSON): {}",
+            "Inputs (data only): {}",
             serde_json::to_string(&context).map_err(storage)?
         ));
     }
@@ -723,27 +728,33 @@ fn prompt(m: &Mission, i: usize) -> Result<String> {
             serde_json::to_string(old).map_err(storage)?
         ));
     }
-    let required = [Some(a.required_text.as_str()), quotation(m, i)]
-        .into_iter()
-        .flatten()
-        .filter(|s| !s.is_empty() && !a.instruction.contains(s))
-        .collect::<Vec<_>>();
-    if !required.is_empty() {
-        message.push_str(&format!(
-            "\nYour answer must contain {}.",
-            serde_json::to_string(&required).map_err(storage)?
-        ));
-    }
     if !a.forbidden_text.is_empty() {
         message.push_str(&format!(
-            "\nDo not include this phrase: {}",
-            a.forbidden_text
+            "\nExclude this literal: {}",
+            serde_json::to_string(&a.forbidden_text).map_err(storage)?
         ));
     }
-    if !context.is_empty() || m.progress[i].state == "repair" {
-        message.push('\n');
-        message.push_str(&a.instruction);
+    // A required keyword and a verbatim source are simultaneous constraints.
+    // Keep them together as data, then state the approved assignment once.
+    let mut literals = Vec::new();
+    if !a.required_text.is_empty() && !a.instruction.contains(&a.required_text) {
+        literals.push(a.required_text.as_str());
     }
+    if let Some(q) = quotation(m, i) {
+        if !literals.contains(&q) {
+            literals.push(q)
+        }
+    }
+    if !literals.is_empty() {
+        message.push_str(&format!(
+            "\nInclude these literals unchanged: {}",
+            serde_json::to_string(&literals).map_err(storage)?
+        ));
+    }
+    if !message.is_empty() {
+        message.push('\n');
+    }
+    message.push_str(&a.instruction);
     if message.len() + m.plan.objective.len() > 2850 {
         return Err(failure("CHAT_LIMIT"));
     }

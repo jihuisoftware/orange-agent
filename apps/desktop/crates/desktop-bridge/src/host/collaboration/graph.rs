@@ -41,7 +41,7 @@ pub(crate) fn suggest(objective: String, required: String, codex: bool) -> Resul
         .collect();
     // Preserve order when the request declares dependencies. For a single
     // goal, produce independent analyses rather than copy the same assignment.
-    let jobs = if (2..=3).contains(&parts.len()) && parts.iter().all(|p| p.len() <= 480) {
+    let jobs = if (2..=6).contains(&parts.len()) && parts.iter().all(|p| p.len() <= 480) {
         parts
             .iter()
             .map(|s| format!("只处理这一项：{s}。说明结论、依据和未确认项。"))
@@ -63,7 +63,7 @@ pub(crate) fn suggest(objective: String, required: String, codex: bool) -> Resul
         "将目标拆成可核对的工作项，指出各项依赖和完成条件。不要假设已经执行操作。",
         &[],
     )];
-    let names = ["part_a", "part_b", "part_c"];
+    let names = ["part_a", "part_b", "part_c", "part_d", "part_e", "part_f"];
     let branches = &names[..jobs.len()];
     for (i, job) in jobs.iter().enumerate() {
         let mut inputs = vec!["plan"];
@@ -72,14 +72,30 @@ pub(crate) fn suggest(objective: String, required: String, codex: bool) -> Resul
         }
         tasks.push(task(branches[i], "writer", job, &inputs));
     }
-    tasks.push(task(
-        "review",
-        "critic",
-        "按来源逐项复核各分支，标明互相矛盾的说法与未核实项。",
-        branches,
-    ));
-    let mut inputs = branches.to_vec();
-    inputs.push("review");
+    // Keep the declared fan-in small. Each reviewer sees only one group;
+    // the editor receives those summaries with their original slot labels.
+    let inputs = if branches.len() <= 3 {
+        tasks.push(task(
+            "review",
+            "critic",
+            "按来源逐项复核各分支，标明互相矛盾的说法与未核实项。",
+            branches,
+        ));
+        let mut inputs = branches.to_vec();
+        inputs.push("review");
+        inputs
+    } else {
+        let (left, right) = branches.split_at(branches.len().div_ceil(2));
+        for (slot, group) in [("review_a", left), ("review_b", right)] {
+            tasks.push(task(
+                slot,
+                "critic",
+                "逐项概括输入，保留各分支编号、结论和必要数字，注明分歧与未核实项。",
+                group,
+            ));
+        }
+        vec!["review_a", "review_b"]
+    };
     let mut editor = task(
         "final",
         "editor",

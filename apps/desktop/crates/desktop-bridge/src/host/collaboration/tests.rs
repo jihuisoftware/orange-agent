@@ -13,7 +13,7 @@ fn assignment(slot: &str, role: &str, inputs: &[&str]) -> AgentAssignment {
         repair_once: false,
     }
 }
-fn plan() -> MissionPlan {
+pub(super) fn plan() -> MissionPlan {
     MissionPlan {
         parallel: None,
         engine: None,
@@ -34,18 +34,18 @@ fn plan() -> MissionPlan {
 fn new(p: MissionPlan) -> Mission {
     draft(p, format!("local-{}", "a".repeat(64)), "local-model".into()).expect("valid draft")
 }
-fn active(p: MissionPlan) -> Mission {
+pub(super) fn active(p: MissionPlan) -> Mission {
     let mut m = new(p);
     let proof = m.approval.clone();
     authorize(&mut m, &proof, 100).expect("approved");
     m
 }
-fn start(m: &mut Mission) -> Work {
+pub(super) fn start(m: &mut Mission) -> Work {
     let w = reserve(m, false, 120).expect("claim").expect("ready");
     validate(m).expect("recoverable intent");
     w
 }
-fn step(m: &mut Mission, out: &str) -> Work {
+pub(super) fn step(m: &mut Mission, out: &str) -> Work {
     let w = start(m);
     finish(m, &w, out, Some(10), 125).expect("settled");
     validate(m).expect("valid checkpoint");
@@ -431,4 +431,33 @@ fn suggested_graph_preserves_dependencies_and_flags_competing_claims() {
     assert!(command(&mut m, "accept", 130).is_err());
     command(&mut m, "accept_conflicts", 130).unwrap();
     assert_eq!(m.state, "accepted");
+}
+
+#[test]
+fn six_distinct_requests_run_in_pairs_with_partitioned_review() {
+    let p = graph::suggest(
+        "outline; risks; cost; delivery; validation; rollback".into(),
+        "done".into(),
+        false,
+    )
+    .unwrap();
+    assert_eq!(p.assignments.len(), 10);
+    let mut m = active(p);
+    step(&mut m, "work plan");
+    for n in 0..3 {
+        let pair = reserve_group(&mut m, false, 127).unwrap();
+        assert_eq!(pair.len(), 2);
+        for (i, work) in pair.iter().enumerate() {
+            finish(&mut m, work, &format!("proof-{}", 2 * n + i), Some(5), 128).unwrap();
+        }
+    }
+    let a = step(&mut m, "summary-a");
+    let b = step(&mut m, "summary-b");
+    assert!(a.prompt.contains("proof-2") && !a.prompt.contains("proof-3"));
+    assert!(b.prompt.contains("proof-3") && !b.prompt.contains("proof-2"));
+    let end = step(&mut m, "done");
+    assert!(end.prompt.contains("summary-a") && end.prompt.contains("summary-b"));
+    assert!(!end.prompt.contains("proof-"));
+    assert_eq!(m.state, "review");
+    assert!(m.spent < m.plan.budget);
 }

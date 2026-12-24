@@ -158,3 +158,15 @@ pub async fn suggest_mission_graph(
 ) -> Result<MissionPlan, BridgeError> {
     engine::graph::suggest(objective, required_text, codex)
 }
+
+/// No approval: return the proposed paused graph without persisting it.
+/// Exact digest: apply only to the reviewed version, still paused.
+pub async fn replan_mission_assignment(
+    handle: String,
+    id: String,
+    revision: String,
+    slot: String,
+    approval: Option<String>,
+) -> Result<Mission, BridgeError> {
+    engine::replan::review(handle, id, revision, slot, approval).await
+}

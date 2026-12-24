@@ -13,6 +13,9 @@ String missionMessage(Object e) => switch (e) {
   BridgeError(code: 'RESOURCE_STORAGE') => '无法核对本机存储，已停止本次操作。',
   BridgeError(code: 'MISSION_CHANGED') => '记录已改变，已停止本次操作。请重新核对进度。',
   BridgeError(code: 'MISSION_BUDGET') => '总输出预算不足。请提高预算或减少每步上限，已批准的预算不能追加。',
+  BridgeError(code: 'MISSION_CONTRADICTION') =>
+    '必须保留的原文含有禁用文字。请复制计划并修改规则，再单独批准。',
+  BridgeError(code: 'MISSION_REPLAN_LIMIT') => '已达到步骤、依赖或纠正次数上限，无法增加复核步骤。',
   BridgeError(code: 'MISSION_DEPENDENCY') => '只能引用前面已有的产出。请检查重复依赖和循环。',
   BridgeError(code: 'MISSION_ORPHAN') => '有步骤没有接入最终产出，请让定稿步骤直接或间接引用每个分支。',
   BridgeError(code: 'MISSION_CONFLICT') => '不同步骤不能写入同一产出，请更换名称。',

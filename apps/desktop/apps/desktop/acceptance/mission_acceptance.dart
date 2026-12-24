@@ -184,7 +184,8 @@ void registerMissions(String stage, String root, String Function() session) {
       expect(
         m.state,
         'review',
-        reason: m.progress.map((p) => p.issue).join(','),
+        reason:
+            'Synthetic role outputs: ${jsonEncode(m.progress.map((p) => [p.issue, p.output]).toList())}',
       );
       expect(m.progress.map((p) => p.attempts), [1, 1, 1, 1]);
       expect(m.progress.first.request, previous['request']);
@@ -323,6 +324,23 @@ void registerMissions(String stage, String root, String Function() session) {
     expect(m.progress[2].state, 'passed');
     expect(m.progress[3].attempts, 0);
     expect(m.state, 'failed');
+    await expectLater(
+      replanMissionAssignment(
+        handle: handle,
+        id: m.id,
+        revision: m.revision,
+        slot: 'review',
+      ),
+      throwsA(
+        isA<BridgeError>().having(
+          (e) => e.code,
+          'code',
+          'MISSION_CONTRADICTION',
+        ),
+      ),
+    );
+    expect((await listMissions(handle: handle)).single.revision, m.revision);
+    debugPrint('MISSION_REPLAN contradiction=denied unchanged=true');
     await expectLater(
       controlMission(
         handle: handle,

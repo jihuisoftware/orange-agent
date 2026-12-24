@@ -127,6 +127,7 @@ class _PanelState extends State<MissionPanel> {
   MissionDriver get driver => widget.driver;
   String get handle => driver.handle;
   Mission? selected;
+  ({String slot, Mission plan})? proposed;
   MissionPlan? copy;
   Mission? revising;
   List<String> changes = const [];
@@ -160,6 +161,7 @@ class _PanelState extends State<MissionPanel> {
   void changed() {
     if (!mounted) return;
     if (!driver.visible) {
+      proposed = null;
       epoch++;
       selected = null;
       // Keep unsaved editor input on a desktop focus change only.
@@ -348,11 +350,53 @@ class _PanelState extends State<MissionPanel> {
     });
   }
 
+  Future<void> replan(Mission original, String slot) async {
+    if (!driver.visible || working || driver.busy) return;
+    final n = ++epoch;
+    setState(() {
+      proposed = null;
+      working = true;
+      note = null;
+      confirmation = null;
+    });
+    try {
+      final fresh = await replanMissionAssignment(
+        handle: handle,
+        id: original.id,
+        revision: original.revision,
+        slot: slot,
+      );
+      if (!current(n) || selected?.revision != original.revision) return;
+      if (fresh.id != original.id ||
+          fresh.revision != original.revision ||
+          fresh.state != 'paused' ||
+          fresh.approval == original.approval ||
+          fresh.modelId != original.modelId ||
+          fresh.plan.engine != original.plan.engine ||
+          fresh.spent != original.spent ||
+          fresh.plan.budget != original.plan.budget ||
+          fresh.expiresUnix != original.expiresUnix ||
+          fresh.plan.assignments.length !=
+              original.plan.assignments.length + 1) {
+        throw StateError('stale proposal');
+      }
+      setState(() => proposed = (slot: slot, plan: fresh));
+    } catch (e) {
+      if (current(n)) {
+        setState(() => note = missionMessage(e));
+        scrollTop();
+      }
+    } finally {
+      if (current(n)) setState(() => working = false);
+    }
+  }
+
   Future<void> action(Future<Mission> Function() operation) async {
     if (working || !driver.visible) return;
     final n = ++epoch;
     var reschedule = false;
     setState(() {
+      proposed = null;
       working = true;
       note = null;
       confirmation = null;
@@ -782,6 +826,74 @@ class _PanelState extends State<MissionPanel> {
           '已发起 ${status.attempts} 次 · ${status.spent} tokens${status.estimated || status.state == "uncertain" ? "（含按上限预留）" : ""}',
           style: Theme.of(context).textTheme.bodySmall,
         );
+      }
+      if (status.state == 'failed' &&
+          const {'failed', 'paused'}.contains(m.state) &&
+          const {'missing', 'forbidden', 'quotation'}.contains(status.issue)) {
+        final offer = proposed;
+        if (offer != null &&
+            offer.slot == a.slot &&
+            offer.plan.id == m.id &&
+            offer.plan.revision == m.revision) {
+          final helper = offer.plan.plan.assignments[i];
+          yield Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '追加复核角色 · ${helper.slot}',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  Text(helper.instruction),
+                  Text(
+                    '读取 ${helper.inputs.isEmpty ? "原目标" : helper.inputs.join("、")}，上限 ${helper.limit} tokens。原步骤 ${a.slot} 将额外读取这份复核结果，重新执行原检查。',
+                  ),
+                  Text('保留已完成步骤和当前用量 ${m.spent}/${p.budget}。原失败输出将被清除，截止时间不变。'),
+                  Text(
+                    '摘要 ${offer.plan.approval}',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  Wrap(
+                    children: [
+                      FilledButton.tonal(
+                        key: ValueKey('mission-approve-replan-$i'),
+                        onPressed: locked
+                            ? null
+                            : () => unawaited(
+                                action(
+                                  () => replanMissionAssignment(
+                                    handle: handle,
+                                    id: m.id,
+                                    revision: m.revision,
+                                    slot: a.slot,
+                                    approval: offer.plan.approval,
+                                  ),
+                                ),
+                              ),
+                        child: const Text('批准新计划并保持暂停'),
+                      ),
+                      TextButton(
+                        onPressed: locked
+                            ? null
+                            : () => setState(() => proposed = null),
+                        child: const Text('保留原计划'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        } else {
+          yield OutlinedButton.icon(
+            key: ValueKey('mission-replan-$i'),
+            onPressed: locked ? null : () => replan(m, a.slot),
+            icon: const Icon(Icons.account_tree_outlined),
+            label: const Text('预览失败分支重规划'),
+          );
+        }
       }
       if (['failed', 'uncertain'].contains(status.state) &&
           ['active', 'paused', 'failed', 'uncertain'].contains(m.state) &&

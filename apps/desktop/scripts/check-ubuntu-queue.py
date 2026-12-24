@@ -1,0 +1,133 @@
+"""Isolated Codex queue acceptance: local CPU and an approved Linux GPU via SSH loopback."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import shlex
+import subprocess
+import tempfile
+
+from environment import APP,ROOT,tool_environment
+
+# Both sides are loopback only. No installation, persistent pairing or changes
+# to the user's node. The private credentials never enter the printed receipt.
+REMOTE=r"""
+import os,sys,signal,json,hashlib,subprocess,tempfile,sqlite3,select
+from urllib.parse import urlsplit
+from pathlib import Path
+os.umask(0o077)
+size,digest,model=sys.argv[1:]
+assert 0<int(size)<=268435456
+home=Path.home()/'.local/share/orange-personal'
+def idle():
+    previous=json.loads(subprocess.check_output([home/'node','--control',home/'state','status'],timeout=8))
+    free=subprocess.check_output(['nvidia-smi','--query-gpu=memory.free','--format=csv,noheader,nounits'],text=True,timeout=8)
+    assert not previous['paused'] and not previous['quarantined'] and not previous.get('active') and int(free.splitlines()[0])>=10500
+    return previous['device'],previous['peers']
+prior=idle()
+cfg=json.loads((home/'config.json').read_bytes())
+cfg.update(bind='127.0.0.1:0',allow_private_lan=False,model_id='qwen3.5-9b',model='/var/snap/ollama/common/models/blobs/sha256-'+model)
+cfg['nvidia']['min_free_mib']=max(10500,cfg['nvidia']['min_free_mib'])
+with tempfile.TemporaryDirectory(prefix='oa-queue-',dir='/tmp') as name:
+    root=Path(name)
+    print('ready',flush=True)
+    data=sys.stdin.buffer.read(int(size))
+    assert len(data)==int(size) and hashlib.sha256(data).hexdigest()==digest
+    program=root/'node'
+    program.write_bytes(data)
+    program.chmod(0o700)
+    del data
+    config=root/'config.json'
+    config.write_text(json.dumps(cfg))
+    assert idle()==prior
+    with subprocess.Popen([program,config,root,'--pair'],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE) as p:
+        try:
+            assert select.select([p.stdout],[],[],65)[0]
+            info=json.loads(p.stdout.readline())
+            offer=json.loads((root/'pair.json').read_bytes())
+            assert info['device']==offer['device'] and offer['model_sha256']==model
+            assert urlsplit(offer['endpoint']).hostname=='127.0.0.1'
+            print(json.dumps(offer),flush=True)
+            assert select.select([sys.stdin],[],[],390)[0] and sys.stdin.buffer.readline(12)==b'finish\n'
+        finally:
+            if p.poll() is None:p.send_signal(signal.SIGINT)
+            try:p.wait(timeout=55)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait(timeout=5)
+                raise
+        assert p.returncode==0
+    with sqlite3.connect((root/'node.sqlite').as_uri()+'?mode=ro',uri=True) as db:
+        assert db.execute('SELECT state,answer FROM tasks').fetchall()==[('deleted',None)]
+    with sqlite3.connect((root/'broker.sqlite').as_uri()+'?mode=ro',uri=True) as db:
+        assert db.execute('SELECT state FROM slots').fetchall()==[('idle',)]
+        assert db.execute('SELECT state FROM grants').fetchall()==[('released',)]
+    receipt=json.loads((root/'engine/process.json').read_bytes())
+    assert receipt['model_sha256']==model and receipt['phase']=='stopped' and receipt['cpu_only'] is False
+assert idle()==prior
+print('GPU_QUEUE 9B=true tasks=1 slot=idle grant=released peers=unchanged scratch=removed',flush=True)
+"""
+
+def main():
+    parser=argparse.ArgumentParser()
+    for name in ['node','socket','runtime','model-host']:
+        parser.add_argument('--'+name,type=Path,required=True)
+    parser.add_argument('--host',required=True)
+    parser.add_argument('--node-sha256',required=True)
+    args=parser.parse_args()
+    if not (__debug__ and os.getenv('ORANGE_CODEX_BIN') and re.fullmatch('[a-z0-9_-]+@[A-Za-z0-9.-]+',args.host)
+            and args.socket.is_socket() and args.socket.stat().st_uid==os.getuid()):
+        parser.error('Need a pinned engine and an authorized private SSH socket')
+    os.umask(0o077)
+    args.references=args.gateway=False
+    lab=runpy.run_path(str(ROOT/'scripts/check-ubuntu-relay.py'))
+    local=runpy.run_path(str(ROOT/'scripts/check-chat.py'))['local']
+    ssh=['ssh','-F','/dev/null','-S',str(args.socket),'-T','-oBatchMode=yes','-oStrictHostKeyChecking=yes','-oForwardAgent=no']
+    subprocess.run([*ssh,'-O','check',args.host],check=True,timeout=6)
+    binary=args.node.read_bytes()
+    assert binary.startswith(b'\x7fELF') and hashlib.sha256(binary).hexdigest()==args.node_sha256
+    program=shlex.join(['python3','-IBu','-c',REMOTE,str(len(binary)),args.node_sha256,lab['NINE']])
+    def test(root,_args):
+        env,tools=tool_environment()
+        env.update(ORANGE_TEST_QUEUE='1',ORANGE_QUEUE_CODEX='1',ORANGE_OWNED_FIXTURE=str(root),
+                   ORANGE_OWNED_BRIDGE=str((ROOT/'target/debug/liborange_desktop_bridge.dylib').resolve(strict=True)))
+        with subprocess.Popen([*ssh,args.host,program],stdin=subprocess.PIPE,stdout=subprocess.PIPE) as remote:
+            def receive():
+                return lab['receive'](remote,85).strip()
+            try:
+                assert receive()==b'ready'
+                remote.stdin.write(binary)
+                remote.stdin.flush()
+                offer=json.loads(receive())
+                assert offer['model_sha256']==lab['NINE']
+                from urllib.parse import urlsplit
+                url=urlsplit(offer['endpoint'])
+                assert url.hostname=='127.0.0.1' and url.scheme=='https' and url.port>=1024
+                (root/'pair.json').write_text(json.dumps(offer))
+                with lab['tunnel'](ssh,args.host,'-L',url.port,url.port):
+                    result=subprocess.run([tools['flutter'],'--no-version-check','--suppress-analytics','test',
+                        '--no-pub','--reporter','expanded','--dart-define=ORANGE_CODEX_PREVIEW=true','acceptance/studio_device_test.dart'],
+                        cwd=APP,env=env,timeout=320,capture_output=True,text=True)
+                    expected='STUDIO_QUEUE dual=true independent=true parallel=true replay=false codex=true'
+                    if result.returncode or expected not in result.stdout or 'All tests passed!' not in result.stdout:
+                        for line in result.stdout.splitlines():
+                            if 'Timeout ' in line or 'acceptance/studio_device_test.dart ' in line:
+                                print(line[:180])
+                        raise RuntimeError('Isolated GPU turn not verified')
+                    print(expected,flush=True)
+                remote.stdin.write(b'finish\n')
+                remote.stdin.flush()
+                receipt=receive()
+                assert receipt==b'GPU_QUEUE 9B=true tasks=1 slot=idle grant=released peers=unchanged scratch=removed'
+                print(receipt.decode(),flush=True)
+            finally:
+                remote.stdin.close()
+                assert remote.wait(timeout=70)==0
+    with tempfile.TemporaryDirectory(prefix='oa-own-',dir='/private/tmp') as folder:
+        local(Path(folder),args,run_case=test)
+
+if __name__=='__main__':
+    main()

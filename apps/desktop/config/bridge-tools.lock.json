@@ -624,6 +624,7 @@
         "advanceMission",
         "controlMission",
         "retryMissionAssignment",
+        "replanMissionAssignment",
         "deleteMission"
       ]
     },
