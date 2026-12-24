@@ -1,5 +1,5 @@
 [workspace]
-members = ["apps/desktop/crates/desktop-bridge", "core/domain", "core/protocol", "core/agent-runtime", "core/model-runtime", "core/platform-files", "services/worker", "services/control-plane", "network/orange-network-protocol", "network/orange-network", "network/network-coordinator", "network/network-relay"]
+members = ["core/agent-adapter", "apps/desktop/crates/desktop-bridge", "core/domain", "core/protocol", "core/agent-runtime", "core/model-runtime", "core/platform-files", "services/worker", "services/control-plane", "network/orange-network-protocol", "network/orange-network", "network/network-coordinator", "network/network-relay"]
 resolver = "2"
 
 [workspace.package]
@@ -9,6 +9,7 @@ rust-version = "1.97"
 publish = false
 
 [workspace.dependencies]
+orange-agent-adapter = { path = "core/agent-adapter", version = "=0.1.0" }
 orange-agent-runtime = { path = "core/agent-runtime", version = "=0.1.0" }
 flutter_rust_bridge = "=2.13.0"
 orange-network-protocol = { path = "network/orange-network-protocol", version = "=0.1.0" }

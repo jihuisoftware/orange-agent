@@ -3716,6 +3716,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "orange-agent-adapter"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "hex",
+ "orange-model-runtime",
+ "orange-protocol",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "orange-agent-runtime"
 version = "0.1.0"
 dependencies = [
@@ -3810,6 +3826,7 @@ dependencies = [
  "flutter_rust_bridge",
  "hex",
  "libc",
+ "orange-agent-adapter",
  "orange-agent-runtime",
  "orange-domain",
  "orange-model-runtime",

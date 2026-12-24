@@ -1,0 +1,23 @@
+[package]
+name = "orange-agent-adapter"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum.workspace = true
+hex.workspace = true
+orange-protocol.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+orange-model-runtime.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,23 @@
+model_provider = "orange"
+model = "orange-local"
+approval_policy = "never"
+sandbox_mode = "read-only"
+cli_auth_credentials_store = "file"
+web_search = "disabled"
+check_for_update_on_startup = false
+project_doc_max_bytes = 0
+[analytics]
+enabled = false
+[features]
+shell_tool = false
+shell_snapshot = false
+multi_agent = false
+apps = false
+hooks = false
+[model_providers.orange]
+name = "Orange"
+base_url = "@ORANGE_LOOPBACK@"
+wire_api = "responses"
+requires_openai_auth = false
+request_max_retries = 0
+stream_max_retries = 0
