@@ -57,6 +57,7 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
   ChatInput? input;
   String? modelId, localId, notice;
   String protocol = 'chat_completions';
+  bool codex = false;
   int limit = 256;
   Timer? expiry, reviewExpiry, sourceCheck;
   ChatReference? reference;
@@ -64,7 +65,7 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
   List<String> excerpts = const [];
 
   Future<void> attach(ChatReference? ref) async {
-    if (locked || selected != null || turns.isNotEmpty) return;
+    if (locked || codex || selected != null || turns.isNotEmpty) return;
     if (ref == null) {
       setState(() => notice = '请先在记忆或知识库中打开一条已授权的内容。');
       return;
@@ -227,6 +228,7 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
     notice = null;
     busy = false;
     submitted = false;
+    codex = false;
     history = device == null;
   }
 
@@ -255,6 +257,9 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
           : error is FormatException
           ? error.message
           : switch (code) {
+              'CODEX_UNAVAILABLE' =>
+                '没有找到已核验的 Codex 预览程序。请检查开发配置，或手动切回 Orange。',
+              'CODEX_UNCONFIRMED' => 'Codex 未返回可核对的结果。本轮已停止，未重复发送。',
               'CHAT_LIMIT' => '上下文太长，请缩短问题或关闭引用。',
               'CHAT_MODEL_CHANGED' => '本机模型已变化，上轮对话已清除。',
               'MODEL_CAPABILITY_UNAVAILABLE' =>
@@ -328,9 +333,9 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
           turns,
           draft.text,
           remote: false,
-          localReference: reference?.text,
-          compact: compact,
-          includeHistory: history,
+          localReference: codex ? null : reference?.text,
+          compact: !codex && compact,
+          includeHistory: !codex && history,
         );
         input = value;
         final ref = reference;
@@ -345,13 +350,15 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
           return;
         }
         setState(() => localId = id);
-        final reply = await api.localRouted(
-          id,
-          model.modelId,
-          value,
-          protocol,
-          limit,
-        );
+        final reply = codex
+            ? await api.codexLocal(
+                id,
+                model.modelId,
+                value.question,
+                protocol,
+                limit,
+              )
+            : await api.localRouted(id, model.modelId, value, protocol, limit);
         if (reply.route.location != 'managed' ||
             reply.route.identity != model.modelId ||
             reply.route.model != model.displayName ||
@@ -601,6 +608,26 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
                 '${managed!.model} · 私有连接 · 上下文 ${managed!.contextTokens} tokens',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
+            if (api.codexPreview && device == null && reference == null)
+              SwitchListTile(
+                key: const ValueKey('chat-codex-preview'),
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Codex 引擎预览'),
+                subtitle: Text(
+                  codex
+                      ? '每次只发送当前问题，使用本机模型。不会传入历史对话或项目文件。'
+                      : '默认使用 Orange。新对话可以切换引擎。',
+                ),
+                value: codex,
+                onChanged: locked || turns.isNotEmpty
+                    ? null
+                    : (value) => setState(() {
+                        codex = value;
+                        history = !value;
+                        compact = false;
+                        notice = null;
+                      }),
+              ),
             RouteControls(
               protocol: device == null ? protocol : null,
               limit: limit,
@@ -612,12 +639,14 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
             if (device == null && turns.isNotEmpty)
               Text('新对话可以更换协议。', style: Theme.of(context).textTheme.bodySmall),
             Text(
-              device == null
+              codex
+                  ? '预览模式不执行命令、不编辑文件。'
+                  : device == null
                   ? '仅引用你选择的资料。切换位置、离开页面或切到后台会清除本页对话。'
                   : '问题经批准才发送。远程对话在本页显示最多两分钟，设备上的回答可在自有设备页删除。',
               style: Theme.of(context).textTheme.bodySmall,
             ),
-            if (device == null && turns.isEmpty && reference == null)
+            if (!codex && device == null && turns.isEmpty && reference == null)
               Wrap(
                 spacing: 6,
                 children: [
@@ -646,9 +675,12 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
               ),
             const Divider(height: 26),
             if (turns.isEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 18),
-                child: Text('写下你的问题，回答后可以继续追问。', textAlign: TextAlign.center),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 18),
+                child: Text(
+                  codex ? '每次提问都是独立会话。' : '写下你的问题，回答后可以继续追问。',
+                  textAlign: TextAlign.center,
+                ),
               ),
             for (final t in turns) ...[
               Align(
@@ -721,7 +753,7 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
                   icon: const Icon(Icons.bookmark_add_outlined),
                   label: const Text('将最近一轮转到个人记忆草稿'),
                 ),
-              if (turns.isNotEmpty)
+              if (!codex && turns.isNotEmpty)
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: Text(device == null ? '引用本机上文' : '引用这台设备上的上文'),
@@ -733,7 +765,7 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
                   value: history,
                   onChanged: (value) => setState(() => history = value),
                 ),
-              if (turns.isNotEmpty && device == null && history)
+              if (!codex && turns.isNotEmpty && device == null && history)
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('压缩较早对话'),

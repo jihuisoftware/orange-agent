@@ -42,6 +42,25 @@ pub struct LoopbackReview {
 pub async fn available_text_routes(handle: String) -> Result<Vec<TextRoute>, BridgeError> {
     gateway::routes(handle).await
 }
+/// Local text only. This command has no authority to read a project or run shell tools.
+pub async fn codex_local_turn(
+    handle: String,
+    request_id: String,
+    model_id: String,
+    protocol: String,
+    output_limit: u32,
+    question: String,
+) -> Result<TextReceipt, BridgeError> {
+    chat::codex(
+        handle,
+        request_id,
+        model_id,
+        protocol,
+        output_limit,
+        question,
+    )
+    .await
+}
 pub async fn routed_local_chat(
     handle: String,
     request_id: String,

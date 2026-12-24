@@ -15,6 +15,23 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 Future<List<TextRoute>> availableTextRoutes({required String handle}) =>
     RustLib.instance.api.crateApiGatewayAvailableTextRoutes(handle: handle);
 
+/// Local text only. This command has no authority to read a project or run shell tools.
+Future<TextReceipt> codexLocalTurn({
+  required String handle,
+  required String requestId,
+  required String modelId,
+  required String protocol,
+  required int outputLimit,
+  required String question,
+}) => RustLib.instance.api.crateApiGatewayCodexLocalTurn(
+  handle: handle,
+  requestId: requestId,
+  modelId: modelId,
+  protocol: protocol,
+  outputLimit: outputLimit,
+  question: question,
+);
+
 Future<TextReceipt> routedLocalChat({
   required String handle,
   required String requestId,

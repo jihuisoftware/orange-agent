@@ -173,6 +173,22 @@ class ChatGateway {
       );
   Future<List<gateway.TextRoute>> routes() =>
       gateway.availableTextRoutes(handle: handle);
+  bool get codexPreview => const bool.fromEnvironment('ORANGE_CODEX_PREVIEW');
+  Future<gateway.TextReceipt> codexLocal(
+    String id,
+    String model,
+    String question,
+    String protocol,
+    int limit,
+  ) => gateway.codexLocalTurn(
+    handle: handle,
+    requestId: id,
+    modelId: model,
+    question: question,
+    protocol: protocol,
+    outputLimit: limit,
+  );
+
   Future<gateway.TextReceipt> localRouted(
     String id,
     String model,

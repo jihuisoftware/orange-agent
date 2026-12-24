@@ -51,6 +51,73 @@
         "description": "One region per query. Empty scope never expands. Validity is limited to 30 seconds. A candidate holds neither capacity nor funds."
       }
     },
+    "/network/v1/offers/check": {
+      "post": {
+        "operationId": "checkPersonalSelection",
+        "description": "Read the selected offer against current eligibility before sending text. No rematching, deadline extension, quote, hold or reservation. Review independently resolves the selection again.",
+        "security": [
+          {
+            "personalOrder": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "search",
+                  "selection"
+                ],
+                "properties": {
+                  "search": {
+                    "$ref": "#/components/schemas/Search"
+                  },
+                  "selection": {
+                    "$ref": "./personal-text-order.v1.json#/components/schemas/Selection"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Original offer and matching rate commitment. Compare both before upload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "offer_id",
+                    "rate"
+                  ],
+                  "properties": {
+                    "offer_id": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "rate": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Original offer no longer available. Discard it and request a new selection."
+          },
+          "default": {
+            "description": "Stop before upload on any other error."
+          }
+        }
+      }
+    },
     "/network/v1/offers/review": {
       "post": {
         "operationId": "reviewSelectedPersonalOffer",

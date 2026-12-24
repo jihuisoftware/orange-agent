@@ -1,5 +1,6 @@
 use super::{BridgeError, failure, gateway, local_txt};
 use crate::api::gateway::TextReceipt;
+use orange_agent_adapter::{AdapterError, Engine};
 use orange_model_runtime::llama::LocalTextProtocol;
 use orange_protocol::model::GatewayIssue;
 use orange_protocol::model::{GenerateRequest, Message, Role};
@@ -77,6 +78,10 @@ pub(crate) async fn answer(
 }
 
 pub(super) enum Delivery {
+    Codex {
+        protocol: String,
+        limit: u32,
+    },
     Final,
     Agent {
         system: String,
@@ -147,6 +152,27 @@ pub(crate) async fn routed(
         history,
         question,
         Delivery::Routed { protocol, limit },
+    )
+    .await
+}
+
+/// Explicitly selected single-turn mode. No route, history, workspace
+/// credentials or system prompt can be supplied through this command.
+pub(crate) async fn codex(
+    handle: String,
+    id: String,
+    model: String,
+    protocol: String,
+    limit: u32,
+    question: String,
+) -> Result<TextReceipt, BridgeError> {
+    perform_report(
+        handle,
+        id,
+        model,
+        vec![],
+        question,
+        Delivery::Codex { protocol, limit },
     )
     .await
 }
@@ -269,8 +295,14 @@ impl Invocation {
         if connection.view.model_id != model {
             return Err(failure("CHAT_MODEL_CHANGED"));
         }
+        let engine = if matches!(delivery, Delivery::Codex { .. }) {
+            Engine::Codex
+        } else {
+            Engine::Orange
+        };
         let (protocol, limit) = match &delivery {
-            Delivery::Routed { protocol, limit }
+            Delivery::Codex { protocol, limit }
+            | Delivery::Routed { protocol, limit }
             | Delivery::Saved {
                 protocol, limit, ..
             } => (protocol.as_str(), *limit),
@@ -305,7 +337,10 @@ impl Invocation {
         let grant = match &delivery {
             Delivery::Saved { grant: g, .. } => g.as_ref(),
             Delivery::Attachment(g, _) => Some(g),
-            Delivery::Final | Delivery::Routed { .. } | Delivery::Agent { .. } => None,
+            Delivery::Codex { .. }
+            | Delivery::Final
+            | Delivery::Routed { .. }
+            | Delivery::Agent { .. } => None,
         };
         let revoked = || grant.is_some_and(|g| g.is_revoked());
         if *stop.borrow() || revoked() {
@@ -329,13 +364,18 @@ impl Invocation {
         let started = Instant::now();
         let response = rt.block_on(async {
             let cancel = stop.clone();
+            let interrupt = cancel.clone();
             let generate = async {
-                let response = connection.gateway.generate_observed(&input, cancel);
-                let routed = ROUTED_PROTOCOL.scope((id.clone(), mode), response);
-                match live {
-                    Some(sender) => PREVIEW.scope((id.clone(), sender), routed).await,
-                    None => routed.await,
-                }
+                let model = async {
+                    let response = connection.gateway.generate_observed(&input, cancel);
+                    let routed = ROUTED_PROTOCOL.scope((id.clone(), mode), response);
+                    match live {
+                        Some(sender) => PREVIEW.scope((id.clone(), sender), routed).await,
+                        None => routed.await,
+                    }
+                };
+                let text = input.messages.last().map(|v| v.content.as_str()).unwrap_or_default();
+                engine.turn(text, interrupt, model).await
             };
             let revoked_wait = async {
                 while !revoked() {
@@ -361,7 +401,7 @@ impl Invocation {
             };
             let output = tokio::select! {
                 biased;
-                _ = stop.changed() => return Err(failure("CHAT_CANCELLED")),
+                _ = stop.changed(), if engine == Engine::Orange => return Err(failure("CHAT_CANCELLED")),
                 _ = revoked_wait, if grant.is_some() => return Err(failure("STUDIO_LOCKED")),
                 _ = change => return Err(failure("STUDIO_FILE_CHANGED")),
                 result = tokio::time::timeout(Duration::from_secs(120), generate) => result,
@@ -369,6 +409,14 @@ impl Invocation {
             output
                 .map_err(|_| failure("CHAT_UNCONFIRMED"))?
                 .map_err(|issue| {
+                    let issue = match issue {
+                        AdapterError::Model(issue) => issue,
+                        AdapterError::Cancelled => return failure("CHAT_CANCELLED"),
+                        AdapterError::Unavailable => return failure("CODEX_UNAVAILABLE"),
+                        AdapterError::Invalid => return failure("CHAT_INVALID"),
+                        AdapterError::Timeout | AdapterError::Disconnected | AdapterError::Protocol
+                            => return failure("CODEX_UNCONFIRMED"),
+                    };
                     failure(match issue {
                         GatewayIssue::Limit => "CHAT_LIMIT",
                         GatewayIssue::Cancelled => "CHAT_CANCELLED",

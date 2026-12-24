@@ -61,7 +61,10 @@ void main() {
       final offer = jsonDecode(text);
       expect(offer['device'], env['ORANGE_CHAT_DEVICE']);
       expect(offer['endpoint'], env['ORANGE_CHAT_ENDPOINT']);
-      final r = await owned.reviewOwnedModelPair(handle: handle, offerJson: text);
+      final r = await owned.reviewOwnedModelPair(
+        handle: handle,
+        offerJson: text,
+      );
       expect(r.backend, 'nvidia-llama.cpp');
       peer = r.peer;
       await owned.confirmOwnedAction(
@@ -91,6 +94,29 @@ void main() {
       RustLib.dispose();
     }
   });
+  if (stage == 'codex') {
+    test(
+      'Codex delegates one local text turn through the pinned desktop bridge',
+      () async {
+        final model = await gateway.localModel();
+        final id = await gateway.prepareLocal();
+        final reply = await gateway.codexLocal(
+          id,
+          model.modelId,
+          'Reply only with the word orange.',
+          'chat_completions',
+          64,
+        );
+        expect(reply.text.toLowerCase(), contains('orange'));
+        expect(reply.requestId, id);
+        expect(reply.route.location, 'managed');
+        expect(reply.route.identity, model.modelId);
+        expect(reply.outputLimit, 64);
+      },
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
+    return;
+  }
   if (stage.startsWith('resource-')) {
     registerResources(stage, root, () => gateway);
     return;

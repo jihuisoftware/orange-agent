@@ -739,6 +739,7 @@
       ],
       "functions": [
         "availableTextRoutes",
+        "codexLocalTurn",
         "routedLocalChat",
         "reviewDeviceChat",
         "discoverLoopbackModels",

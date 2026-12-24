@@ -45,6 +45,39 @@ class Fixture extends ChatGateway {
   var result = previous();
   final answer = Completer<String>();
   ChatInput? localInput;
+  bool allowCodex = false;
+  final codexTurns = <String>[];
+  @override
+  bool get codexPreview => allowCodex;
+  @override
+  Future<TextReceipt> codexLocal(
+    String id,
+    String model,
+    String question,
+    String protocol,
+    int limit,
+  ) async {
+    codexTurns.add(question);
+    return TextReceipt(
+      route: TextRoute(
+        id: 'route',
+        location: 'managed',
+        protocol: protocol,
+        model: 'model',
+        backend: 'llama.cpp',
+        endpoint: 'private-ipc',
+        identity: model,
+        maxOutput: 512,
+        needsApproval: false,
+        permitsReferences: false,
+      ),
+      requestId: id,
+      text: 'Local answer',
+      outputLimit: limit,
+      elapsedMs: 12,
+    );
+  }
+
   @override
   Future<List<TextRoute>> routes() async => [];
   @override
@@ -292,6 +325,36 @@ void main() {
     await t.pump();
   }
 
+  testWidgets('opt-in Codex turns send only the current local question', (
+    t,
+  ) async {
+    final api = Fixture()..allowCodex = true;
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(child: ChatPanel(gateway: api)),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    final toggle = find.byKey(const ValueKey('chat-codex-preview'));
+    expect(t.widget<SwitchListTile>(toggle).value, isFalse);
+    await t.ensureVisible(toggle);
+    await t.tap(toggle);
+    await t.pumpAndSettle();
+    expect(t.widget<SwitchListTile>(toggle).value, isTrue);
+    for (final text in ['First prompt', 'Second prompt']) {
+      await t.enterText(find.byKey(const ValueKey('chat-prompt')), text);
+      await send(t);
+      await t.pumpAndSettle();
+    }
+    expect(api.codexTurns, ['First prompt', 'Second prompt']);
+    expect(api.sent, 0);
+    expect(api.localInput, isNull);
+    expect(find.text('引用本机上文'), findsNothing);
+    expect(t.widget<SwitchListTile>(toggle).onChanged, isNull);
+    await t.pumpWidget(const SizedBox.shrink());
+  });
   testWidgets('revocation while generating prevents display and reuse', (
     t,
   ) async {

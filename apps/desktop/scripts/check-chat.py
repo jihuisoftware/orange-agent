@@ -57,6 +57,8 @@ def exercise(root, args, loopback=None):
                ORANGE_CHAT_LAN='yes' if args.pair else 'no',
                ORANGE_CHAT_DEVICE=args.device or '', ORANGE_CHAT_ENDPOINT=args.endpoint or '')
     stages = ['project'] if args.project_runner else ['chat']
+    if args.codex:
+        stages = ['codex']
     if args.coding:
         stages = ['coding']
     if args.workspace_checks:
@@ -229,9 +231,15 @@ def main():
     parser.add_argument('--sdk-python', type=Path, help='Optional interpreter with the pinned MCP Python SDK 1.26.0')
     parser.add_argument('--missions', action='store_true', help='Exercise approved agent graphs through three desktop processes')
     parser.add_argument('--goal-restart', action='store_true', help='Use three separate desktop processes to test recovery')
+    parser.add_argument('--codex', action='store_true', help='Isolated one-turn Codex app-server and the local 0.5B CPU fixture')
     parser.add_argument('--device')
     parser.add_argument('--endpoint')
     args = parser.parse_args()
+    if args.codex:
+        if not args.runtime or not os.environ.get("ORANGE_CODEX_BIN") or any(
+            v for k,v in vars(args).items() if k not in {"runtime","bridge","model_host","codex"}
+        ):
+            parser.error("--codex requires ORANGE_CODEX_BIN and a standalone --runtime fixture")
     if args.references and (args.pair or args.studio or args.project_runner or args.extensions or args.resources or args.missions or args.memory or args.gateway or args.goal_restart or args.workspace_checks):
         parser.error('reference tests require a dedicated local fixture')
     if args.previous_build18 and not args.resources:
