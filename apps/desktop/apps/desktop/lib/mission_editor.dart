@@ -49,7 +49,7 @@ class _Editor extends State<MissionEditor> {
   final steps = <_Task>[];
   late String objective;
   bool auto = false, saving = false;
-  bool codex = false;
+  bool codex = false, parallel = false;
   int delay = 0, window = 86400, budget = 2048;
   String? error;
   @override
@@ -59,26 +59,7 @@ class _Editor extends State<MissionEditor> {
     objective = p?.objective ?? widget.objective;
     codex = p?.engine != null;
     if (p != null) {
-      for (final a in p.assignments) {
-        steps.add(
-          _Task(
-            a.role,
-            a.instruction,
-            {
-              for (final ref in a.inputs)
-                p.assignments.indexWhere((t) => t.slot == ref),
-            },
-            output: a.slot,
-            requiredText: a.requiredText,
-            forbidden: a.forbiddenText,
-            limit: a.limit,
-            repair: a.repairOnce,
-            quote: a.quoteInput == null
-                ? null
-                : p.assignments.indexWhere((e) => e.slot == a.quoteInput),
-          ),
-        );
-      }
+      loadTasks(p);
       budget = p.budget;
       window = p.windowSeconds;
       // Only editing the original unapproved draft restores its timing.
@@ -117,6 +98,93 @@ class _Editor extends State<MissionEditor> {
           requiredText: widget.requiredText,
         ),
       );
+    }
+  }
+
+  void loadTasks(MissionPlan p) {
+    steps.clear();
+    parallel = p.parallel == true;
+    for (final a in p.assignments) {
+      steps.add(
+        _Task(
+          a.role,
+          a.instruction,
+          {
+            for (final ref in a.inputs)
+              p.assignments.indexWhere((t) => t.slot == ref),
+          },
+          output: a.slot,
+          requiredText: a.requiredText,
+          forbidden: a.forbiddenText,
+          limit: a.limit,
+          repair: a.repairOnce,
+          quote: a.quoteInput == null
+              ? null
+              : p.assignments.indexWhere((e) => e.slot == a.quoteInput),
+        ),
+      );
+    }
+  }
+
+  Future<void> decompose() async {
+    if (saving) return;
+    if (objective.trim().isEmpty) {
+      setState(() => error = '请先填写希望完成的目标。');
+      return;
+    }
+    setState(() {
+      saving = true;
+      error = null;
+    });
+    try {
+      final plan = await suggestMissionGraph(
+        objective: objective,
+        requiredText: steps.last.requiredText,
+        codex: codex,
+      );
+      if (!mounted) return;
+      final yes = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('核对拆分结果'),
+          content: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  plan.parallel == true ? '最多两个独立分支可同时执行。' : '目标包含先后关系，按顺序执行。',
+                ),
+                for (final a in plan.assignments) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    '${roles[a.role]} · ${a.slot}',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  Text(a.instruction),
+                ],
+                const SizedBox(height: 12),
+                const Text('采用后替换当前编辑中的步骤，保留预算和时间设置。尚未调用模型，也不会自动保存或执行。'),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('保留原步骤'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('采用这些步骤'),
+            ),
+          ],
+        ),
+      );
+      if (mounted && yes == true) setState(() => loadTasks(plan));
+    } catch (_) {
+      if (mounted) setState(() => error = '无法拆分该目标，请检查目标和验收文字的长度，原步骤已保留。');
+    } finally {
+      if (mounted) setState(() => saving = false);
     }
   }
 
@@ -218,6 +286,7 @@ class _Editor extends State<MissionEditor> {
     }
     final plan = MissionPlan(
       engine: codex ? 'codex' : null,
+      parallel: parallel ? true : null,
       objective: widget.editExisting ? objective : objective.trim(),
       automatic: auto,
       budget: budget,
@@ -461,6 +530,20 @@ class _Editor extends State<MissionEditor> {
             objective,
             (s) => objective = s,
             multi: true,
+          ),
+          OutlinedButton.icon(
+            key: const ValueKey('mission-decompose'),
+            onPressed: decompose,
+            icon: const Icon(Icons.account_tree_outlined),
+            label: const Text('按目标拆分并预览'),
+          ),
+          SwitchListTile(
+            key: const ValueKey('mission-parallel'),
+            contentPadding: EdgeInsets.zero,
+            title: const Text('并行处理独立分支'),
+            subtitle: const Text('最多两个已满足前置条件的起草步骤。共用本机模型和总预算，每个分支只看自己的输入。'),
+            value: parallel,
+            onChanged: (v) => setState(() => parallel = v),
           ),
           for (final (i, t) in steps.indexed) assignment(i, t),
           Wrap(

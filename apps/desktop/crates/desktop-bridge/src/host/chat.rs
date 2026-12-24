@@ -255,44 +255,79 @@ pub(super) async fn perform_checked<T: Send + 'static>(
 
 // Called inside the existing serialized host operation. Do not replace an
 // outstanding chat reservation or expose collaboration output as a live chat.
-pub(super) fn agent(
+pub(super) fn agents(
     host: &super::Host,
     rt: &tokio::runtime::Runtime,
     signals: &std::sync::Mutex<crate::actor::Signals>,
-    work: &super::collaboration::Work,
+    work: &[super::collaboration::Work],
     flight: crate::actor::MissionFlight,
     engine: Engine,
-) -> Result<TextReceipt, BridgeError> {
-    let id = work.request.clone();
+    mut commit: impl FnMut(
+        &super::collaboration::Work,
+        TextReceipt,
+        &str,
+    ) -> Result<String, BridgeError>,
+) -> Result<(), BridgeError> {
     let model = local_txt::model(host)?.view.model_id.clone();
-    let (tx, mut rx) = watch::channel(false);
+    let (tx, stop) = watch::channel(false);
     {
         let mut s = signals.lock().map_err(|_| failure("HOST_INTERNAL"))?;
         if s.chat.as_ref().is_some_and(|(_, stop)| !*stop.borrow()) {
             return Err(failure("MISSION_BUSY"));
         }
-        s.chat = Some((id.clone(), tx));
+        s.chat = Some((flight.request.clone(), tx));
         s.mission = Some(flight);
     }
-    let response = Invocation {
-        id,
-        model,
-        history: vec![],
-        question: work.prompt.clone(),
-        delivery: Delivery::Agent {
-            engine,
-            system: work.system.clone(),
-            limit: work.limit,
-        },
-    }
-    .run(host, rt, signals, &mut rx);
+    let invoke = |w: &super::collaboration::Work| {
+        let input = Invocation {
+            id: w.request.clone(),
+            model: model.clone(),
+            history: vec![],
+            question: w.prompt.clone(),
+            delivery: Delivery::Agent {
+                engine,
+                system: w.system.clone(),
+                limit: w.limit,
+            },
+        };
+        let mut cancel = stop.clone();
+        async move { input.run_async(host, signals, &mut cancel).await }
+    };
+    // Persist a completed sibling immediately. A missing receipt retains its
+    // reservation. Cancellation and a commit share the revision fence.
+    let mut settle =
+        |index: usize, result: Result<TextReceipt, BridgeError>| -> Result<(), BridgeError> {
+            let Ok(receipt) = result else { return Ok(()) };
+            let mut state = signals.lock().map_err(|_| failure("HOST_INTERNAL"))?;
+            if *stop.borrow() {
+                return Ok(());
+            }
+            let active = state
+                .mission
+                .as_mut()
+                .ok_or_else(|| failure("MISSION_CHANGED"))?;
+            active.claimed = commit(&work[index], receipt, &active.claimed)?;
+            Ok(())
+        };
+    let result = rt.block_on(async {
+        match work {
+            [one] => settle(0, invoke(one).await),
+            [left, right] => {
+                let a = invoke(left);
+                let b = invoke(right);
+                tokio::pin!(a, b);
+                tokio::select! {
+                    out=&mut a=>{settle(0,out)?;settle(1,b.await)}
+                    out=&mut b=>{settle(1,out)?;settle(0,a.await)}
+                }
+            }
+            _ => Err(failure("MISSION_INVALID")),
+        }
+    });
     let mut state = signals.lock().map_err(|_| failure("HOST_INTERNAL"))?;
     state.mission = None;
     state.chat = None;
-    if *rx.borrow() {
-        return Err(failure("CHAT_CANCELLED"));
-    }
-    response
+    result
 }
 
 struct Invocation {
@@ -307,6 +342,14 @@ impl Invocation {
         self,
         host: &super::Host,
         rt: &tokio::runtime::Runtime,
+        signals: &std::sync::Mutex<crate::actor::Signals>,
+        stop: &mut watch::Receiver<bool>,
+    ) -> Result<TextReceipt, BridgeError> {
+        rt.block_on(self.run_async(host, signals, stop))
+    }
+    async fn run_async(
+        self,
+        host: &super::Host,
         signals: &std::sync::Mutex<crate::actor::Signals>,
         stop: &mut watch::Receiver<bool>,
     ) -> Result<TextReceipt, BridgeError> {
@@ -407,7 +450,7 @@ impl Invocation {
             None
         };
         let started = Instant::now();
-        let response = rt.block_on(async {
+        let response = async {
             let cancel = stop.clone();
             let interrupt = cancel.clone();
             let generate = async {
@@ -507,7 +550,7 @@ impl Invocation {
                         _ => "CHAT_UNCONFIRMED",
                     })
                 })
-        })?;
+        }.await?;
         if *stop.borrow() || revoked() {
             return Err(failure("CHAT_CANCELLED"));
         }

@@ -2,6 +2,49 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/mission_editor.dart';
 import 'package:orange_desktop/src/rust/api/collaboration.dart';
+import 'package:orange_desktop/src/rust/frb_generated.dart';
+
+class _Plan implements RustLibApi {
+  @override
+  Future<MissionPlan> crateApiCollaborationSuggestMissionGraph({
+    required String objective,
+    required String requiredText,
+    required bool codex,
+  }) async {
+    expect(objective, 'Draft brief');
+    expect(requiredText, 'orange');
+    AgentAssignment step(String slot, String role, List<String> inputs) =>
+        AgentAssignment(
+          slot: slot,
+          role: role,
+          instruction: 'write $slot',
+          inputs: inputs,
+          requiredText: role == 'editor' ? requiredText : '',
+          forbiddenText: '',
+          limit: 128,
+          repairOnce: false,
+        );
+    return MissionPlan(
+      objective: objective,
+      parallel: true,
+      budget: 2048,
+      automatic: false,
+      delaySeconds: 0,
+      windowSeconds: 86400,
+      assignments: [
+        step('plan', 'planner', []),
+        step('part_a', 'writer', ['plan']),
+        step('part_b', 'writer', ['plan']),
+        step('review', 'critic', ['part_a', 'part_b']),
+        step('final', 'editor', ['part_a', 'part_b', 'review']),
+      ],
+    );
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation i) =>
+      throw StateError('unexpected call ${i.memberName}');
+}
 
 void main() {
   Future<void> mount(
@@ -38,6 +81,30 @@ void main() {
     await t.tap(f);
     await t.pumpAndSettle();
   }
+
+  testWidgets('suggested steps require explicit adoption and approval', (
+    t,
+  ) async {
+    RustLib.initMock(api: _Plan());
+    addTearDown(RustLib.dispose);
+    MissionPlan? saved;
+    await mount(t, (v) => saved = v);
+    final split = find.byKey(const ValueKey('mission-decompose'));
+    final parallel = find.byKey(const ValueKey('mission-parallel'));
+    expect(t.widget<SwitchListTile>(parallel).value, isFalse);
+    await tap(t, split);
+    await tap(t, find.text('保留原步骤'));
+    expect(t.widget<SwitchListTile>(parallel).value, isFalse);
+    await tap(t, split);
+    await tap(t, find.text('采用这些步骤'));
+    expect(t.widget<SwitchListTile>(parallel).value, isTrue);
+    expect(saved, isNull);
+    await tap(t, find.text('保存并核对计划'));
+    expect(saved!.parallel, isTrue);
+    expect(saved!.automatic, isFalse);
+    expect(saved!.assignments[2].inputs, ['plan']);
+    expect(saved!.assignments.last.inputs, ['part_a', 'part_b', 'review']);
+  });
 
   if (const bool.fromEnvironment('ORANGE_CODEX_PREVIEW')) {
     testWidgets(

@@ -23,6 +23,9 @@ pub struct MissionPlan {
     /// resolved to a concrete capability fingerprint before approval.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub engine: Option<String>,
+    /// Two independent writers may share one approved dispatch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parallel: Option<bool>,
     pub objective: String,
     pub assignments: Vec<AgentAssignment>,
     pub budget: u32,
@@ -57,6 +60,9 @@ pub struct Mission {
     pub start_unix: String,
     pub expires_unix: String,
     pub progress: Vec<AgentProgress>,
+    /// Computed from original role outputs. Never trusted from persisted JSON.
+    #[serde(skip)]
+    pub merge_conflicts: Vec<String>,
     pub spent: u32,
 }
 #[derive(Debug, Clone)]
@@ -142,4 +148,13 @@ pub async fn delete_mission(
     revision: String,
 ) -> Result<(), BridgeError> {
     engine::delete(handle, id, revision).await
+}
+
+/// Compile a manual draft locally, with no persistence or model call.
+pub async fn suggest_mission_graph(
+    objective: String,
+    required_text: String,
+    codex: bool,
+) -> Result<MissionPlan, BridgeError> {
+    engine::graph::suggest(objective, required_text, codex)
 }

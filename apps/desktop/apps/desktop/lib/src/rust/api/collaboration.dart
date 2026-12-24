@@ -109,6 +109,17 @@ Future<void> deleteMission({
   revision: revision,
 );
 
+/// Compile a manual draft locally, with no persistence or model call.
+Future<MissionPlan> suggestMissionGraph({
+  required String objective,
+  required String requiredText,
+  required bool codex,
+}) => RustLib.instance.api.crateApiCollaborationSuggestMissionGraph(
+  objective: objective,
+  requiredText: requiredText,
+  codex: codex,
+);
+
 class AgentAssignment {
   final String slot;
   final String role;
@@ -217,6 +228,9 @@ class Mission {
   final String startUnix;
   final String expiresUnix;
   final List<AgentProgress> progress;
+
+  /// Computed from original role outputs. Never trusted from persisted JSON.
+  final List<String> mergeConflicts;
   final int spent;
 
   const Mission({
@@ -231,6 +245,7 @@ class Mission {
     required this.startUnix,
     required this.expiresUnix,
     required this.progress,
+    required this.mergeConflicts,
     required this.spent,
   });
 
@@ -247,6 +262,7 @@ class Mission {
       startUnix.hashCode ^
       expiresUnix.hashCode ^
       progress.hashCode ^
+      mergeConflicts.hashCode ^
       spent.hashCode;
 
   @override
@@ -265,6 +281,7 @@ class Mission {
           startUnix == other.startUnix &&
           expiresUnix == other.expiresUnix &&
           progress == other.progress &&
+          mergeConflicts == other.mergeConflicts &&
           spent == other.spent;
 }
 
@@ -272,6 +289,9 @@ class MissionPlan {
   /// None selects the original Orange execution path. "codex" is
   /// resolved to a concrete capability fingerprint before approval.
   final String? engine;
+
+  /// Two independent writers may share one approved dispatch.
+  final bool? parallel;
   final String objective;
   final List<AgentAssignment> assignments;
   final int budget;
@@ -281,6 +301,7 @@ class MissionPlan {
 
   const MissionPlan({
     this.engine,
+    this.parallel,
     required this.objective,
     required this.assignments,
     required this.budget,
@@ -292,6 +313,7 @@ class MissionPlan {
   @override
   int get hashCode =>
       engine.hashCode ^
+      parallel.hashCode ^
       objective.hashCode ^
       assignments.hashCode ^
       budget.hashCode ^
@@ -305,6 +327,7 @@ class MissionPlan {
       other is MissionPlan &&
           runtimeType == other.runtimeType &&
           engine == other.engine &&
+          parallel == other.parallel &&
           objective == other.objective &&
           assignments == other.assignments &&
           budget == other.budget &&

@@ -19,7 +19,11 @@ const note = 'Keep public signatures unchanged.';
 const scope = 'batch-rules';
 const objective = 'Fix two Dart arithmetic functions.';
 
-MissionPlan _plan({String engine = 'codex', int budget = 640}) {
+MissionPlan _plan({
+  String engine = 'codex',
+  int budget = 640,
+  bool parallel = false,
+}) {
   AgentAssignment role(
     String slot,
     String role,
@@ -38,6 +42,7 @@ MissionPlan _plan({String engine = 'codex', int budget = 640}) {
   );
   return MissionPlan(
     engine: engine,
+    parallel: parallel ? true : null,
     objective: objective,
     budget: budget,
     automatic: false,
@@ -362,4 +367,93 @@ class RoleFixture {
       denied,
     );
   }
+}
+
+void registerParallelCodex(String root, String Function() session) {
+  test('isolated Codex writers reserve together and converge once', () async {
+    final handle = session();
+    final template = await suggestMissionGraph(
+      objective: '准备材料；核对风险',
+      requiredText: '结论',
+      codex: true,
+    );
+    expect(template.parallel, isTrue);
+    expect(template.assignments.map((a) => a.role), [
+      'planner',
+      'writer',
+      'writer',
+      'critic',
+      'editor',
+    ]);
+    expect(template.assignments[2].inputs, ['plan']);
+    expect(await listMissions(handle: handle), isEmpty);
+    final draft = await createMission(
+      handle: handle,
+      plan: _plan(parallel: true),
+    );
+    var current = await approveMission(
+      handle: handle,
+      id: draft.id,
+      revision: draft.revision,
+      approval: draft.approval,
+    );
+    Future<Mission> advance(Mission m) => advanceMission(
+      handle: handle,
+      id: m.id,
+      revision: m.revision,
+      automatic: false,
+    );
+    current = await advance(current);
+    expect(current.progress.map((p) => p.state), [
+      'passed',
+      'ready',
+      'ready',
+      'waiting',
+      'waiting',
+    ]);
+    final prior = current;
+    final pending = advance(current);
+    final end = DateTime.now().add(const Duration(seconds: 20));
+    expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(current.id), isTrue);
+    while (true) {
+      final db = await Process.run('/usr/bin/sqlite3', [
+        '-readonly',
+        '-cmd',
+        '.timeout 500',
+        '$root/client/personal-jobs.sqlite',
+        "SELECT body FROM missions_v1 WHERE id='${current.id}'",
+      ]);
+      expect(db.exitCode, 0);
+      final record = jsonDecode(db.stdout as String);
+      final jobs = record['progress'] as List;
+      if (jobs[1]['state'] == 'uncertain' && jobs[2]['state'] == 'uncertain') {
+        expect(record['spent'], prior.spent + 256);
+        expect(jobs[1]['request'], isNot(jobs[2]['request']));
+        break;
+      }
+      if (DateTime.now().isAfter(end)) fail('two reservations not observed');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    current = await pending;
+    expect(current.progress.map((p) => p.state), [
+      'passed',
+      'passed',
+      'passed',
+      'ready',
+      'waiting',
+    ]);
+    expect(current.progress[1].output, contains('int add'));
+    expect(current.progress[2].output, contains('int combine'));
+    await expectLater(advance(prior), throwsA(isA<BridgeError>()));
+    current = await advance(current);
+    current = await advance(current);
+    expect(current.state, 'review');
+    expect(current.progress.map((p) => p.attempts), [1, 1, 1, 1, 1]);
+    expect(current.spent, current.progress.fold<int>(0, (n, p) => n + p.spent));
+    expect(current.spent, lessThanOrEqualTo(draft.plan.budget));
+    expect(current.progress.last.output, contains('Dart'));
+    debugPrint(
+      'CODEX_PARALLEL plan=5 claimed=2 distinct=true stale=denied merged=true tokens=${current.spent}/${draft.plan.budget}',
+    );
+  }, timeout: const Timeout(Duration(minutes: 3)));
 }

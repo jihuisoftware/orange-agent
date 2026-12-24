@@ -2,6 +2,7 @@
 //! One write transaction precedes inference; only its matching claim may finish.
 use super::{BridgeError, Host, chat, failure, gateway, local_txt, personal_jobs, runs};
 use crate::api::collaboration::*;
+pub(crate) mod graph;
 use orange_agent_adapter::Engine;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::{collections::BTreeSet, path::Path};
@@ -247,8 +248,14 @@ pub(super) fn validate(m: &Mission) -> Result<()> {
         }
     }
     let done = m.progress.iter().all(|t| t.state == "passed");
-    if pending > 1
-        || (pending == 1 && !matches!(m.state.as_str(), "uncertain" | "cancelled" | "expired"))
+    if pending > 2
+        || (pending == 2
+            && (m.plan.parallel != Some(true)
+                || m.progress
+                    .iter()
+                    .zip(&m.plan.assignments)
+                    .any(|(p, a)| p.state == "uncertain" && a.role != "writer")))
+        || (pending > 0 && !matches!(m.state.as_str(), "uncertain" | "cancelled" | "expired"))
         || (pending == 0 && m.state == "uncertain")
         || (matches!(m.state.as_str(), "review" | "accepted") != done)
     {
@@ -329,6 +336,7 @@ pub(super) fn draft(plan: MissionPlan, model_id: String, model_label: String) ->
         approval: String::new(),
         spent: 0,
         progress: initial_progress(&plan),
+        merge_conflicts: vec![],
         plan,
         start_unix: "0".into(),
         expires_unix: "0".into(),
@@ -357,11 +365,12 @@ fn read_at(c: &Connection, id: &str, expected: Option<&str>) -> Result<Mission> 
         .optional()
         .map_err(storage)?
         .ok_or_else(conflict)?;
-    let m: Mission = serde_json::from_str(&body).map_err(storage)?;
+    let mut m: Mission = serde_json::from_str(&body).map_err(storage)?;
     if m.id != id || m.revision != rev {
         return Err(conflict());
     }
     validate(&m)?;
+    m.merge_conflicts = graph::conflicts(&m);
     Ok(m)
 }
 fn insert(c: &Connection, m: &Mission) -> Result<()> {
@@ -385,6 +394,7 @@ fn change(
         return Err(conflict());
     }
     edit(&mut m)?;
+    m.merge_conflicts = graph::conflicts(&m);
     m.revision = key();
     if m.state == "draft" {
         m.approval_revision = Some(m.revision.clone());
@@ -576,7 +586,10 @@ pub(super) fn command(m: &mut Mission, action: &str, at: i64) -> Result<()> {
         ("active", "pause") => m.state = "paused".into(),
         ("paused", "resume") => m.state = if expired(m, at)? { "expired" } else { "active" }.into(),
         ("active" | "paused" | "failed" | "uncertain", "cancel") => m.state = "cancelled".into(),
-        ("review", "accept") => m.state = "accepted".into(),
+        ("review", "accept") if graph::conflicts(m).is_empty() => m.state = "accepted".into(),
+        ("review", "accept_conflicts") if !graph::conflicts(m).is_empty() => {
+            m.state = "accepted".into()
+        }
         _ => return Err(conflict()),
     }
     Ok(())
@@ -752,6 +765,32 @@ pub(super) fn reserve(m: &mut Mission, automatic: bool, at: i64) -> Result<Optio
         .iter()
         .position(|t| matches!(t.state.as_str(), "ready" | "repair"))
         .ok_or_else(conflict)?;
+    claim(m, i)
+}
+
+fn reserve_group(m: &mut Mission, automatic: bool, at: i64) -> Result<Vec<Work>> {
+    let Some(first) = reserve(m, automatic, at)? else {
+        return Ok(vec![]);
+    };
+    let mut work = vec![first];
+    if m.plan.parallel == Some(true) && m.plan.assignments[work[0].index].role == "writer" {
+        // refresh() has already blocked every dependent of the first claim.
+        // Only an independently ready writer may enter this transaction.
+        if let Some(i) = m
+            .progress
+            .iter()
+            .zip(&m.plan.assignments)
+            .position(|(p, a)| a.role == "writer" && matches!(p.state.as_str(), "ready" | "repair"))
+        {
+            if let Some(next) = claim(m, i)? {
+                work.push(next);
+            }
+        }
+    }
+    Ok(work)
+}
+
+fn claim(m: &mut Mission, i: usize) -> Result<Option<Work>> {
     let input = prompt(m, i);
     if !room(m, i) || input.is_err() {
         let issue = if room(m, i) { "context" } else { "budget" };
@@ -832,7 +871,7 @@ pub(crate) async fn advance(
         let host = registry.current(&handle)?;
         let mut c = db(&host.root)?;
         super::resources::before_dispatch(&c)?;
-        let mut work = None;
+        let mut work = vec![];
         let mut engine = Engine::Orange;
         let claimed = change(&mut c, &id, &rev, |m| {
             let at = runs::now()?;
@@ -850,32 +889,36 @@ pub(crate) async fn advance(
                     return Err(failure("MISSION_BUSY"));
                 }
             }
-            work = reserve(m, automatic, at)?;
+            work = reserve_group(m, automatic, at)?;
             Ok(())
         })?;
-        let Some(w) = work else { return Ok(claimed) };
-        let result = chat::agent(
+        let Some(first) = work.first() else {
+            return Ok(claimed);
+        };
+        let flight = crate::actor::MissionFlight {
+            mission: id.clone(),
+            expected: rev,
+            claimed: claimed.revision.clone(),
+            request: first.request.clone(),
+        };
+        chat::agents(
             host,
             rt,
             &signals,
-            &w,
-            crate::actor::MissionFlight {
-                mission: id.clone(),
-                expected: rev.clone(),
-                claimed: claimed.revision.clone(),
-                request: w.request.clone(),
-            },
+            &work,
+            flight,
             engine,
-        );
-        match result {
-            Ok(r) if r.request_id == w.request && r.route.identity == claimed.model_id => {
-                change(&mut c, &id, &claimed.revision, |m| {
-                    finish(m, &w, &r.text, r.output_tokens, runs::now()?)
-                })
-            }
-            // No dispatch authority is inferred from a missing or partial answer.
-            _ => Ok(claimed),
-        }
+            |w, r, current| {
+                if r.request_id != w.request || r.route.identity != claimed.model_id {
+                    return Err(conflict());
+                }
+                let next = change(&mut c, &id, current, |m| {
+                    finish(m, w, &r.text, r.output_tokens, runs::now()?)
+                })?;
+                Ok(next.revision)
+            },
+        )?;
+        read(&c, &id)
     })
     .await
 }

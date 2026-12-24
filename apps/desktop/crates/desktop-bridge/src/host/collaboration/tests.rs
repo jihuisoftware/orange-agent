@@ -15,6 +15,7 @@ fn assignment(slot: &str, role: &str, inputs: &[&str]) -> AgentAssignment {
 }
 fn plan() -> MissionPlan {
     MissionPlan {
+        parallel: None,
         engine: None,
         objective: "Compose a report".into(),
         budget: 512,
@@ -374,4 +375,60 @@ fn codex_profile_is_approved_and_cannot_downgrade_or_cross_roles() {
     assert_eq!(m.spent, charged);
     assert!(m.progress[3].output.is_none());
     validate(&m).expect("cancelled with no replay");
+}
+
+#[test]
+fn group_reservation_is_atomic_and_completed_sibling_survives_interruption() {
+    let mut p = plan();
+    p.parallel = Some(true);
+    p.assignments[3].inputs = vec!["outline".into()];
+    let mut m = active(p);
+    step(&mut m, "ok outline");
+    let group = reserve_group(&mut m, true, 122).unwrap();
+    assert_eq!(group.len(), 2);
+    assert_eq!(m.spent, 138);
+    assert_ne!(group[0].request, group[1].request);
+    assert!(group.iter().all(|w| w.prompt.contains("ok outline")));
+    validate(&m).unwrap();
+    assert!(reserve_group(&mut m, true, 124).is_err());
+    finish(&mut m, &group[1], "ok sibling", Some(9), 125).unwrap();
+    validate(&m).unwrap();
+    assert_eq!(m.state, "uncertain");
+    assert_eq!(m.spent, 83);
+    let mut restarted: Mission = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
+    assert!(reserve_group(&mut restarted, true, 126).is_err());
+    assert!(finish(&mut restarted, &group[1], "ok duplicate", Some(9), 126).is_err());
+    command(&mut restarted, "cancel", 127).unwrap();
+    assert!(finish(&mut restarted, &group[0], "ok late", Some(4), 128).is_err());
+    assert_eq!(restarted.progress[3].state, "passed");
+    assert_eq!(restarted.spent, 83);
+}
+
+#[test]
+fn suggested_graph_preserves_dependencies_and_flags_competing_claims() {
+    let ordered =
+        graph::suggest("先把信息分类，然后校对分类".into(), "done".into(), false).unwrap();
+    assert_ne!(ordered.parallel, Some(true));
+    assert!(
+        ordered.assignments[2]
+            .inputs
+            .contains(&"part_a".to_string())
+    );
+    let p = graph::suggest("费用核算；风险评估".into(), "done".into(), false).unwrap();
+    let mut m = active(p);
+    let issued = m.start_unix.parse::<i64>().unwrap();
+    assert_eq!(issued, 100);
+    step(&mut m, "outline");
+    let jobs = reserve_group(&mut m, false, 126).unwrap();
+    assert_eq!(jobs.len(), 2);
+    finish(&mut m, &jobs[1], "cost: 10", Some(4), 127).unwrap();
+    finish(&mut m, &jobs[0], "cost: 30", Some(5), 128).unwrap();
+    let review = step(&mut m, "conflict");
+    assert!(review.prompt.contains("cost: 30") && review.prompt.contains("cost: 10"));
+    step(&mut m, "done");
+    assert_eq!(m.state, "review");
+    assert_eq!(graph::conflicts(&m), vec!["cost · part_a / part_b"]);
+    assert!(command(&mut m, "accept", 130).is_err());
+    command(&mut m, "accept_conflicts", 130).unwrap();
+    assert_eq!(m.state, "accepted");
 }

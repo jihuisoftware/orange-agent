@@ -615,6 +615,7 @@
       ],
       "functions": [
         "createMission",
+        "suggestMissionGraph",
         "editMissionDraft",
         "listMissions",
         "loadMission",

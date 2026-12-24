@@ -14,6 +14,7 @@ import 'package:orange_desktop/project_suggestion.dart';
 import 'workspace_checks.dart';
 import 'gateway_acceptance.dart';
 import 'memory_acceptance.dart';
+import 'codex_roles.dart' show registerParallelCodex;
 import 'mission_acceptance.dart';
 import 'extension_acceptance.dart';
 import 'resource_acceptance.dart';
@@ -102,6 +103,7 @@ void main() {
     return;
   }
   if (stage == 'codex') {
+    registerParallelCodex(root, () => session.handle);
     test(
       'Codex delegates one local text turn through the pinned desktop bridge',
       () async {

@@ -53,6 +53,9 @@ String missionTime(String s) =>
 List<String> draftChanges(MissionPlan before, MissionPlan after) {
   final changes = <String>[];
   if (before.engine != after.engine) changes.add('执行引擎已变化，请重新核对模型与权限。');
+  if (before.parallel != after.parallel) {
+    changes.add(after.parallel == true ? '允许两个独立分支并行' : '改为逐步串行');
+  }
   if (before.objective != after.objective) changes.add('目标描述已修改');
   if (before.budget != after.budget) {
     changes.add('预算 ${before.budget} → ${after.budget} tokens');
@@ -646,6 +649,9 @@ class _PanelState extends State<MissionPanel> {
     yield Text(
       '${p.engine == null ? "Orange" : "Codex"} · ${m.modelLabel} · ${p.automatic ? "自动执行" : "手动逐步执行"}',
     );
+    if (p.parallel == true) {
+      yield const Text('独立起草分支最多两个并行，共用总预算。暂停会等待本组结束，取消会通知组内所有调用。');
+    }
     if (p.engine != null) yield const Text('每步仅共享声明的文本。协作意见不能替代项目复测或写入批准。');
     if (m.state == 'draft') {
       yield Text(
@@ -684,7 +690,7 @@ class _PanelState extends State<MissionPanel> {
               onPressed: locked || !due
                   ? null
                   : () => driver.advance(m.id, m.revision, automatic: false),
-              child: const Text('执行下一步'),
+              child: Text(p.parallel == true ? '执行下一组' : '执行下一步'),
             ),
           OutlinedButton(
             onPressed: locked ? null : () => command(m, 'pause'),
@@ -792,10 +798,26 @@ class _PanelState extends State<MissionPanel> {
       );
     } else if (m.state == 'review') {
       yield const Text('所有文字检查已通过。仍请核对事实和最终产出，检查规则不能保证内容正确。');
-      yield FilledButton(
-        onPressed: locked ? null : () => command(m, 'accept'),
-        child: const Text('验收最终产出'),
-      );
+      if (m.mergeConflicts.isNotEmpty) {
+        yield Text(
+          '多个分支的同名字段取值不同，请对照原文和定稿。',
+          style: Theme.of(context).textTheme.titleSmall,
+        );
+        for (final label in m.mergeConflicts) {
+          yield Text(label);
+        }
+        yield confirm(
+          'accept_conflicts',
+          '核对分歧并验收',
+          '确认已逐项核对所列分歧，并认可定稿中的处理方式。未解决时请保留原记录。',
+          () => command(m, 'accept_conflicts'),
+        );
+      } else {
+        yield FilledButton(
+          onPressed: locked ? null : () => command(m, 'accept'),
+          child: const Text('验收最终产出'),
+        );
+      }
     } else if (m.state == 'accepted' && widget.toWorkspaceDraft != null) {
       yield OutlinedButton(
         onPressed: () {
