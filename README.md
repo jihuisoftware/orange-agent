@@ -2,13 +2,15 @@
 
 面向个人的 AI 助手。先让一台 Mac 在断网时完成本地任务，再连接自己的 GPU，最后验证可信算力共享。
 
-**V0.5 个人版 · 开发中**　当前源码版本为 `0.5.0+113`。请通过安装包清单中的 Git 提交识别对应源码。此仓库提供源码，模型权重、安装包、测试资料和开发机配置单独管理。
+**V0.5 个人版 · 开发中**　当前源码版本为 `0.5.0+114`。请通过安装包清单中的 Git 提交识别对应源码。此仓库提供源码，模型权重、安装包、测试资料和开发机配置单独管理。
 
-在“项目与会话”中选择本机或已配对设备的模型。编程操作通过 Orange-Project 连接本机项目，先审阅变更，再批准写入。[个人设备配对与撤权](network/network-coordinator/README.md)介绍默认中继、可选私网直连和断网后的恢复。真实异地网络与外部支付渠道仍待验证，个人交易试点仅用测试积分。
+在「项目与会话」的输入框下方选择本机或已配对设备。点星标设置项目首选，已有会话保留各自模型。输入问题后选「＋ → 后台执行这一轮」核对文本和目标，按需启用本机 Codex。标题栏「后台任务」可查看进度或回到原会话。详见[会话与多任务](apps/desktop/docs/studio-preview.md#后台执行与任务中心)。
+
+编程操作通过 Orange-Project 连接本机项目，先审阅变更，再批准写入。[个人设备配对与撤权](network/network-coordinator/README.md)介绍默认中继、可选私网直连和断网后的恢复。真实异地网络与外部支付渠道仍待验证，个人交易试点仅用测试积分。
 
 在「项目与会话 → 任务进度」中可[绑定个人记忆、继续已有任务](apps/desktop/docs/personal-agent.md)。[Codex 适配器开发预览](apps/desktop/docs/codex-adapter.md)支持本机与远程文本推理、五步角色协作、MCP 检索和 Flutter 局部测试驱动的自动修订。项目文件写入须单独批准。默认仍使用 Orange。可按需[独立构建稳定版 Codex](engines/codex/README.md)。
 
-在「项目与会话」点「＋ → 文档与网页」可[查阅文件和公开网页、提取段落并在本机分析](apps/desktop/docs/research.md)。
+在「项目与会话」点「＋ → 文档与网页」可[查阅文件和公开网页、汇总 CSV、制作带来源的报告](apps/desktop/docs/research.md)。
 
 项目工具还可以[隔离测试与修复 Rust、Python 和 TypeScript 工程](apps/desktop/docs/portable-projects.md)。
 
