@@ -32,7 +32,7 @@ class StudioModelPicker extends StatefulWidget {
 }
 
 class _PickerState extends State<StudioModelPicker> {
-  late bool owned = widget.selected != null;
+  bool owned = true;
   late Future<List<StudioModelOption>> request = widget.load(owned);
 
   void reload(bool includeOwned) {

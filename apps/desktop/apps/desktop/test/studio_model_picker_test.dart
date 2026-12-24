@@ -40,8 +40,9 @@ Finder key(String name) => find.byKey(ValueKey(name));
 Future<void> open(
   WidgetTester t,
   StudioDirectoryLoader load,
-  ValueChanged<Object?> capture,
-) async {
+  ValueChanged<Object?> capture, {
+  bool waitForCatalog = true,
+}) async {
   await t.pumpWidget(
     MaterialApp(
       home: Scaffold(
@@ -68,12 +69,17 @@ Future<void> open(
     ),
   );
   await t.tap(find.text('open'));
-  await t.pumpAndSettle();
+  if (waitForCatalog) {
+    await t.pumpAndSettle();
+  } else {
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 300));
+  }
 }
 
 void main() {
   testWidgets(
-    'public scope is explicit and never probes external models on open',
+    'public orders require a separate action after loading paired devices',
     (t) async {
       final reads = <bool>[];
       Object? chosen;
@@ -85,10 +91,10 @@ void main() {
       await t.tap(key('studio-public-models'));
       await t.pumpAndSettle();
       expect(chosen, ModelSetup.publicTask);
-      expect(reads, [false]);
+      expect(reads, [true]);
     },
   );
-  testWidgets('opening a separate shared task keeps discovery local', (
+  testWidgets('shared orders do not reload the paired device catalog', (
     t,
   ) async {
     final reads = <bool>[];
@@ -101,10 +107,10 @@ void main() {
     await t.tap(key('studio-shared-models'));
     await t.pumpAndSettle();
     expect(action, ModelSetup.sharedTask);
-    expect(reads, [false]);
+    expect(reads, [true]);
   });
   testWidgets(
-    'local-only first, grouped equivalent routes and explicit device selection',
+    'paired devices are visible by default and selection stays explicit',
     (t) async {
       final scopes = <bool>[];
       Object? picked;
@@ -120,11 +126,9 @@ void main() {
           ],
         ];
       }, (value) => picked = value);
-      expect(scopes, [false]);
-      expect(key('studio-local-model'), findsOneWidget);
-      await t.tap(key('studio-owned-scope'));
-      await t.pumpAndSettle();
-      expect(scopes, [false, true]);
+      expect(scopes, [true]);
+      expect(t.widget<SwitchListTile>(key('studio-owned-scope')).value, isTrue);
+      expect(picked, isNull);
       expect(find.text('3 个位置 · 选择具体设备'), findsOneWidget);
       expect(key('studio-device-c-$digest'), findsOneWidget);
       await t.tap(key('model-group-$digest-4096'));
@@ -141,6 +145,27 @@ void main() {
       expect(picked, gpu);
     },
   );
+  testWidgets('local-only hides devices until the picker is reopened', (
+    t,
+  ) async {
+    final scopes = <bool>[];
+    await open(t, (include) async {
+      scopes.add(include);
+      return [local, if (include) paired('gpu', context: 8192)];
+    }, (v) => expect(v, isNull));
+    final gpu = key('studio-device-gpu-$digest');
+    expect(gpu, findsOneWidget);
+    await t.tap(key('studio-owned-scope'));
+    await t.pumpAndSettle();
+    expect(gpu, findsNothing);
+    expect(key('studio-local-model'), findsOneWidget);
+    await t.tap(find.byTooltip('关闭'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('open'));
+    await t.pumpAndSettle();
+    expect(scopes, [true, false, true]);
+    expect(gpu, findsOneWidget);
+  });
   testWidgets('closing remote scope ignores an outstanding remote response', (
     t,
   ) async {
@@ -150,10 +175,8 @@ void main() {
       t,
       (include) => include ? pending.future : Future.value([local]),
       (v) => picked = v,
+      waitForCatalog: false,
     );
-    await t.tap(key('studio-owned-scope'));
-    await t.pump();
-    await t.pump(const Duration(milliseconds: 300));
     expect(key('studio-recommend'), findsNothing);
     await t.tap(key('studio-owned-scope'));
     await t.pumpAndSettle();
@@ -173,8 +196,6 @@ void main() {
     final options = [gpu, paired('cpu', state: 'owner_wait')];
     Object? picked;
     await open(t, (_) async => options, (choice) => picked = choice);
-    await t.tap(key('studio-owned-scope'));
-    await t.pumpAndSettle();
     expect(t.widget<ListTile>(key('studio-recommend')).enabled, isFalse);
     await t.tap(key('model-group-$digest-4096'));
     await t.pumpAndSettle();
@@ -196,8 +217,6 @@ void main() {
       (_) async => [paired('bad', state: 'memory_low')],
       (_) => fail('unavailable route selected'),
     );
-    await t.tap(key('studio-owned-scope'));
-    await t.pumpAndSettle();
     expect(t.widget<ListTile>(key('studio-recommend')).enabled, isFalse);
     expect(
       t.widget<ListTile>(key('studio-device-bad-$digest')).enabled,
