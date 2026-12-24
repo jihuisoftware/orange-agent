@@ -18,7 +18,10 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = ROOT / "engines/engines.lock"
 CONFIG = ROOT / "engines/codex/engine.toml"
-CACHE = ROOT / "apps/desktop/.local/engines/codex"
+CACHE = ROOT / ".local/engines/codex"
+OLD_CACHE = ROOT / "apps/desktop/.local/engines/codex"
+SOURCE = CONFIG.parent / "source"
+PATCHES = CONFIG.parent / "patches"
 UPSTREAM = "https://github.com/openai/codex.git"
 TARGET = "aarch64-apple-darwin"
 
@@ -117,6 +120,115 @@ def materialize(repo, pin, dest):
         require((dest/name).is_file(), "Missing upstream " + name)
 
 
+def migrate_cache():
+    """Move the old cache once, without copying the toolchain or merging caches."""
+    if CACHE.exists() or not OLD_CACHE.is_dir():
+        return
+    require(not OLD_CACHE.is_symlink() and (OLD_CACHE/"upstream.git").is_dir(),
+            "Unrecognized desktop engine cache")
+    with (OLD_CACHE/".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        CACHE.parent.mkdir(parents=True, exist_ok=True)
+        require(not CACHE.exists(), "Engine cache already present")
+        OLD_CACHE.rename(CACHE)
+        # Cargo's local clones can store absolute paths to the bare repositories.
+        for cfg in [CACHE/"v8.git/config", *(CACHE/"cargo/git/checkouts").glob("**/.git/config")]:
+            if cfg.is_file() and not cfg.is_symlink():
+                data = cfg.read_bytes()
+                old = os.fsencode(OLD_CACHE/"cargo/git/db") + b"/"
+                if old in data:
+                    cfg.write_bytes(data.replace(old, os.fsencode(CACHE/"cargo/git/db") + b"/"))
+
+
+def source_matches(repo, rev, path):
+    """Compare every exported file, including executable bits, links and untracked edits."""
+    if path.is_symlink() or not path.is_dir():
+        return False
+    entries = subprocess.check_output(git(repo, "ls-tree", "-rz", rev))
+    expected = {}
+    for row in entries.split(b"\0"):
+        if row:
+            info, name = row.split(b"\t", 1)
+            mode, _, oid = info.split()
+            expected[os.fsdecode(name)] = (mode, oid)
+    for item in path.rglob("*"):
+        if item.is_symlink():
+            mode, data = b"120000", os.fsencode(os.readlink(item))
+        elif item.is_dir():
+            continue
+        elif item.is_file():
+            mode = b"100755" if item.stat().st_mode & 0o100 else b"100644"
+            data = item.read_bytes()
+        else:
+            return False
+        oid = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest().encode()
+        if expected.pop(str(item.relative_to(path)), None) != (mode, oid):
+            return False
+    return not expected
+
+
+def publish_source(repo, pin, manifest=None):
+    """Only replace a clean managed reference. A failed lock write restores the old tree."""
+    rev = pin["commit"]
+    marker = CACHE/"source.json"
+    prior = json.loads(marker.read_bytes()) if marker.is_file() else {}
+    present = SOURCE.exists() or SOURCE.is_symlink()
+    if present:
+        old = prior.get("commit", rev)
+        require(re.fullmatch("[a-f0-9]{40}", old) and source_matches(repo, old, SOURCE),
+                f"Local changes in {SOURCE}. Save them outside source/ before refreshing.")
+        if old == rev:
+            if manifest is not None:
+                atomic(LOCK, dict(manifest, codex=pin))
+            return
+    with tempfile.TemporaryDirectory(dir=CACHE) as tmp:
+        tree, backup = Path(tmp)/"next", Path(tmp)/"previous"
+        cached = CACHE/"sources"/rev
+        if cached.is_dir() and source_matches(repo, rev, cached):
+            cached.rename(tree)
+        else:
+            materialize(repo, pin, tree)
+            require(source_matches(repo, rev, tree), "Export differs from the locked Git tree")
+        if present:
+            SOURCE.rename(backup)
+        try:
+            tree.rename(SOURCE)
+            atomic(marker, {"commit": rev})
+            if manifest is not None:
+                atomic(LOCK, dict(manifest, codex=pin))
+        except BaseException:
+            if not tree.exists():
+                SOURCE.rename(tree)
+            if present:
+                backup.rename(SOURCE)
+            atomic(marker, prior)
+            raise
+
+
+def patch_set():
+    result = {}
+    for path in sorted(PATCHES.glob("*.patch")):
+        require(path.is_file() and not path.is_symlink(), "Invalid patch: " + path.name)
+        result[path.name] = path.read_bytes()
+    return result
+
+
+def apply_patches(src, patches):
+    if not patches:
+        return
+    protected = [src/name for name in ("LICENSE", "NOTICE", "codex-rs/Cargo.lock",
+                                       "codex-rs/Cargo.toml", "codex-rs/rust-toolchain.toml")]
+    before = [digest(p) for p in protected]
+    env = dict(PATH=os.environ["PATH"], GIT_CEILING_DIRECTORIES=str(src.parent),
+               GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    for name, data in patches.items():
+        try:
+            subprocess.run(["git", "apply", "-"], cwd=src, input=data, env=env, check=True)
+        except subprocess.CalledProcessError as exc:
+            raise ValueError("Cannot apply " + name) from exc
+    require([digest(p) for p in protected] == before, "Patch changed locked inputs or licenses")
+
+
 def v8_source(src, args, work):
     # Use the exact locked Rust crate with OpenAI's prebuilt V8, as in the
     # upstream macOS workflow. No Chromium checkout is needed for this mode.
@@ -192,10 +304,19 @@ def toolchain(pin, offline):
     return tool
 
 
-def cache_id(pin, config, tool):
+def cache_id(pin, config, tool, patches):
+    # The relocation did not change the unpatched Cargo recipe. Scope the
+    # alias to one reviewed script revision, never to future build changes.
+    config = config.copy()
+    aliases = config.pop("compatible_recipes", {})
+    script = digest(Path(__file__))
+    recipe = aliases.get(script, script)
+    if patches:
+        recipe = key([script, [(name, hashlib.sha256(data).hexdigest())
+                                for name, data in patches.items()]])
     return key(dict(pin=pin, config=config, rustc=output(tool/"rustc", "-vV"),
                     sdk=output("xcrun", "--sdk", "macosx", "--show-sdk-build-version"), compiler=output("xcrun", "clang", "--version"),
-                    recipe=digest(Path(__file__))))
+                    recipe=recipe))
 
 
 def adapter_id():
@@ -219,13 +340,14 @@ def verified(folder, build_id, checked=False):
     return receipt
 
 
-def compile_engine(repo, pin, config, tool, build_id, folder, args):
+def compile_engine(repo, pin, config, tool, build_id, folder, args, patches):
     if folder.exists():
         return verified(folder, build_id)
     with tempfile.TemporaryDirectory(dir=CACHE) as tmp:
         work = Path(tmp)
         src = work/"source"
         materialize(repo, pin, src)
+        apply_patches(src, patches)
         lock = src/"codex-rs/Cargo.lock"
         lock.write_bytes(release_lock(lock.read_bytes(), pin["version"]))
         require(digest(lock) == pin["build_lock_sha256"], "Unexpected effective lock")
@@ -323,21 +445,18 @@ def execute(args):
         pin = source_pin(repo, rev)
         require(pin["version"] == version, "Tag and crate version disagree")
     require(source_pin(repo, rev) == pin, "Source does not match engines.lock")
+    marker = CACHE/"source.json"
+    current = json.loads(marker.read_bytes()).get("commit") if marker.is_file() else None
+    if args.action == "fetch" or (args.action in ("build", "check") and
+                                  (current != rev or not SOURCE.exists())):
+        publish_source(repo, pin)
     if args.action == "fetch":
-        # Expose a disposable reference copy. Builds always export a clean tree.
-        dest = CACHE/"sources"/rev
-        if not dest.exists():
-            dest.parent.mkdir(exist_ok=True)
-            with tempfile.TemporaryDirectory(dir=CACHE) as tmp:
-                tree = Path(tmp)/"src"
-                materialize(repo, pin, tree)
-                tree.rename(dest)
-        require(digest(dest/"codex-rs/Cargo.lock") == pin["cargo_lock_sha256"], "Modified source cache")
-        print(dest)
+        print(SOURCE)
         return
     require(platform.system() == "Darwin" and platform.machine() == "arm64", "Expected Apple Silicon macOS")
     tool = toolchain(pin, args.offline)
-    build_id = cache_id(pin, config, tool)
+    patches = patch_set()
+    build_id = cache_id(pin, config, tool, patches)
     folder = CACHE/"builds"/build_id
     if args.action == "stage":
         print(stage_engine(folder, build_id))
@@ -348,12 +467,13 @@ def execute(args):
         print("export ORANGE_CODEX_BIN=" + shlex.quote(str(folder/"codex")))
         print("export ORANGE_CODEX_BUILD_SHA256=" + receipt["files"]["codex"])
         return
-    receipt = compile_engine(repo, pin, config, tool, build_id, folder, args)
+    receipt = compile_engine(repo, pin, config, tool, build_id, folder, args, patches)
     if args.action in ("check", "update"):
         check(folder, build_id)
     if args.action == "update":
-        require(json.loads(LOCK.read_bytes()) == manifest, "Lock changed during update")
-        atomic(LOCK, dict(manifest, codex=pin))
+        require(json.loads(LOCK.read_bytes()) == manifest and patch_set() == patches,
+                "Lock or patches changed during update")
+        publish_source(repo, pin, manifest)
     print("Codex", pin["version"], receipt["files"]["codex"], folder/"codex")
 
 
@@ -365,6 +485,7 @@ def main():
     parser.add_argument("--ssh", action="store_true", help="Use existing GitHub SSH for Git fetches only")
     args = parser.parse_args()
     os.umask(0o077)
+    migrate_cache()
     CACHE.mkdir(parents=True, exist_ok=True)
     with (CACHE/".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)

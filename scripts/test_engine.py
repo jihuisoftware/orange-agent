@@ -1,6 +1,7 @@
 """Offline tests for stable selection, build receipts and failed updates."""
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -19,7 +20,9 @@ class EngineTests(unittest.TestCase):
         self.pin = json.loads(e.LOCK.read_text())["codex"]
         lock = root/"engines.lock"
         lock.write_bytes(e.LOCK.read_bytes())
-        self.enterContext(patch.multiple(e, CACHE=root, LOCK=lock))
+        self.enterContext(patch.multiple(e, CACHE=root/"cache", OLD_CACHE=root/"old",
+                                         SOURCE=root/"source", PATCHES=root/"patches", LOCK=lock))
+        e.CACHE.mkdir()
 
     def test_latest_is_numeric_and_dereferences_annotated_tags(self):
         lines = [char*40+"\trefs/tags/rust-v"+version for char, version in [
@@ -45,7 +48,7 @@ class EngineTests(unittest.TestCase):
         (folder/"codex").chmod(0o700)
         record = dict(build_id="cache", files={p.name:e.digest(p) for p in folder.iterdir()})
         e.atomic(folder/"build.json", record)
-        self.assertEqual(e.compile_engine(None, None, None, None, "cache", folder, None), record)
+        self.assertEqual(e.compile_engine(None, None, None, None, "cache", folder, None, {}), record)
         with self.assertRaises(ValueError):
             e.stage_engine(folder, "cache")
         record["tested_adapter"] = e.adapter_id()
@@ -56,6 +59,79 @@ class EngineTests(unittest.TestCase):
         (folder/"codex").write_text("changed")
         with self.assertRaises(ValueError):
             e.stage_engine(folder, "cache")
+
+    def test_migration_moves_cache_once_and_repairs_local_git_paths(self):
+        e.CACHE.rmdir()
+        (e.OLD_CACHE/"upstream.git").mkdir(parents=True)
+        cfg = e.OLD_CACHE/"cargo/git/checkouts/crate/rev/.git/config"
+        cfg.parent.mkdir(parents=True)
+        cfg.write_text(f"url = file://{e.OLD_CACHE}/cargo/git/db/crate")
+        inode = cfg.stat().st_ino
+        e.migrate_cache()
+        e.migrate_cache()
+        moved = e.CACHE/cfg.relative_to(e.OLD_CACHE)
+        self.assertEqual(moved.stat().st_ino, inode)
+        self.assertEqual(moved.read_text(), f"url = file://{e.CACHE}/cargo/git/db/crate")
+        self.assertFalse(e.OLD_CACHE.exists())
+
+    def test_reference_swap_preserves_edits_and_rolls_back_on_lock_failure(self):
+        repo = e.CACHE/"upstream.git"
+        subprocess.run(["git", "init", "-q", "--bare", repo], check=True)
+
+        def tree(data):
+            blob = e.output(*e.git(repo, "hash-object", "-w", "--stdin"), input=data)
+            return e.output(*e.git(repo, "mktree"), input=f"100644 blob {blob}\tfile\n")
+
+        old, new = tree("first"), tree("second")
+        manifest = {"schema": 1, "codex": {"commit": old}}
+        e.atomic(e.LOCK, manifest)
+        cached = e.CACHE/"sources"/old
+        cached.mkdir(parents=True)
+        (cached/"file").write_text("first")
+        e.publish_source(repo, manifest["codex"])
+        self.assertFalse(cached.exists())
+        pending = {"commit": new}
+        real_atomic = e.atomic
+
+        def fail_lock(path, value):
+            if path == e.LOCK:
+                raise OSError("lock unavailable")
+            real_atomic(path, value)
+
+        with patch.object(e, "materialize", lambda r, p, d: e.unpack(r, p["commit"], d)):
+            with patch.object(e, "atomic", side_effect=fail_lock), self.assertRaises(OSError):
+                e.publish_source(repo, pending, manifest)
+            self.assertEqual((e.SOURCE/"file").read_text(), "first")
+            (e.SOURCE/"file").write_text("my edit")
+            with self.assertRaisesRegex(ValueError, "Local changes"):
+                e.publish_source(repo, pending, manifest)
+            self.assertEqual((e.SOURCE/"file").read_text(), "my edit")
+            self.assertEqual(json.loads(e.LOCK.read_bytes()), manifest)
+            (e.SOURCE/"file").write_text("first")
+            e.publish_source(repo, pending, manifest)
+            self.assertEqual((e.SOURCE/"file").read_text(), "second")
+            self.assertEqual(json.loads(e.LOCK.read_bytes())["codex"], pending)
+
+    def test_patch_order_and_cache_key(self):
+        e.PATCHES.mkdir()
+        def change(before, after):
+            return f"--- a/test\n+++ b/test\n@@ -1 +1 @@\n-{before}\n+{after}\n"
+        (e.PATCHES/"02.patch").write_text(change("two", "three"))
+        (e.PATCHES/"01.patch").write_text(change("one", "two"))
+        work = e.CACHE/"build"
+        (work/"codex-rs").mkdir(parents=True)
+        for name in ("LICENSE", "NOTICE", "codex-rs/Cargo.toml", "codex-rs/Cargo.lock",
+                     "codex-rs/rust-toolchain.toml"):
+            (work/name).touch()
+        (work/"test").write_text("one\n")
+        patches = e.patch_set()
+        e.apply_patches(work, patches)
+        self.assertEqual((work/"test").read_text(), "three\n")
+        with patch.object(e, "output", return_value="test"):
+            def identity(files):
+                return e.cache_id(self.pin, {}, work, files)
+            self.assertNotEqual(identity(patches), identity({}))
+            self.assertNotEqual(identity(patches), identity(dict(patches, **{"02.patch": b"changed"})))
 
     def test_failed_check_never_moves_the_lock(self):
         old = e.LOCK.read_bytes()

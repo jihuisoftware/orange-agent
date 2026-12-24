@@ -2,6 +2,17 @@
 
 本机开发目标为 Apple Silicon macOS。默认 Orange 路径无需安装引擎。Codex 在独立进程中执行，Orange 管理授权、上下文、预算、取消和结果提交。桌面只接纳编译时指定的程序摘要。运行时路径无法改变这个摘要。
 
+## 目录
+
+| 路径（相对 Orange 根目录） | 用途 |
+|---|---|
+| `engines/codex/source/codex-rs/` | 可在 IDE 直接打开的上游 Rust 源码。先看 `cli/src/main.rs`、`app-server/src/` 和 `core/src/`。 |
+| [engines/codex/patches/](patches/README.md) | 经审阅的定制补丁，随 Orange 提交。 |
+| `.local/engines/codex/` | 独立工具链、Git 对象、依赖、构建产物和暂存目录。 |
+| [core/agent-adapter/](../../core/agent-adapter/src/) | Orange 维护的引擎接口、模型转接与权限校验。 |
+
+源码副本和缓存均由 Git 忽略。第一次运行引擎命令时，若只有旧的桌面缓存，会将它整体迁到根目录。若两处都有缓存则保留旧目录，使用根目录。迁移后已打开的终端需要重新载入下方的环境变量。
+
 ## 开发
 
 在 Orange 仓库根目录执行。首次构建需要 Git、Python 3.12、rustup、Xcode 和网络。检查还需要已准备的本机 Qwen2.5 0.5B CPU 模型与 Orange Rust 离线依赖。
@@ -14,10 +25,10 @@
 ./dev engine stage codex --offline
 ```
 
-- `fetch` 取出固定提交的只读参考副本。构建会从缓存的 Git 对象重新导出，不会读入参考项目目录里的改动。
-- `build` 使用[构建配置](engine.toml)和[源码锁](../engines.lock)。首次安装独立的最小 Rust 工具链。默认只用两个编译任务。Codex 的 Cargo 工作区独立于 Orange。缓存位于 `apps/desktop/.local/engines/codex/`，不进入版本库。
+- `fetch` 将固定提交导出到 `engines/codex/source/`，并核对文件、可执行位和符号链接。首次执行 `build` 或 `check` 也会自动准备源码。此目录用于阅读和搜索。实际编译使用独立的干净副本，只应用 `patches/` 中按名称排序的补丁。
+- `build` 使用[构建配置](engine.toml)和[源码锁](../engines.lock)。首次安装独立的最小 Rust 工具链。默认只用两个编译任务。Codex 的 Cargo 工作区独立于 Orange。已验证的 0.180.0 无补丁构建可在迁移后继续复用。
 - 官方发布提交的 Cargo.lock 可能还将工作区包标为 0.0.0。仅在构建副本替换这些占位版本，验证变更前后的摘要，再执行 `cargo build --locked`。V8 绑定源码取自上游锁定的 Git 提交，预编译 V8 静态库和绑定文件按该提交的 MODULE.bazel 核对。无需自行构建 Chromium。
-- 引擎源码、目标、Rust、SDK、编译器、配方和配置决定构建缓存。命中缓存时再次核对程序及许可摘要。适配器变化后需重新 `check`，不必重新编译引擎。
+- 引擎源码、补丁、目标、Rust、SDK、编译器、配方和配置决定构建缓存。命中缓存时再次核对程序及许可摘要。适配器变化后需重新 `check`，不必重新编译引擎。
 - `check` 运行本机模型问答、只读 MCP、未命中和停止调用。失败的候选不能进入 `stage` 或导出开发环境。仔细检查日志，未确认的调用不能当成已完成。
 - `stage` 只准备待嵌入 macOS 应用的目录。其中 `Helpers/codex` 与 `Resources/Licenses/Codex/` 对应应用的 Contents 子目录。未执行应用签名或分发。正式发布需先完成第三方许可清单和内层签名，绑定签名后的文件摘要，随后进行整包签名和独立安装验证。
 
@@ -31,6 +42,6 @@ flutter run -d macos --no-pub --dart-define=ORANGE_CODEX_PREVIEW=true
 
 ## 主动升级
 
-`./dev engine update codex` 查询官方仓库的数字稳定标签，解析带注释标签对应的提交，排除预发布版本和降级。核对上游版本，独立构建并通过本机检查后才原子替换源码锁。提交前审阅锁文件差异。已经运行的应用不受此命令影响。需要回退时恢复已审阅的旧锁并重新检查。普通 Orange 构建不会查询最新版本。
+`./dev engine update codex` 查询官方仓库的数字稳定标签，解析带注释标签对应的提交，排除预发布版本和降级。核对上游版本，独立构建并通过本机检查后才切换源码目录和源码锁。若本地参考副本有改动，将停止替换并保留改动。请先将修改保存到参考目录外，再运行 `fetch`。提交前审阅锁文件差异。已经运行的应用不受此命令影响。需要回退时恢复已审阅的旧锁后执行 `fetch` 和 `check`。普通 Orange 构建不会查询最新版本。
 
 `--offline` 要求本地已有源码、工具链和依赖。`--ssh` 只对该次 GitHub Git 操作使用本机已配置的 SSH，保持主机密钥校验。其余依赖通过原有官方 HTTPS 来源下载。独立测试命令为 `python3.12 -IB scripts/test_engine.py`。

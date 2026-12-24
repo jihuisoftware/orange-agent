@@ -5,3 +5,7 @@ binary = "codex"
 target = "aarch64-apple-darwin"
 profile = "dev-small"
 jobs = 2
+
+# Identical unpatched Cargo build before and after the cache relocation.
+[compatible_recipes]
+"24f98682324fd664fb2be2324bd335b5dee711a7d26958e1c9535de48a42da45" = "4439a0537695b8bded368b3b830bf5440184162eb4f44e40cbf89d633903b769"
