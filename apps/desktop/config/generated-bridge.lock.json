@@ -4,8 +4,8 @@
   "source_sha256": {
     "crates/desktop-bridge/build.rs": "77cefd2ef8b7ea833d8b192eda29405c19419a81afcfe8fbcc00097a69685def",
     "scripts/shared_inputs.py": "12178b96a8c04a72122b5fb71d0c10af77048bfa39a3aca35816c58292225b9f",
-    "config/orange-network.lock.json": "8c51dc45c9cf7ea0920bd1b2797377e2c4abb733cf3b322f77b372adca11d091",
-    "config/runtime.lock.json": "72c52747944d6ad0ed4d091d616676d5fedcd5bd57097a9c1c91d46cce315b7b",
+    "config/orange-network.lock.json": "e1c3912fdde9452e924bc13e39b71c6bf53d5826bde5aa0e15cc69cd68633dcc",
+    "config/runtime.lock.json": "d3bbfdaed75434a4f7bfca5bb9a2a1a0cb27b436f356f91661186ad759589f5a",
     "config/bridge-tools.lock.json": "5c8f363e2d1b3b5e0b6ad8fdd43503aa82d166d42b0367f8aa8f537c2c590b2e",
     "crates/desktop-bridge/Cargo.toml": "603e0ea0b942c5b82c38af3d84241ab38771af31ba6e04a6dce644da93fa7a92",
     "crates/desktop-bridge/rust-toolchain.toml": "da14ef633977768244c8092c4907126ba7bfa25e790f114294b982fb8c8703aa",

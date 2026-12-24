@@ -4,7 +4,7 @@
 
 ## 启用
 
-1. 准备已核验的本机模型和配套 Flutter / Rust 工具链。当前验证版本为 `codex-cli 0.178.0-alpha.5`。在启动 Flutter 的终端设置 `ORANGE_CODEX_BIN` 为独立 CLI 的绝对路径，程序会核对 [SHA-256](../../../core/agent-adapter/src/codex.rs)。版本字符串相同但内容不同也会拒绝运行。
+1. 按[引擎构建说明](../../../engines/codex/README.md)准备稳定版 Codex 并通过本机检查。版本以[源码锁](../../../engines/engines.lock)为准。使用 `./dev engine env codex --offline` 导出经过检查的路径和编译时摘要，禁止从 PATH 自动选择 CLI。
 2. 在已有桌面开发启动命令中加入 `--dart-define=ORANGE_CODEX_PREVIEW=true`。例如在已配置工具环境的 `apps/desktop/apps/desktop` 下执行 `flutter run -d macos --no-pub --dart-define=ORANGE_CODEX_PREVIEW=true`。
 3. 打开临时对话，选择本机，在新对话里开启“Codex 引擎预览”。每次只提交当前问题。引擎不接收对话历史、附件、工作区路径、长期记忆或其他设备的任务。切换设备或关闭会话会重置选择。失败不会自动重发或改用其他引擎。
 
@@ -46,10 +46,12 @@
 
 ## 本地验证
 
-在仓库根目录使用锁定的工具链和已有 0.5B CPU 测试模型。开发检查脚本不下载 CLI 或权重。
+在仓库根目录使用锁定的工具链和已有 0.5B CPU 测试模型。先执行 `./dev engine check codex`。下方桌面检查脚本使用已经通过检查的 CLI，不下载权重。切换共享 Runtime 版本后，如已准备的开发模型助手与新锁不匹配，请用原固定后端重新执行 `apps/desktop/scripts/prepare-model-bundle.py`。不要绕过指纹校验。
+
+Apple Silicon 本机已验证 0.180.0 的独立构建、临时项目两进程恢复、运行中取消和隔离复测。当前使用 dev-small，开发程序约 1 GiB。链接器提示异常展开表较大，部分符号未能剥离。发布体积和分发签名仍需另行验证。
 
 ```sh
-export ORANGE_CODEX_BIN="$(command -v codex)"
+engine_env="$(./dev engine env codex --offline)" && eval "$engine_env"
 cargo test --offline --locked -p orange-agent-adapter --lib
 python3.12 -IB scripts/check_agent_adapter.py
 cargo build --offline --locked -p orange-model-runtime --bin orange-model-host
@@ -78,6 +80,6 @@ python3.12 -B apps/desktop/scripts/check-chat.py --codex \
 
 ## 发行前
 
-代码仓库不附带现有编辑器或其扩展中的二进制文件。正式内置前须独立选定并构建可分发的 [Codex 开源源码](https://github.com/openai/codex)，锁定构建产物，逐平台实测与签名。按实际分发内容附上 Apache 2.0、原始 NOTICE、修改说明及第三方许可，单独审核模型及服务条款。开发机 CLI 的通过记录不代表发行资格。
+代码仓库不附带现有编辑器或其扩展中的二进制文件。已提供独立构建和暂存入口。正式内置前须复核可分发内容，逐平台实测与签名。按实际分发内容附上 Apache 2.0、原始 NOTICE、修改说明及第三方许可，单独审核模型及服务条款。开发机 CLI 的通过记录不代表发行资格。
 
 尚未验证复杂工程中的自主拆分与跨文件重构。

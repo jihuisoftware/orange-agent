@@ -61,10 +61,17 @@ void main(List<String> args) async {
             RegExp(r'^[0-9a-f]{64}$').hasMatch(digest))) {
       throw StateError('Model bundle fingerprint verification failed');
     }
+    final enginePin = Platform.environment['ORANGE_CODEX_BUILD_SHA256'];
+    if (enginePin != null && !RegExp(r'^[a-f0-9]{64}$').hasMatch(enginePin)) {
+      throw StateError('Invalid Codex build digest');
+    }
     await FlutterRustBridgeNativeAssetsBuilder(
       cratePath: '../../crates/desktop-bridge',
       extraCargoBuildArgs: ['--locked'],
-      extraCargoEnvironmentVariables: {'ORANGE_MODEL_BUNDLE_SHA256': digest},
+      extraCargoEnvironmentVariables: {
+        'ORANGE_MODEL_BUNDLE_SHA256': digest,
+        'ORANGE_CODEX_BUILD_SHA256': ?enginePin,
+      },
     ).run(input: input, output: output);
   });
 }
