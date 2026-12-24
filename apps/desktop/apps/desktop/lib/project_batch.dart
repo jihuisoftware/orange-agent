@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import 'chat_gateway.dart';
+import 'codex_repair_loop.dart';
 import 'mission_review.dart';
 import 'src/rust/api/collaboration.dart';
 import 'project_suggestion.dart';
@@ -23,12 +24,14 @@ class ProjectBatch extends StatefulWidget {
     required this.paths,
     required this.rejected,
     required this.onDraft,
+    this.onAgent,
   });
   final ChatGateway gateway;
   final ProjectRepairRequest task;
   final List<String> paths;
   final bool rejected;
   final ValueChanged<RepairDraft> onDraft;
+  final ValueChanged<CodexRepairPlan>? onAgent;
   @override
   State<ProjectBatch> createState() => _BatchState();
 }
@@ -43,7 +46,7 @@ class _BatchState extends State<ProjectBatch> with WidgetsBindingObserver {
   bool busy = false, pausing = false, generating = false;
   String? message, request;
   int? correction;
-  String revised = '';
+  String revised = '', objective = '';
   bool live(int n) => mounted && n == epoch;
   bool get canPlan => widget.paths.length >= 2 && widget.paths.length <= 6;
   bool validGoal(String value) =>
@@ -69,6 +72,7 @@ class _BatchState extends State<ProjectBatch> with WidgetsBindingObserver {
     }
     comparisons = null;
     plan = null;
+    objective = "";
     excerpts = [];
     originals = [];
     goals = [];
@@ -108,10 +112,19 @@ class _BatchState extends State<ProjectBatch> with WidgetsBindingObserver {
     List<CodexRepairChoice> choices = const [],
     String? model,
     String? ticket,
+    String? goal,
   }) => codexRepairBatch(
     handle: widget.gateway.handle,
     command: CodexRepairCommand(
-      context: widget.task,
+      context: goal == null
+          ? widget.task
+          : ProjectRepairRequest(
+              scope: widget.task.scope,
+              project: widget.task.project,
+              session: widget.task.session,
+              reviewed: widget.task.reviewed,
+              objective: goal,
+            ),
       action: action,
       revision: plan?.revision ?? '',
       choices: choices,
@@ -138,6 +151,7 @@ class _BatchState extends State<ProjectBatch> with WidgetsBindingObserver {
       clear(widget.gateway);
       setState(() {
         message = switch (code) {
+          'AGENT_AMBIGUOUS' || 'AGENT_SCOPE' => repairStop(e),
           'PROJECT_GOAL_BUDGET' => '已达调用上限。请核对已保存的计划。',
           'CHAT_MODEL_CHANGED' => '模型与原计划不同，请重新连接原模型。',
           'MODEL_NOT_CONFIGURED' || 'TXT_MODEL_UNAVAILABLE' => '请先连接本机通用模型。',
@@ -157,8 +171,16 @@ class _BatchState extends State<ProjectBatch> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> inspect(int n) async {
-    final saved = await command('load');
+  Future<void> inspect(int n, {bool analyze = false}) async {
+    var saved = await command('load');
+    if (!live(n)) return;
+    final preview = saved == null && analyze;
+    if (preview) {
+      saved = await command('plan', goal: objective.trim());
+      if (saved == null || saved.used != 0 || saved.revision.isNotEmpty) {
+        throw StateError('invalid preview');
+      }
+    }
     if (!live(n)) return;
     if (saved?.stale == true) {
       plan = saved;
@@ -166,7 +188,7 @@ class _BatchState extends State<ProjectBatch> with WidgetsBindingObserver {
     }
     final selected =
         saved?.steps.map((s) => s.choice.path).toList() ?? widget.paths;
-    if (selected.length < 2 || selected.length > 6) {
+    if (selected.isEmpty || selected.length > 6) {
       message = '当前项目没有已保存的计划。勾选 2 至 6 个文件即可分步修复。';
       return;
     }
@@ -200,7 +222,11 @@ class _BatchState extends State<ProjectBatch> with WidgetsBindingObserver {
     goals = [
       for (final (i, _) in next.indexed) saved?.steps[i].choice.goal ?? '',
     ];
-    plan = saved;
+    plan = preview ? null : saved;
+    if (preview) {
+      message = '已定位 ${next.length} 个函数。逐步核对目标后保存，尚未调用模型。';
+      return;
+    }
     correction = null;
     if (saved != null) message = '已核对文件和原任务。仅恢复进度，未调用模型或恢复写入批准。';
   }
@@ -456,6 +482,28 @@ class _BatchState extends State<ProjectBatch> with WidgetsBindingObserver {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (excerpts.isEmpty &&
+            !busy &&
+            saved == null &&
+            widget.paths.isEmpty &&
+            widget.onAgent != null) ...[
+          TextFormField(
+            key: const ValueKey('agent-objective'),
+            initialValue: objective,
+            decoration: const InputDecoration(
+              labelText: '本机 Codex 修复需求',
+              hintText: '描述预期行为或指定函数名',
+            ),
+            onChanged: (v) => setState(() => objective = v),
+          ),
+          FilledButton.tonalIcon(
+            onPressed: validGoal(objective)
+                ? () => run((n) => inspect(n, analyze: true))
+                : null,
+            icon: const Icon(Icons.manage_search),
+            label: const Text('分析测试依赖，预览修复步骤'),
+          ),
+        ],
         if (excerpts.isEmpty && !busy && saved == null)
           OutlinedButton.icon(
             key: const ValueKey('batch-open'),
@@ -484,6 +532,22 @@ class _BatchState extends State<ProjectBatch> with WidgetsBindingObserver {
               onPressed: goals.every(validGoal) ? () => run(save) : null,
               child: const Text('保存计划，不运行'),
             ),
+          if (!busy &&
+              saved != null &&
+              widget.onAgent != null &&
+              saved.steps.every(
+                (s) => s.phase == 'ready' || s.phase == 'proposed',
+              )) ...[
+            Text(
+              '仅本机运行。最多再调用 ${saved.budget - saved.used} 次，使用已选函数预览和失败断言。仅简单表达式可自动隔离复测，失败时按断言修订，写入仍需单独批准。',
+            ),
+            FilledButton.icon(
+              key: const ValueKey('agent-auto'),
+              icon: const Icon(Icons.play_arrow),
+              onPressed: () => widget.onAgent!(saved),
+              label: const Text('批准本机修复与隔离复测'),
+            ),
+          ],
           if (!busy && saved != null)
             if (index < 0) ...[
               if (saved.steps.length == 2) ...[

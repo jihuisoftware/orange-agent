@@ -311,3 +311,102 @@ pub(crate) async fn confirm(handle: String, id: String, proof: String) -> Result
     })
     .await
 }
+
+// No bearer credentials, peer details, approval tokens, project paths or
+// order controls are visible to Codex. Native authorization stays downstream.
+async fn deferred(handle: &str, text: &str, limit: usize) -> Result<String> {
+    use orange_agent_adapter::{AdapterError, Engine};
+    if text.trim().is_empty() || text.len() > limit || text.contains('\0') {
+        return Err(failure("CHAT_LIMIT"));
+    }
+    let h = handle.to_owned();
+    crate::actor::call(h.clone(), move |registry, _| {
+        registry.current(&h)?;
+        Ok(())
+    })
+    .await?;
+    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let _lease = SLOTS.try_acquire().map_err(|_| failure("ROUTE_BUSY"))?;
+    let issued = Engine::Codex
+        .deferred_text(text)
+        .await
+        .map_err(|error| match error {
+            AdapterError::Unavailable => failure("CODEX_UNAVAILABLE"),
+            _ => failure("CODEX_UNCONFIRMED"),
+        })?;
+    if issued != text {
+        return Err(protocol_error());
+    }
+    Ok(issued)
+}
+
+pub(crate) async fn codex_device(
+    handle: String,
+    peer: String,
+    text: String,
+    limit: u32,
+) -> Result<crate::api::owned_node::OwnedReview> {
+    budget(limit)?;
+    let request = deferred(&handle, &text, 3000).await?;
+    owned_node::review_limited(handle, peer, request, limit).await
+}
+
+use crate::api::personal_order::{OrderDraft, OrderOffer};
+fn check_deferred_order(draft: &OrderDraft) -> Result<()> {
+    if draft.consent_to_upload
+        || draft.selection_id.is_some()
+        || draft.extension_transfer.is_some()
+        || !matches!(draft.network_scope.as_deref(), Some("public" | "friends"))
+        || !(1..=4096).contains(&draft.output_limit)
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
+pub(crate) async fn codex_shared(
+    handle: String,
+    reference: String,
+    mut draft: OrderDraft,
+) -> Result<Vec<OrderOffer>> {
+    check_deferred_order(&draft)?;
+    draft.prompt = deferred(&handle, &draft.prompt, 8192).await?;
+    super::personal_order::discover(handle, reference, draft).await
+}
+
+#[cfg(test)]
+mod deferred_tests {
+    use super::*;
+    #[test]
+    fn offers_cannot_be_turned_into_upload_or_extension_consent() {
+        let mut draft = OrderDraft {
+            additional_regions: None,
+            preference: None,
+            network_scope: Some("public".into()),
+            extension_transfer: None,
+            selection_id: None,
+            user_id: "u".into(),
+            owner_id: "o".into(),
+            budget_id: "b".into(),
+            model_version: "model".into(),
+            model_sha256: "a".repeat(64),
+            region: "local".into(),
+            prompt: "question".into(),
+            output_limit: 256,
+            ceiling: "10".into(),
+            consent_to_upload: false,
+        };
+        assert!(check_deferred_order(&draft).is_ok());
+        draft.network_scope = None;
+        assert!(check_deferred_order(&draft).is_err());
+        draft.network_scope = Some("friends".into());
+        assert!(check_deferred_order(&draft).is_ok());
+        draft.consent_to_upload = true;
+        assert!(check_deferred_order(&draft).is_err());
+        draft.consent_to_upload = false;
+        draft.extension_transfer = Some("tool".into());
+        assert!(check_deferred_order(&draft).is_err());
+        draft.extension_transfer = None;
+        draft.selection_id = Some("prior".into());
+        assert!(check_deferred_order(&draft).is_err());
+    }
+}

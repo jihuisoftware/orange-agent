@@ -95,6 +95,8 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
   bool deleting = false;
   bool remoteOpen = false;
   bool pauseRepair = false;
+  CodexRepairLoop? agentLoop;
+  final List<String> agentTrace = [];
   String? repairTask;
   bool autoRoles = false, pauseAfterRole = false;
   String? attemptedRevision;
@@ -117,6 +119,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
 
   int advanceEpoch() {
     forgetGit();
+    agentTrace.clear();
     return ++epoch;
   }
 
@@ -228,6 +231,8 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
   }
 
   void release(String handle, {bool keepReference = false}) {
+    agentLoop?.stop();
+    agentLoop = null;
     advanceEpoch();
     timer?.cancel();
     expiry?.cancel();
@@ -1094,6 +1099,101 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> runAgent(CodexRepairPlan approved) async {
+    final initial = result, project = linkedProject, link = session;
+    if (project == null ||
+        link == null ||
+        initial == null ||
+        !_scoped(initial) ||
+        busy != null ||
+        confirming ||
+        plan != null) {
+      return;
+    }
+    var lastReport = initial;
+    final git = comparison;
+    final ticket = advanceEpoch();
+    timer?.cancel();
+    expiry?.cancel();
+    final loop = CodexRepairLoop(
+      gateway: ChatGateway(widget.handle),
+      plan: approved,
+      git: git,
+      task: ProjectRepairRequest(
+        scope: scope,
+        project: project,
+        session: link.id,
+        reviewed: initial.fingerprint,
+        objective: '',
+      ),
+      status: (s) {
+        if (live(ticket)) {
+          setState(() {
+            agentTrace.add(s);
+            busy = s;
+          });
+        }
+      },
+      onReport: (report) {
+        if (!live(ticket)) return;
+        lastReport = report;
+        agentTrace.add(
+          report.phase == 'proposed'
+              ? '复测结果 · ${report.recheckedPassed} 通过，${report.recheckedFailed} 失败'
+              : '复测未通过，原始文件未写入',
+        );
+      },
+    );
+    setState(() {
+      if (git != null) agentTrace.add('Git · 每步核对 HEAD 与当前文件差异');
+      agentTrace.add('本机工具 · 读取获准片段、MCP 搜索、隔离编译与测试。没有写入权限。');
+      reviewed.clear();
+      confirming = false;
+      agentLoop = loop;
+      result = null;
+      note = null;
+      busy = '正在核对授权、模型和剩余预算';
+    });
+    try {
+      final verified = await loop.run();
+      if (!live(ticket)) return;
+      setState(() {
+        result = verified;
+        note = verified.phase == 'proposed'
+            ? '已隔离复测 ${loop.runs} 次，调用 ${loop.plan.used}/${loop.plan.budget} 次。请审阅差异，原件尚未写入。'
+            : '复测仍有失败。请核对测试与本机草稿，未写入原件。';
+      });
+      monitor(ticket, verified.fingerprint);
+    } catch (e) {
+      if (!live(ticket)) return;
+      // Only restore a previously displayed read-only report after the
+      // native host has rechecked the same live session and file snapshot.
+      try {
+        final fresh = await issue('validate', hash: lastReport.fingerprint);
+        if (!live(ticket)) return;
+        if (fresh.fingerprint == lastReport.fingerprint &&
+            const {'checked', 'unresolved'}.contains(fresh.phase)) {
+          setState(() => result = fresh);
+          monitor(ticket, fresh.fingerprint);
+        }
+      } catch (_) {
+        // Stale or interrupted sessions must be re-opened explicitly.
+      }
+      if (live(ticket)) {
+        setState(
+          () => note = result == null ? '无法确认项目状态，请重新核对目录和测试。' : repairStop(e),
+        );
+      }
+    } finally {
+      if (live(ticket)) {
+        setState(() {
+          agentLoop = null;
+          busy = null;
+        });
+      }
+    }
+  }
+
   Future<void> run(String op, {String? patch}) async {
     if (session == null || busy != null) return;
     final write = op == 'apply' || op == 'rollback';
@@ -1721,7 +1821,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
           title: Text('原始诊断与检查范围 · ${r.paths.length} 个文件'),
           children: [
             SelectableText(
-              '${r.diagnostics}\n${r.paths.join("\n")}\n${r.fingerprint}',
+              '${visibleDiagnostics(r)}\n${r.paths.join("\n")}\n${r.fingerprint}',
             ),
           ],
         ),
@@ -1972,6 +2072,18 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
           ),
         ],
         if (note != null) Text(note!, key: const ValueKey('desk-notice')),
+        if (agentTrace.isNotEmpty)
+          ExpansionTile(
+            key: const ValueKey('agent-trace'),
+            title: const Text('查看修复过程'),
+            children: [
+              for (final (i, entry) in agentTrace.indexed)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text('${i + 1}. $entry'),
+                ),
+            ],
+          ),
         if (syncFailures >= 3 &&
             plan?.schedule?.state == 'syncing' &&
             busy == null &&
@@ -2091,6 +2203,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
                 handle: widget.handle,
                 scope: scope,
                 onPreview: (payload) => run('patch_set', patch: payload),
+                onAgent: plan == null ? runAgent : null,
               ),
             ],
             if (link.coder &&

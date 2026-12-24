@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/chat_gateway.dart';
 import 'package:orange_desktop/project_batch.dart';
+import 'package:orange_desktop/codex_repair_loop.dart';
 import 'package:orange_desktop/src/rust/api/checks.dart';
 import 'package:orange_desktop/src/rust/api/host.dart';
 import 'package:orange_desktop/src/rust/api/studio.dart';
@@ -45,6 +46,20 @@ class Api implements RustLibApi {
   bool saved = true;
   int revision = 0;
   int tickets = 0;
+  @override
+  Future<ProjectGitView> crateApiChecksInspectProjectHead({
+    required String handle,
+    required HostWorkspaceRef scope,
+    required String session,
+  }) async => const ProjectGitView(head: 'new', files: [], patch: '');
+  @override
+  Future<void> crateApiChatCancelLocalChat({
+    required String handle,
+    required String requestId,
+  }) async {
+    expect(requestId, 'ticket-1');
+    log.add('cancel');
+  }
 
   @override
   Future<ModelConnectionView> crateApiHostCurrentModelConnection({
@@ -170,6 +185,56 @@ void main() {
     await t.tap(button);
     await t.pump();
   }
+
+  CodexRepairLoop driver({ProjectGitView? git}) => CodexRepairLoop(
+    gateway: const ChatGateway('handle'),
+    task: task,
+    git: git,
+    status: (_) {},
+    plan: CodexRepairPlan(
+      revision: 'r0',
+      used: api.steps.fold<int>(0, (v, s) => v + s.attempts),
+      budget: 4,
+      steps: List.of(api.steps),
+      stale: false,
+    ),
+  );
+
+  test('Codex cannot continue after Git HEAD changes', () async {
+    await expectLater(
+      driver(
+        git: const ProjectGitView(head: 'old', files: [], patch: ''),
+      ).run(),
+      throwsStateError,
+    );
+    expect(api.tickets, 0);
+    expect(api.log, isEmpty);
+  });
+
+  test(
+    'Codex never redispatches a pending claim or retries a prior failure',
+    () async {
+      for (final phase in ['unconfirmed', 'invalid']) {
+        api.steps[0] = step(0, phase);
+        await expectLater(driver().run(), throwsStateError);
+      }
+      expect(api.tickets, 0);
+      expect(api.log, isEmpty);
+    },
+  );
+
+  test('Codex stops before tools can consume a late candidate', () async {
+    api.hold = Completer<void>();
+    final agent = driver();
+    final result = expectLater(agent.run(), throwsStateError);
+    await Future<void>.delayed(Duration.zero);
+    expect(api.log, ['step']);
+    agent.stop();
+    api.hold!.complete();
+    await result;
+    expect(api.log, ['step', 'cancel']);
+    expect(api.tickets, 1);
+  });
 
   testWidgets('a new selection is split by file, saving never starts a turn', (
     t,

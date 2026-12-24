@@ -464,6 +464,10 @@ class _LocalAgentShellState extends State<LocalAgentShell>
           PersonalSection.chat,
           child: ChatPanel(
             key: ValueKey(widget.host.handle),
+            onSharedTask: (source, codex) {
+              PersonalNavigation.jumpTo(context, PersonalSection.account);
+              accountPanel.currentState?.showSharedOrder(source, codex: codex);
+            },
             gateway: ChatGateway(widget.host.handle),
             memory: memory.chatReference,
             toMemory: (question, answer) {

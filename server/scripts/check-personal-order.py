@@ -50,7 +50,11 @@ def main():
     cli.add_argument("--settle-purchase", action="store_true", help="Desktop purchase of public capacity, disputes, provider credit release, remaining refund and statement in the disposable trial")
     cli.add_argument("--order-desktop",type=Path,help="Desktop source tree for the --first-order or --settle-purchase private TLS bridge check")
     cli.add_argument("--order-bridge",type=Path,help="Native development library for this desktop commit")
+    cli.add_argument("--codex", action="store_true", help="Use a verified local Codex build for the disposable desktop shared model request")
     args=cli.parse_args()
+    if args.codex and not (args.first_order and args.order_desktop and args.order_bridge and
+                           os.environ.get("ORANGE_CODEX_BIN") and os.environ.get("ORANGE_CODEX_BUILD_SHA256")):
+        cli.error("--codex requires the local engine environment and desktop --first-order fixture")
     if args.index_clusters and not args.regional_indexes:
         cli.error("--index-clusters requires --regional-indexes")
     if args.regional_indexes and not args.regions:
@@ -131,6 +135,9 @@ def main():
             if urlsplit(json.loads(finance.read_bytes())["issuer"]).hostname not in ("localhost", "127.0.0.1", "::1"):
                 raise ValueError("Local finance identity required")
             env["ORANGE_TEST_OIDC_CONFIG_FILE"]=str(finance)
+        if args.codex:
+            env.update(ORANGE_CODEX_BIN=os.environ["ORANGE_CODEX_BIN"],
+                       ORANGE_CODEX_BUILD_SHA256=os.environ["ORANGE_CODEX_BUILD_SHA256"])
         if args.order_desktop:
             env.update(ORANGE_FIRST_DESKTOP=str(args.order_desktop.resolve(strict=True)),ORANGE_FIRST_BRIDGE=str(args.order_bridge.resolve(strict=True)))
         if args.review_desktop:

@@ -38,8 +38,8 @@ class PersonalAccountAreaState extends State<PersonalAccountArea> {
       _funds.currentState?.openScope(scope);
   void showActivity() => _activity.currentState?.showActivity();
   void showCheckout() => _checkout.currentState?.showCheckout();
-  void showSharedOrder(SharedTaskSource source) =>
-      _orders.currentState?.showOrder(source: source);
+  void showSharedOrder(SharedTaskSource source, {bool codex = false}) =>
+      _orders.currentState?.showOrder(source: source, codex: codex);
   void showOrder() => _orders.currentState?.showOrder();
   bool get orderInUse => _orders.currentState?.hasSession ?? false;
   PersonalIdentity? get visibleIdentity =>

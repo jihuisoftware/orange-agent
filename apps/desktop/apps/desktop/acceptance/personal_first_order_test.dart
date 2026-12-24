@@ -7,6 +7,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show ExternalLibrary;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/src/rust/api/host.dart' as host;
+import 'package:orange_desktop/src/rust/api/gateway.dart'
+    show codexSharedOffers;
 import 'package:orange_desktop/src/rust/api/personal_jobs.dart' show JobLogin;
 import 'package:orange_desktop/src/rust/api/personal_order.dart';
 import 'package:orange_desktop/src/rust/api/personal_supply.dart';
@@ -342,11 +344,10 @@ void main() {
         consentToUpload: chosen != null,
         selectionId: chosen,
       );
-      Future<List<OrderOffer>> search() => discoverScopedTextOffers(
-        handle: h,
-        pairingHandle: pairing,
-        draft: draft(),
-      );
+      final codex = Platform.environment.containsKey('ORANGE_CODEX_BIN');
+      final discover = codex ? codexSharedOffers : discoverScopedTextOffers;
+      Future<List<OrderOffer>> search() =>
+          discover(handle: h, pairingHandle: pairing, draft: draft());
       if (settle) {
         final prior = await search();
         expect(prior.map((o) => o.region), ['us', 'jp']);
@@ -371,6 +372,11 @@ void main() {
         await readSignal('retry-match');
       }
       final matchesNow = await search();
+      if (codex) {
+        stdout.writeln(
+          'CODEX_SHARED offers=${matchesNow.length} source=${draft().networkScope}',
+        );
+      }
       if (settle) {
         expect(matchesNow.map((o) => o.region), ['jp', 'us']);
         expect(matchesNow.last.inputPrice, '3500');

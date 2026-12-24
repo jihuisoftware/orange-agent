@@ -1,0 +1,348 @@
+//! Test-directed planning. The paired runner supplies fingerprints, never
+//! instructions. Resolve them against the same re-opened suite and draft.
+use super::*;
+
+fn name(line: &str) -> Option<&str> {
+    let (prefix, _) = line.split_once('(')?;
+    let (ty, name) = prefix.trim().rsplit_once(' ')?;
+    (!ty.is_empty()
+        && !name.is_empty()
+        && name.bytes().all(|c| c == b'_' || c.is_ascii_alphanumeric()))
+    .then_some(name)
+}
+
+// Restrict evidence to a single conventional test declaration. In particular
+// never borrow an assertion from a following test when the first one is empty.
+fn test_rows(text: &str) -> impl Iterator<Item = (&str, &str)> {
+    text.split_inclusive('\n')
+        .scan(0usize, |offset, line| {
+            let start = *offset;
+            *offset += line.len();
+            Some((line, start))
+        })
+        .filter_map(|(line, at)| {
+            let line = line.trim_start();
+            if !line.starts_with("test(") && !line.starts_with("testWidgets(") {
+                return None;
+            }
+            let tail = &text[at..];
+            let tail = &tail[..tail.floor_char_boundary(4096)];
+            let (block, _) = tail.split_once("});")?;
+            if block.lines().skip(1).any(|row| {
+                row.trim_start().starts_with("test(")
+                    || row.trim_start().starts_with("testWidgets(")
+            }) {
+                return None;
+            }
+            test_row(block)
+        })
+}
+
+fn test_row(row: &str) -> Option<(&str, &str)> {
+    let row = row.trim();
+    let test = row
+        .strip_prefix("test(")
+        .or_else(|| row.strip_prefix("testWidgets("))?
+        .trim_start();
+    let quote = test.chars().next().filter(|c| matches!(c, '\'' | '"'))?;
+    let (title, body) = test[1..].split_once(quote)?;
+    let body = body.trim_start().strip_prefix(',')?;
+    if title.is_empty()
+        || title.len() > 100
+        || !safe_text(title)
+        || sensitive(title)
+        || !body.contains("expect(")
+    {
+        return None;
+    }
+    Some((title, body))
+}
+
+fn calls(body: &str, symbol: &str) -> bool {
+    body.match_indices(symbol).any(|(pos, _)| {
+        !body[..pos].ends_with(|c: char| c.is_alphanumeric() || c == '_')
+            && body[pos + symbol.len()..].trim_start().starts_with('(')
+    })
+}
+
+/// Only suggest uniquely identifiable declarations directly referenced by a
+/// test or the user's objective. The editable preview carries no authority.
+pub(super) fn plan(files: &Files, objective: &str) -> Result<View> {
+    if !goal_valid(objective) {
+        return Err(invalid());
+    }
+    let tests: Vec<_> = files
+        .iter()
+        .filter(|(p, _)| scope::test(p))
+        .flat_map(|(_, body)| test_rows(body))
+        .take(512)
+        .collect();
+    let mut choices = vec![];
+    for (path, body) in files
+        .iter()
+        .filter(|(p, b)| scope::editable(p) && b.len() <= project_schema::FILE_LIMIT)
+    {
+        let mut matches = vec![];
+        for line in body[..body.floor_char_boundary(1800)]
+            .lines()
+            .map(str::trim)
+            .filter(|l| original_valid(l))
+        {
+            let Some(symbol) = name(line) else { continue };
+            if body.matches(line).count() != 1 {
+                continue;
+            }
+            let explicit = objective
+                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                .any(|w| w == symbol);
+            let evidence = tests.iter().filter(|(_, row)| calls(row, symbol)).count();
+            if explicit || evidence > 0 {
+                matches.push((explicit, line));
+            }
+        }
+        let explicit = matches.iter().any(|m| m.0);
+        matches.retain(|m| m.0 == explicit);
+        if matches.len() > 1 {
+            return Err(failure("AGENT_AMBIGUOUS"));
+        }
+        if let Some((_, line)) = matches.first() {
+            choices.push(Choice {
+                path: path.clone(),
+                sha256: digest(body),
+                before: line.to_string(),
+                goal: objective.to_string(),
+            });
+        }
+    }
+    if choices.is_empty() || choices.len() > MAX {
+        return Err(failure("AGENT_SCOPE"));
+    }
+    Batch::new(String::new(), String::new(), &choices, files)?.view(String::new(), files, false)
+}
+
+// No strings, calls, imports, member access, assignment, comments or new
+// identifiers in automatically tested expressions. Other drafts stay manual.
+fn bounded(before: &str, after: &str) -> bool {
+    let Some((_, params)) = before.split_once('(') else {
+        return false;
+    };
+    let Some((params, _)) = params.split_once(')') else {
+        return false;
+    };
+    let mut allowed = BTreeSet::from(["true", "false", "null"]);
+    for p in params.split(',') {
+        let mut parts = p.split_whitespace();
+        if !matches!(parts.next(), Some("int" | "num" | "bool" | "double")) {
+            return false;
+        }
+        let Some(param) = parts.next() else {
+            return false;
+        };
+        if parts.next().is_some()
+            || !param
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'_')
+        {
+            return false;
+        }
+        allowed.insert(param);
+    }
+    let Some((_, expr)) = after.split_once("=>") else {
+        return false;
+    };
+    let Some(body) = expr.trim().strip_suffix(';') else {
+        return false;
+    };
+    if body.trim().is_empty()
+        || ["++", "--", "//", "/*", "*/", "=>"]
+            .iter()
+            .any(|s| body.contains(s))
+    {
+        return false;
+    }
+    let ops = "+-*/%~!?:<>|&^ ";
+    let reduced = body
+        .replace("==", " ")
+        .replace("!=", " ")
+        .replace(">=", " ")
+        .replace("<=", " ");
+    reduced
+        .split(|c| ops.contains(c))
+        .all(|s| s.is_empty() || allowed.contains(s) || s.bytes().all(|b| b.is_ascii_digit()))
+}
+
+pub(super) fn automated(view: &View) -> Result<()> {
+    if view.steps.iter().any(|s| {
+        s.candidate
+            .as_deref()
+            .is_none_or(|v| !bounded(&s.choice.before, v))
+    }) {
+        return Err(failure("AGENT_MANUAL_REVIEW"));
+    }
+    Ok(())
+}
+
+// A compact, checked hint for small local models. Use it only when the
+// failed assertion has literal integer inputs, the name agrees with the
+// arithmetic, and the original declaration has the corresponding shape.
+fn hint(before: &str, title: &str, assertion: &str) -> Option<String> {
+    let symbol = name(before)?;
+    let (params, old) = before.split_once('(')?.1.split_once(')')?;
+    let (left, right) = params.split_once(',')?;
+    let left = left.trim().strip_prefix("int ")?;
+    let right = right.trim().strip_prefix("int ")?;
+    let (call, expected) = assertion
+        .trim()
+        .strip_prefix(symbol)?
+        .strip_prefix('(')?
+        .split_once(')')?;
+    let (x, y) = call.split_once(',')?;
+    let x = x.trim().parse::<i64>().ok()?;
+    let y = y.trim().parse::<i64>().ok()?;
+    let expected = expected
+        .trim()
+        .strip_prefix(',')?
+        .trim()
+        .parse::<i64>()
+        .ok()?;
+    let operations = [
+        ("+", "sum", x.checked_add(y)),
+        ("-", "difference", x.checked_sub(y)),
+        ("*", "product", x.checked_mul(y)),
+    ];
+    let (_, term, _) = operations
+        .iter()
+        .find(|(_, term, value)| title.eq_ignore_ascii_case(term) && *value == Some(expected))?;
+    let (_, prior, _) = operations
+        .iter()
+        .find(|(op, _, _)| old.trim() == format!("=> {left} {op} {right};"))?;
+    if term == prior {
+        return None;
+    }
+    Some(format!(
+        "Return the {term} of {left} and {right}, not the {prior}."
+    ))
+}
+
+pub(super) fn feedback(view: &View, report: &Report, files: &Files) -> Result<(usize, String)> {
+    automated(view)?;
+    let mut edits: Vec<scope::Replacement> =
+        serde_json::from_str(view.draft.as_deref().ok_or_else(stale)?).map_err(storage)?;
+    for e in &mut edits {
+        e.key = digest(&e.key);
+    }
+    let patch = scope::Patch {
+        snapshot: scope::snapshot(&report.files),
+        edits,
+    };
+    let proof = digest(serde_json::to_vec(&patch).map_err(storage)?);
+    if report.phase != "unresolved" {
+        return Err(stale());
+    }
+    let case = report
+        .baseline
+        .diagnostics
+        .strip_prefix(&format!("candidate rejected\norange-test {proof} "))
+        .and_then(|s| s.lines().next())
+        .ok_or_else(|| failure("AGENT_AMBIGUOUS"))?;
+    let mut found = None;
+    for (path, text) in files.iter().filter(|(p, _)| scope::test(p)) {
+        for (title, body) in test_rows(text) {
+            if digest(format!("{path}::{title}")) != case {
+                continue;
+            }
+            for (i, step) in view.steps.iter().enumerate() {
+                let symbol = name(&step.choice.before).ok_or_else(stale)?;
+                if calls(body, symbol) {
+                    if found.is_some() || body.matches("expect(").count() != 1 {
+                        return Err(failure("AGENT_AMBIGUOUS"));
+                    }
+                    let assertion = body
+                        .split_once("expect(")
+                        .and_then(|(_, s)| s.split_once(");"))
+                        .map(|p| p.0)
+                        .filter(|s| {
+                            s.len() <= 140 && safe_text(s) && !sensitive(s) && calls(s, symbol)
+                        })
+                        .ok_or_else(|| failure("AGENT_AMBIGUOUS"))?;
+                    // Test data is transient. Do not write assertion text into the batch journal.
+                    found = Some((
+                        i,
+                        hint(&step.choice.before,title,assertion).unwrap_or_else(||format!(
+                            "Repair the function for this failed assertion: expect({assertion});"
+                        )),
+                    ));
+                }
+            }
+        }
+    }
+    found.ok_or_else(|| failure("AGENT_AMBIGUOUS"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn unsupported_or_conflicting_hints_do_not_override_the_test() {
+        let function = "int compute(int x, int y) => x + y;";
+        assert_eq!(
+            hint(function, "difference", "compute(8, 3), 5").as_deref(),
+            Some("Return the difference of x and y, not the sum.")
+        );
+        assert_eq!(hint(function, "sum", "compute(8, 3), 5"), None);
+        assert_eq!(hint(function, "difference", "compute(a, b), 5"), None);
+    }
+    #[test]
+    fn multiline_cases_do_not_cross_test_boundaries() {
+        let cases =
+            "test('empty', () {\n});\ntest(\n  'identity', () {\n  expect(value(1), 1);\n});";
+        let actual = test_rows(cases).collect::<Vec<_>>();
+        assert_eq!(actual.len(), 1);
+        assert_eq!(actual[0].0, "identity");
+        assert!(calls(actual[0].1, "value"));
+        assert_eq!(
+            test_rows("test('a', () {\n test('b', () { expect(f(1), 1); });").count(),
+            1
+        );
+    }
+    #[test]
+    fn automatic_execution_is_expression_only() {
+        let before = "int value(int a, int b) => a - b;";
+        for body in ["a + b", "a > b ? a : b", "a == b ? 0 : 1"] {
+            assert!(bounded(
+                before,
+                &format!("int value(int a, int b) => {body};")
+            ));
+        }
+        for body in [
+            "run()", "a++", "a = 2", "newValue", "a.call()", "a; x", "a /* b", "'a'", "exit(0)",
+        ] {
+            assert!(!bounded(
+                before,
+                &format!("int value(int a, int b) => {body};")
+            ));
+        }
+    }
+    #[test]
+    fn preview_follows_actual_calls_and_stops_on_ambiguity() {
+        let mut files = BTreeMap::from([
+            ("lib/a.dart".into(), "int add(int a, int b) => a-b;".into()),
+            (
+                "test/a_test.dart".into(),
+                "test('sum', () { expect(add(1, 2), 3); });".into(),
+            ),
+        ]);
+        assert_eq!(plan(&files, "fix failing tests").unwrap().steps.len(), 1);
+        assert!(!calls("expect(badadd(1), 1)", "add"));
+        files
+            .get_mut("lib/a.dart")
+            .unwrap()
+            .push_str("\nint other(int a) => a+1;");
+        files
+            .get_mut("test/a_test.dart")
+            .unwrap()
+            .push_str("\ntest('other', () { expect(other(1), 1); });");
+        assert!(plan(&files, "fix failing tests").is_err());
+        assert_eq!(plan(&files, "fix add").unwrap().steps.len(), 1);
+    }
+}

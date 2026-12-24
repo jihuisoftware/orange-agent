@@ -3,6 +3,8 @@ import 'dart:async';
 
 import 'codex_roles.dart';
 
+import 'package:orange_desktop/codex_repair_loop.dart';
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -91,7 +93,6 @@ void registerCodexBatch(
       expect([report.phase, report.passed, report.failed], ['checked', 1, 2]);
       final model = await gateway().localModel();
       const sum = 'Return the sum of a and b, not the difference.';
-      const product = 'Return the product of a and b, not the difference.';
       const paths = ['lib/add.dart', 'lib/combine.dart'];
       final files = [for (final path in paths) File('$dir/$path')];
       final original = [for (final f in files) f.readAsStringSync()];
@@ -114,7 +115,7 @@ void registerCodexBatch(
               project: project,
               session: desk.id,
               reviewed: report.fingerprint,
-              objective: '',
+              objective: action == 'plan' ? sum : '',
             ),
             action: action,
             revision: revision,
@@ -153,7 +154,14 @@ void registerCodexBatch(
           call('create', choices: [tasks.first, tasks.first]),
           denied,
         );
-        var plan = (await call('create', choices: tasks))!;
+        final preview = (await call('plan'))!;
+        expect(preview.steps.map((s) => s.choice), tasks);
+        expect(preview.used, 0);
+        expect(await call('load'), isNull);
+        var plan = (await call(
+          'create',
+          choices: preview.steps.map((s) => s.choice).toList(),
+        ))!;
         expect([plan.used, plan.budget], [0, 4]);
         final first = plan.revision;
         await expectLater(call('step', revision: first, index: 1), denied);
@@ -181,8 +189,7 @@ void registerCodexBatch(
         denied,
       );
       files[1].writeAsStringSync(original[1]);
-      plan = (await call('step', revision: plan.revision, index: 1))!;
-      expect(plan.used, 2);
+
       String draft(CodexRepairPlan v, String operator) {
         final edits = jsonDecode(v.draft!) as List;
         expect(edits, [
@@ -200,45 +207,64 @@ void registerCodexBatch(
         return v.draft!;
       }
 
-      final initial = draft(
-        (await call('draft', revision: plan.revision))!,
-        '+',
-      );
-      report = await operation(
-        'patch_set',
-        reviewed: report.fingerprint,
-        draft: initial,
-      );
-      expect(report.phase, 'unresolved');
-      expect(files.map((f) => f.readAsStringSync()), original);
       final old = plan.steps[1].choice;
-      plan = (await call(
-        'revise',
-        revision: plan.revision,
-        index: 1,
-        choices: [
-          CodexRepairChoice(
-            path: old.path,
-            before: old.before,
-            sha256: old.sha256,
-            goal: product,
-          ),
-        ],
-      ))!;
+      final phases = <String>[];
+      final loop = CodexRepairLoop(
+        gateway: gateway(),
+        task: ProjectRepairRequest(
+          scope: scope,
+          project: project,
+          session: desk.id,
+          reviewed: report.fingerprint,
+          objective: '',
+        ),
+        plan: plan,
+        status: phases.add,
+        checkDraft: (current, raw) async {
+          expect(files.map((f) => f.readAsStringSync()), original);
+          if (current.used == 2) {
+            expect(draft(current, '+'), raw);
+          } else {
+            expect(current.used, 3);
+            expect(roles.verifyWriters(draft(current, '*')), raw);
+            await expectLater(
+              call(
+                'revise',
+                revision: current.revision,
+                index: 1,
+                choices: [old],
+              ),
+              throwsA(
+                isA<BridgeError>().having(
+                  (e) => e.code,
+                  'code',
+                  'PROJECT_GOAL_BUDGET',
+                ),
+              ),
+            );
+          }
+        },
+        onReport: (value) {
+          report = value;
+          if (value.phase != 'proposed') {
+            expect(value.phase, 'unresolved');
+            expect(value.diagnostics, startsWith('candidate rejected'));
+            expect(files.map((f) => f.readAsStringSync()), original);
+          }
+        },
+      );
+      report = await loop.run();
+      plan = loop.plan;
+      expect(loop.runs, 2);
       expect(plan.steps.map((s) => s.attempts), [1, 2]);
       expect(plan.used, 3);
+      await expectLater(loop.run(), throwsStateError);
       await expectLater(
         call('revise', revision: plan.revision, index: 1, choices: [old]),
         denied,
       );
-      final finalDraft = draft(
-        (await call('draft', revision: plan.revision))!,
-        '*',
-      );
-      report = await operation(
-        'patch_set',
-        reviewed: report.fingerprint,
-        draft: roles.verifyWriters(finalDraft),
+      debugPrint(
+        'AUTONOMOUS plan=read-only tests=2 feedback=1 preserved=1 no_write=true',
       );
       expect(
         [report.phase, report.recheckedPassed, report.recheckedFailed],

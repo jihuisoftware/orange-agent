@@ -6,7 +6,7 @@
 
 在“项目与会话”中选择本机或已配对设备的模型。编程操作通过 Orange-Project 连接本机项目，先审阅变更，再批准写入。[个人设备配对与撤权](network/network-coordinator/README.md)介绍默认中继、可选私网直连和断网后的恢复。真实异地网络与外部支付渠道仍待验证，个人交易试点仅用测试积分。
 
-在「项目与会话 → 任务进度」中可[绑定个人记忆、继续已有任务](apps/desktop/docs/personal-agent.md)。[Codex 适配器开发预览](apps/desktop/docs/codex-adapter.md)支持本机单轮问答、五步角色协作、已授权片段的 MCP 检索，以及可暂停和恢复的多文件 Dart 修复草稿。默认仍使用 Orange。可按需[独立构建稳定版 Codex](engines/codex/README.md)。
+在「项目与会话 → 任务进度」中可[绑定个人记忆、继续已有任务](apps/desktop/docs/personal-agent.md)。[Codex 适配器开发预览](apps/desktop/docs/codex-adapter.md)支持本机与远程文本推理、五步角色协作、MCP 检索和 Flutter 局部测试驱动的自动修订。项目文件写入须单独批准。默认仍使用 Orange。可按需[独立构建稳定版 Codex](engines/codex/README.md)。
 
 ## 单仓开发
 

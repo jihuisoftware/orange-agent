@@ -756,6 +756,8 @@
       "functions": [
         "availableTextRoutes",
         "codexLocalTurn",
+        "codexDevicePreview",
+        "codexSharedOffers",
         "routedLocalChat",
         "reviewDeviceChat",
         "discoverLoopbackModels",

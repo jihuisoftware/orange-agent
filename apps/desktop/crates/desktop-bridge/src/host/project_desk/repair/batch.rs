@@ -9,6 +9,8 @@ use crate::api::checks::{
 use crate::host::studio::references;
 use serde::{Deserialize, Serialize};
 
+mod agent;
+
 const MAX: usize = 6;
 const RETRIES: u32 = 2;
 
@@ -168,7 +170,7 @@ fn suffix(before: &str, output: &str) -> Option<String> {
 
 impl Batch {
     fn new(binding: String, model: String, choices: &[Choice], files: &Files) -> Result<Self> {
-        if !(2..=MAX).contains(&choices.len()) {
+        if !(1..=MAX).contains(&choices.len()) {
             return Err(invalid());
         }
         let mut steps = Vec::new();
@@ -214,7 +216,7 @@ impl Batch {
         self.steps.iter().map(|s| s.attempts.max(1)).sum()
     }
     fn validate(&self) -> Result<()> {
-        if !(2..=MAX).contains(&self.steps.len())
+        if !(1..=MAX).contains(&self.steps.len())
             || self.steps.iter().any(|i| {
                 i.attempts > 2
                     || !goal_valid(&i.goal)
@@ -248,6 +250,7 @@ impl Batch {
         match (action, &step.phase, change) {
             ("step", Phase::Ready, None) if first == Some(index) => {}
             ("retry", Phase::Unconfirmed | Phase::Invalid, None) if first == Some(index) => {}
+            ("feedback", Phase::Proposed(_), None) if unresolved && first.is_none() => {}
             ("revise", Phase::Proposed(_), Some(c))
                 if unresolved
                     && first.is_none()
@@ -369,10 +372,18 @@ fn model_pin(host: &Host, model: &str) -> Result<String> {
     if m.view.model_id != model {
         return Err(failure("CHAT_MODEL_CHANGED"));
     }
-    Ok(m.identity.as_ref().ok_or_else(stale)?.model_sha256.clone())
+    let engine = orange_agent_adapter::Engine::Codex;
+    let profile = engine.text_profile();
+    engine
+        .verify_text_profile(&profile)
+        .map_err(|_| failure("CODEX_UNAVAILABLE"))?;
+    Ok(digest(format!(
+        "{}:{profile}",
+        m.identity.as_ref().ok_or_else(stale)?.model_sha256
+    )))
 }
 
-fn prepare(host: &Host, rt: &Runtime, command: &Command) -> Result<Action> {
+fn prepare(host: &Host, rt: &Runtime, command: &Command, objective: &str) -> Result<Action> {
     let ctx = &command.context;
     let conn = db(&host.root)?;
     let (binding, report, grant) = metadata(host, &conn, ctx)?;
@@ -392,6 +403,17 @@ fn prepare(host: &Host, rt: &Runtime, command: &Command) -> Result<Action> {
         return Ok(Action::Done(None));
     }
     let files = inputs(rt, &grant, &report)?;
+    if action == "plan"
+        && saved.is_none()
+        && command.revision.is_empty()
+        && command.choices.is_empty()
+    {
+        let preview = agent::plan(&files, objective)?;
+        if grant.is_revoked() {
+            return Err(stale());
+        }
+        return Ok(Action::Done(Some(preview)));
+    }
     let (rev, mut batch) = match (action, saved) {
         ("create", None) if command.revision.is_empty() => {
             let model = model_pin(host, command.model_id.as_deref().ok_or_else(invalid)?)?;
@@ -416,7 +438,22 @@ fn prepare(host: &Host, rt: &Runtime, command: &Command) -> Result<Action> {
         }
         return Err(stale());
     }
-    let view = batch.view(rev.clone(), &files, action == "draft")?;
+    let view = batch.view(
+        rev.clone(),
+        &files,
+        matches!(action, "draft" | "test_draft" | "feedback"),
+    )?;
+    if action == "test_draft" {
+        let active = &local_txt::model(host)?.view.model_id;
+        if model_pin(host, active)? != batch.model {
+            return Err(failure("CHAT_MODEL_CHANGED"));
+        }
+        if grant.is_revoked() {
+            return Err(stale());
+        }
+        agent::automated(&view)?;
+        return Ok(Action::Done(Some(view)));
+    }
     if matches!(action, "load" | "draft") {
         return Ok(Action::Done(Some(view)));
     }
@@ -424,7 +461,12 @@ fn prepare(host: &Host, rt: &Runtime, command: &Command) -> Result<Action> {
     if batch.model != model {
         return Err(failure("CHAT_MODEL_CHANGED"));
     }
-    let index = command.index as usize;
+    let correction = if action == "feedback" {
+        Some(agent::feedback(&view, &report, &files)?)
+    } else {
+        None
+    };
+    let index = correction.as_ref().map_or(command.index as usize, |v| v.0);
     let choice = view.steps.get(index).ok_or_else(invalid)?.choice.clone();
     if action == "revise" {
         if command.choices.len() != 1 || command.choices[0].sha256 != choice.sha256 {
@@ -440,7 +482,7 @@ fn prepare(host: &Host, rt: &Runtime, command: &Command) -> Result<Action> {
         report.phase == "unresolved",
     )?;
     let mut choice = choice;
-    choice.goal = batch.steps[index].goal.clone();
+    choice.goal = correction.map_or_else(|| batch.steps[index].goal.clone(), |v| v.1);
     let rev = save(&conn, ctx, &rev, &batch)?;
     Ok(Action::Generate(Pending {
         rev,
@@ -490,19 +532,22 @@ async fn generate(handle: &str, cmd: &Command, p: &Pending) -> Result<String> {
 }
 
 pub(crate) async fn run(handle: String, mut command: Command) -> Result<Option<View>> {
-    command.context.objective = "codex-batch-v1".into();
+    let objective = std::mem::replace(&mut command.context.objective, "codex-batch-v1".into());
     let cmd = Arc::new(command);
     let h = handle.clone();
     let input = cmd.clone();
     let start = crate::actor::call(handle.clone(), move |registry, rt| {
-        if matches!(input.action.as_str(), "step" | "retry" | "revise") {
+        if matches!(
+            input.action.as_str(),
+            "step" | "retry" | "revise" | "feedback"
+        ) {
             let signals = registry.signals.lock().map_err(storage)?;
             let (ticket, stop) = signals.chat.as_ref().ok_or_else(stale)?;
             if Some(ticket) != input.request_id.as_ref() || *stop.borrow() {
                 return Err(stale());
             }
         }
-        prepare(registry.current(&h)?, rt, &input)
+        prepare(registry.current(&h)?, rt, &input, &objective)
     })
     .await;
     let pending = match start {

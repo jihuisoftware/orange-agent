@@ -115,3 +115,22 @@ pub async fn confirm_loopback_chat(
 pub async fn discard_loopback_chat(handle: String, request_id: String) -> Result<(), BridgeError> {
     gateway::discard(handle, request_id).await
 }
+
+/// Local Codex request, then a device-specific, one-use preview. Never submits.
+pub async fn codex_device_preview(
+    handle: String,
+    peer: String,
+    text: String,
+    output_limit: u32,
+) -> Result<OwnedReview, BridgeError> {
+    gateway::codex_device(handle, peer, text, output_limit).await
+}
+
+/// Only a scoped catalog lookup. Upload, final quote and hold are separate.
+pub async fn codex_shared_offers(
+    handle: String,
+    pairing_handle: String,
+    draft: super::personal_order::OrderDraft,
+) -> Result<Vec<super::personal_order::OrderOffer>, BridgeError> {
+    gateway::codex_shared(handle, pairing_handle, draft).await
+}

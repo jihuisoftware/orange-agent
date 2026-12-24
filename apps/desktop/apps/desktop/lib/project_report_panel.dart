@@ -8,6 +8,7 @@ import 'package:flutter/services.dart'
     show Clipboard, PlatformException, MethodChannel;
 
 import 'chat_gateway.dart';
+import 'codex_repair_loop.dart';
 import 'personal_navigation.dart';
 import 'project_location.dart';
 import 'project_batch.dart';
@@ -47,6 +48,18 @@ class ProjectReportPanel extends StatefulWidget {
   final List<WorkspaceView> workspaces;
   @override
   State<ProjectReportPanel> createState() => _ProjectReportPanelState();
+}
+
+String visibleDiagnostics(ProjectReportView report) {
+  if (report.phase != 'unresolved' || report.language != 'dart') {
+    return report.diagnostics;
+  }
+  return report.diagnostics.replaceFirst(
+    RegExp(
+      r'^candidate rejected\norange-test [a-f0-9]{64} (?:[a-f0-9]{64}|multiple)\n',
+    ),
+    '候选未通过复测\n',
+  );
 }
 
 String compactReport(ProjectReportView r) {
@@ -466,7 +479,7 @@ class _ProjectReportPanelState extends State<ProjectReportPanel>
               ),
               ExpansionTile(
                 title: const Text('测试诊断'),
-                children: [SelectableText(r.diagnostics)],
+                children: [SelectableText(visibleDiagnostics(r))],
               ),
               if (r.coding?.created.isNotEmpty == true)
                 CreationReview(report: r)

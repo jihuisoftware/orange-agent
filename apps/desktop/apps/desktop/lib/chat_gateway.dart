@@ -228,6 +228,24 @@ class ChatGateway {
       gateway.discardLoopbackChat(handle: handle, requestId: id);
   Future<void> cancelLocal(String id) =>
       chat.cancelLocalChat(handle: handle, requestId: id);
+  Future<node.OwnedReview> codexDevicePreview(
+    node.OwnedDevice device,
+    ChatInput input, {
+    required int limit,
+  }) {
+    if (!codexPreview ||
+        input.history.isNotEmpty ||
+        input.wire != input.question) {
+      throw const FormatException('Codex 远程请求只能包含当前提问。');
+    }
+    return gateway.codexDevicePreview(
+      handle: handle,
+      peer: device.peer,
+      text: input.wire,
+      outputLimit: limit,
+    );
+  }
+
   Future<node.OwnedReview> preview(
     node.OwnedDevice d,
     ChatInput value, {

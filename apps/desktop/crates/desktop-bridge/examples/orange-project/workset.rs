@@ -123,8 +123,20 @@ pub(super) fn propose(
     report.attempts = 1;
     if !test.success() {
         report.phase = "unresolved".into();
+        // Bind an unambiguous failure to this exact candidate, without
+        // publishing test text or trusting marker-like output from a test.
+        let case = if test.failed == 1 {
+            test.cases
+                .iter()
+                .find(|(_, ok)| !*ok)
+                .map(|(id, _)| digest(id))
+                .ok_or("missing test identity")?
+        } else {
+            "multiple".to_string()
+        };
+        let proof = digest(serde_json::to_vec(&patch)?);
         report.baseline.diagnostics = format!(
-            "candidate rejected\n{}\noriginal failure\n{}",
+            "candidate rejected\norange-test {proof} {case}\n{}\noriginal failure\n{}",
             excerpt(&test.diagnostics),
             excerpt(&report.baseline.diagnostics)
         );

@@ -50,6 +50,8 @@ impl Desktop {
             "LANG",
             "DEVELOPER_DIR",
             "ORANGE_TEST_SETTLE_PURCHASE",
+            "ORANGE_CODEX_BIN",
+            "ORANGE_CODEX_BUILD_SHA256",
         ] {
             if let Some(value) = std::env::var_os(field) {
                 child.env(field, value);

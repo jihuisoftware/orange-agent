@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'personal_identity.dart';
+import 'src/rust/api/gateway.dart' show codexSharedOffers;
 import 'src/rust/api/extensions.dart' show ExtensionComputeInput;
 import 'delivery_review_panel.dart';
 import 'order_offers.dart';
@@ -63,6 +64,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
   String? _region;
   String _scope = 'friends';
   bool _requireNetwork = false;
+  bool _codex = false;
   bool _recommend = false;
   String _preference = 'balanced';
   final _extraRegions = <String>{};
@@ -174,7 +176,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       ? null
       : (userId: _page!.userId, ownerId: _page!.ownerId);
 
-  void showOrder({SharedTaskSource? source}) {
+  void showOrder({SharedTaskSource? source, bool codex = false}) {
     final opening = !_expand.isExpanded;
     if (opening) _expand.expand();
     if (source != null && !widget.extensionOnly) {
@@ -195,6 +197,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       } else {
         setState(() {
           _scope = source.name;
+          _codex = codex && const bool.fromEnvironment('ORANGE_CODEX_PREVIEW');
           _requireNetwork = true;
           _recommend = true;
           _preference = 'balanced';
@@ -311,6 +314,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
   }
 
   void _reset({String? oldHandle, String? message}) {
+    _codex = false;
     _imported = null;
     _shortfall = false;
     ++_epoch;
@@ -472,6 +476,10 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
   }
 
   String _error(Object e) => switch (e is BridgeError ? e.code : '') {
+    'CODEX_UNAVAILABLE' ||
+    'CODEX_UNCONFIRMED' ||
+    'ROUTE_BUSY' => '本机 Codex 未能准备请求，没有上传文本或提交订单。',
+    'CHAT_LIMIT' => '请缩短本轮问题，Codex 共享推理最多 8192 字节。',
     'MCP_TRANSFER_CHANGED' => '工具选段已失效或已使用。请回到工具结果重新选择，已上传的内容无法撤回。',
     'ORDER_PRICING_PREFLIGHT' => '设备询价暂不可用（503）。本次未上传文本，未冻结积分。请稍后重新核对设备。',
     'ORDER_PRICE_CHANGED_PREFLIGHT' => '设备费率已变化（409）。本次未上传文本，未冻结积分。请重新选择设备。',
@@ -1254,7 +1262,8 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     });
     final draft = _draft!;
     try {
-      final offers = await discoverScopedTextOffers(
+      final discover = _codex ? codexSharedOffers : discoverScopedTextOffers;
+      final offers = await discover(
         handle: widget.handle,
         pairingHandle: _ref,
         draft: draft,
@@ -1872,9 +1881,16 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       ),
     if (_models.isEmpty && !_busy) const Text('暂无可用的已审核模型，无法发起询价。'),
     if (_models.isNotEmpty)
-      _pick<OrderModel>('model', '模型版本', _model, {
-        for (final m in _models) m: '${m.modelVersion} · ${m.repository}',
-      }, (m) => _model = m),
+      _pick<OrderModel>(
+        'model',
+        '模型版本',
+        _model,
+        {for (final m in _models) m: '${m.modelVersion} · ${m.repository}'},
+        (m) {
+          _model = m;
+          _codex = false;
+        },
+      ),
     if (_model?.networkEnabled == true) ...[
       _pick<String>(
         'network-scope',
@@ -1882,7 +1898,10 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         _scope,
         const {'friends': '仅好友授权', 'public': '仅公共算力', 'both': '好友授权与公共算力'},
         (v) {
-          if (v != null) _scope = v;
+          if (v != null) {
+            _scope = v;
+            _codex = false;
+          }
         },
       ),
       Material(
@@ -1952,6 +1971,21 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         ),
       ],
     ),
+    if (const bool.fromEnvironment('ORANGE_CODEX_PREVIEW') &&
+        !widget.extensionOnly &&
+        _model?.networkEnabled == true &&
+        _scope != 'both')
+      Material(
+        type: MaterialType.transparency,
+        child: SwitchListTile(
+          key: const ValueKey('codex-shared'),
+          contentPadding: EdgeInsets.zero,
+          title: const Text('使用本机 Codex 准备共享推理'),
+          subtitle: const Text('仅处理下方文本。查找算力不上传正文，选定后需分别批准上传和提交。'),
+          value: _codex,
+          onChanged: _busy ? null : (v) => setState(() => _codex = v),
+        ),
+      ),
     if (!widget.extensionOnly && widget.workbenchDraft != null)
       Align(
         alignment: Alignment.centerLeft,

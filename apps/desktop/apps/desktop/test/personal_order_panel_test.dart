@@ -446,6 +446,24 @@ class Orders implements RustLibApi {
   bool crossRegion = false;
   bool multiple = false, wrongDevice = false, wrongUnits = false;
   int probes = 0;
+  int codexRequests = 0;
+  @override
+  Future<List<OrderOffer>> crateApiGatewayCodexSharedOffers({
+    required String handle,
+    required String pairingHandle,
+    required OrderDraft draft,
+  }) {
+    expect(draft.prompt, '请总结这一段文本');
+    expect(draft.consentToUpload, isFalse);
+    expect(draft.extensionTransfer, isNull);
+    codexRequests++;
+    return crateApiPersonalOrderDiscoverScopedTextOffers(
+      handle: handle,
+      pairingHandle: pairingHandle,
+      draft: draft,
+    );
+  }
+
   String? lastSelection, reviewFailure;
   bool failRefresh = false;
   @override
@@ -796,6 +814,31 @@ void main() {
     expect([api.probes, api.uploads, api.submits], [0, 0, 0]);
     await finish(t);
   });
+  testWidgets('Codex shared model discovery never uploads or submits', (
+    t,
+  ) async {
+    final api = await start(
+      t,
+      directory: true,
+      source: SharedTaskSource.public,
+    );
+    final toggle = find.byKey(const ValueKey('codex-shared'));
+    if (const bool.fromEnvironment('ORANGE_CODEX_PREVIEW')) {
+      await tap(t, toggle);
+    } else {
+      expect(toggle, findsNothing);
+    }
+    await fill(t);
+    expect(
+      api.codexRequests,
+      const bool.fromEnvironment('ORANGE_CODEX_PREVIEW') ? 1 : 0,
+    );
+    expect(api.requestedScope, 'public');
+    expect(api.uploads, 0);
+    expect(api.submits, 0);
+    await finish(t);
+  });
+
   testWidgets(
     'workbench public shortcut selects only public and preserves a pending selection',
     (t) async {

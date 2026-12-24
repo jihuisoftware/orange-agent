@@ -14,10 +14,13 @@ from environment import APP, ROOT, tool_environment
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument('--codex',action='store_true',help='Test a Codex request on one disposable loopback peer')
     parser.add_argument('--receipts',action='store_true',help='Run the separate lost acknowledgement scenario')
     for name in ('node', 'bridge', 'runtime'):
         parser.add_argument('--'+name, type=Path, required=True)
     args = parser.parse_args()
+    if args.codex and (args.receipts or not os.getenv('ORANGE_CODEX_BIN')):
+        parser.error('Use --codex on its own with a verified engine')
     if not __debug__:
         raise RuntimeError('assertions required')
     os.umask(0o077)
@@ -58,6 +61,14 @@ def main():
             assert len(lines)==1 and lines[0].startswith(expected+' ')
             assert '+1: All tests passed!' in result.stdout
             print(lines[0], flush=True)
+
+        if args.codex:
+            with pool['running'](node,profile,cfg) as hello:
+                phase('codex','CHECK_CODEX_DEVICE')
+            with sqlite3.connect((profile/'node.sqlite').as_uri()+'?mode=ro',uri=True) as db:
+                assert db.execute('SELECT state,answer IS NOT NULL FROM tasks').fetchall()==[('completed',1)]
+            print('CHECK_CODEX_TASKS peer=loopback approved=1 submitted=1 replay=denied')
+            return
 
         if args.receipts:
             with pool['running'](node,profile,cfg) as hello:

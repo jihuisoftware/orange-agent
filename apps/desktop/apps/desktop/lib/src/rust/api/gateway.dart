@@ -9,6 +9,8 @@ import 'owned_node.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
+import 'personal_order.dart';
+
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`
 
 /// Local metadata lookup only. Paired device reachability is not implied.
@@ -101,6 +103,30 @@ Future<void> discardLoopbackChat({
 }) => RustLib.instance.api.crateApiGatewayDiscardLoopbackChat(
   handle: handle,
   requestId: requestId,
+);
+
+/// Local Codex request, then a device-specific, one-use preview. Never submits.
+Future<OwnedReview> codexDevicePreview({
+  required String handle,
+  required String peer,
+  required String text,
+  required int outputLimit,
+}) => RustLib.instance.api.crateApiGatewayCodexDevicePreview(
+  handle: handle,
+  peer: peer,
+  text: text,
+  outputLimit: outputLimit,
+);
+
+/// Only a scoped catalog lookup. Upload, final quote and hold are separate.
+Future<List<OrderOffer>> codexSharedOffers({
+  required String handle,
+  required String pairingHandle,
+  required OrderDraft draft,
+}) => RustLib.instance.api.crateApiGatewayCodexSharedOffers(
+  handle: handle,
+  pairingHandle: pairingHandle,
+  draft: draft,
 );
 
 class LoopbackReview {

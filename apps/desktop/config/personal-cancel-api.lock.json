@@ -1,8 +1,8 @@
 {
   "producer_repository": "orange-agent",
-  "producer_commit": "ab2cfcbd6ac11d16ff27e0bcd3da45f458bef4b8",
+  "producer_commit": "69234181f95019cb20a42962f221d5dc84ac7c87",
   "source": "server/contracts/openapi/personal-text-cancel.v1.json",
   "snapshot": "contracts/personal-account/text-cancel.v1.json",
   "sha256": "202ca103cf10f167dde013c86e626b550e79a17e627217b9a22907511e75c755",
-  "runtime_commit": "ab2cfcbd6ac11d16ff27e0bcd3da45f458bef4b8"
+  "runtime_commit": "69234181f95019cb20a42962f221d5dc84ac7c87"
 }

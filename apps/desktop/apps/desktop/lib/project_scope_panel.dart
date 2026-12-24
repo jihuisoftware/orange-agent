@@ -22,6 +22,7 @@ class _ScopeEditor extends StatefulWidget {
     required this.handle,
     required this.scope,
     required this.onPreview,
+    required this.onAgent,
     super.key,
   });
   final ProjectReportView report;
@@ -29,6 +30,7 @@ class _ScopeEditor extends StatefulWidget {
   final String handle, session;
   final HostWorkspaceRef scope;
   final ValueChanged<String> onPreview;
+  final ValueChanged<CodexRepairPlan>? onAgent;
 
   @override
   State<_ScopeEditor> createState() => _ScopeEditorState();
@@ -80,6 +82,7 @@ class _ScopeEditorState extends State<_ScopeEditor> {
             ),
             paths: edits.keys.toList(),
             rejected: widget.report.phase == 'unresolved',
+            onAgent: widget.onAgent,
             onDraft: (patch) {
               if (!patch.keys.every(candidates.contains)) return;
               setState(() {

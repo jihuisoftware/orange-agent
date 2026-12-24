@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/chat_gateway.dart';
+import 'package:orange_desktop/personal_identity.dart' show SharedTaskSource;
 import 'package:orange_desktop/chat_reference.dart';
 import 'package:orange_desktop/chat_panel.dart';
 import 'package:orange_desktop/src/rust/api/host.dart';
@@ -42,6 +43,32 @@ OwnedReview review(String wire) => OwnedReview(
 class Fixture extends ChatGateway {
   Fixture() : super('test');
   int sent = 0, lookups = 0, cancelled = 0;
+  @override
+  Future<OwnedReview> codexDevicePreview(
+    OwnedDevice d,
+    ChatInput input, {
+    required int limit,
+  }) async {
+    expect(input.history, isEmpty);
+    expect(input.wire, input.question);
+    codexTurns.add(input.wire);
+    return OwnedReview(
+      reviewId: "device-preview",
+      digest: "proof",
+      peer: d.peer,
+      device: d.device,
+      endpoint: d.endpoint,
+      backend: d.backend,
+      modelSha256: d.modelSha256,
+      expiresUnix: "4102444800",
+      question: input.wire,
+      outputLimit: limit,
+    );
+  }
+
+  @override
+  Future<void> discard(String id) async {}
+
   var result = previous();
   final answer = Completer<String>();
   ChatInput? localInput;
@@ -324,6 +351,73 @@ void main() {
     await t.tap(f);
     await t.pump();
   }
+
+  testWidgets('Codex shared destination does not send the draft', (t) async {
+    final api = Fixture()..allowCodex = true;
+    final choices = <(SharedTaskSource, bool)>[];
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: ChatPanel(
+              gateway: api,
+              onSharedTask: (source, codex) => choices.add((source, codex)),
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    Future<void> tap(Finder f) async {
+      await t.ensureVisible(f);
+      await t.pumpAndSettle();
+      await t.tap(f);
+      await t.pumpAndSettle();
+    }
+
+    await tap(find.byKey(const ValueKey('chat-codex-preview')));
+    await t.enterText(find.byKey(const ValueKey('chat-prompt')), 'local draft');
+    await tap(find.byKey(const ValueKey('chat-shared-compute')));
+    await tap(find.text('公共算力 · 前往下单'));
+    expect(choices, [(SharedTaskSource.public, true)]);
+    expect(api.sent, 0);
+    expect(api.codexTurns, isEmpty);
+    expect(find.text('local draft'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Codex on an owned device stops at the exact reviewed prompt', (
+    t,
+  ) async {
+    final api = Fixture()..allowCodex = true;
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(child: ChatPanel(gateway: api)),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    Future<void> tap(Finder finder) async {
+      await t.ensureVisible(finder);
+      await t.pumpAndSettle();
+      await t.tap(finder);
+      await t.pumpAndSettle();
+    }
+
+    await tap(find.byKey(const ValueKey('chat-peer-one')));
+    await tap(find.byKey(const ValueKey('chat-codex-preview')));
+    await t.enterText(
+      find.byKey(const ValueKey('chat-prompt')),
+      'private question',
+    );
+    await tap(find.text('预览本次发送'));
+    expect(find.byKey(const ValueKey('chat-payload')), findsOneWidget);
+    expect(api.codexTurns, ['private question']);
+    expect(api.sent, 0);
+    expect(api.localInput, isNull);
+    await t.pumpWidget(const SizedBox());
+  });
 
   testWidgets('opt-in Codex turns send only the current local question', (
     t,

@@ -7,6 +7,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/owned_node_panel.dart';
 import 'package:orange_desktop/src/rust/api/host.dart';
+import 'package:orange_desktop/src/rust/api/gateway.dart'
+    show codexDevicePreview;
 import 'package:orange_desktop/src/rust/api/owned_node.dart';
 import 'package:orange_desktop/src/rust/frb_generated.dart';
 
@@ -72,7 +74,7 @@ void main() {
       ),
     );
     await tap('自有设备推理');
-    if (stage == 'pair' || stage == 'answer') {
+    if (stage == 'pair' || stage == 'answer' || stage == 'codex') {
       expect(await devices(), isEmpty);
       await t.enterText(
         find.byType(TextField).first,
@@ -85,6 +87,50 @@ void main() {
       await tap(endpoint);
     }
     expect(find.byKey(const ValueKey('owned-identity-report')), findsNothing);
+    if (stage == 'codex') {
+      final peer = (await devices())!.single;
+      const prompt = 'Reply only with the word orange.';
+      final handle = host.handle;
+      final done = await t.runAsync(() async {
+        final r = await codexDevicePreview(
+          handle: handle,
+          peer: peer.peer,
+          text: prompt,
+          outputLimit: 64,
+        );
+        expect(r.question, prompt);
+        expect(r.outputLimit, 64);
+        expect(r.endpoint, endpoint);
+        expect(r.modelSha256, peer.modelSha256);
+        expect(await listOwnedTasks(handle: handle, peer: peer.peer), isEmpty);
+        Future<void> approve() => confirmOwnedAction(
+          handle: handle,
+          reviewId: r.reviewId,
+          digest: r.digest,
+        );
+        await approve();
+        await expectLater(approve(), throwsA(isA<BridgeError>()));
+        final end = DateTime.now().add(const Duration(seconds: 90));
+        while (DateTime.now().isBefore(end)) {
+          final result = await inspectOwnedTask(
+            handle: handle,
+            peer: peer.peer,
+            id: r.reviewId,
+          );
+          expect(result.approval, r.digest);
+          if (result.phase == 'completed') {
+            expect(result.result?.toLowerCase(), contains('orange'));
+            return true;
+          }
+          expect(result.phase, 'running');
+          await Future<void>.delayed(const Duration(milliseconds: 280));
+        }
+        return false;
+      });
+      expect(done, isTrue);
+      debugPrint('CHECK_CODEX_DEVICE exact=true result=true');
+      return;
+    }
     if (const {'answer', 'missed', 'hidden', 'erase'}.contains(stage)) {
       final peer = (await devices())!.single.peer;
       final handle = host.handle;

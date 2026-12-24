@@ -11,6 +11,7 @@ import 'chat_routes.dart';
 import 'owned_task_watch.dart';
 import 'owned_task_status.dart';
 import 'personal_navigation.dart';
+import 'personal_identity.dart' show SharedTaskSource;
 import 'src/rust/api/gateway.dart' show TextRoute;
 import 'src/rust/api/host.dart' show BridgeError;
 import 'src/rust/api/owned_node.dart';
@@ -22,9 +23,11 @@ class ChatPanel extends StatefulWidget {
     this.memory,
     this.knowledge,
     this.toMemory,
+    this.onSharedTask,
   });
   final ChatReference? Function()? memory, knowledge;
   final ChatGateway gateway;
+  final void Function(SharedTaskSource source, bool codex)? onSharedTask;
   final bool Function(String question, String answer)? toMemory;
   @override
   State<ChatPanel> createState() => _ChatPanelState();
@@ -386,9 +389,11 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
           turns,
           draft.text,
           remote: true,
-          includeHistory: history,
+          includeHistory: !codex && history,
         );
-        final next = await api.preview(device, value, limit: limit);
+        final next = codex
+            ? await api.codexDevicePreview(device, value, limit: limit)
+            : await api.preview(device, value, limit: limit);
         if (!live(ticket)) {
           await release(pending: next.reviewId);
           return;
@@ -559,6 +564,31 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
                           if (v) setState(() => reset());
                         },
                 ),
+                if (widget.onSharedTask != null)
+                  PopupMenuButton<SharedTaskSource>(
+                    key: const ValueKey('chat-shared-compute'),
+                    enabled: !locked,
+                    tooltip: '选择共享推理来源，不转移对话或草稿',
+                    onSelected: (source) {
+                      if (mounted && !locked) {
+                        widget.onSharedTask?.call(source, codex);
+                      }
+                    },
+                    itemBuilder: (context) => const [
+                      PopupMenuItem(
+                        value: SharedTaskSource.friends,
+                        child: Text('好友算力 · 前往下单'),
+                      ),
+                      PopupMenuItem(
+                        value: SharedTaskSource.public,
+                        child: Text('公共算力 · 前往下单'),
+                      ),
+                    ],
+                    child: const Chip(
+                      avatar: Icon(Icons.hub_outlined),
+                      label: Text('共享算力'),
+                    ),
+                  ),
                 for (final d in devices)
                   ChoiceChip(
                     key: ValueKey('chat-peer-${d.peer}'),
@@ -608,14 +638,16 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
                 '${managed!.model} · 私有连接 · 上下文 ${managed!.contextTokens} tokens',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
-            if (api.codexPreview && device == null && reference == null)
+            if (api.codexPreview && reference == null)
               SwitchListTile(
                 key: const ValueKey('chat-codex-preview'),
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Codex 引擎预览'),
                 subtitle: Text(
                   codex
-                      ? '每次只发送当前问题，使用本机模型。不会传入历史对话或项目文件。'
+                      ? device == null
+                            ? '每次只发送当前问题，使用本机模型。不会传入历史对话或项目文件。'
+                            : 'Codex 在本机构造单次请求。只发送本轮问题，确认后由所选设备推理。'
                       : '默认使用 Orange。新对话可以切换引擎。',
                 ),
                 value: codex,
@@ -623,7 +655,7 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
                     ? null
                     : (value) => setState(() {
                         codex = value;
-                        history = !value;
+                        history = !value && device == null;
                         compact = false;
                         notice = null;
                       }),
