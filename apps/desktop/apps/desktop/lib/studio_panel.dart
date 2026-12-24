@@ -2204,6 +2204,20 @@ class StudioPanelState extends State<StudioPanel> {
                     label: const Text('查看项目文件'),
                     onPressed: c.busy ? null : openSources,
                   ),
+                if (c.project?.locked == false)
+                  ActionChip(
+                    key: const ValueKey('welcome-research'),
+                    avatar: const Icon(Icons.travel_explore, size: 18),
+                    label: const Text('文档与网页'),
+                    onPressed: c.busy ? null : () => extra('research'),
+                  ),
+                if (widget.missions != null && widget.goalSession != null)
+                  ActionChip(
+                    key: const ValueKey('welcome-goal'),
+                    avatar: const Icon(Icons.account_tree_outlined, size: 18),
+                    label: const Text('规划任务'),
+                    onPressed: c.busy ? null : () => extra('goal'),
+                  ),
                 ActionChip(
                   avatar: const Icon(Icons.forum_outlined, size: 18),
                   label: const Text('临时对话'),

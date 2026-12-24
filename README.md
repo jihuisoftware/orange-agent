@@ -2,7 +2,7 @@
 
 面向个人的 AI 助手。先让一台 Mac 在断网时完成本地任务，再连接自己的 GPU，最后验证可信算力共享。
 
-**V0.5 个人版 · 开发中**　当前源码版本为 `0.5.0+112`。构建号在开发期间保持不变，请按 Git 提交识别源码。已有同号预览包早于本轮网络改动。此仓库提供源码，模型权重、安装包、测试资料和开发机配置单独管理。
+**V0.5 个人版 · 开发中**　当前源码版本为 `0.5.0+113`。请通过安装包清单中的 Git 提交识别对应源码。此仓库提供源码，模型权重、安装包、测试资料和开发机配置单独管理。
 
 在“项目与会话”中选择本机或已配对设备的模型。编程操作通过 Orange-Project 连接本机项目，先审阅变更，再批准写入。[个人设备配对与撤权](network/network-coordinator/README.md)介绍默认中继、可选私网直连和断网后的恢复。真实异地网络与外部支付渠道仍待验证，个人交易试点仅用测试积分。
 
@@ -11,6 +11,10 @@
 在「项目与会话」点「＋ → 文档与网页」可[查阅文件和公开网页、提取段落并在本机分析](apps/desktop/docs/research.md)。
 
 项目工具还可以[隔离测试与修复 Rust、Python 和 TypeScript 工程](apps/desktop/docs/portable-projects.md)。
+
+## Mac 开发安装包
+
+在 Apple Silicon Mac 上准备已锁定的 Flutter、模型助手、编译依赖和通过 `./dev engine check codex` 的引擎。使用干净的已提交源码运行 `./dev package macos`。生成的私有开发映像与校验记录在 `.local/releases/`，不提交 Git。权重单独管理。见[安装与回退](apps/desktop/docs/mac-development.md)。
 
 ## 单仓开发
 

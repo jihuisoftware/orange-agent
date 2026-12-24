@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'src/rust/api/host.dart';
+import 'src/rust/api/gateway.dart' show probePackagedCodex;
 import 'src/rust/frb_generated.dart';
 import 'local_agent_shell.dart';
 import 'personal_navigation.dart';
@@ -31,8 +32,26 @@ Future<String> applicationDataDirectory() async {
   return '$base${Platform.pathSeparator}OrangeAgent';
 }
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (Platform.isMacOS &&
+      Platform.environment['ORANGE_AGENT_VERIFY_ENGINE'] == '1') {
+    try {
+      await RustLib.init();
+      final profile = await probePackagedCodex().timeout(
+        const Duration(seconds: 45),
+      );
+      stdout.writeln('ORANGE_ENGINE_VERIFIED $profile');
+      await stdout.flush();
+      exit(0);
+    } catch (e) {
+      stderr.writeln(
+        'ORANGE_ENGINE_FAILED ${e is BridgeError ? e.code : e.runtimeType}',
+      );
+      await stderr.flush();
+      exit(3);
+    }
+  }
   final connection = DesktopConnection(
     initializeBridge: () async {
       try {

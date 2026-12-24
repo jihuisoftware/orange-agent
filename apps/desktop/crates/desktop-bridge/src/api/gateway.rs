@@ -134,3 +134,25 @@ pub async fn codex_shared_offers(
 ) -> Result<Vec<super::personal_order::OrderOffer>, BridgeError> {
     gateway::codex_shared(handle, pairing_handle, draft).await
 }
+
+/// Startup diagnostic only: test the compiled helper pin and a single
+/// loopback App Server request, without opening a user profile or a model.
+pub async fn probe_packaged_codex() -> Result<String, BridgeError> {
+    use orange_agent_adapter::Engine;
+    if !cfg!(target_os = "macos") || std::env::var_os("ORANGE_CODEX_BIN").is_some() {
+        return Err(crate::host::failure("ENGINE_NOT_EMBEDDED"));
+    }
+    let text = "Orange local installation check";
+    let value = Engine::Codex.deferred_text(text).await.map_err(|e| {
+        crate::host::failure(match e {
+            orange_agent_adapter::AdapterError::Unavailable => "CODEX_UNAVAILABLE",
+            orange_agent_adapter::AdapterError::Protocol => "CODEX_PROTOCOL",
+            orange_agent_adapter::AdapterError::Timeout => "CODEX_TIMEOUT",
+            _ => "CODEX_DISCONNECTED",
+        })
+    })?;
+    if value != text {
+        return Err(crate::host::failure("CODEX_PROTOCOL"));
+    }
+    Ok(Engine::Codex.text_profile())
+}

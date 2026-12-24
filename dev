@@ -1,6 +1,10 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
+if [ "${1:-}" = package ] && [ "${2:-}" = macos ]; then
+    shift 2
+    exec python3.12 -IB scripts/package_personal_mac.py "$@"
+fi
 if [ "${1:-}" = engine ]; then
     shift
     exec python3.12 -IB scripts/engine.py "$@"

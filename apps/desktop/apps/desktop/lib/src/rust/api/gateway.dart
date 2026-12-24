@@ -129,6 +129,11 @@ Future<List<OrderOffer>> codexSharedOffers({
   draft: draft,
 );
 
+/// Startup diagnostic only: test the compiled helper pin and a single
+/// loopback App Server request, without opening a user profile or a model.
+Future<String> probePackagedCodex() =>
+    RustLib.instance.api.crateApiGatewayProbePackagedCodex();
+
 class LoopbackReview {
   final TextRoute route;
   final String requestId;

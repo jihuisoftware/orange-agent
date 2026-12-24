@@ -47,7 +47,15 @@ def build():
         raise ValueError("Flutter SDK does not match the pinned release")
     verify_bundle(STAGED)
     subprocess.run([sys.executable,ROOT/"scripts/import-runtime.py","--verify"],cwd=ROOT,check=True)
-    for args in (["pub","get","--enforce-lockfile","--offline"],["build","macos","--release","--no-pub","--target","lib/main.dart"]):
+    extra=[]
+    engine_pin=ROOT/".local/embedded-codex.sha256"
+    if engine_pin.exists():
+        expected_pin=engine_pin.read_text().strip()
+        if (engine_pin.is_symlink() or not re.fullmatch("[a-f0-9]{64}",expected_pin)
+                or env.get("ORANGE_CODEX_BUILD_SHA256")!=expected_pin):
+            raise ValueError("Embedded Codex digest does not match build configuration")
+        extra.append("--dart-define=ORANGE_CODEX_PREVIEW=true")
+    for args in (["pub","get","--enforce-lockfile","--offline"],["build","macos","--release","--no-pub","--target","lib/main.dart",*extra]):
         subprocess.run([tools["flutter"],"--suppress-analytics",*args],cwd=APP,env=env,timeout=1200,check=True)
 
 

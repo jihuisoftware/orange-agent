@@ -6,9 +6,10 @@ import Foundation
 /// Only files named by the pinned program manifest, launcher, and optional
 /// default model are read. Never return a path, token, or executable handle.
 enum ProjectToolInspection {
-  // Orange-Project 7172c3c, packaged with the personal Mac development image.
-  static let manifest = "4e812f20e39e3695d3eb4c1c878d05a11112e3ef0d3ccc6f3478ef96d66bbe8e"
-  static let launcher = "27e7b059c679733d1cb8230222bbad53ae9d6772065bdd1c231ecd1f9b53b988"
+  // The unified app pins the accompanying programs in its signed Info.plist.
+  // Older development checkouts use the original static kit pins.
+  static let manifest = (Bundle.main.object(forInfoDictionaryKey: "OrangeProjectManifest") as? String) ?? "4e812f20e39e3695d3eb4c1c878d05a11112e3ef0d3ccc6f3478ef96d66bbe8e"
+  static let launcher = (Bundle.main.object(forInfoDictionaryKey: "OrangeProjectLauncher") as? String) ?? "27e7b059c679733d1cb8230222bbad53ae9d6772065bdd1c231ecd1f9b53b988"
   static let coder = "1d9614638d18024d0fbb36575a15f1302a3adf044df10345688ec4f6e1c4ff32"
   static let weight = "models/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf"
 

@@ -643,6 +643,34 @@ class _PanelState extends State<MissionPanel> {
       }
     }
     yield LinearProgressIndicator(value: passed / m.progress.length);
+    yield Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Wrap(
+        key: const ValueKey('mission-progress-map'),
+        spacing: 6,
+        runSpacing: 5,
+        children: [
+          for (final (i, step) in p.assignments.indexed)
+            Tooltip(
+              message:
+                  '${step.slot} · ${phaseLabel(m.progress[i].state)} · ${m.progress[i].spent}/${step.limit} tokens',
+              child: Chip(
+                visualDensity: VisualDensity.compact,
+                avatar: Icon(switch (m.progress[i].state) {
+                  'passed' => Icons.check_circle_outline,
+                  'failed' || 'blocked' || 'uncertain' => Icons.error_outline,
+                  'ready' || 'repair' => Icons.play_circle_outline,
+                  _ => Icons.schedule,
+                }, size: 16),
+                label: Text(
+                  '${i + 1} ${roles[step.role]} · ${phaseLabel(m.progress[i].state)}',
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+
     yield Text(
       '${running ? "正在执行" : phaseLabel(m.state)} · $passed/${p.assignments.length} 步 · 已用或预留 ${m.spent}/${p.budget} 输出 tokens',
     );

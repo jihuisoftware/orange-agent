@@ -24,6 +24,7 @@ def check(api):
         "/api/v1/auth/desktop-text-order": {"get"},
         BASE + "-pairing": {"post", "delete"},
         **{BASE + "/" + suffix: {"get"} for suffix in ("models", "capacity", "budgets", "orders/{invocation}")},
+        BASE + "/first-budget": {"post"},
         BASE + "/review": {"post"}, BASE + "/submit": {"post"},
     }
     if api["openapi"] != "3.1.0" or {k: set(v) for k, v in api["paths"].items()} != routes:
@@ -32,6 +33,22 @@ def check(api):
         for operation in actions.values():
             if path.startswith(BASE) and operation["security"] != SECURITY:
                 raise ValueError("Unexpected order credential")
+    first = api["paths"][BASE + "/first-budget"]["post"]
+    header, = first["parameters"]
+    data = first["requestBody"]
+    body = data["content"]["application/json"]["schema"]
+    fields = {"owner_id", "user_id", "limit", "confirmed"}
+    if (header != {"in": "header", "name": "Idempotency-Key", "required": True,
+                   "schema": {"type": "string", "const": "first-personal-budget"}}
+            or data["required"] is not True or body["type"] != "object"
+            or body["additionalProperties"] is not False or set(body["required"]) != fields
+            or set(body["properties"]) != fields
+            or body["properties"]["confirmed"] != {"type": "boolean", "const": True}
+            or body["properties"]["limit"]["type"] != "string"
+            or body["properties"]["limit"]["pattern"] != r"^[1-9][0-9]{0,18}$"
+            or first["responses"]["200"]["content"]["application/json"]["schema"] !=
+            {"$ref": "#/components/schemas/Budget"}):
+        raise ValueError("First budget must be a separate confirmed, idempotent request")
     schemas = api["components"]["schemas"]
     for name, required in {
         "Prepare": "user_id owner_id invocation_id root_budget_id price_version placement output_limit prompt consent",
@@ -120,8 +137,22 @@ def check_directory(server, runtime):
             if subprocess.check_output(["git","show",commit+":"+path],cwd=server)!=body:
                 raise ValueError("Personal directory differs from producer")
     api=json.loads(raw,object_pairs_hook=unique)
-    if set(api["paths"])!={"/network/v1/offers/search","/network/v1/offers/match","/network/v1/offers/review","/network/v1/offers/status"}:
+    if set(api["paths"])!={"/network/v1/offers/search","/network/v1/offers/check","/network/v1/offers/match","/network/v1/offers/review","/network/v1/offers/status"}:
         raise ValueError("Unexpected directory operations")
+    lookup=api["paths"]["/network/v1/offers/check"]
+    op=lookup["post"]
+    expected={"search":{"$ref":"#/components/schemas/Search"},
+              "selection":{"$ref":"./personal-text-order.v1.json#/components/schemas/Selection"}}
+    signature={"type":"string","pattern":"^[a-f0-9]{64}$"}
+    def closed(schema,fields):
+        return (schema["type"]=="object" and schema["additionalProperties"] is False
+                and set(schema["required"])==set(fields) and schema["properties"]==fields)
+    if (set(lookup)!={"post"} or op["security"]!=[{"personalOrder":[]}]
+            or op["requestBody"]["required"] is not True or "409" not in op["responses"]
+            or not closed(op["requestBody"]["content"]["application/json"]["schema"],expected)
+            or not closed(op["responses"]["200"]["content"]["application/json"]["schema"],
+                          {"offer_id":signature,"rate":signature})):
+        raise ValueError("Unexpected pre-upload offer check contract")
     status=api["paths"]["/network/v1/offers/status"]
     if (set(status)!={"get"} or status["get"]["security"]!=[{"personalOrder":[]}]
             or "requestBody" in status["get"] or

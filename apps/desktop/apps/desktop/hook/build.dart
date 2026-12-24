@@ -61,7 +61,21 @@ void main(List<String> args) async {
             RegExp(r'^[0-9a-f]{64}$').hasMatch(digest))) {
       throw StateError('Model bundle fingerprint verification failed');
     }
-    final enginePin = Platform.environment['ORANGE_CODEX_BUILD_SHA256'];
+    final signedPin = File.fromUri(
+      input.packageRoot.resolve('../../.local/embedded-codex.sha256'),
+    );
+    String? enginePin = Platform.environment['ORANGE_CODEX_BUILD_SHA256'];
+    if (await signedPin.exists()) {
+      if (await FileSystemEntity.isLink(signedPin.path)) {
+        throw StateError('Linked engine pin');
+      }
+      output.dependencies.add(signedPin.uri);
+      final pinned = (await signedPin.readAsString()).trim();
+      if (enginePin != null && enginePin != pinned) {
+        throw StateError('Conflicting engine pins');
+      }
+      enginePin = pinned;
+    }
     if (enginePin != null && !RegExp(r'^[a-f0-9]{64}$').hasMatch(enginePin)) {
       throw StateError('Invalid Codex build digest');
     }

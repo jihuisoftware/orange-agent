@@ -1,0 +1,242 @@
+#!/usr/bin/env python3.12
+"""Private development DMG: one sandboxed app plus a separately authorized project runner."""
+import fcntl
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import runpy
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+
+ROOT = Path(__file__).resolve().parents[1]
+DESK = ROOT/"apps/desktop"
+WORK = ROOT/"server/.local/g5j"
+OUT = ROOT/".local/releases"
+sys.path.insert(0,str(ROOT/"scripts"))
+sys.path.insert(0,str(DESK/"scripts"))
+from model_bundle import binary_info, check_signature, verify_bundle, STAGED
+from export_shared_workspace import export
+from engine import digest, require, output, atomic
+
+
+def run(*args, **kwargs):
+    return subprocess.run(args, check=True, **kwargs)
+
+
+def copy(src, dest):
+    require(not dest.exists() and not dest.is_symlink(), "Refusing existing output "+dest.name)
+    run("/bin/cp","-cR",src,dest)
+
+
+def signed_helper(folder):
+    # Check the tested build first. Re-sign a private copy for sandbox inheritance
+    # before compiling the new digest into the application bridge.
+    stage = Path(output(ROOT/"dev","engine","stage","codex","--offline",cwd=ROOT))
+    source = stage/"Helpers/codex"
+    notices = stage/"Resources/Licenses/Codex"
+    receipt=json.loads((notices/"build.json").read_bytes())
+    pin=json.loads((ROOT/"engines/engines.lock").read_bytes())["codex"]
+    require(receipt["source"]==pin and digest(source)==receipt["files"]["codex"],"Unverified Codex stage")
+    helper = folder/"codex"
+    copy(source,helper)
+    helper.chmod(0o755)
+    run("codesign","--force","--sign","-","--timestamp=none","--identifier","dev.orangeagent.embedded-codex",
+        "--entitlements",DESK/"config/model-helper.entitlements",helper)
+    check_signature(helper)
+    info=binary_info(helper)
+    return helper,notices,dict(version=pin["version"],commit=pin["commit"],build_id=receipt["build_id"],
+        unsigned_development_build=receipt["files"]["codex"],sha256=digest(helper),binary=info)
+
+
+def project_kit(dest,desk,tree):
+    # The external runner retains a separate user-granted directory boundary.
+    # The UI cannot use its own sandbox access as a runner pairing.
+    release=runpy.run_path(str(desk/"scripts/package-project-runner.py"))
+    target=WORK/"project-target"
+    cargo=Path(output("rustup","which","--toolchain","1.98.1","cargo"))
+    env=dict(os.environ, PATH=str(cargo.parent)+":"+os.environ["PATH"], CARGO_NET_OFFLINE="true",
+             RUSTUP_TOOLCHAIN="1.98.1",CARGO_TARGET_DIR=str(target),CARGO_BUILD_JOBS="2",CARGO_INCREMENTAL="0",
+             RUSTFLAGS=f"--remap-path-prefix={tree}=/orange-project",ZERO_AR_DATE="1",TZ="UTC",
+             DYLD_FALLBACK_LIBRARY_PATH=str(cargo.parent.parent/"lib"))
+    run(cargo,"build","--manifest-path",desk/"distribution/project-runner/Cargo.toml","--release",
+        "--locked","--offline","--target","aarch64-apple-darwin",env=env,cwd=tree,timeout=1500)
+    engine=ROOT/"server/.local/model-runtime/build/bin/llama-server"
+    require(digest(engine)==release["BACKEND"],"Unrecognized project backend")
+    dest.mkdir()
+    (dest/"bin").mkdir()
+    (dest/"archives").mkdir()
+    copy(target/"aarch64-apple-darwin/release/orange-project",dest/"orange-project")
+    copy(engine,dest/"bin/llama-server")
+    copy(desk/"scripts/Orange-Project.command",dest/"Orange-Project.command")
+    for file in ("orange-project","bin/llama-server","Orange-Project.command"):
+        (dest/file).chmod(0o755)
+    for file in ("orange-project","bin/llama-server"):
+        binary_info(dest/file)
+        run("codesign","--verify","--strict",dest/file)
+        require((dest/file).stat().st_size<=32*1024*1024,"Project tool exceeds selection limit")
+    copy(desk/"config/cargo-offline.json",dest/"archives/approved.json")
+    pins=json.loads((dest/"archives/approved.json").read_bytes())
+    cache=Path(os.getenv("CARGO_HOME",Path.home()/".cargo"))/"registry/cache"
+    notices={}
+    supplied=[]
+    for label,expected in pins.items():
+        require(re.fullmatch(r"[A-Za-z0-9_-]+-\d+\.\d+\.\d+",label),"Invalid crate name")
+        f,=cache.glob("index.crates.io-*/"+label+".crate")
+        require(digest(f)==expected,"Offline crate changed")
+        copy(f,dest/"archives"/f.name)
+        name,version=label.rsplit("-",1)
+        supplied.append(release["cached_notice"](dict(name=name,version=version,checksum=expected),notices))
+    atomic(dest/"archives/notices.json",supplied)
+    for directory,inside in [("project-checks","examples"),("project-coding","coding"),("project-workspace","workspace"),("project-application","application"),
+                              ("project-create","create"),("project-compile","compile")]:
+        copy(desk/"examples"/directory,dest/inside)
+    for doc in ("project-agent.md","portable-projects.md","codex-adapter.md"):
+        copy(desk/"docs"/doc,dest/doc)
+    copy(desk/"distribution/project-runner/Cargo.lock",dest/"Cargo.lock")
+    copy(STAGED/"licenses",dest/"licenses")
+    inventory=[]
+    for dep in tomllib.loads((dest/"Cargo.lock").read_text())["package"]:
+        if "source" not in dep:
+            continue
+        try:
+            inventory.append(release["cached_notice"](dep,notices))
+        except AssertionError as error:
+            label=dep["name"]+"-"+dep["version"]
+            if str(error)!=label+" license not found":
+                raise
+            inventory.append(dict(name=dep["name"],version=dep["version"],registry_checksum=dep["checksum"],
+                                  notice_files=[],review_required=True))
+    for name,data in notices.items():
+        require(name.startswith("licenses/cargo/") and ".." not in Path(name).parts,"Invalid notice path")
+        (dest/name).parent.mkdir(parents=True,exist_ok=True)
+        (dest/name).write_bytes(data)
+    atomic(dest/"licenses/inventory.json",dict(packages=inventory,development_only=True))
+    names=["orange-project","bin/llama-server"]+["archives/"+p.name for p in (dest/"archives").iterdir()]
+    (dest/"PROGRAMS.sha256").write_text("".join(f"{digest(dest/n)}  {n}\n" for n in sorted(names)))
+    return {"OrangeProjectManifest":digest(dest/"PROGRAMS.sha256"),"OrangeProjectLauncher":digest(dest/"Orange-Project.command")}
+
+
+def probe(app, helper_digest, project_pins, dev):
+    contents=app/"Contents"
+    helper=contents/"Helpers/codex"
+    require(digest(helper)==helper_digest,"Embedded helper changed")
+    check_signature(helper)
+    info=plistlib.loads((contents/"Info.plist").read_bytes())
+    require(all(info.get(k)==v for k,v in project_pins.items()),"Wrong project program pins")
+    report=dev["inspect"](app)
+    env=dict(PATH="/usr/bin:/bin",HOME=os.environ["HOME"],ORANGE_AGENT_VERIFY_ENGINE="1")
+    result=subprocess.run([contents/"MacOS"/info["CFBundleExecutable"]],env=env,cwd="/private/tmp",
+                          capture_output=True,text=True,timeout=70)
+    match=re.search(r"ORANGE_ENGINE_VERIFIED (codex\.text\.v1\.[a-f0-9]{64})",result.stdout)
+    if result.returncode or not match:
+        print((result.stdout+"\n"+result.stderr)[-1600:],file=sys.stderr)
+        raise ValueError("Sandboxed Codex probe failed")
+    return dict(report,engine_profile=match[1])
+
+
+def make():
+    require(sys.platform=="darwin" and os.uname().machine=="arm64" and __debug__,"Requires Apple Silicon and Python assertions")
+    commit=output("git","rev-parse","HEAD",cwd=ROOT)
+    require(not output("git","status","--porcelain","--","apps/desktop","core","engines","dev","scripts/package_personal_mac.py",cwd=ROOT),"Commit and review inputs first")
+    verify_bundle(STAGED)
+    require(not any(STAGED.glob("*.gguf")),"Model weights must remain separate")
+    require(shutil.disk_usage(WORK).free>20*1024**3,"Not enough build space")
+    version,=re.findall(r"^version: (0\.5\.0\+\d+)$",(DESK/"apps/desktop/pubspec.yaml").read_text(),re.M)
+    label=f"Orange-Agent-{version.replace('+','-')}-macOS-arm64-{commit[:8]}"
+    receipt=OUT/(label+".json")
+    target=OUT/(label+".dmg")
+    if target.exists() or receipt.exists():
+        saved=json.loads(receipt.read_bytes())
+        require(saved["commit"]==commit and saved["sha256"]==digest(target),"Existing output not verified")
+        print(target)
+        return
+    scratch=Path(tempfile.mkdtemp(dir=WORK,prefix="mac-"))
+    try:
+        tree=scratch/"source"
+        export(tree,commit,"desktop")
+        desk=tree/"apps/desktop"
+        (desk/"docs").mkdir()
+        for name in ("project-agent.md","portable-projects.md","codex-adapter.md","mac-development.md"):
+            (desk/"docs"/name).write_bytes(subprocess.check_output(
+                ["git","show",commit+":apps/desktop/docs/"+name],cwd=ROOT))
+        (desk/".local").mkdir()
+        for name in ("toolchains","pub-cache","model-bundle"):
+            copy(DESK/".local"/name,desk/".local"/name)
+        volume=scratch/"volume"
+        volume.mkdir()
+        helper,notices,engine=signed_helper(scratch)
+        (desk/".local/embedded-codex.sha256").write_text(engine["sha256"]+"\n")
+        project_pins=project_kit(volume/"Orange-Project",desk,tree)
+        env={k:v for k,v in os.environ.items() if not k.startswith(("ORANGE_","CODEX_"))}
+        env.update(ORANGE_CODEX_BUILD_SHA256=engine["sha256"],SOURCE_DATE_EPOCH=output("git","show","-s","--format=%ct",commit,cwd=ROOT),
+                   CARGO_BUILD_JOBS="2",CARGO_NET_OFFLINE="true",RUSTUP_TOOLCHAIN="1.98.1",FLUTTER_SUPPRESS_ANALYTICS="true")
+        env.pop("CARGO_TARGET_DIR",None)
+        run(sys.executable,"-B",desk/"scripts/package-desktop-release.py","--build-checkout",
+            env=env,cwd=desk,timeout=1800)
+        product,=(desk/"apps/desktop/build/macos/Build/Products/Release").glob("*.app")
+        app=volume/"Orange Agent.app"
+        product.rename(app)
+        contents=app/"Contents"
+        copy(helper,contents/"Helpers/codex")
+        license_dir=contents/"Resources/Licenses"
+        license_dir.mkdir(exist_ok=True)
+        copy(notices,license_dir/"Codex")
+        atomic(license_dir/"Codex/embedded.json",engine)
+        info=contents/"Info.plist"
+        metadata=plistlib.loads(info.read_bytes())
+        require(f"{metadata['CFBundleShortVersionString']}+{metadata['CFBundleVersion']}"==version,"App version drift")
+        metadata.update(project_pins)
+        info.write_bytes(plistlib.dumps(metadata))
+        # Only this local, Codex-enabled build needs a loopback Responses/MCP listener.
+        ent=plistlib.loads((desk/"apps/desktop/macos/Runner/Release.entitlements").read_bytes())
+        ent["com.apple.security.network.server"]=True
+        policy=scratch/"engine-app.plist"
+        policy.write_bytes(plistlib.dumps(ent))
+        run("codesign","--force","--sign","-","--timestamp=none","--entitlements",policy,app)
+        dev=runpy.run_path(str(DESK/"scripts/package-desktop-release.py"))
+        report=probe(app,engine["sha256"],project_pins,dev)
+        (volume/"安装说明.txt").write_text((desk/"docs/mac-development.md").read_text())
+        (volume/"Applications").symlink_to("/Applications")
+        image=scratch/(label+".dmg")
+        run("hdiutil","create","-quiet","-fs","HFS+","-format","UDZO","-volname",
+            "Orange Agent","-srcfolder",volume,image,timeout=480)
+        run("hdiutil","verify","-quiet",image,timeout=160)
+        mount=scratch/"mounted"
+        mount.mkdir()
+        run("hdiutil","attach","-readonly","-nobrowse","-noautoopen","-mountpoint",mount,image,timeout=90)
+        try:
+            mounted=mount/app.name
+            run("codesign","--verify","--deep","--strict",mounted)
+            require(digest(mounted/"Contents/Helpers/codex")==engine["sha256"],"Image changed engine")
+            kit=mount/"Orange-Project"
+            require(digest(kit/"Orange-Project.command")==project_pins["OrangeProjectLauncher"] and
+                    digest(kit/"PROGRAMS.sha256")==project_pins["OrangeProjectManifest"],"Image changed runner")
+            run("shasum","-a","256","-c","PROGRAMS.sha256",cwd=kit,stdout=subprocess.DEVNULL)
+        finally:
+            run("hdiutil","detach",mount,timeout=90)
+        require(output("git","rev-parse","HEAD",cwd=ROOT)==commit,"Source moved during packaging")
+        image.rename(target)
+        atomic(receipt,dict(commit=commit,version=version,sha256=digest(target),bytes=target.stat().st_size,
+               engine=engine,project=project_pins,verification=report,development_only=True,
+               independent_clean_install=False,weights_included=False))
+        print(target)
+    except BaseException:
+        print("Private build diagnostics retained at",scratch,file=sys.stderr)
+        raise
+    else:
+        shutil.rmtree(scratch)
+
+
+if __name__=="__main__":
+    require(len(sys.argv)==1,"Usage: ./dev package macos")
+    os.umask(0o077)
+    WORK.mkdir(exist_ok=True,parents=True)
+    OUT.mkdir(exist_ok=True,parents=True)
+    with (WORK/"package.lock").open("a") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        make()
