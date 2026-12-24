@@ -27,6 +27,7 @@ import 'studio_context.dart';
 import 'studio_attachment.dart';
 import 'vision_dialog.dart';
 import 'studio_markdown.dart';
+import 'research/desk.dart';
 import 'studio_model_picker.dart';
 
 /// Persistent local chats are deliberately separate from device and tool sessions.
@@ -2225,6 +2226,28 @@ class StudioPanelState extends State<StudioPanel> {
     if (c.busy || c.hidden || !mounted) return;
     final folder = linkedFolder;
     switch (action) {
+      case 'research':
+        final project = c.project;
+        if (project == null || project.locked) return;
+        final model = remote == null && !widget.coder
+            ? connection?.modelId
+            : null;
+        final handle = widget.gateway.handle;
+        await showDialog<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => ResearchDesk(
+            gateway: widget.gateway,
+            model: model,
+            current: () =>
+                mounted &&
+                !c.hidden &&
+                c.project == project &&
+                widget.gateway.handle == handle &&
+                (model == null ||
+                    (remote == null && connection?.modelId == model)),
+          ),
+        );
       case 'sources':
         await openSources();
       case 'tools':
@@ -2284,6 +2307,8 @@ class StudioPanelState extends State<StudioPanel> {
           if (remote == null && !widget.coder && linked != null)
             ('file', '引用项目文件', Icons.attach_file_rounded),
           if (remote == null) ('vision', '本机图片问答', Icons.image_outlined),
+          if (c.project?.locked == false)
+            ('research', '文档与网页', Icons.travel_explore),
           ('sources', '项目摘要与引用', Icons.library_books_outlined),
           ('task', '工作区任务', Icons.task_alt_outlined),
           ('goal', '规划目标', Icons.flag_outlined),

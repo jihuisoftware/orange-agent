@@ -16,7 +16,7 @@
     "crates/desktop-bridge/src/api/mod.rs": "9aaf6b4ebe2e14ed6bcdbe4076c6284977d2bc3458fe501cf889a80d216d232e",
     "crates/desktop-bridge/src/api/host.rs": "48e98d673f570ec117eb40eff8b9605a1d3d9401ebe0ef872948ab12b92d77f4",
     "apps/desktop/flutter_rust_bridge.yaml": "afd300908942aab6ffcccf880fb16aae8cb6b738365bd96190f77a052c1860bb",
-    "apps/desktop/pubspec.lock": "dfa8786b2ef8b0eba9a75401ca36a5455a5cd3086237c54ae5854d6150e4d57c",
+    "apps/desktop/pubspec.lock": "6b08df6798d52c8c6785d8f41f78671add36820f7627906107845b745f7aaffd",
     "config/vision-model.lock.json": "1c417a41069b2046c439b3d3ad8cb615e252e428808bb0ae0eda20f5e7870cbb",
     "crates/desktop-bridge/src/api/account.rs": "c87ddc520a7a3a4fffb459c2bdf593395b7e2cfcdc933bb7cf601070b1e0944f",
     "crates/desktop-bridge/src/api/chat.rs": "97c1de9784086a8469ae06fbf5e52379891031334565f3a1f63a154443c4358f",

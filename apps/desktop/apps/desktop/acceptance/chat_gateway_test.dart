@@ -10,6 +10,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/chat_gateway.dart';
 import 'package:orange_desktop/project_suggestion.dart';
+import 'package:orange_desktop/research/reader.dart';
+import 'package:orange_desktop/research/analysis.dart';
 
 import 'workspace_checks.dart';
 import 'gateway_acceptance.dart';
@@ -104,6 +106,38 @@ void main() {
   }
   if (stage == 'codex') {
     registerParallelCodex(root, () => session.handle);
+    test('Codex requests a bounded document lookup before answering', () async {
+      final record = ReadingPage.snapshot(
+        name: 'brief.md',
+        digest: 'a' * 64,
+        text: 'See the launch section for the verification number.\nThe launch verification number is 62459.\nOther secret not requested.',
+      );
+      final model = await gateway.localModel();
+      final log = <String>[];
+      final task = ReadingSession(
+        api: gateway,
+        page: record,
+        identity: model.modelId,
+        codex: true,
+        current: () => true,
+        progress: log.add,
+      );
+      final result = await task.run(
+        'What is the launch verification number? Reply only with the digits.',
+        {0},
+        allowFind: true,
+      );
+      expect(
+        result.search?.toLowerCase(),
+        'launch',
+        reason: 'Synthetic first or second response: ${result.answer}',
+      );
+      expect(log.length, 2);
+      expect(result.sources, [0, 1]);
+      expect(result.answer, contains('62459'));
+      expect(result.answer, isNot(contains('Other secret')));
+      debugPrint('RESEARCH_CODEX turns=2 find=literal cited=2 excluded=1');
+    }, timeout: const Timeout(Duration(minutes: 3)));
     test(
       'Codex delegates one local text turn through the pinned desktop bridge',
       () async {

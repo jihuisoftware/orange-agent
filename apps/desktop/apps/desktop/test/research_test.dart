@@ -1,0 +1,205 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orange_desktop/research/analysis.dart';
+import 'package:orange_desktop/research/desk.dart';
+import 'package:orange_desktop/research/reader.dart';
+import 'package:orange_desktop/src/rust/api/gateway.dart';
+
+import 'chat_gateway_test.dart' show Fixture;
+
+final base = Uri.parse('https://doc.rust-lang.org/book/index.html');
+ReadingPage sample() => ReadingPage.snapshot(
+  name: 'guide',
+  digest: 'a' * 64,
+  markup: true,
+  url: base,
+  text: """<title>Guide</title><main>
+    <p>For details see prices.</p><p>Prices start at 12.</p><p>Not selected</p>
+    <script>document.body.innerHTML = 'hidden script'</script>
+    <p hidden>hidden content</p><form>private form</form>
+    <a href="ch01.html">Read more</a>
+    <a href="https://docs.python.org.evil.invalid/">unknown</a>
+    <a href="javascript:alert(1)">script</a></main>""",
+);
+
+class _Assistant extends Fixture {
+  final inputs = <String>[];
+  @override
+  Future<TextReceipt> codexLocal(
+    String id,
+    String model,
+    String question,
+    String protocol,
+    int limit,
+  ) async {
+    inputs.add(question);
+    return TextReceipt(
+      route: TextRoute(
+        id: 'test',
+        location: 'managed',
+        protocol: protocol,
+        model: 'model',
+        backend: 'llama.cpp',
+        endpoint: 'private-ipc',
+        identity: model,
+        maxOutput: 512,
+        needsApproval: false,
+        permitsReferences: true,
+      ),
+      requestId: id,
+      text: inputs.length == 1 ? 'FIND prices' : '12 [段 2]',
+      outputLimit: limit,
+      elapsedMs: 4,
+    );
+  }
+}
+
+class _Site extends ResearchClient {
+  int reads = 0;
+  @override
+  Future<ReadingPage> open(Uri url) async {
+    expect(url, base);
+    reads++;
+    return sample();
+  }
+}
+
+void main() {
+  test('read only article, safe destinations, no ambient credentials', () {
+    final page = sample();
+    expect(
+      page.links.single.url.toString(),
+      'https://doc.rust-lang.org/book/ch01.html',
+    );
+    expect(page.blocks, [
+      'For details see prices.',
+      'Prices start at 12.',
+      'Not selected',
+    ]);
+    for (final raw in [
+      'file:///etc/passwd',
+      'https://127.0.0.1/x',
+      'https://docs.python.org:444/x',
+      'https://user:pass@docs.python.org/x',
+      'https://docs.python.org.evil.invalid/a',
+      'https://docs.python.org/x?q=secret',
+      'https://en.wikipedia.org/wiki/Special:Login',
+      'data:text/html,foo',
+      'http://dart.dev/',
+    ]) {
+      expect(permittedPage(Uri.parse(raw)), isFalse, reason: raw);
+    }
+    expect(
+      ResearchClient.parseResults(ResearchClient.searchUri('en', 'orange'), [
+        'orange',
+        ['Orange', 'Wrong'],
+        [],
+        [
+          'https://en.wikipedia.org/wiki/Orange',
+          'https://zh.wikipedia.org/wiki/Orange',
+        ],
+      ]).single.label,
+      'Orange',
+    );
+    expect(
+      () => ResearchClient.searchUri('evil', 'orange'),
+      throwsFormatException,
+    );
+  });
+  test('UTF-8 paragraph boundaries and quoted location', () {
+    final page = ReadingPage.snapshot(
+      name: 'guide',
+      text: '橙🍊' * 500,
+      digest: 'b' * 64,
+    );
+    expect(page.blocks.join(), '橙🍊' * 500);
+    expect(page.blocks.every((p) => utf8.encode(p).length <= 1050), isTrue);
+    expect(page.extract([1, 1]), '[段 2] ${page.blocks[1]}');
+    expect(() => page.extract([500]), throwsFormatException);
+  });
+  test(
+    'one authorized literal lookup feeds the answer and never reads a URL',
+    () async {
+      final model = _Assistant();
+      final session = ReadingSession(
+        api: model,
+        page: sample(),
+        identity: 'local',
+        codex: true,
+        current: () => true,
+        progress: (_) {},
+      );
+      final output = await session.run('What are the prices?', {
+        0,
+      }, allowFind: true);
+      expect(output.sources, [0, 1]);
+      expect(output.search, 'prices');
+      expect(ReadingSession.findRequest('FIND "prices".', 'prices'), 'prices');
+      expect(model.inputs.length, 2);
+      expect(model.inputs.first, isNot(contains('start at 12')));
+      expect(model.inputs.last, contains('start at 12'));
+      expect(model.inputs.join(), isNot(contains('Not selected')));
+      expect(
+        () => ReadingSession.findRequest(
+          'FIND https://dart.dev/',
+          'https://dart.dev/',
+        ),
+        throwsFormatException,
+      );
+      expect(
+        () => ReadingSession.findRequest('FIND secrets', 'only prices'),
+        throwsFormatException,
+      );
+      await expectLater(
+        session.run('Repeat', {0}, allowFind: true),
+        throwsFormatException,
+      );
+    },
+  );
+  testWidgets(
+    'reader requires per-address approval and clears the page on focus loss',
+    (t) async {
+      final site = _Site();
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ResearchDesk(
+              gateway: Fixture(),
+              model: null,
+              current: () => true,
+              client: site,
+            ),
+          ),
+        ),
+      );
+      Future<void> tap(String label) async {
+        final f = find.text(label);
+        await t.ensureVisible(f);
+        await t.pumpAndSettle();
+        await t.tap(f);
+        await t.pumpAndSettle();
+      }
+
+      await t.enterText(
+        find.byKey(const ValueKey('reader-address')),
+        base.toString(),
+      );
+      await t.pump();
+      await tap('核对并打开网页');
+      expect(site.reads, 0);
+      await tap('取消');
+      expect(site.reads, 0);
+      await tap('核对并打开网页');
+      await tap('仅允许此次访问');
+      expect(site.reads, 1);
+      expect(find.textContaining('Prices start at'), findsOneWidget);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await t.pump();
+      expect(find.textContaining('Prices start at'), findsNothing);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+}

@@ -1,0 +1,331 @@
+// Reader mode: user-chosen public HTTPS pages, parsed as inert data. No
+// script, image, form, cookie, authentication, redirect, or subresource load.
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:isolate';
+
+import 'package:crypto/crypto.dart';
+import 'package:html/parser.dart' as html;
+
+typedef PageLink = ({String label, Uri url});
+const _wiki = {'zh.wikipedia.org', 'en.wikipedia.org'};
+const researchHosts = {
+  ..._wiki,
+  'docs.python.org',
+  'doc.rust-lang.org',
+  'dart.dev',
+  'docs.flutter.dev',
+  'developer.mozilla.org',
+};
+const _maxBytes = 2 * 1024 * 1024;
+
+bool permittedPage(Uri uri) {
+  if (uri.scheme != 'https' ||
+      uri.userInfo.isNotEmpty ||
+      uri.authority != uri.host ||
+      !researchHosts.contains(uri.host) ||
+      uri.hasQuery ||
+      uri.hasFragment ||
+      uri.toString().length > 1600 ||
+      uri.path.isEmpty) {
+    return false;
+  }
+  if (_wiki.contains(uri.host)) {
+    return uri.path.startsWith('/wiki/') &&
+        uri.pathSegments.length == 2 &&
+        uri.pathSegments.last.isNotEmpty &&
+        !uri.pathSegments.last.contains(':');
+  }
+  return true;
+}
+
+String _clean(String text) => text
+    .replaceAll(
+      RegExp(
+        r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]',
+      ),
+      '',
+    )
+    .replaceAll(RegExp(r'\s+'), ' ')
+    .trim();
+
+class ReadingPage {
+  ReadingPage._(
+    this.name,
+    this.url,
+    this.digest,
+    this.blocks,
+    this.links,
+    this.truncated,
+  );
+  final String name, digest;
+  final Uri? url;
+  final List<String> blocks;
+  final List<PageLink> links;
+  final bool truncated;
+
+  static ReadingPage snapshot({
+    required String name,
+    required String text,
+    required String digest,
+    bool markup = false,
+    Uri? url,
+  }) {
+    if (name.isEmpty ||
+        !RegExp('^[0-9a-f]{64}\$').hasMatch(digest) ||
+        utf8.encode(text).length > _maxBytes ||
+        (url != null && !permittedPage(url))) {
+      throw const FormatException('无效的来源或内容太大。');
+    }
+    final sections = <String>[];
+    final links = <PageLink>[];
+    var truncated = false;
+    var count = 0;
+    void add(String raw) {
+      final clean = _clean(raw);
+      if (clean.isEmpty) return;
+      final chars = clean.runes;
+      final segment = StringBuffer();
+      var length = 0;
+      void flush() {
+        if (segment.isNotEmpty) sections.add(segment.toString());
+        segment.clear();
+        length = 0;
+      }
+
+      for (final char in chars) {
+        final bytes = char < 128
+            ? 1
+            : char < 2048
+            ? 2
+            : char <= 65535
+            ? 3
+            : 4;
+        if (length + bytes > 1050) flush();
+        if (sections.length >= 600 || count + bytes > 320000) {
+          truncated = true;
+          return;
+        }
+        segment.writeCharCode(char);
+        length += bytes;
+        count += bytes;
+      }
+      flush();
+    }
+
+    var title = _clean(name);
+    if (markup) {
+      final doc = html.parse(text);
+      for (final element in doc.querySelectorAll(
+        'script,style,iframe,noscript,form,object,embed,template,nav,svg,[hidden],[aria-hidden=true]',
+      )) {
+        element.remove();
+      }
+      final body = doc.querySelector('main,article') ?? doc.body;
+      if (body == null) throw const FormatException('页面无可读正文。');
+      final label = doc.querySelector('title')?.text;
+      if (url != null && label != null && _clean(label).isNotEmpty) {
+        title = _clean(label);
+      }
+      for (final node in body.querySelectorAll(
+        'h1,h2,h3,h4,p,pre,li,blockquote,tr',
+      )) {
+        if (node.querySelector('p,pre,li,blockquote,tr') != null) continue;
+        add(node.text);
+        if (truncated) break;
+      }
+      if (sections.isEmpty) add(body.text);
+      if (url != null) {
+        final seen = <Uri>{url};
+        for (final node in body.querySelectorAll('a[href]')) {
+          final raw = node.attributes['href']!;
+          if (raw.length > 1600 || raw.startsWith('#')) continue;
+          final parsed = Uri.tryParse(raw);
+          if (parsed == null) continue;
+          final dest = url.resolveUri(parsed).removeFragment();
+          final name = _clean(node.text);
+          if (name.isNotEmpty && permittedPage(dest) && seen.add(dest)) {
+            links.add((
+              label: String.fromCharCodes(name.runes.take(100)),
+              url: dest,
+            ));
+          }
+          if (links.length == 24) break;
+        }
+      }
+    } else {
+      for (final section in const LineSplitter().convert(text)) {
+        add(section);
+        if (truncated) break;
+      }
+    }
+    if (sections.isEmpty) throw const FormatException('没有可读取的文本。');
+    return ReadingPage._(
+      String.fromCharCodes(title.runes.take(140)),
+      url,
+      digest,
+      List.unmodifiable(sections),
+      List.unmodifiable(links),
+      truncated,
+    );
+  }
+
+  List<int> find(String query) {
+    final q = query.toLowerCase().trim();
+    return [
+      for (final (i, p) in blocks.indexed)
+        if (p.toLowerCase().contains(q)) i,
+    ];
+  }
+
+  String extract(Iterable<int> indexes) {
+    final ids = indexes.toSet().toList()..sort();
+    if (ids.isEmpty || ids.any((i) => i < 0 || i >= blocks.length)) {
+      throw const FormatException('请选择有效段落。');
+    }
+    return [for (final i in ids) '[段 ${i + 1}] ${blocks[i]}'].join('\n');
+  }
+}
+
+class ResearchClient {
+  HttpClient? _active;
+  void cancel() {
+    _active?.close(force: true);
+    _active = null;
+  }
+
+  Future<List<int>> _get(Uri url, String accept) async {
+    if (_active != null) throw const FormatException('请先结束上次读取。');
+    final http = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 8)
+      ..findProxy = ((_) => 'DIRECT')
+      ..userAgent =
+          'OrangeAgent/0.5 (https://github.com/jihuisoftware/orange-agent)';
+    _active = http;
+    Future<List<int>> load() async {
+      final request = await http.getUrl(url);
+      request.followRedirects = false;
+      request.headers.set(HttpHeaders.acceptHeader, accept);
+      final response = await request.close();
+      if (response.statusCode != 200 ||
+          response.contentLength > _maxBytes ||
+          response.headers.contentType?.mimeType != accept) {
+        throw const FormatException('站点拒绝访问、要求跳转或返回了不支持的内容。');
+      }
+      final bytes = <int>[];
+      await for (final chunk in response) {
+        if (bytes.length + chunk.length > _maxBytes) {
+          throw const FormatException('页面超过 2 MiB。');
+        }
+        bytes.addAll(chunk);
+      }
+      return bytes;
+    }
+
+    try {
+      return await load().timeout(const Duration(seconds: 22));
+    } finally {
+      http.close(force: true);
+      if (identical(_active, http)) _active = null;
+    }
+  }
+
+  static Uri searchUri(String language, String query) {
+    final host = '$language.wikipedia.org';
+    final q = query.trim();
+    if ((language != 'python' && !_wiki.contains(host)) ||
+        q.isEmpty ||
+        utf8.encode(q).length > 200 ||
+        q != _clean(q)) {
+      throw const FormatException('请使用简短的公开关键词。');
+    }
+    if (language == 'python') {
+      return Uri.https('docs.python.org', '/3/py-modindex.html');
+    }
+    return Uri.https(host, '/w/api.php', {
+      'action': 'opensearch',
+      'search': q,
+      'limit': '8',
+      'format': 'json',
+      'namespace': '0',
+    });
+  }
+
+  Future<List<PageLink>> search(String language, String query) async {
+    final uri = searchUri(language, query);
+    if (language == 'python') {
+      final bytes = await _get(uri, 'text/html');
+      return Isolate.run(() => moduleResults(uri, utf8.decode(bytes), query));
+    }
+    final bytes = await _get(uri, 'application/json');
+    return parseResults(uri, jsonDecode(utf8.decode(bytes)));
+  }
+
+  // Download a fixed index; the user's keywords stay local.
+  static List<PageLink> moduleResults(Uri uri, String source, String query) {
+    final doc = html.parse(source);
+    final q = query.trim().toLowerCase();
+    final hits = <PageLink>[];
+    final seen = <Uri>{};
+    for (final node in doc.querySelectorAll('a[href]')) {
+      final label = _clean(node.text);
+      if (label.isEmpty || !label.toLowerCase().contains(q)) continue;
+      final ref = Uri.tryParse(node.attributes['href']!);
+      if (ref == null) continue;
+      final link = uri.resolveUri(ref).removeFragment();
+      if (permittedPage(link) &&
+          link.host == 'docs.python.org' &&
+          link.path.startsWith('/3/library/') &&
+          seen.add(link)) {
+        hits.add((
+          label: String.fromCharCodes(label.runes.take(100)),
+          url: link,
+        ));
+      }
+      if (hits.length == 12) break;
+    }
+    return hits;
+  }
+
+  static List<PageLink> parseResults(Uri uri, Object? data) {
+    if (data is! List ||
+        data.length != 4 ||
+        data[1] is! List ||
+        data[3] is! List) {
+      throw const FormatException('搜索结果格式异常。');
+    }
+    final labels = data[1] as List, urls = data[3] as List;
+    if (labels.length != urls.length || labels.length > 8) {
+      throw const FormatException('搜索结果数量异常。');
+    }
+    final results = <PageLink>[];
+    for (final (i, raw) in urls.indexed) {
+      if (raw is! String || labels[i] is! String) continue;
+      final url = Uri.tryParse(raw);
+      if (url != null && url.host == uri.host && permittedPage(url)) {
+        results.add((
+          label: String.fromCharCodes(_clean(labels[i]).runes.take(100)),
+          url: url,
+        ));
+      }
+    }
+    return results;
+  }
+
+  Future<ReadingPage> open(Uri url) async {
+    if (!permittedPage(url)) {
+      throw const FormatException('仅支持列出的 HTTPS 站点，不能含登录信息、查询串或片段。');
+    }
+    final bytes = await _get(url, 'text/html');
+    return Isolate.run(
+      () => ReadingPage.snapshot(
+        name: url.host,
+        text: utf8.decode(bytes),
+        digest: sha256.convert(bytes).toString(),
+        markup: true,
+        url: url,
+      ),
+    );
+  }
+}

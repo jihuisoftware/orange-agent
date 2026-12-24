@@ -10,6 +10,8 @@ dependencies:
   flutter:
     sdk: flutter
   markdown: 7.3.0
+  html: 0.15.6
+  crypto: 3.0.8
   flutter_rust_bridge: 2.13.0
   flutter_rust_bridge_hooks: 2.13.0
 

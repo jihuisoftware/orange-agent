@@ -1,4 +1,5 @@
 import Foundation
+import PDFKit
 import CryptoKit
 import Darwin
 import ImageIO
@@ -17,10 +18,16 @@ enum PersonalAttachment {
     }
   }
 
-  static func read(_ url: URL, extensionInput: Bool = false, vision: Bool = false) throws -> Data {
+  static func read(_ url: URL, extensionInput: Bool = false, vision: Bool = false, document: Bool = false) throws -> Data {
     guard url.isFileURL else { throw Failure.invalid }
     let ext = url.pathExtension.lowercased()
-    let bound = try vision && ["png","jpg","jpeg"].contains(ext) ? 16 * 1024 * 1024 : (extensionInput && ["csv", "ics", "md", "txt"].contains(ext) ? 32768 : limit(ext))
+    let bound: Int
+    if document {
+      guard ["txt", "md", "csv", "pdf", "html", "htm"].contains(ext) else { throw Failure.invalid }
+      bound = ext == "pdf" ? 8 * 1024 * 1024 : 512 * 1024
+    } else {
+      bound = try vision && ["png","jpg","jpeg"].contains(ext) ? 16 * 1024 * 1024 : (extensionInput && ["csv", "ics", "md", "txt"].contains(ext) ? 32768 : limit(ext))
+    }
     let fd = Darwin.open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
     guard fd >= 0 else { throw Failure.unavailable }
     defer { Darwin.close(fd) }
@@ -47,6 +54,31 @@ enum PersonalAttachment {
           final.st_ctimespec.tv_sec == start.st_ctimespec.tv_sec,
           final.st_ctimespec.tv_nsec == start.st_ctimespec.tv_nsec else { throw Failure.unavailable }
     return bytes
+  }
+
+  // Only a transient text snapshot crosses the channel. No bookmark, file
+  // path, PDF links, embedded files or page annotations are returned.
+  static func documentText(_ url: URL) throws -> (String, String) {
+    let data = try read(url, document: true)
+    let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    if url.pathExtension.lowercased() == "pdf" {
+      guard let pdf = PDFDocument(data: data), !pdf.isEncrypted, pdf.allowsCopying,
+            (1...80).contains(pdf.pageCount) else { throw Failure.invalid }
+      var parts: [String] = []
+      var size = 0
+      for i in 0..<pdf.pageCount {
+        guard let page = pdf.page(at: i) else { throw Failure.invalid }
+        let text = page.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if text.isEmpty { continue }
+        size += text.utf8.count
+        guard size <= 512 * 1024 else { throw Failure.oversize }
+        parts.append("第 \(i + 1) 页\n" + text)
+      }
+      guard !parts.isEmpty else { throw Failure.invalid }
+      return (parts.joined(separator: "\n\n"), digest)
+    }
+    guard let text = String(data: data, encoding: .utf8), !text.contains("\0") else { throw Failure.invalid }
+    return (text, digest)
   }
 
   // Decode the selected frame in the native process. Re-encode only the
@@ -151,10 +183,11 @@ final class PersonalAttachmentPicker {
 
   func perform(_ call: FlutterMethodCall, on window: NSWindow, result: @escaping FlutterResult) {
     let invalid = FlutterError(code: "MEDIA_DESTINATION", message: nil, details: nil)
+    let document = call.method == "selectResearchDocument"
     let vision = call.method == "selectVisionSnapshot"
     let extensionInput = call.method == "selectExtensionInput"
-    if vision || call.method == "selectPersonalAttachment" || call.method == "selectLocalMedia" || extensionInput {
-      let allowed = vision ? ["png","jpg","jpeg"] : extensionInput ? ["csv", "ics", "md", "txt"] : ["txt", "png", "wav"]
+    if document || vision || call.method == "selectPersonalAttachment" || call.method == "selectLocalMedia" || extensionInput {
+      let allowed = document ? ["pdf","txt","md","csv","html","htm"] : vision ? ["png","jpg","jpeg"] : extensionInput ? ["csv", "ics", "md", "txt"] : ["txt", "png", "wav"]
       guard let formats = call.arguments as? [String], !formats.isEmpty,
             formats.allSatisfy({ allowed.contains($0) }) else {
         result(FlutterError(code: "MEDIA_FORMAT", message: nil, details: nil))
@@ -167,6 +200,7 @@ final class PersonalAttachmentPicker {
       panel.allowsMultipleSelection = false
       panel.resolvesAliases = false
       panel.message = call.method == "selectLocalMedia" ? "仅在本机检查所选文件。不会上传或调用模型。" : "仅在本机检查文件。确认上传之前不会发送内容。"
+      if document { panel.message = "只在本机提取文本快照。不会上传、运行脚本或改动原文件。" }
       if vision { panel.message = "仅读取一张本机图片并去除元数据。确认后才会在本机识别。" }
       if extensionInput { panel.message = "将选中文本复制到工具参数中。核对并批准前不会发送内容。" }
       panel.beginSheetModal(for: window) { response in
@@ -177,6 +211,13 @@ final class PersonalAttachmentPicker {
         DispatchQueue.global(qos: .userInitiated).async {
           defer { if scoped { url.stopAccessingSecurityScopedResource() } }
           do {
+            if document {
+              let (text, digest) = try PersonalAttachment.documentText(url)
+              DispatchQueue.main.async {
+                result(["name": url.lastPathComponent, "extension": ext, "text": text, "sha256": digest])
+              }
+              return
+            }
             let bytes = try vision ? PersonalAttachment.visionSnapshot(url) : PersonalAttachment.read(url, extensionInput: extensionInput)
             DispatchQueue.main.async {
               result(["extension": vision ? "png" : ext, "content": FlutterStandardTypedData(bytes: bytes)])
