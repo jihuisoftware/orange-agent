@@ -72,17 +72,25 @@ pub(super) fn authorization(
     Ok(header)
 }
 
+pub(super) fn independent_market() -> bool {
+    std::env::var("ORANGE_USD_SANDBOX").as_deref() == Ok("independent")
+}
+
+pub(super) fn ledger_header() -> Option<&'static str> {
+    match std::env::var("ORANGE_USD_SANDBOX").as_deref() {
+        Ok("1") => Some("usd-micro-v1"),
+        Ok("independent") => Some("usd-micro-independent-v1"),
+        _ => None,
+    }
+}
+
 pub(super) fn usd_sandbox() -> bool {
-    std::env::var("ORANGE_USD_SANDBOX").as_deref() == Ok("1")
+    ledger_header().is_some()
 }
 
 pub(super) fn check_ledger(response: &reqwest::Response) -> Result<(), BridgeError> {
     let supplied = response.headers().get_all("x-orange-ledger");
-    let expected = if usd_sandbox() {
-        Some("usd-micro-v1")
-    } else {
-        None
-    };
+    let expected = ledger_header();
     if supplied.iter().count() != usize::from(expected.is_some())
         || supplied.iter().next().and_then(|v| v.to_str().ok()) != expected
     {
@@ -100,12 +108,9 @@ pub(super) fn transport(
         .https_only(true)
         .connect_timeout(Duration::from_secs(4))
         .timeout(Duration::from_secs(12));
-    if usd_sandbox() {
+    if let Some(version) = ledger_header() {
         let mut headers = header::HeaderMap::new();
-        headers.insert(
-            "x-orange-ledger",
-            header::HeaderValue::from_static("usd-micro-v1"),
-        );
+        headers.insert("x-orange-ledger", header::HeaderValue::from_static(version));
         builder = builder.default_headers(headers);
     }
     if endpoint.allow_local_development_certificate {

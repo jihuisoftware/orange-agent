@@ -31,6 +31,7 @@ def main():
     cli.add_argument("--gpu-contention",action="store_true",help="Hold only the disposable Worker engine lease before dispatch and verify a safe pre-start rejection")
     cli.add_argument("--gpu-recovery",action="store_true",help="Simulate a local receipt write failure in the disposable Worker journal")
     cli.add_argument("--gpu-voucher", action="store_true", help="Fund the single GPU order with a USD test card, verify result and reconcile the unused balance")
+    cli.add_argument("--independent", action="store_true", help="Use an isolated independent USD market with no platform fee for --voucher")
     cli.add_argument("--gpu-host")
     cli.add_argument("--gpu-socket",type=Path)
     cli.add_argument("--gpu-binary",type=Path)
@@ -55,6 +56,8 @@ def main():
     cli.add_argument("--order-bridge",type=Path,help="Native development library for this desktop commit")
     cli.add_argument("--codex", action="store_true", help="Use a verified local Codex build for the disposable desktop shared model request")
     args=cli.parse_args()
+    if args.independent and not args.voucher:
+        cli.error("--independent requires --voucher")
     if args.gpu_voucher and (not args.gpu or any((args.gpu_market, args.gpu_contention, args.gpu_recovery,
                                                 args.gpu_waiter, args.gpu_handoff, args.settle_purchase))):
         cli.error("--gpu-voucher requires --gpu with a single unmodified test Worker")
@@ -96,6 +99,8 @@ def main():
     if issuer.hostname not in ("localhost", "127.0.0.1", "::1"):
         raise ValueError("Local identity required")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("ORANGE_", "STRIPE_"))}
+    if args.independent:
+        env["ORANGE_TEST_INDEPENDENT_MARKET"]="1"
     individual_modes = ("voucher","gpu","regions","pricing","competition","free_order", "first_order", "selection", "directory", "trial", "stream", "cancel", "result")
     selected = next((mode for mode in individual_modes if getattr(args, mode)), "1")
     pilot = selected in {"voucher","gpu","regions","pricing","competition","free_order", "first_order", "selection", "directory", "trial"}

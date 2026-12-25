@@ -769,7 +769,11 @@ async fn personal_usd_voucher_is_atomic_and_owner_bound() {
     };
     assert!(cli(&["init"]).status.success());
     assert!(!cli(&["init"]).status.success());
-    assert!(vouchers::enabled(db.pool()).await.unwrap());
+    assert!(!cli(&["init-independent"]).status.success());
+    assert_eq!(
+        vouchers::market(db.pool()).await.unwrap(),
+        Some(vouchers::Market::Official)
+    );
     let cfg: UserOidcConfig = serde_json::from_slice(
         &std::fs::read(std::env::var("ORANGE_TEST_USER_CONFIG_FILE").unwrap()).unwrap(),
     )
@@ -780,7 +784,7 @@ async fn personal_usd_voucher_is_atomic_and_owner_bound() {
         .unwrap();
     let app =
         vouchers::router(identity.clone(), true).layer(axum::middleware::from_fn(|req, next| {
-            vouchers::check_unit(true, req, next)
+            vouchers::check_unit(Some(vouchers::Market::Official), req, next)
         }));
     let buyer = Buyer::new(&db).await;
     let other = Buyer::new(&db).await;

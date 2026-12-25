@@ -35,7 +35,7 @@ pub(crate) async fn run(#[cfg(unix)] loaders: ConnectorLoaders) -> Result<(), Bo
         }
         let store = Store::connect_development(&env::var("DATABASE_URL")?).await?;
         let args: Vec<_> = env::args().skip(2).collect();
-        if args == ["init"] {
+        if args == ["init"] || args == ["init-independent"] {
             let empty: bool = sqlx::query_scalar(
                 "SELECT NOT EXISTS (SELECT FROM pg_catalog.pg_tables WHERE schemaname='public')",
             )
@@ -280,7 +280,7 @@ async fn serve(
             )
         })
         .transpose()?;
-    let usd = vouchers::enabled(store.pool()).await?;
+    let market = vouchers::market(store.pool()).await?;
     let mut app = routes::router(identity.clone()).merge(routes::confluence_router(
         identity.clone(),
         artifacts.clone(),
@@ -302,7 +302,7 @@ async fn serve(
     if let Some(p) = &payments {
         app = app.merge(p.router());
     }
-    if usd {
+    if market.is_some() {
         if identity.config.environment != "dev" {
             return Err("USD sandbox requires development".into());
         }
@@ -322,7 +322,7 @@ async fn serve(
     let app = app.merge(orange_control_plane::health::router(store.pool().clone()));
     let edge = orange_control_plane::http_edge::HttpEdge::new(settings.http_edge);
     let app = app.layer(axum::middleware::from_fn(move |req, next| {
-        vouchers::check_unit(usd, req, next)
+        vouchers::check_unit(market, req, next)
     }));
     let app = edge.protect(app);
     let (app, metrics) =

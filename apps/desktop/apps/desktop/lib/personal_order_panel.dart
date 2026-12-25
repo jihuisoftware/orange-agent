@@ -2331,7 +2331,10 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         ),
       ],
       Text('价格版本 ${q.priceVersion}'),
-      if (usdSandbox && !freeOrder(q)) const Text('官方算力交易费 5%，从结算额中扣除，买家无需另付。'),
+      if (usdSandbox && !freeOrder(q))
+        Text(
+          independentMarket ? '独立自建市场，平台费为零。' : '官方算力交易费 5%，从结算额中扣除，买家无需另付。',
+        ),
       if (_choice case final chosen? when chosen.source != null)
         SelectableText(
           '${providerLabel(chosen)} · ${_regions[q.region]}\n调用编号 ${q.invocationId}',

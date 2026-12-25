@@ -22,9 +22,9 @@ subprocess.run([sys.executable,'-B',desktop/'scripts/prepare-personal-account-de
 env,tools=runpy.run_path(str(desktop/'scripts/environment.py'))['tool_environment']()
 env.update(ORANGE_DIALOGUE_DIR=str(work),ORANGE_DIALOGUE_LIB=str(bridge),CARGO_NET_OFFLINE='true',CARGO_INCREMENTAL='0',CARGO_PROFILE_DEV_DEBUG='0',CARGO_BUILD_JOBS='3')
 case='acceptance/personal_first_order_test.dart' if order else 'acceptance/delivery_dialogue_test.dart'
-if len(sys.argv)==6 and sys.argv[5]=='voucher':
+if len(sys.argv)==6 and sys.argv[5] in ('voucher','independent'):
     case='acceptance/personal_voucher_order_test.dart'
-    env['ORANGE_USD_SANDBOX']='1'
+    env['ORANGE_USD_SANDBOX']='independent' if sys.argv[5]=='independent' else '1'
 with runpy.run_path(str(ROOT/'distribution/personal/job-ingress.py'))['running'](tls,port):
     if order:
         import http.client

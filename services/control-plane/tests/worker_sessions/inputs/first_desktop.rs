@@ -36,12 +36,12 @@ impl Desktop {
         );
         let traffic = std::sync::Arc::new(recovery::Traffic::default());
         let api = traffic.wrap(api.merge(payments));
-        let usd = orange_control_plane::payments::vouchers::enabled(pool)
+        let market = orange_control_plane::payments::vouchers::market(pool)
             .await
             .unwrap();
-        let api = if usd {
-            api.layer(axum::middleware::from_fn(|req, next| {
-                orange_control_plane::payments::vouchers::check_unit(true, req, next)
+        let api = if market.is_some() {
+            api.layer(axum::middleware::from_fn(move |req, next| {
+                orange_control_plane::payments::vouchers::check_unit(market, req, next)
             }))
         } else {
             api
@@ -74,7 +74,13 @@ impl Desktop {
             .arg(port.to_string())
             .arg(desktop)
             .arg(std::env::var_os("ORANGE_FIRST_BRIDGE").expect("paired library"))
-            .arg(if usd { "voucher" } else { "first-order" })
+            .arg(match market {
+                None => "first-order",
+                Some(orange_control_plane::payments::vouchers::Market::Independent) => {
+                    "independent"
+                }
+                Some(_) => "voucher",
+            })
             .spawn()
             .expect("driver");
 
@@ -167,8 +173,9 @@ impl Desktop {
              AND owner_id=$1 AND desktop_scope IN ('checkout:test','text:order','text:result','wallet:activity')")
             .bind(&c.f.owner).fetch_one(c.f.d.store.pool()).await.unwrap();
         assert!(closed);
+        let fee_bps = super::expected_fee();
         println!(
-            "USD_DESKTOP tls=true card_replays=1 budget=true fee_bps=500 jobs=1 recovered=true read=true refund_verified=true grants_closed=4"
+            "USD_DESKTOP tls=true card_replays=1 budget=true fee_bps={fee_bps} jobs=1 recovered=true read=true refund_verified=true grants_closed=4"
         );
     }
 

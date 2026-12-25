@@ -652,7 +652,13 @@ pub(crate) async fn prepare(
         .await?;
     if account::usd_sandbox() {
         let free = price.input_price.0.units() == 0 && price.output_price.0.units() == 0;
-        if price.fee_bps != if free { 0 } else { 500 } {
+        if price.fee_bps
+            != if free || account::independent_market() {
+                0
+            } else {
+                500
+            }
+        {
             return Err(invalid());
         }
     }

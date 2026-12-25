@@ -503,11 +503,9 @@ pub(super) struct Pairing {
     created: std::time::Instant,
 }
 fn binding(endpoint: &str, pem: Option<&str>) -> String {
-    let version = if account::usd_sandbox() {
-        "usd-micro-v1\n"
-    } else {
-        ""
-    };
+    let version = account::ledger_header()
+        .map(|v| format!("{v}\n"))
+        .unwrap_or_default();
     hex::encode(Sha256::digest(
         format!("{version}{}\n{}", endpoint, pem.unwrap_or("").trim()).as_bytes(),
     ))

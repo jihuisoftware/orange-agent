@@ -4,7 +4,7 @@ WITH allocations AS (
            sum(a.held) FILTER (WHERE a.charged IS NULL) AS held,
            sum(a.charged) AS spent,
            bool_and(j.owner_id=l.owner_id AND (a.charged IS NULL OR a.charged=0 OR
-             (s.job_id IS NOT NULL AND s.charge>=a.charged AND s.platform_fee=div(s.charge::numeric*500,10000)
+             (s.job_id IS NOT NULL AND s.charge>=a.charged AND s.platform_fee=div(s.charge::numeric*(SELECT market_fee_bps FROM personal_usd_sandbox),10000)
               AND s.charge=s.provider_pending+s.platform_fee))) IS TRUE AS valid
     FROM test_job_lot_allocations a JOIN test_purchase_lots l USING(order_id)
     JOIN jobs j USING(job_id) LEFT JOIN job_settlements s USING(job_id)
@@ -57,6 +57,7 @@ WITH allocations AS (
 )
 SELECT jsonb_build_object(
     'batch',$1::text,'unit','usd-micro-v1','issued',count(*),
+    'market_fee_bps',(SELECT market_fee_bps FROM personal_usd_sandbox),
     'void',count(*) FILTER(WHERE void),'activated',count(channel_cost_micros),
     'redeemed',count(*) FILTER(WHERE redeemed),
     'channel_cost',coalesce(sum(channel_cost_micros),0)::text,

@@ -592,15 +592,19 @@ pub(super) async fn redeem_and_budget(c: &mut Case, kind: &str, cost: &str) -> (
     let card = issue_card(c, kind, cost).await;
     let id = card["voucher_id"].as_str().unwrap();
     let (_, token) = grant(c, "checkout:test", "op1", &c.f.user, false).await;
+    let market = vouchers::market(db.pool()).await.unwrap().unwrap();
     let req = Request::post("/api/v1/automation/test-checkout/redeem")
         .header("authorization", format!("Bearer {token}"))
         .header("content-type", "application/json")
-        .header("x-orange-ledger", "usd-micro-v1")
+        .header("x-orange-ledger", market.ledger_header())
         .body(Body::from(
             json!({"code":card["code"],"user_id":c.f.user,"owner_id":c.f.owner}).to_string(),
         ))
         .unwrap();
     let r = vouchers::router(c.f.identity.clone(), true)
+        .layer(axum::middleware::from_fn(move |req, next| {
+            vouchers::check_unit(Some(market), req, next)
+        }))
         .oneshot(req)
         .await
         .unwrap();
@@ -646,9 +650,10 @@ async fn usd_voucher_order() {
     assert_eq!(gift, (10_000_000, 0));
     provision_buyer(&mut c, false).await;
     invite(&c, 1000);
+    let opposite: i32 = if expected_fee() == 500 { 0 } else { 500 };
     let wrong=sqlx::query("INSERT INTO text_prices(price_version,node_id,execution_profile_id,meter_profile_digest,input_price,output_price,output_limit,fee_bps)
-        SELECT 'stale-fee',node_id,execution_profile_id,meter_profile_digest,input_price,output_price,output_limit,2000 FROM text_prices WHERE price_version=$1")
-        .bind(&c.price).execute(db.pool()).await.unwrap_err();
+        SELECT 'stale-fee',node_id,execution_profile_id,meter_profile_digest,input_price,output_price,output_limit,$2 FROM text_prices WHERE price_version=$1")
+        .bind(&c.price).bind(opposite).execute(db.pool()).await.unwrap_err();
     assert_eq!(
         wrong.as_database_error().unwrap().code().as_deref(),
         Some("23514")
@@ -679,7 +684,7 @@ async fn usd_voucher_order() {
         let (id, order) = redeem_and_budget(&mut c, "purchased", "590000").await;
         let (key, input) = selected(&c, &order, false).await;
         let approval = approve_selection(&c, &order, &key, &input).await;
-        assert_eq!(approval["terms"]["fee_bps"], 500);
+        assert_eq!(approval["terms"]["fee_bps"], expected_fee());
         let (status, job) = call(&c, &order, "submit", Some(&key), &approval).await;
         assert_eq!(status, 200, "{job}");
         (id, key, job, None)
@@ -712,6 +717,14 @@ async fn usd_voucher_order() {
     spend_income(&mut second, pending).await;
 }
 
+fn expected_fee() -> i64 {
+    if std::env::var_os("ORANGE_TEST_INDEPENDENT_MARKET").is_some() {
+        0
+    } else {
+        500
+    }
+}
+
 pub(super) async fn init_usd() -> orange_control_plane::store::Store {
     use orange_control_plane::payments::vouchers;
     let url = std::env::var("ORANGE_TEST_DATABASE_URL").unwrap();
@@ -727,7 +740,19 @@ pub(super) async fn init_usd() -> orange_control_plane::store::Store {
         .await
         .unwrap();
     db.migrate().await.unwrap();
-    vouchers::operator(&db, &["init".into()]).await.unwrap();
+    let action = if expected_fee() == 0 {
+        "init-independent"
+    } else {
+        "init"
+    };
+    let init = vouchers::operator(&db, &[action.into()]).await.unwrap();
+    assert_eq!(init["fee_bps"], expected_fee());
+    assert!(
+        sqlx::query("UPDATE personal_usd_sandbox SET market_fee_bps=500-market_fee_bps")
+            .execute(db.pool())
+            .await
+            .is_err()
+    );
     db
 }
 
@@ -736,7 +761,7 @@ pub(super) async fn verify_card_order(c: &Case, id: &str, key: &str, job: &str) 
     use orange_control_plane::store::Store;
     let (charge, pending, fee, available) =
         check_lot(c, job, &format!("voucher:{id}"), 10_000_000).await;
-    assert_eq!(fee, charge / 20);
+    assert_eq!(fee, charge * expected_fee() / 10000);
     assert_eq!(pending, charge - fee);
     let (_, read) = grant(c, "text:result", "oy1", &c.f.user, false).await;
     let path = format!("/api/v1/automation/text-result/orders/{key}/jobs/{job}");
@@ -780,6 +805,7 @@ pub(super) async fn verify_card_order(c: &Case, id: &str, key: &str, job: &str) 
         .await
         .unwrap();
     assert_eq!(audit["mismatches"], 0);
+    assert_eq!(audit["market_fee_bps"], expected_fee());
     assert_eq!(audit["spent"], charge.to_string());
     assert_eq!(audit["available"], (available % 10_000).to_string());
     assert_eq!(audit["job_held"], "0");
@@ -838,7 +864,7 @@ async fn spend_income(c: &mut Case, earned: i64) {
     c.budget = budget["root_budget_id"].as_str().unwrap().to_string();
     let (key, request) = selected(c, &order, true).await;
     let approval = approve_selection(c, &order, &key, &request).await;
-    assert_eq!(approval["terms"]["fee_bps"], 500);
+    assert_eq!(approval["terms"]["fee_bps"], expected_fee());
     assert_eq!(
         approval["hold"],
         json!({"gift":"0","earned":approval["terms"]["quote"]["max_amount"],"purchased":"0"})

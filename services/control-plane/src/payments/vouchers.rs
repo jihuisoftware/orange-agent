@@ -10,20 +10,40 @@ use uuid::Uuid;
 const HEADER: &str = "x-orange-ledger";
 const USD: &str = "usd-micro-v1";
 
-pub async fn enabled(pool: &PgPool) -> Result<bool, Error> {
-    Ok(
-        sqlx::query_scalar("SELECT EXISTS(SELECT FROM personal_usd_sandbox)")
-            .fetch_one(pool)
-            .await?,
-    )
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Market {
+    Official,
+    Independent,
 }
 
-pub async fn check_unit(usd: bool, req: Request, next: Next) -> Response {
+impl Market {
+    pub fn ledger_header(self) -> &'static str {
+        match self {
+            Self::Official => USD,
+            Self::Independent => "usd-micro-independent-v1",
+        }
+    }
+}
+
+pub async fn market(pool: &PgPool) -> Result<Option<Market>, Error> {
+    match sqlx::query_scalar::<_, i16>("SELECT market_fee_bps FROM personal_usd_sandbox")
+        .fetch_optional(pool)
+        .await?
+    {
+        None => Ok(None),
+        Some(500) => Ok(Some(Market::Official)),
+        Some(0) => Ok(Some(Market::Independent)),
+        Some(_) => Err(Error::Mismatch),
+    }
+}
+
+pub async fn check_unit(market: Option<Market>, req: Request, next: Next) -> Response {
+    let expected = market.map(Market::ledger_header);
     let path = req.uri().path();
     if path.starts_with("/api/v1/automation/") || path.starts_with("/network/") {
         let supplied = req.headers().get_all(HEADER);
-        let matches = if usd {
-            supplied.iter().count() == 1 && supplied.iter().next().is_some_and(|v| v == USD)
+        let matches = if let Some(version) = expected {
+            supplied.iter().count() == 1 && supplied.iter().next().is_some_and(|v| v == version)
         } else {
             supplied.iter().next().is_none()
         };
@@ -38,10 +58,10 @@ pub async fn check_unit(usd: bool, req: Request, next: Next) -> Response {
         }
     }
     let mut response = next.run(req).await;
-    if usd {
+    if let Some(version) = expected {
         response
             .headers_mut()
-            .insert(HEADER, axum::http::HeaderValue::from_static(USD));
+            .insert(HEADER, axum::http::HeaderValue::from_static(version));
     }
     response
 }
@@ -94,11 +114,13 @@ pub async fn operator(store: &Store, args: &[String]) -> Result<serde_json::Valu
         [cmd, sale, request, cents, status, reference] if cmd == "finish" => {
             returns::process(&mut tx, sale, request, cents, Some((status, reference))).await?
         }
-        [action] if action == "init" => {
-            sqlx::query("INSERT INTO personal_usd_sandbox DEFAULT VALUES")
+        [action] if matches!(action.as_str(), "init" | "init-independent") => {
+            let fee: i16 = if action == "init" { 500 } else { 0 };
+            sqlx::query("INSERT INTO personal_usd_sandbox (market_fee_bps) VALUES ($1)")
+                .bind(fee)
                 .execute(&mut *tx)
                 .await?;
-            json!({"unit":USD,"fee_bps":500})
+            json!({"unit":USD,"fee_bps":fee})
         }
         [action, kind, dollars, batch] if action == "issue" => {
             let dollars = dollars

@@ -160,7 +160,7 @@ void main() {
           draft: draft(),
         )).single;
         expect(offer.source, 'friend_grant');
-        expect(offer.feeBps, 500);
+        expect(offer.feeBps, independentMarket ? 0 : 500);
         final quote = await prepareScopedTextOrder(
           handle: h,
           pairingHandle: pairing,

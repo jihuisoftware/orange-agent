@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Orange Personal USD Sandbox",
-    "version": "1.0.0",
-    "description": "Optional usd-micro-v1 profile for a fresh personal development database. Monetary ledger quantities are integer microdollars. Use the existing checkout:test pairing. The USD wallet activity kind voucher is a single positive gift or purchased entry without an external checkout order."
+    "version": "1.1.0",
+    "description": "Fresh personal development databases choose an immutable ledger profile. Use usd-micro-v1 for the official 5% market or usd-micro-independent-v1 for an independent zero-fee market. Both use usd-micro-v1 monetary units. Monetary ledger quantities are integer microdollars. Use the existing checkout:test pairing. The USD wallet activity kind voucher is a single positive gift or purchased entry without an external checkout order."
   },
   "paths": {
     "/api/v1/automation/test-checkout/redeem": {
@@ -11,7 +11,7 @@
         "operationId": "redeemComputeCard",
         "security": [{"CheckoutBearer": []}],
         "parameters": [
-          {"in": "header", "name": "X-Orange-Ledger", "required": true, "schema": {"const": "usd-micro-v1"}}
+          {"in": "header", "name": "X-Orange-Ledger", "required": true, "schema": {"enum": ["usd-micro-v1", "usd-micro-independent-v1"]}}
         ],
         "requestBody": {
           "required": true,
@@ -33,7 +33,7 @@
         "responses": {
           "200": {
             "description": "Original receipt, including on retry by the same account",
-            "headers": {"X-Orange-Ledger": {"schema": {"const": "usd-micro-v1"}}},
+            "headers": {"X-Orange-Ledger": {"schema": {"enum": ["usd-micro-v1", "usd-micro-independent-v1"]}}},
             "content": {
               "application/json": {
                 "schema": {

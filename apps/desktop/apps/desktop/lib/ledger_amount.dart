@@ -2,7 +2,9 @@ import 'dart:io';
 
 /// Use the same deployment switch as the native HTTPS client. The server
 /// refuses a mismatched ledger before any paired operation.
-final usdSandbox = Platform.environment['ORANGE_USD_SANDBOX'] == '1';
+final _market = Platform.environment['ORANGE_USD_SANDBOX'];
+final independentMarket = _market == 'independent';
+final usdSandbox = _market == '1' || independentMarket;
 
 String usdAmount(Object raw) {
   final micros = BigInt.parse(raw.toString());

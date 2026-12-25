@@ -4,7 +4,7 @@
 
 ## 个人美元沙盒
 
-新建空白开发库后，可在首次启动服务前通过 `bin/orange-user-api --usd-sandbox init` 启用美元计量、官方付费订单 5% 交易费和算力卡。客户端需设置 `ORANGE_USD_SANDBOX=1`。详情见[发卡、激活与核销说明](docs/personal-checkout.md)。旧积分库使用原来的启动方式。
+新建空白开发库后，可在首次启动服务前通过 `bin/orange-user-api --usd-sandbox init` 启用美元计量、官方付费订单 5% 交易费和算力卡。客户端需设置 `ORANGE_USD_SANDBOX=1`。独立自建市场改用 `bin/orange-user-api --usd-sandbox init-independent` 和 `ORANGE_USD_SANDBOX=independent`，平台费为零。两种模式均只允许对空库初始化一次。详情见[发卡、激活与核销说明](docs/personal-checkout.md)。旧积分库使用原来的启动方式。
 
 ## 自有设备网络实验
 
