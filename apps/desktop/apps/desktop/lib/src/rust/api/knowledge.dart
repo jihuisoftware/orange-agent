@@ -104,6 +104,20 @@ Future<bool> savedKnowledgeCleanupPending({required String handle}) => RustLib
     .api
     .crateApiKnowledgeSavedKnowledgeCleanupPending(handle: handle);
 
+Future<KnowledgePage> searchHybridKnowledge({
+  required String handle,
+  required KnowledgeSelection selection,
+  required String query,
+  String? path,
+  required int limit,
+}) => RustLib.instance.api.crateApiKnowledgeSearchHybridKnowledge(
+  handle: handle,
+  selection: selection,
+  query: query,
+  path: path,
+  limit: limit,
+);
+
 class KnowledgeHit {
   final String hitId;
   final String path;

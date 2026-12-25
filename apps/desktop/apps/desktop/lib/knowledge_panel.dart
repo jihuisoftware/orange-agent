@@ -26,6 +26,7 @@ class KnowledgePanelState extends State<KnowledgePanel>
   final _query = TextEditingController();
   final _name = TextEditingController();
   bool _save = false;
+  bool _hybrid = false;
   bool _confirmRetirement = false;
   List<String> _savedNames = [];
   String? _notice;
@@ -123,6 +124,7 @@ class KnowledgePanelState extends State<KnowledgePanel>
     final old = _selection;
     _selection = null;
     _clearResults();
+    _hybrid = false;
     _query.clear();
     if (old != null) unawaited(_release(handle, old));
   }
@@ -300,7 +302,10 @@ class KnowledgePanelState extends State<KnowledgePanel>
     });
     final ticket = _generation;
     try {
-      final rows = await api.searchSelectedKnowledge(
+      final search = _hybrid
+          ? api.searchHybridKnowledge
+          : api.searchSelectedKnowledge;
+      final rows = await search(
         handle: widget.handle,
         selection: s,
         query: _query.text,
@@ -608,6 +613,19 @@ class KnowledgePanelState extends State<KnowledgePanel>
                   _forget(widget.handle);
                 }),
                 child: const Text('关闭文档集合'),
+              ),
+              SwitchListTile(
+                key: const ValueKey('knowledge-hybrid'),
+                value: _hybrid,
+                contentPadding: EdgeInsets.zero,
+                title: const Text('本机混合检索'),
+                subtitle: const Text('结合原词、片段向量和中英文概念。仅匹配已选文件，相关段落可能不含原词。'),
+                onChanged: _busy
+                    ? null
+                    : (v) => setState(() {
+                        _clearResults();
+                        _hybrid = v;
+                      }),
               ),
               TextField(
                 key: const ValueKey('knowledge-query'),

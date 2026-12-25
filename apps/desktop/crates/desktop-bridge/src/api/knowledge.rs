@@ -42,7 +42,7 @@ pub async fn search_selected_knowledge(
     path: Option<String>,
     limit: u32,
 ) -> Result<KnowledgePage, BridgeError> {
-    crate::host::knowledge::search(handle, selection, query, path, limit).await
+    crate::host::knowledge::search(handle, selection, query, path, limit, false).await
 }
 pub async fn read_knowledge_citation(
     handle: String,
@@ -101,4 +101,14 @@ pub async fn reconcile_saved_knowledge_cleanup(handle: String) -> Result<(), Bri
 
 pub async fn saved_knowledge_cleanup_pending(handle: String) -> Result<bool, BridgeError> {
     crate::host::knowledge::cleanup_pending(handle).await
+}
+
+pub async fn search_hybrid_knowledge(
+    handle: String,
+    selection: KnowledgeSelection,
+    query: String,
+    path: Option<String>,
+    limit: u32,
+) -> Result<KnowledgePage, BridgeError> {
+    crate::host::knowledge::search(handle, selection, query, path, limit, true).await
 }

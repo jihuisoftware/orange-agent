@@ -155,33 +155,47 @@ pub(crate) async fn search(
     query: String,
     path: Option<String>,
     limit: u32,
+    hybrid: bool,
 ) -> Result<KnowledgePage, BridgeError> {
     crate::actor::call(handle.clone(), move |r, rt| {
         let (g, collection) = bound(r.current(&handle)?, &selection)?;
-        let req = KnowledgeRequest::KnowledgeSearch(Search {
+        let query = Search {
             collection_id: collection.collection_id().to_owned(),
             query,
             path,
             limit: Some(limit as usize),
-        });
-        rt.block_on(
-            collection.execute(g.owner(), g.environment(), g.policy(), req, |response| {
-                match response {
-                    KnowledgeResult::KnowledgeSearch {
-                        hits,
-                        truncated,
-                        unavailable_sources,
-                        ..
-                    } => Ok(KnowledgePage {
-                        hits: hits.into_iter().map(hit).collect(),
-                        truncated,
-                        unavailable_sources: u32::try_from(unavailable_sources)
-                            .map_err(|_| failure("KNOWLEDGE_UNAVAILABLE"))?,
-                    }),
-                    _ => Err(failure("KNOWLEDGE_UNAVAILABLE")),
-                }
+        };
+        let publish = |response| match response {
+            KnowledgeResult::KnowledgeSearch {
+                hits,
+                truncated,
+                unavailable_sources,
+                ..
+            } => Ok(KnowledgePage {
+                hits: hits.into_iter().map(hit).collect(),
+                truncated,
+                unavailable_sources: u32::try_from(unavailable_sources)
+                    .map_err(|_| failure("KNOWLEDGE_UNAVAILABLE"))?,
             }),
-        )
+            _ => Err(failure("KNOWLEDGE_UNAVAILABLE")),
+        };
+        if hybrid {
+            rt.block_on(collection.search_hybrid(
+                g.owner(),
+                g.environment(),
+                g.policy(),
+                query,
+                publish,
+            ))
+        } else {
+            rt.block_on(collection.execute(
+                g.owner(),
+                g.environment(),
+                g.policy(),
+                KnowledgeRequest::KnowledgeSearch(query),
+                publish,
+            ))
+        }
         .map_err(mapped)?
     })
     .await

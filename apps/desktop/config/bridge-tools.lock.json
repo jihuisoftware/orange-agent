@@ -260,6 +260,7 @@
         "reconcileSavedKnowledgeCleanup",
         "retireSavedKnowledgeCollection",
         "savedKnowledgeCleanupPending",
+        "searchHybridKnowledge",
         "searchSelectedKnowledge"
       ]
     },

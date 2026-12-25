@@ -60,7 +60,9 @@ void main() {
 
   test('native selection binds files, actual OS access session and citation version', () async {
     final path = File('${first.path}/dispatch.txt');
-    await path.writeAsString('Copper passes inspection on Friday.');
+    await path.writeAsString(
+      'Copper passes inspection on Friday. Weekly report.',
+    );
     await File('${first.path}/other.txt').writeAsString('Hidden source.');
     final binding = api.KnowledgeSelection(
       workspaceId: origin.workspaceId,
@@ -110,6 +112,15 @@ void main() {
           limit: 2,
         );
     expect((await search('hidden')).hits, isEmpty);
+    Future<api.KnowledgePage> related() => api.searchHybridKnowledge(
+      handle: session.handle,
+      selection: binding,
+      query: '周报',
+      limit: 2,
+    );
+    expect((await search('周报')).hits, isEmpty);
+    final semantic = (await related()).hits.single;
+    expect(semantic.path, 'dispatch.txt');
     final hit = (await search('copper')).hits.single;
     Future<api.KnowledgePassage> read() => api.readKnowledgeCitation(
       handle: session.handle,
@@ -126,6 +137,7 @@ void main() {
     expect((await read()).text, contains('Friday'));
     await path.writeAsString('Copper now passes on Thursday.');
     await rejects(read(), 'KNOWLEDGE_CITATION_STALE');
+    expect((await related()).hits, isEmpty);
     expect((await search('Thursday')).hits.single.hitId, isNot(hit.hitId));
     await host.revokeWorkspace(
       handle: session.handle,
@@ -133,6 +145,8 @@ void main() {
       expectedVersion: origin.permissionVersion,
     );
     await rejects(search('copper'), 'KNOWLEDGE_ACCESS_DENIED');
+    await rejects(related(), 'KNOWLEDGE_ACCESS_DENIED');
+    debugPrint('HYBRID bilingual=true changedSource=cleared revoked=denied');
     await api.closeKnowledgeCollection(
       handle: session.handle,
       selection: binding,
