@@ -19,11 +19,12 @@ CORE = ["core/" + x for x in ("domain", "protocol", "platform-files", "model-run
 SDK = ["network/orange-network-protocol", "network/orange-network"]
 SERVER = ["services/control-plane", "services/worker", "network/network-coordinator", "network/network-relay"]
 ADAPTER = "core/agent-adapter"
+HOST = "core/agent-host"
 MEMBERS = {
-    "personal": CORE + SDK + SERVER + [BRIDGE, ADAPTER],
+    "personal": CORE + SDK + SERVER + [BRIDGE, ADAPTER, HOST],
     "server": CORE + SDK + SERVER,
     "node": CORE[:-1] + SDK + ["services/worker"],
-    "desktop": CORE + SDK + [BRIDGE, ADAPTER],
+    "desktop": CORE + SDK + [BRIDGE, ADAPTER, HOST],
 }
 CLOUD = ["server/scripts/" + name for name in ("cloud-workspace-driver.py", "cloud_tools.py",
           "cloud/qualify_guest.py", "cloud/workspace_payload.rs")]

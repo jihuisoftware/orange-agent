@@ -3732,6 +3732,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "orange-agent-host"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "orange-agent-runtime"
 version = "0.1.0"
 dependencies = [
@@ -3827,6 +3840,7 @@ dependencies = [
  "hex",
  "libc",
  "orange-agent-adapter",
+ "orange-agent-host",
  "orange-agent-runtime",
  "orange-domain",
  "orange-model-runtime",
