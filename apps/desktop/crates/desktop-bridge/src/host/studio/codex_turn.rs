@@ -77,7 +77,7 @@ pub(super) async fn drive<F: Future<Output = Result<()>>>(
 
 /// A reopened session may verify an already delivered result. It must not
 /// enqueue a new device turn or consume anyone else's pending approval.
-pub(super) async fn recover(question: String, id: &str, text: &str) -> Result<()> {
+pub(in crate::host) async fn recover(question: String, id: &str, text: &str) -> Result<()> {
     let (_stop, cancel) = watch::channel(false);
     let reply = Engine::Codex
         .turn(&question, cancel, async {

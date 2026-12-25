@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
 import 'mission_driver.dart';
+import 'chat_gateway.dart';
 import 'text_goal_session.dart';
 import 'src/rust/api/host.dart' show BridgeError;
 import 'mission_editor.dart';
@@ -550,6 +551,9 @@ class _PanelState extends State<MissionPanel> {
               if (working || driver.busy) const LinearProgressIndicator(),
               if (editing)
                 MissionEditor(
+                  planningGateway: ChatGateway(handle),
+                  canPlan: () =>
+                      mounted && driver.visible && !driver.busy && !working,
                   objective: widget.objective,
                   requiredText: widget.requiredText,
                   instructions: widget.instructions,

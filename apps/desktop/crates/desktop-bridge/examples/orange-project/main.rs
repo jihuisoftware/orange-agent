@@ -180,7 +180,8 @@ fn language(root: &Path) -> Result<&'static str> {
         ) {
             (true, false) => Ok("python"),
             (false, true) => Ok("typescript"),
-            _ => Err("select one Python or TypeScript package".into()),
+            (false, false) if workset::desktop_layout(root) => Ok("dart"),
+            _ => Err("select a supported package or Flutter desktop workspace".into()),
         },
         _ => Err("select one package with Cargo.toml or pubspec.yaml".into()),
     }

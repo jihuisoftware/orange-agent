@@ -60,6 +60,7 @@
   ],
   "public_functions": [
     "advanceRun",
+    "drivePersonalRun",
     "advanceRunFromCheckpoint",
     "answerUserQuestion",
     "approveCreationTool",
@@ -692,6 +693,7 @@
         "inspectProjectHead",
         "inspectIndexedHead",
         "reviewProjectRepair",
+        "reviewCodexDeviceRepair",
         "projectRepairStatus",
         "codexRepairBatch",
         "resolveProjectRepair",

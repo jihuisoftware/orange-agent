@@ -1063,6 +1063,17 @@ Future<bool> releaseIdleModel({
   automatic: automatic,
 );
 
+/// Bounded native execution; this path has no approval or retry operation.
+Future<AgentRunView> drivePersonalRun({
+  required String handle,
+  required String runId,
+  required String expectedRevision,
+}) => RustLib.instance.api.crateApiHostDrivePersonalRun(
+  handle: handle,
+  runId: runId,
+  expectedRevision: expectedRevision,
+);
+
 class AgentRunView {
   final List<LocalSourceReference>? sourceReferences;
 

@@ -1806,3 +1806,12 @@ pub async fn release_idle_model(
 ) -> Result<bool, BridgeError> {
     crate::host::release_idle_model(handle, instance_id, automatic).await
 }
+
+/// Bounded native execution; this path has no approval or retry operation.
+pub async fn drive_personal_run(
+    handle: String,
+    run_id: String,
+    expected_revision: String,
+) -> Result<AgentRunView, BridgeError> {
+    crate::host::drive_personal_run(handle, run_id, expected_revision).await
+}

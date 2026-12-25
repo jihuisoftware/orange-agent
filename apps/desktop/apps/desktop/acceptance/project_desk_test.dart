@@ -579,7 +579,10 @@ void main() {
       if (chain) {
         final sha = env['OA_REMOTE_MODEL']!;
         await tap(by('studio-model'));
-        expect(t.widget<SwitchListTile>(by('studio-owned-scope')).value, isTrue);
+        expect(
+          t.widget<SwitchListTile>(by('studio-owned-scope')).value,
+          isTrue,
+        );
         await tap(by('studio-device-$peer-$sha'));
         await t.enterText(by('studio-input'), prompt);
         await t.pump();
@@ -727,6 +730,11 @@ void main() {
         } else {
           await t.enterText(by('repair-goal'), prompt);
         }
+        final codexRepair = env['OA_CODEX_DEVICE_REPAIR'] == '1';
+        if (codexRepair) {
+          expect(product, isFalse);
+          await tap(by('repair-codex'));
+        }
         for (final cancel in [true, false]) {
           await tap(by('repair-preview'));
           final end = DateTime.now().add(const Duration(seconds: 30));
@@ -739,6 +747,9 @@ void main() {
               () => Future<void>.delayed(const Duration(milliseconds: 75)),
             );
             await t.pump(const Duration(milliseconds: 75));
+          }
+          if (codexRepair) {
+            expect(find.textContaining('Codex · Qwen3.5 9B'), findsOneWidget);
           }
           final text = t.widget<SelectableText>(by('repair-content')).data!;
           expect(text, contains(prompt));
@@ -840,7 +851,9 @@ void main() {
         for (final task in tasks) {
           expect(task.phase, 'completed');
         }
-        debugPrint('DEVICE_REPAIR previews=2 submissions=1');
+        debugPrint(
+          'DEVICE_REPAIR previews=2 submissions=1 codex=${env["OA_CODEX_DEVICE_REPAIR"] == "1"}',
+        );
       }
       expect(read(), before);
       Future<void> select() async {

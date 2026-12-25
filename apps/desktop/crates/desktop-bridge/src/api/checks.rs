@@ -255,6 +255,23 @@ pub async fn review_project_repair(
         Err(crate::host::failure("DESK_UNAVAILABLE"))
     }
 }
+/// Ephemeral local engine preparation; the subsequent device upload still
+/// requires the exact one-use approval. No remote tools or write permission.
+pub async fn review_codex_device_repair(
+    handle: String,
+    request: ProjectRepairRequest,
+    peer: String,
+) -> Result<super::owned_node::OwnedReview, BridgeError> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::host::project_desk::repair::review(handle, request, peer, true).await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (handle, request, peer);
+        Err(crate::host::failure("DESK_UNAVAILABLE"))
+    }
+}
 pub async fn project_repair_status(
     handle: String,
     request: ProjectRepairRequest,

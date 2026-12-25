@@ -1614,3 +1614,43 @@ pub(crate) async fn approve_creation_tool(
     })
     .await
 }
+
+/// Re-enter the actor between transitions. A revocation or cancellation can
+/// then land before the next request; each step still consumes its own CAS.
+pub(crate) async fn drive_personal_run(
+    handle: String,
+    id: String,
+    expected: String,
+) -> Result<AgentRunView, BridgeError> {
+    let mut view = inspect_run(handle.clone(), id.clone()).await?;
+    if view.revision != expected || view.run_id != id {
+        return Err(failure("RUN_VERSION_CHANGED"));
+    }
+    let model = view.model_id.clone();
+    let workspace = view.workspace_id.clone();
+    for _ in 0..64 {
+        if !view.pending.is_empty()
+            || view.user_question.is_some()
+            || !matches!(view.phase.as_str(), "ready" | "tools_pending")
+        {
+            break;
+        }
+        if crate::actor::dispatch::control(&handle)?
+            .snapshot()
+            .suspended
+        {
+            break;
+        }
+        let next = advance_run(handle.clone(), id.clone(), view.revision.clone()).await?;
+        if next.run_id != id
+            || next.workspace_id != workspace
+            || next.model_id != model
+            || next.revision == view.revision
+        {
+            return Err(failure("RUN_VERSION_CHANGED"));
+        }
+        view = next;
+        tokio::task::yield_now().await;
+    }
+    Ok(view)
+}

@@ -22,7 +22,7 @@ class _RepairPanelState extends State<_RepairPanel> {
   node.OwnedReview? review;
   ProjectRepairRequest? bound;
   String? message;
-  bool working = false;
+  bool working = false, codex = false;
   int used = 0;
   ProjectRepairStatus? stored;
   int refresh = 0;
@@ -148,11 +148,8 @@ class _RepairPanelState extends State<_RepairPanel> {
         });
         return;
       }
-      final view = await reviewProjectRepair(
-        handle: handle,
-        request: q,
-        peer: device.peer,
-      );
+      final prepare = codex ? reviewCodexDeviceRepair : reviewProjectRepair;
+      final view = await prepare(handle: handle, request: q, peer: device.peer);
       if (!mounted ||
           view.peer != device.peer ||
           view.endpoint != device.endpoint ||
@@ -229,6 +226,16 @@ class _RepairPanelState extends State<_RepairPanel> {
       children: [
         const SizedBox(height: 12),
         if (v == null) ...[
+          if (const bool.fromEnvironment('ORANGE_CODEX_PREVIEW') &&
+              pending == null)
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              key: const ValueKey('repair-codex'),
+              title: const Text('使用本机 Codex 核对修复请求与回执'),
+              subtitle: const Text('预览时在本机核对片段。批准后才交给设备，回执一致才允许隔离复测。'),
+              value: codex,
+              onChanged: working ? null : (v) => setState(() => codex = v),
+            ),
           TextField(
             key: const ValueKey('repair-goal'),
             controller: widget.goal,
@@ -290,7 +297,9 @@ class _RepairPanelState extends State<_RepairPanel> {
           for (final d in choices)
             TextButton(onPressed: () => preview(d), child: Text(d.endpoint)),
         ] else ...[
-          Text('Qwen3.5 9B · ${v.endpoint} · 第 ${used + 1}/3 次'),
+          Text(
+            '${codex ? "Codex · " : ""}Qwen3.5 9B · ${v.endpoint} · 第 ${used + 1}/3 次',
+          ),
           const Text('仅发送下列需求、测试诊断和源码片段，不附加历史。请核对敏感信息。批准后仅生成建议并在本机复测，写入需另行批准。'),
           SelectableText(v.question!, key: const ValueKey('repair-content')),
           Wrap(

@@ -552,6 +552,16 @@ class ManagedAgentCommands extends NativeAgentCommands {
   ManagedAgentCommands(super.handle, this.models);
   final ModelController models;
   @override
+  Future<api.AgentRunView> drive(String id, String revision) async {
+    try {
+      return await super.drive(id, revision);
+    } on api.BridgeError catch (e) {
+      if (e.code == 'MODEL_SERVICE_UNAVAILABLE') await models.refresh();
+      rethrow;
+    }
+  }
+
+  @override
   Future<api.AgentRunView> advance(String id, String revision) async {
     try {
       return await super.advance(id, revision);

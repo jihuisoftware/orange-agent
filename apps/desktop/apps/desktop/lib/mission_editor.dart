@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import 'src/rust/api/collaboration.dart';
+import 'mission_planner.dart';
+import 'chat_gateway.dart';
 
 const roles = {'planner': '规划', 'writer': '起草', 'critic': '复核', 'editor': '定稿'};
 
@@ -30,11 +32,15 @@ class MissionEditor extends StatefulWidget {
     required this.objective,
     required this.requiredText,
     required this.save,
+    this.planningGateway,
+    this.canPlan,
     required this.cancel,
     this.instructions = const [],
     this.source,
     this.editExisting = false,
   });
+  final ChatGateway? planningGateway;
+  final bool Function()? canPlan;
   final String objective, requiredText;
   final List<String> instructions;
   final MissionPlan? source;
@@ -126,7 +132,7 @@ class _Editor extends State<MissionEditor> {
     }
   }
 
-  Future<void> decompose() async {
+  Future<void> decompose({bool useModel = false}) async {
     if (saving) return;
     if (objective.trim().isEmpty) {
       setState(() => error = '请先填写希望完成的目标。');
@@ -137,12 +143,27 @@ class _Editor extends State<MissionEditor> {
       error = null;
     });
     try {
-      final plan = await suggestMissionGraph(
-        objective: objective,
-        requiredText: steps.last.requiredText,
-        codex: codex,
-      );
-      if (!mounted) return;
+      final source = objective;
+      final engine = codex;
+      bool current() =>
+          mounted &&
+          source == objective &&
+          engine == codex &&
+          (!useModel || widget.canPlan?.call() == true);
+      final plan = useModel
+          ? await MissionPlanner.propose(
+              widget.planningGateway!,
+              source,
+              steps.last.requiredText,
+              engine,
+              current,
+            )
+          : await suggestMissionGraph(
+              objective: objective,
+              requiredText: steps.last.requiredText,
+              codex: codex,
+            );
+      if (!mounted || !current()) return;
       final yes = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
@@ -162,9 +183,14 @@ class _Editor extends State<MissionEditor> {
                     style: Theme.of(context).textTheme.titleSmall,
                   ),
                   Text(a.instruction),
+                  if (a.inputs.isNotEmpty) Text('读取：${a.inputs.join("、")}'),
                 ],
                 const SizedBox(height: 12),
-                const Text('采用后替换当前编辑中的步骤，保留预算和时间设置。尚未调用模型，也不会自动保存或执行。'),
+                Text(
+                  useModel
+                      ? '这是本机模型建议，采用后替换当前编辑中的步骤。保留原预算与时间设置，保存和执行仍需确认。'
+                      : '采用后替换当前编辑中的步骤，保留预算和时间设置。尚未调用模型，也不会自动保存或执行。',
+                ),
               ],
             ),
           ),
@@ -180,9 +206,15 @@ class _Editor extends State<MissionEditor> {
           ],
         ),
       );
-      if (mounted && yes == true) setState(() => loadTasks(plan));
+      if (current() && yes == true) setState(() => loadTasks(plan));
     } catch (_) {
-      if (mounted) setState(() => error = '无法拆分该目标，请检查目标和验收文字的长度，原步骤已保留。');
+      if (mounted) {
+        setState(
+          () => error = useModel
+              ? '未获得有效分工。请检查本机通用模型，或改用按目标拆分。原步骤已保留。'
+              : '无法拆分该目标，请检查目标和验收文字的长度，原步骤已保留。',
+        );
+      }
     } finally {
       if (mounted) setState(() => saving = false);
     }
@@ -537,6 +569,17 @@ class _Editor extends State<MissionEditor> {
             icon: const Icon(Icons.account_tree_outlined),
             label: const Text('按目标拆分并预览'),
           ),
+          if (widget.planningGateway != null)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              key: const ValueKey('mission-plan-model'),
+              title: const Text('让本机模型建议分工'),
+              subtitle: const Text(
+                '只发送当前目标。格式有误可纠正一次，最多两次本机调用，每次 512 tokens。只预览，不执行。',
+              ),
+              leading: const Icon(Icons.auto_awesome_outlined),
+              onTap: saving ? null : () => decompose(useModel: true),
+            ),
           SwitchListTile(
             key: const ValueKey('mission-parallel'),
             contentPadding: EdgeInsets.zero,

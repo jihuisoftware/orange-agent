@@ -209,7 +209,21 @@ async fn actor_approval_cancellation_revocation_close_and_recovery() {
         .code,
         "RUN_CONFLICT"
     );
-    let pending = step(h, &initial).await.expect("fixture operation succeeds");
+    let pending =
+        api::drive_personal_run(h.clone(), initial.run_id.clone(), initial.revision.clone())
+            .await
+            .expect("native execution stops for approval");
+    let still_pending =
+        api::drive_personal_run(h.clone(), pending.run_id.clone(), pending.revision.clone())
+            .await
+            .expect("stop at unapproved intent");
+    assert_eq!(still_pending.revision, pending.revision);
+    assert_eq!(model.calls.load(Ordering::SeqCst), 1);
+    let stale =
+        api::drive_personal_run(h.clone(), initial.run_id.clone(), initial.revision.clone())
+            .await
+            .expect_err("reject stale execution");
+    assert_eq!(stale.code, "RUN_VERSION_CHANGED");
     assert_eq!(pending.pending.len(), 1);
     assert_eq!(
         step(h, &initial)
@@ -249,9 +263,13 @@ async fn actor_approval_cancellation_revocation_close_and_recovery() {
     let executed = step(h, &approved)
         .await
         .expect("fixture operation succeeds");
-    let completed = step(h, &executed)
-        .await
-        .expect("fixture operation succeeds");
+    let completed = api::drive_personal_run(
+        h.clone(),
+        executed.run_id.clone(),
+        executed.revision.clone(),
+    )
+    .await
+    .expect("fixture operation succeeds");
     assert_eq!(completed.phase, "completed");
     assert_eq!(completed.final_text.as_deref(), Some("fixture final"));
     assert_eq!(

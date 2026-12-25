@@ -32,6 +32,22 @@ fn member(dir: &File, name: &str) -> Result<String> {
     }
     Ok(text)
 }
+/// A standalone desktop export has no Cargo manifest at its top level.
+/// Probe only the two known manifests, using the same no-follow policy as
+/// a scoped test. No directory traversal or implicit test selection.
+pub(super) fn desktop_layout(root: &Path) -> bool {
+    let Ok(dir) = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
+        .open(root)
+    else {
+        return false;
+    };
+    ["apps/desktop/pubspec.yaml", "apps/desktop/pubspec.lock"]
+        .iter()
+        .all(|name| member(&dir, name).is_ok_and(|body| !body.trim().is_empty()))
+}
+
 pub(super) fn read_inputs(root: &Path, tests: &[String]) -> Result<Files> {
     desk::guard()?;
     let dir = OpenOptions::new()

@@ -138,10 +138,15 @@ abstract interface class MemoryRecoveryCommands {
   );
 }
 
+abstract interface class NativeRunDriver {
+  Future<api.AgentRunView> drive(String id, String revision);
+}
+
 class NativeAgentCommands
     with NativeThreadCommands
     implements
         AgentCommands,
+        NativeRunDriver,
         CheckpointAgentCommands,
         CheckpointHistoryCommands,
         ForkRunCommands,
@@ -150,6 +155,9 @@ class NativeAgentCommands
         EditingAgentCommands,
         MemoryAgentCommands,
         MemoryRecoveryCommands {
+  @override
+  Future<api.AgentRunView> drive(String id, String revision) => api
+      .drivePersonalRun(handle: handle, runId: id, expectedRevision: revision);
   NativeAgentCommands(this.handle);
   @override
   final String handle;
@@ -1076,7 +1084,25 @@ class AgentController extends ChangeNotifier {
   }
 
   Future<void> _pump(int epoch) async {
-    // The UI stops at every intent. Rust enforces limits and controls effects.
+    final transport = commands;
+    if (transport is NativeRunDriver && canAdvance && _current(epoch)) {
+      final current = view!;
+      final result = await (transport as NativeRunDriver).drive(
+        current.runId,
+        current.revision,
+      );
+      if (!_current(epoch)) return;
+      if (result.runId != current.runId ||
+          result.workspaceId != current.workspaceId ||
+          result.modelId != current.modelId) {
+        throw const FormatException('Run binding changed');
+      }
+      view = result;
+      if (canAdvance) notice = '已暂停自动推进，请核对调度状态和剩余步骤。';
+      _changed();
+      return;
+    }
+    // A single-step adapter stops at every intent, just like the native driver.
     for (var count = 0; count < 64 && _current(epoch) && canAdvance; count++) {
       final current = view!;
       final result = await commands.advance(current.runId, current.revision);

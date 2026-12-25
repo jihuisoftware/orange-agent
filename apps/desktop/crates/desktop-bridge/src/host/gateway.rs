@@ -378,7 +378,7 @@ pub(crate) async fn send_reviewed(
 
 // No bearer credentials, peer details, approval tokens, project paths or
 // order controls are visible to Codex. Native authorization stays downstream.
-async fn deferred(handle: &str, text: &str, limit: usize) -> Result<String> {
+pub(super) async fn deferred(handle: &str, text: &str, limit: usize) -> Result<String> {
     use orange_agent_adapter::{AdapterError, Engine};
     if text.trim().is_empty() || text.len() > limit || text.contains('\0') {
         return Err(failure("CHAT_LIMIT"));

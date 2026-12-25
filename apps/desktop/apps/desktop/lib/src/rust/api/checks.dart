@@ -74,6 +74,18 @@ Future<OwnedReview> reviewProjectRepair({
   peer: peer,
 );
 
+/// Ephemeral local engine preparation; the subsequent device upload still
+/// requires the exact one-use approval. No remote tools or write permission.
+Future<OwnedReview> reviewCodexDeviceRepair({
+  required String handle,
+  required ProjectRepairRequest request,
+  required String peer,
+}) => RustLib.instance.api.crateApiChecksReviewCodexDeviceRepair(
+  handle: handle,
+  request: request,
+  peer: peer,
+);
+
 Future<ProjectRepairStatus?> projectRepairStatus({
   required String handle,
   required ProjectRepairRequest request,

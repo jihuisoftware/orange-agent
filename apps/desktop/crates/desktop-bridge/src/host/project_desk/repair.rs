@@ -36,6 +36,7 @@ pub(in crate::host) struct Pending {
     run: String,
     lines: Vec<String>,
     previous: Option<String>,
+    engine: Option<BoundEngine>,
 }
 
 fn metadata(h: &Host, db: &Connection, q: &Query) -> Result<(String, Report, WorkspaceGrant)> {
@@ -137,6 +138,33 @@ fn available(db: &Connection, run: &str) -> Result<Option<String>> {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BoundEngine {
+    profile: String,
+    source: String,
+    rejected: bool,
+}
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+enum ApprovedLines {
+    Bound {
+        lines: Vec<String>,
+        engine: BoundEngine,
+    },
+    Original(Vec<String>),
+}
+impl ApprovedLines {
+    fn encode(pending: &Pending) -> Result<String> {
+        if let Some(engine) = &pending.engine {
+            serde_json::to_string(&serde_json::json!({"lines":pending.lines,"engine":engine}))
+                .map_err(storage)
+        } else {
+            serde_json::to_string(&pending.lines).map_err(storage)
+        }
+    }
+}
+
 impl Pending {
     pub(in crate::host) fn reserve(
         &self,
@@ -156,7 +184,7 @@ impl Pending {
           peer=excluded.peer, approval=excluded.approval,lines=excluded.lines,used=used+1,phase='waiting'
           WHERE used<? AND phase!='waiting' AND task=?",
           params![run,self.request.project,self.request.scope.workspace_id,view.review_id,view.peer,view.digest,
-          serde_json::to_string(&self.lines).map_err(storage)?,BUDGET,self.previous]).map_err(storage)?)?;
+          ApprovedLines::encode(self)?,BUDGET,self.previous]).map_err(storage)?)?;
         if grant.is_revoked() {
             return Err(stale());
         }
@@ -514,6 +542,14 @@ fn replacements(files: &Files, lines: &[String], raw: &str) -> Result<String> {
 }
 
 pub(crate) async fn preview(handle: String, q: Query, peer: String) -> Result<OwnedReview> {
+    review(handle, q, peer, false).await
+}
+pub(crate) async fn review(
+    handle: String,
+    q: Query,
+    peer: String,
+    codex: bool,
+) -> Result<OwnedReview> {
     let h = handle.clone();
     let (text, link) = crate::actor::call(handle.clone(), move |registry, rt| {
         let host = registry.current(&h)?;
@@ -522,12 +558,18 @@ pub(crate) async fn preview(handle: String, q: Query, peer: String) -> Result<Ow
         let (run, r, grant) = metadata(host, &db, &q)?;
         let previous = available(&db, &run)?;
         let files = inputs(rt, &grant, &r)?;
-        let diagnostics = if state(&db, &run)?.is_some_and(|s| s.phase == "invalid") {
+        let rejected = state(&db, &run)?.is_some_and(|s| s.phase == "invalid");
+        let diagnostics = if rejected {
             format!("response rejected\n{}", r.baseline.diagnostics)
         } else {
             r.baseline.diagnostics.clone()
         };
         let (text, lines) = prepare(&q.objective, &files, &diagnostics)?;
+        let engine = codex.then(|| BoundEngine {
+            profile: orange_agent_adapter::Engine::Codex.text_profile(),
+            source: digest(text.as_bytes()),
+            rejected,
+        });
         Ok((
             text,
             Pending {
@@ -535,10 +577,23 @@ pub(crate) async fn preview(handle: String, q: Query, peer: String) -> Result<Ow
                 run,
                 lines,
                 previous,
+                engine,
             },
         ))
     })
     .await?;
+    if codex {
+        super::super::gateway::deferred(&handle, &text, 3000).await?;
+        // Recheck grant and source after the local CLI, before showing any text.
+        let query = link.request.clone();
+        let owner = handle.clone();
+        crate::actor::call(handle.clone(), move |r, rt| {
+            let h = r.current(&owner)?;
+            let (_, report, g) = metadata(h, &personal_jobs::open(&h.root)?, &query)?;
+            rt.block_on(project_report::validate_tree(&g, &report))
+        })
+        .await?;
+    }
     owned_node::review_repair(handle, peer, text, link).await
 }
 pub(crate) async fn status(handle: String, q: Query) -> Result<Option<Status>> {
@@ -550,6 +605,18 @@ pub(crate) async fn status(handle: String, q: Query) -> Result<Option<Status>> {
         state(&db, &run)
     })
     .await
+}
+
+fn approved(db: &Connection, run: &str, task: &str, approval: &str) -> Result<String> {
+    db.query_row(
+        "SELECT r.lines FROM project_repairs_v1 r JOIN owned_peers p ON r.peer=p.peer
+         WHERE r.run=? AND r.task=? AND r.phase='waiting' AND r.approval=? AND p.state='ready'",
+        params![run, task, approval],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(storage)?
+    .ok_or_else(stale)
 }
 
 pub(crate) async fn resolve(
@@ -571,6 +638,51 @@ pub(crate) async fn resolve(
     if !matches!(reply.phase.as_str(), "completed" | "failed" | "cancelled") {
         return Ok(None);
     }
+    let owner = handle.clone();
+    let query = q.clone();
+    let approval = reply.approval.clone();
+    let ticket = task.clone();
+    let (encoded, lines, gate) = crate::actor::call(handle.clone(), move |registry, rt| {
+        let host = registry.current(&owner)?;
+        let db = personal_jobs::open(&host.root)?;
+        let (run, report, grant) = metadata(host, &db, &query)?;
+        let encoded = approved(&db, &run, &ticket, &approval)?;
+        match serde_json::from_str::<ApprovedLines>(&encoded).map_err(storage)? {
+            ApprovedLines::Original(lines) => Ok((encoded, lines, None)),
+            ApprovedLines::Bound { lines, engine } => {
+                if engine.profile != orange_agent_adapter::Engine::Codex.text_profile() {
+                    return Err(failure("STUDIO_ENGINE_CHANGED"));
+                }
+                let files = inputs(rt, &grant, &report)?;
+                let diagnostics = if engine.rejected {
+                    format!("response rejected\n{}", report.baseline.diagnostics)
+                } else {
+                    report.baseline.diagnostics.clone()
+                };
+                let (original, expected) = prepare(&query.objective, &files, &diagnostics)?;
+                if digest(original.as_bytes()) != engine.source
+                    || expected != lines
+                    || grant.is_revoked()
+                {
+                    return Err(stale());
+                }
+                Ok((encoded, lines, Some((original, grant))))
+            }
+        }
+    })
+    .await?;
+    // No SQLite transaction or actor lock spans the CLI hand-off. A lost
+    // reply remains queryable by its original ID; this never creates a POST.
+    if let Some((original, grant)) = gate
+        && reply.phase == "completed"
+    {
+        let answer = reply.result.as_deref().ok_or_else(stale)?;
+        tokio::select! {
+            biased;
+            _=async {while !grant.is_revoked(){tokio::time::sleep(Duration::from_millis(75)).await}}=>return Err(stale()),
+            outcome=super::super::studio::codex_turn::recover(original,&task,answer)=>outcome?,
+        }
+    }
     let h = handle.clone();
     let copy = q.clone();
     let edits = crate::actor::call(handle.clone(), move |registry, rt| {
@@ -579,17 +691,9 @@ pub(crate) async fn resolve(
         let (run, r, grant) = metadata(host, &db, &copy)?;
         let files = inputs(rt, &grant, &r)?;
         let tx = db.transaction().map_err(storage)?;
-        let encoded: String = tx
-            .query_row(
-                "SELECT r.lines FROM project_repairs_v1 r JOIN owned_peers p ON r.peer=p.peer
-            WHERE r.run=? AND r.task=? AND r.phase='waiting' AND r.approval=? AND p.state='ready'",
-                params![run, task, reply.approval],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(storage)?
-            .ok_or_else(stale)?;
-        let lines: Vec<String> = serde_json::from_str(&encoded).map_err(storage)?;
+        if grant.is_revoked() || approved(&tx, &run, &task, &reply.approval)? != encoded {
+            return Err(stale());
+        }
         let result = if reply.phase == "completed" {
             replacements(&files, &lines, reply.result.as_deref().ok_or_else(stale)?)
         } else {

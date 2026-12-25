@@ -17,6 +17,10 @@ import 'workspace_checks.dart';
 import 'gateway_acceptance.dart';
 import 'memory_acceptance.dart';
 import 'codex_roles.dart' show registerParallelCodex;
+
+import 'package:orange_desktop/mission_planner.dart';
+import 'package:orange_desktop/src/rust/api/collaboration.dart' as graph;
+
 import 'mission_acceptance.dart';
 import 'extension_acceptance.dart';
 import 'resource_acceptance.dart';
@@ -105,6 +109,34 @@ void main() {
     return;
   }
   if (stage == 'codex') {
+    test('local model delegates a draft without executing or approving it', () async {
+      final draft = await MissionPlanner.propose(
+        gateway,
+        'Draft a report comparing apples and oranges. Research each fruit separately.',
+        'Fruit',
+        true,
+        () => true,
+      );
+      expect(draft.automatic, isFalse);
+      expect(draft.assignments.length, inInclusiveRange(3, 5));
+      expect(draft.assignments.last.role, 'editor');
+      expect(draft.assignments.last.requiredText, 'Fruit');
+      final saved = await graph.createMission(
+        handle: session.handle,
+        plan: draft,
+      );
+      expect(saved.state, 'draft');
+      expect(saved.spent, 0);
+      expect(saved.progress.every((v) => v.attempts == 0), isTrue);
+      await graph.deleteMission(
+        handle: session.handle,
+        id: saved.id,
+        revision: saved.revision,
+      );
+      debugPrint(
+        'MODEL_DELEGATION draft=true approvals=0 steps=${draft.assignments.length} dispatches=0',
+      );
+    });
     registerParallelCodex(root, () => session.handle);
     test('Codex requests a bounded document lookup before answering', () async {
       final record = ReadingPage.snapshot(
