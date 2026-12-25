@@ -389,6 +389,7 @@
         "readTestRefund",
         "decideTestRefund",
         "readCheckoutStatusCatalog",
+        "redeemComputeCard",
         "createTestCheckout",
         "readTestCheckout",
         "openTestCheckout",

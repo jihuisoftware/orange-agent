@@ -1,0 +1,67 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Orange Personal USD Sandbox",
+    "version": "1.0.0",
+    "description": "Optional usd-micro-v1 profile for a fresh personal development database. Monetary ledger quantities are integer microdollars. Use the existing checkout:test pairing. The USD wallet activity kind voucher is a single positive gift or purchased entry without an external checkout order."
+  },
+  "paths": {
+    "/api/v1/automation/test-checkout/redeem": {
+      "post": {
+        "operationId": "redeemComputeCard",
+        "security": [{"CheckoutBearer": []}],
+        "parameters": [
+          {"in": "header", "name": "X-Orange-Ledger", "required": true, "schema": {"const": "usd-micro-v1"}}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["user_id", "owner_id", "code"],
+                "properties": {
+                  "user_id": {"type": "string"},
+                  "owner_id": {"type": "string"},
+                  "code": {"type": "string", "pattern": "^OC-[0-9a-fA-F]{32}$", "writeOnly": true}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Original receipt, including on retry by the same account",
+            "headers": {"X-Orange-Ledger": {"schema": {"const": "usd-micro-v1"}}},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["user_id", "owner_id", "voucher_id", "unit", "kind", "usd_micros"],
+                  "properties": {
+                    "user_id": {"type": "string"},
+                    "owner_id": {"type": "string"},
+                    "voucher_id": {"type": "string", "format": "uuid"},
+                    "unit": {"const": "usd-micro-v1"},
+                    "kind": {"enum": ["purchased", "gift"]},
+                    "usd_micros": {"enum": ["5000000", "10000000", "20000000", "50000000", "100000000"]}
+                  }
+                }
+              }
+            }
+          },
+          "401": {"description": "Expired, revoked or missing checkout grant"},
+          "403": {"description": "Account binding mismatch"},
+          "409": {"description": "Ledger mismatch, spending paused or wallet limit exceeded"},
+          "422": {"description": "Invalid request or unavailable card"},
+          "503": {"description": "Check the original card again after recovery"}
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {"CheckoutBearer": {"type": "http", "scheme": "bearer"}}
+  }
+}

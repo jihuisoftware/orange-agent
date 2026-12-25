@@ -101,6 +101,10 @@ pub(super) fn settling() -> bool {
 }
 
 pub(super) async fn fresh_buyer(c: &mut Case) {
+    provision_buyer(c, !settling()).await;
+}
+
+pub(super) async fn provision_buyer(c: &mut Case, with_budget: bool) {
     let pool = c.f.d.store.pool();
     // Keep the existing provider and its mTLS session. Switch all buyer
     // operations to a newly provisioned personal identity and empty wallet.
@@ -119,7 +123,7 @@ pub(super) async fn fresh_buyer(c: &mut Case) {
     sqlx::query("INSERT INTO users(user_id,issuer,subject,personal_owner_id) VALUES($1,'purchase-fixture',$1,$2)")
         .bind(&c.f.user).bind(&c.f.owner).execute(pool).await.expect("create user");
     c.budget.clear();
-    if !settling() {
+    if with_budget {
         c.budget =
             c.f.d
                 .store
@@ -191,6 +195,9 @@ async fn checkout_fixture(
 }
 
 async fn receipt(c: &Case, id: &str, order: &str) -> (i64, i64, i64, i64) {
+    check_lot(c, id, order, 9000).await
+}
+async fn check_lot(c: &Case, id: &str, order: &str, initial: i64) -> (i64, i64, i64, i64) {
     let pool = c.f.d.store.pool();
     let (charge,pending,fee,available,spent,verified):(i64,i64,i64,i64,i64,bool)=sqlx::query_as(
         "SELECT r.charge,r.provider_pending,r.platform_fee,l.available,l.spent,r.verified AND l.job_held=0
@@ -203,7 +210,7 @@ async fn receipt(c: &Case, id: &str, order: &str) -> (i64, i64, i64, i64) {
     assert!(verified && charge > 0 && pending > 0);
     assert_eq!(
         (spent, available, pending + fee),
-        (charge, 9000 - charge, charge)
+        (charge, initial - charge, charge)
     );
     if settling() {
         let budget: (i64, i64, i64) = sqlx::query_as(
@@ -562,4 +569,267 @@ async fn zero_balance_purchase() {
     println!(
         "PERSONAL_FIRST merchant=loopback initial=0 nodes=0 credited=9000 charge={charge} pending={pending} fee={fee} balance={available} withdrawn_read=denied"
     );
+}
+
+pub(super) async fn redeem_and_budget(c: &mut Case, kind: &str, cost: &str) -> (String, String) {
+    use orange_control_plane::payments::vouchers;
+    let db = &c.f.d.store;
+    let card = vouchers::operator(
+        db,
+        &["issue".into(), kind.into(), "10".into(), "trial".into()],
+    )
+    .await
+    .unwrap();
+    let id = card["voucher_id"].as_str().unwrap();
+    vouchers::operator(db, &["activate".into(), id.into(), id.into(), cost.into()])
+        .await
+        .unwrap();
+    let (_, token) = grant(c, "checkout:test", "op1", &c.f.user, false).await;
+    let req = Request::post("/api/v1/automation/test-checkout/redeem")
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .header("x-orange-ledger", "usd-micro-v1")
+        .body(Body::from(
+            json!({"code":card["code"],"user_id":c.f.user,"owner_id":c.f.owner}).to_string(),
+        ))
+        .unwrap();
+    let r = vouchers::router(c.f.identity.clone(), true)
+        .oneshot(req)
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let (_, order) = grant(c, "text:order", "ot1", &c.f.user, false).await;
+    let budget_request =
+        json!({"owner_id":c.f.owner,"user_id":c.f.user,"confirmed":true,"limit":"10000000"});
+    let (status, budget) = call(
+        c,
+        &order,
+        "first-budget",
+        Some("first-personal-budget"),
+        &budget_request,
+    )
+    .await;
+    assert_eq!(status, 200, "{budget}");
+    c.budget = budget["root_budget_id"]
+        .as_str()
+        .expect("new budget")
+        .to_owned();
+    (id.to_owned(), order)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires an exclusive, unused USD database; run check-personal-order.py --voucher"]
+async fn usd_voucher_order() {
+    let db = init_usd().await;
+    let mut second = setup_priced("client-ab").await;
+    sqlx::query("UPDATE nodes SET region_id='jp' WHERE node_id=$1")
+        .bind(&second.f.d.node)
+        .execute(db.pool())
+        .await
+        .unwrap();
+    let (mut c, gateway, connection, node, journal, _, _) = trial_fixture().await;
+    operator(&["start", "--sandbox-funds"]);
+    provision_buyer(&mut c, false).await;
+    redeem_and_budget(&mut c, "gift", "0").await;
+    let gift: (i64, i64) = sqlx::query_as("SELECT gift,purchased FROM wallets WHERE owner_id=$1")
+        .bind(&c.f.owner)
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(gift, (10_000_000, 0));
+    provision_buyer(&mut c, false).await;
+    invite(&c, 1000);
+    let wrong=sqlx::query("INSERT INTO text_prices(price_version,node_id,execution_profile_id,meter_profile_digest,input_price,output_price,output_limit,fee_bps)
+        SELECT 'stale-fee',node_id,execution_profile_id,meter_profile_digest,input_price,output_price,output_limit,2000 FROM text_prices WHERE price_version=$1")
+        .bind(&c.price).execute(db.pool()).await.unwrap_err();
+    assert_eq!(
+        wrong.as_database_error().unwrap().code().as_deref(),
+        Some("23514")
+    );
+    let (id, order) = redeem_and_budget(&mut c, "purchased", "590000").await;
+    let (key, input) = selected(&c, &order, false).await;
+    let approval = approve_selection(&c, &order, &key, &input).await;
+    assert_eq!(approval["terms"]["fee_bps"], 500);
+    let (status, job) = call(&c, &order, "submit", Some(&key), &approval).await;
+    assert_eq!(status, 200, "{job}");
+    let (broker, supervisor) = broker(&c.f).await;
+    let engine = runtime();
+    let worker = run_delivery(
+        &c,
+        CpuResources {
+            connection,
+            node_journal: node,
+            journal,
+            broker,
+            supervisor,
+        },
+        &engine,
+    )
+    .await;
+    let job_id = job["job_id"].as_str().unwrap();
+    let (pending, _) = verify_card_order(&c, &id, &key, job_id).await;
+    worker.connection.close();
+    gateway.stop().await;
+    income::mature(&c, job_id, pending).await;
+    income::approve_income(&c, job_id, pending, None).await;
+    second.f.user = c.f.d.user.clone();
+    second.f.owner = c.f.d.owner.clone();
+    spend_income(&mut second, pending).await;
+}
+
+pub(super) async fn init_usd() -> orange_control_plane::store::Store {
+    use orange_control_plane::payments::vouchers;
+    let url = std::env::var("ORANGE_TEST_DATABASE_URL").unwrap();
+    let endpoint = reqwest::Url::parse(&url).unwrap();
+    assert!(
+        endpoint.path().starts_with("/orange_trial_")
+            && matches!(
+                endpoint.host_str(),
+                Some("localhost" | "127.0.0.1" | "[::1]")
+            )
+    );
+    let db = orange_control_plane::store::Store::connect(&url)
+        .await
+        .unwrap();
+    db.migrate().await.unwrap();
+    vouchers::operator(&db, &["init".into()]).await.unwrap();
+    db
+}
+
+pub(super) async fn verify_card_order(c: &Case, id: &str, key: &str, job: &str) -> (i64, i64) {
+    use orange_control_plane::payments::vouchers;
+    use orange_control_plane::store::Store;
+    let (charge, pending, fee, available) =
+        check_lot(c, job, &format!("voucher:{id}"), 10_000_000).await;
+    assert_eq!(fee, charge / 20);
+    assert_eq!(pending, charge - fee);
+    let (_, read) = grant(c, "text:result", "oy1", &c.f.user, false).await;
+    let path = format!("/api/v1/automation/text-result/orders/{key}/jobs/{job}");
+    let (status, reply) = fetch(c, &read, &path, false).await;
+    assert_eq!(status, 200);
+    assert!(
+        reply["text"]
+            .as_str()
+            .unwrap()
+            .to_lowercase()
+            .contains("orange")
+    );
+    let (_, other) = grant(c, "text:result", "oy1", &c.f.d.user, false).await;
+    assert!(matches!(fetch(c, &other, &path, false).await.0, 403 | 404));
+    let request = Uuid::new_v4().to_string();
+    let refund = (available / 10_000).to_string();
+    let db = &c.f.d.store;
+    let hold = ["hold".into(), id.into(), request.clone(), refund.clone()];
+    assert_eq!(
+        vouchers::operator(db, &hold).await.unwrap()["state"],
+        "held"
+    );
+    let checker_url = std::env::var("ORANGE_VOUCHER_CHECKER_URL").unwrap();
+    let checker = Store::connect_development(&checker_url).await.unwrap();
+    let finish = [
+        "finish".into(),
+        id.into(),
+        request,
+        refund.clone(),
+        "succeeded".into(),
+        "return_1".into(),
+    ];
+    assert!(vouchers::operator(db, &finish).await.is_err());
+    for _ in 0..2 {
+        assert_eq!(
+            vouchers::operator(&checker, &finish).await.unwrap()["state"],
+            "succeeded"
+        );
+    }
+    let audit = vouchers::operator(db, &["report".into(), "trial".into()])
+        .await
+        .unwrap();
+    assert_eq!(audit["mismatches"], 0);
+    assert_eq!(audit["spent"], charge.to_string());
+    assert_eq!(audit["available"], (available % 10_000).to_string());
+    assert_eq!(audit["job_held"], "0");
+    assert_eq!(audit["refund_held"], "0");
+    println!(
+        "USD_MICROS initial=10000000 charge={charge} fee={fee} pending={pending} available={available} held=0 result=read cross_owner=denied refund_cents={refund} audit={audit}"
+    );
+    (pending, charge)
+}
+
+async fn spend_income(c: &mut Case, earned: i64) {
+    let pool = c.f.d.store.pool();
+    let rate = Uuid::new_v4().to_string();
+    sqlx::query("INSERT INTO text_prices(price_version,node_id,execution_profile_id,meter_profile_digest,input_price,output_price,output_limit)
+        SELECT $1,node_id,execution_profile_id,meter_profile_digest,400,1200,output_limit FROM text_prices WHERE price_version=$2")
+        .bind(&rate).bind(&c.price).execute(pool).await.unwrap();
+    let gateway = Running::start_with_output(&c.f.d.store, c.f.objects.clone()).await;
+    let root = PathBuf::from(std::env::var("ORANGE_WORKER_TLS_DIR").unwrap());
+    let mut node = NodeJournal::open(&root.join("second-node.sqlite"), c.f.d.node.clone()).unwrap();
+    let mut journal =
+        ExecutionJournal::open(&root.join("second-exec.sqlite"), c.f.d.node.clone()).unwrap();
+    let connection = ControlConnection::connect_managed_cpu(
+        worker_config(&gateway, &c.f.d),
+        &mut node,
+        &mut journal,
+        true,
+    )
+    .await
+    .unwrap();
+    operator(&[
+        "list-node",
+        "--provider",
+        &c.f.d.owner,
+        "--node",
+        &c.f.d.node,
+        "--price-version",
+        &rate,
+        "--max-jobs",
+        "1",
+        "--max-credits",
+        "1000",
+        "--hours",
+        "1",
+    ]);
+    let (_, order) = grant(c, "text:order", "ot1", &c.f.user, false).await;
+    let req = json!({"owner_id":c.f.owner,"user_id":c.f.user,"confirmed":true,"limit":earned.to_string()});
+    let (status, budget) = call(
+        c,
+        &order,
+        "first-budget",
+        Some("first-personal-budget"),
+        &req,
+    )
+    .await;
+    assert_eq!(status, 200, "{budget}");
+    c.budget = budget["root_budget_id"].as_str().unwrap().to_string();
+    let (key, request) = selected(c, &order, true).await;
+    let approval = approve_selection(c, &order, &key, &request).await;
+    assert_eq!(approval["terms"]["fee_bps"], 500);
+    assert_eq!(
+        approval["hold"],
+        json!({"gift":"0","earned":approval["terms"]["quote"]["max_amount"],"purchased":"0"})
+    );
+    let (status, job) = call(c, &order, "submit", Some(&key), &approval).await;
+    assert_eq!(status, 200, "{job}");
+    let (broker, supervisor) = broker(&c.f).await;
+    let engine = runtime();
+    let worker = run_delivery(
+        c,
+        CpuResources {
+            connection,
+            node_journal: node,
+            journal,
+            broker,
+            supervisor,
+        },
+        &engine,
+    )
+    .await;
+    let (charge,remaining,held,verified):(i64,i64,i64,bool)=sqlx::query_as(
+        "SELECT r.charge,w.earned,w.reserved_earned,r.verified FROM personal_trial_receipts r JOIN wallets w ON w.owner_id=r.buyer WHERE r.job_id=$1")
+        .bind(job["job_id"].as_str().unwrap()).fetch_one(pool).await.unwrap();
+    assert!(verified && charge > 0);
+    assert_eq!((remaining, held), (earned - charge, 0));
+    println!("USD_EARNINGS verified_release={earned} spent={charge} left={remaining} held=0");
+    worker.connection.close();
+    gateway.stop().await;
 }

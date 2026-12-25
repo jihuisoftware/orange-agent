@@ -6,6 +6,7 @@ import 'personal_identity.dart';
 
 import 'package:flutter/services.dart';
 
+import 'ledger_amount.dart';
 import 'src/rust/api/account.dart'
     show PersonalApiEndpoint, personalApiEndpoint;
 import 'src/rust/api/host.dart' show BridgeError;
@@ -543,7 +544,9 @@ class PersonalJobPanelState extends State<PersonalJobPanel>
           Text(
             '执行 ${_state(job.executionState)} · 结算 ${_state(job.settlementState)}',
           ),
-          Text('预留 ${job.reserved} 微积分 · 实际费用 ${job.charge ?? "待确认"}'),
+          Text(
+            '预留 ${ledgerAmount(job.reserved)} · 实际费用 ${job.charge == null ? "待确认" : ledgerValue(job.charge!)}',
+          ),
         ],
       ],
     ),

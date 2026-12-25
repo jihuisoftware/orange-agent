@@ -80,6 +80,15 @@ pub async fn read_checkout_status_catalog(
 ) -> Result<CheckoutPage, BridgeError> {
     checkout::catalog(handle, pairing_handle, after).await
 }
+pub async fn redeem_compute_card(
+    handle: String,
+    pairing_handle: String,
+    confirmation: String,
+    code: String,
+) -> Result<String, BridgeError> {
+    checkout::redeem(handle, pairing_handle, confirmation, code).await
+}
+
 pub async fn create_test_checkout(
     handle: String,
     pairing_handle: String,

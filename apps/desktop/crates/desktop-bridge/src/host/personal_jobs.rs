@@ -164,6 +164,7 @@ pub(super) async fn get<T: DeserializeOwned>(
             _ => "ACCOUNT_READ_UNCONFIRMED",
         }));
     }
+    account::check_ledger(&response)?;
     if response.content_length().is_some_and(|n| n > 16384)
         || response
             .headers()
@@ -502,8 +503,13 @@ pub(super) struct Pairing {
     created: std::time::Instant,
 }
 fn binding(endpoint: &str, pem: Option<&str>) -> String {
+    let version = if account::usd_sandbox() {
+        "usd-micro-v1\n"
+    } else {
+        ""
+    };
     hex::encode(Sha256::digest(
-        format!("{}\n{}", endpoint, pem.unwrap_or("").trim()).as_bytes(),
+        format!("{version}{}\n{}", endpoint, pem.unwrap_or("").trim()).as_bytes(),
     ))
 }
 fn pairing_url(purpose: Purpose) -> Result<Url> {
@@ -600,6 +606,7 @@ async fn exchange(pair: &Pairing, proof: String) -> Result<u32> {
             _ => "ACCOUNT_READ_UNCONFIRMED",
         }));
     }
+    account::check_ledger(&response)?;
     if response
         .headers()
         .get(header::CONTENT_TYPE)

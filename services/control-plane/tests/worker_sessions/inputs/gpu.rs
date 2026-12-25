@@ -20,12 +20,28 @@ impl Drop for Remote {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn one_gpu_order() {
+    let voucher = std::env::var_os("ORANGE_TEST_GPU_VOUCHER").is_some();
+    if voucher {
+        first_order::init_usd().await.pool().close().await;
+    }
     let (mut c, gateway, connection, _node, _journal, token, _) = trial_fixture().await;
     connection.close();
     let settle = first_order::settling();
     if settle {
         first_order::fresh_buyer(&mut c).await;
     }
+    let voucher_order = if voucher {
+        assert!(!settle);
+        first_order::provision_buyer(&mut c, false).await;
+        operator(&["start", "--sandbox-funds"]);
+        Some(first_order::redeem_and_budget(&mut c, "purchased", "590000").await)
+    } else {
+        None
+    };
+    let token = voucher_order
+        .as_ref()
+        .map(|(_, token)| token.clone())
+        .unwrap_or(token);
     let pool = c.f.d.store.pool();
     let profile_id = Uuid::new_v4().to_string();
     let driver = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -95,11 +111,13 @@ async fn one_gpu_order() {
         SELECT $1,node_id,$2,meter_profile_digest,input_price,output_price,output_limit,fee_bps FROM text_prices WHERE price_version=$3")
         .bind(&version).bind(&profile_id).bind(&c.price).execute(&mut *tx).await.expect("fixture price");
     tx.commit().await.expect("review");
-    operator(if settle {
-        &["start", "--sandbox-funds"]
-    } else {
-        &["start"]
-    });
+    if !voucher {
+        operator(if settle {
+            &["start", "--sandbox-funds"]
+        } else {
+            &["start"]
+        });
+    }
     let market_trial = std::env::var("ORANGE_TEST_GPU_MARKET").ok();
     if market_trial.is_none() && !settle {
         operator(&[
@@ -268,6 +286,10 @@ async fn one_gpu_order() {
         .expect("matching release");
     assert_eq!(evidence.profile, profile);
     if let Some((token, k, approval)) = replay {
+        if let Some((id, _)) = voucher_order {
+            assert_eq!(approval["terms"]["fee_bps"], 500);
+            first_order::verify_card_order(&c, &id, &k, job).await;
+        }
         assert_eq!(
             call(&c, &token, "submit", Some(&k), &approval).await.1["job_id"],
             job

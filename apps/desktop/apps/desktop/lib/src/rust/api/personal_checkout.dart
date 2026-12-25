@@ -48,6 +48,18 @@ Future<CheckoutPage> readCheckoutStatusCatalog({
   after: after,
 );
 
+Future<String> redeemComputeCard({
+  required String handle,
+  required String pairingHandle,
+  required String confirmation,
+  required String code,
+}) => RustLib.instance.api.crateApiPersonalCheckoutRedeemComputeCard(
+  handle: handle,
+  pairingHandle: pairingHandle,
+  confirmation: confirmation,
+  code: code,
+);
+
 Future<CheckoutRecord> createTestCheckout({
   required String handle,
   required String pairingHandle,

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import 'personal_identity.dart';
 import 'checkout_amount.dart';
+import 'ledger_amount.dart';
 import 'src/rust/api/account.dart'
     show PersonalApiEndpoint, personalApiEndpoint;
 import 'src/rust/api/host.dart' show BridgeError;
@@ -322,12 +323,14 @@ class PersonalWalletPanelState extends State<PersonalWalletPanel>
     'income_pending': '供给收益待确认',
     'income_release': '供给收益已转可用',
     'purchase': '购买入账',
+    'voucher': '算力卡兑换',
     'refund_hold': '退款冻结',
     'refund_end': '退款处理结果',
     'adjustment': '余额变动',
   };
-  static String _signed(String value) =>
-      value.startsWith('-') || value == '0' ? value : '+$value';
+  static String _signed(String value) => value.startsWith('-') || value == '0'
+      ? ledgerValue(value)
+      : '+${ledgerValue(value)}';
   static String _time(String value) {
     final t = DateTime.fromMillisecondsSinceEpoch(
       int.parse(value) * 1000,
@@ -358,9 +361,9 @@ class PersonalWalletPanelState extends State<PersonalWalletPanel>
         crossAxisAlignment: CrossAxisAlignment.start,
         spacing: 8,
         children: [
-          Text('当前可用 · 开发微积分', style: theme.textTheme.labelLarge),
+          Text('当前可用 · $ledgerUnit', style: theme.textTheme.labelLarge),
           SelectableText(
-            total.toString(),
+            ledgerValue(total),
             key: const ValueKey('activity-total'),
             style: theme.textTheme.headlineSmall,
           ),
@@ -379,16 +382,18 @@ class PersonalWalletPanelState extends State<PersonalWalletPanel>
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(item.$1, style: theme.textTheme.labelLarge),
-                      Text('可用 ${item.$2}'),
-                      Text('冻结 ${item.$3}'),
+                      Text('可用 ${ledgerValue(item.$2)}'),
+                      Text('冻结 ${ledgerValue(item.$3)}'),
                     ],
                   ),
                 ),
             ],
           ),
           const Divider(),
-          Text('冻结合计 $held，其中退款冻结 ${b.refundHeld}。'),
-          Text('供给收益待确认 ${b.pendingEarned}，尚不可用。'),
+          Text(
+            '冻结合计 ${ledgerValue(held)}，其中退款冻结 ${ledgerValue(b.refundHeld)}。',
+          ),
+          Text('供给收益待确认 ${ledgerValue(b.pendingEarned)}，尚不可用。'),
         ],
       ),
     );
@@ -425,7 +430,7 @@ class PersonalWalletPanelState extends State<PersonalWalletPanel>
           ),
         if (refund != null) ...[
           Text(
-            '申请金额 ${checkoutAmount(refund.currency, refund.amountMinor)} · 涉及 ${refund.heldMicrocredits} 微积分',
+            '申请金额 ${checkoutAmount(refund.currency, refund.amountMinor)} · 涉及 ${ledgerAmount(refund.heldMicrocredits)}',
           ),
           SelectableText('退款编号 ${refund.refundId}'),
         ],

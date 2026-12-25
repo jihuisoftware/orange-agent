@@ -13,7 +13,7 @@ pub(super) async fn mature(c: &Case, job: &str, units: i64) {
             .fetch_one(pool)
             .await
             .expect("temporary database");
-    assert!(isolated && settling());
+    assert!(isolated && (settling() || std::env::var_os("ORANGE_VOUCHER_CHECKER_URL").is_some()));
     let holding: bool = sqlx::query_scalar(
         "SELECT e.disposition='holding_period' AND e.units=$2
         AND w.earned=0 AND w.pending_earned=$2 AND w.reserved_earned=0
@@ -39,7 +39,15 @@ pub(super) async fn mature(c: &Case, job: &str, units: i64) {
 }
 
 pub(super) async fn release(c: &Case, purchase: &Settlement<'_>, desktop: &mut Desktop) {
-    let (job, units) = (purchase.job, purchase.units);
+    approve_income(c, purchase.job, purchase.units, Some((purchase, desktop))).await;
+}
+
+pub(super) async fn approve_income(
+    c: &Case,
+    job: &str,
+    units: i64,
+    merchant: Option<(&Settlement<'_>, &mut Desktop)>,
+) {
     let db = &c.f.d.store;
     let pool = db.pool();
     let owner = &c.f.d.owner;
@@ -103,24 +111,26 @@ pub(super) async fn release(c: &Case, purchase: &Settlement<'_>, desktop: &mut D
         .await;
     let execute = json!({"payload_digest":action["payload_digest"],"policy_version":action["policy_version"]});
 
-    // Approval alone must not allow a release when the funding lot
-    // becomes disputed between independent approval and execution.
-    dispute::hold(c, purchase).await;
-    finance
-        .call(
-            &finance.maker,
-            "POST",
-            &format!("{base}/execute"),
-            &approved,
-            execute.clone(),
-            409,
-        )
-        .await;
-    desktop.signal("income-held");
-    desktop.wait_for("held-read.json").await;
-    dispute::clear(c, purchase).await;
-    desktop.signal("income-reviewable");
-    desktop.wait_for("reviewable-read.json").await;
+    if let Some((purchase, desktop)) = merchant {
+        // Approval alone must not allow a release when the funding lot
+        // becomes disputed between independent approval and execution.
+        dispute::hold(c, purchase).await;
+        finance
+            .call(
+                &finance.maker,
+                "POST",
+                &format!("{base}/execute"),
+                &approved,
+                execute.clone(),
+                409,
+            )
+            .await;
+        desktop.signal("income-held");
+        desktop.wait_for("held-read.json").await;
+        dispute::clear(c, purchase).await;
+        desktop.signal("income-reviewable");
+        desktop.wait_for("reviewable-read.json").await;
+    }
     finance
         .call(
             &finance.maker,

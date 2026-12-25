@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'ledger_amount.dart';
 import 'src/rust/api/personal_order.dart';
 
 /// Order review, cancellation and stream reads share the same interpretation.
@@ -25,7 +26,7 @@ class OrderStatus extends StatelessWidget {
 
   String? explanation(BigInt? fee) {
     final r = receipt;
-    if (r.settlement == 'reversed') return '订单已冲正。请在个人账户核对积分流水。';
+    if (r.settlement == 'reversed') return '订单已冲正。请在个人账户核对$creditLabel流水。';
     if (r.execution == 'cancelling') return '正在取消，等待执行设备完成清理。冻结额尚未确认释放。';
     if (r.settlement == 'pending') {
       return switch (r.execution) {
@@ -38,9 +39,9 @@ class OrderStatus extends StatelessWidget {
     if (fee == null) return '无法核对金额，请重新查询原订单。';
     return switch (r.execution) {
       'cancelled' when fee == BigInt.zero => '取消已确认，未扣费。',
-      'cancelled' => '取消后有结算费用。回执无法证明是否已交付部分文本，请核对原订单和积分流水。',
+      'cancelled' => '取消后有结算费用。回执无法证明是否已交付部分文本，请核对原订单和$creditLabel流水。',
       'failed' when fee == BigInt.zero => '执行失败，未扣费。',
-      'failed' => '执行失败但存在结算费用，请核对原订单和积分流水。',
+      'failed' => '执行失败但存在结算费用，请核对原订单和$creditLabel流水。',
       _ => null,
     };
   }
@@ -64,7 +65,7 @@ class OrderStatus extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          '${states[r.execution] ?? "未知状态"} · ${settlements[r.settlement] ?? "待核对"} · 原冻结 ${r.reserved} · 实际费用 ${fee ?? "待核对"}',
+          '${states[r.execution] ?? "未知状态"} · ${settlements[r.settlement] ?? "待核对"} · 原冻结 ${ledgerValue(r.reserved)} · 实际费用 ${fee == null ? "待核对" : ledgerValue(fee)}',
         ),
         if (message != null)
           Semantics(
@@ -76,7 +77,7 @@ class OrderStatus extends StatelessWidget {
           ),
         if (fee != null)
           Text(
-            '原冻结额中未计费 ${hold! - fee} 开发微积分。',
+            '原冻结额中未计费 ${ledgerAmount(hold! - fee, "开发微积分")}。',
             key: const ValueKey('order-unused-hold'),
           ),
       ],

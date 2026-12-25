@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'delivery_bill.dart';
+import 'ledger_amount.dart';
 import 'src/rust/api/personal_supply.dart';
 
 const deliveryPositions = {
@@ -62,7 +63,7 @@ class DeliveryDialogue extends StatelessWidget {
             Text('${states[e.state]} · $opened'),
             SelectableText('复核编号 ${e.ticket}'),
             const Divider(),
-            Text('结算 ${e.charge} 微积分，报价上限 ${e.maximum}'),
+            Text('结算 ${ledgerAmount(e.charge)}，报价上限 ${ledgerValue(e.maximum)}'),
             DeliveryBillDetails(bill),
             if (!verified)
               Text(
@@ -76,8 +77,12 @@ class DeliveryDialogue extends StatelessWidget {
               title: const Text('查看计量证据'),
               expandedCrossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('输入 ${e.inputUnits} tokens，每千 ${e.inputPrice} 微积分'),
-                Text('输出 ${e.outputUnits} tokens，每千 ${e.outputPrice} 微积分'),
+                Text(
+                  '输入 ${e.inputUnits} tokens，每千 ${ledgerAmount(e.inputPrice)}',
+                ),
+                Text(
+                  '输出 ${e.outputUnits} tokens，每千 ${ledgerAmount(e.outputPrice)}',
+                ),
                 Text('分项向上取整 · 价格版本 ${e.priceVersion}'),
                 SelectableText('证据版本 ${e.basis}'),
               ],

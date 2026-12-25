@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'ledger_amount.dart';
 import 'src/rust/api/personal_order.dart';
 
 import 'token_cost.dart';
@@ -150,7 +151,7 @@ class _Offers extends State<OrderOffers> {
         ),
         const Text('本次比较只查询设备和费率，不上传问题。按相同输入量和所选输出上限比较，不预留设备或积分。'),
         Text(
-          '费用上限 $ceiling · 预算可用 ${widget.remaining} 开发微积分 · 预留输出 ${widget.draft.outputLimit} 个 token',
+          '费用上限 ${ledgerValue(ceiling)} · 预算可用 ${ledgerAmount(widget.remaining, "开发微积分")} · 预留输出 ${widget.draft.outputLimit} 个 token',
         ),
         const Text('输入上限按费率和模型上下文估算，未对原文分词。实际可用量以服务端询价为准。'),
         if (widget.draft.preference != null)
@@ -194,7 +195,7 @@ class _Offers extends State<OrderOffers> {
                   Text(
                     o.inputPrice == '0' && o.outputPrice == '0'
                         ? '免费 · 仍受次数和时段限制'
-                        : '每千 token · 输入 ${o.inputPrice}  /  输出 ${o.outputPrice} 微积分',
+                        : '每千 token · 输入 ${ledgerValue(o.inputPrice)}  /  输出 ${ledgerAmount(o.outputPrice)}',
                   ),
                   Text(
                     o.source == null
@@ -210,7 +211,7 @@ class _Offers extends State<OrderOffers> {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       Text(
-                        '参考冻结 ${cost(o)} 微积分',
+                        '参考冻结 ${ledgerAmount(cost(o))}',
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
                       if (cost(o) > ceiling)

@@ -11,6 +11,7 @@ import 'worker_drain.dart';
 import 'supply_statement_view.dart';
 import 'delivery_dialogue.dart';
 import 'review_confirmation.dart';
+import 'ledger_amount.dart';
 import 'src/rust/api/account.dart'
     show PersonalApiEndpoint, personalApiEndpoint;
 import 'src/rust/api/host.dart' show BridgeError;
@@ -585,7 +586,7 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
       context,
       title: '确认${deliveryPositions[position]}？',
       summary:
-          '复核编号 ${item.ticket}\n原费用 ${item.charge} 测试微积分\n'
+          '复核编号 ${item.ticket}\n原费用 ${ledgerAmount(item.charge, "测试微积分")}\n'
           '此决定只能提交一次，无法修改。双方同意后结案，保留异议时继续待处理。不会自动退款或改动结算。',
       action: '确认提交决定',
       buttonKey: 'review-confirm',
@@ -627,7 +628,7 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
       if (ack.party != item.party || ack.charge != item.charge) {
         throw StateError('receipt mismatch');
       }
-      notice = '决定已记录，原测试积分结算保持不变。';
+      notice = '决定已记录，原$testBalanceLabel结算保持不变。';
     } catch (e) {
       if (!_current(n)) {
         return;
@@ -1171,7 +1172,7 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
               ],
             ),
           ] else if (_sharing) ...[
-            const Text('机主设置 · 仅限测试积分。停止公开挂牌不影响好友，移除好友也不会关闭公开挂牌。'),
+            Text('机主设置 · 仅限$testBalanceLabel。停止公开挂牌不影响好友，移除好友也不会关闭公开挂牌。'),
             Wrap(
               spacing: 8,
               children: [
@@ -1202,7 +1203,7 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
                 onConfirm: (i) => _applySharing(page, i),
               ),
           ] else if (_review) ...[
-            const Text('个人交付复核 · 仅限测试积分'),
+            Text('个人交付复核 · 仅限$testBalanceLabel'),
             const Text('查看自己参与的复核。对方看不到你的账户、问答和设备凭据。'),
             Wrap(
               spacing: 8,

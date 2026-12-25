@@ -12,6 +12,7 @@ from contextlib import ExitStack
 
 from local_test_model_memory import weight_slot
 from owned_postgres import database
+from voucher_fixture import voucher_database
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -29,6 +30,7 @@ def main():
     cli.add_argument("--gpu-waiter",action="store_true",help="Verify another temporary, unarmed Worker waits for the same account without obtaining a grant")
     cli.add_argument("--gpu-contention",action="store_true",help="Hold only the disposable Worker engine lease before dispatch and verify a safe pre-start rejection")
     cli.add_argument("--gpu-recovery",action="store_true",help="Simulate a local receipt write failure in the disposable Worker journal")
+    cli.add_argument("--gpu-voucher", action="store_true", help="Fund the single GPU order with a USD test card, verify result and reconcile the unused balance")
     cli.add_argument("--gpu-host")
     cli.add_argument("--gpu-socket",type=Path)
     cli.add_argument("--gpu-binary",type=Path)
@@ -40,6 +42,7 @@ def main():
     mode.add_argument("--pricing",action="store_true",help="Two approved rates with three local CPU deliveries")
     mode.add_argument("--competition",action="store_true",help="Two buyers racing for the same final device slot")
     mode.add_argument("--free-order",action="store_true",help="Explicitly free offer, single job quota, no reserve")
+    mode.add_argument("--voucher",action="store_true",help="USD card, official 5% rate, real CPU settlement in a fresh isolated database")
     mode.add_argument("--first-order",action="store_true",help="New buyer, local merchant protocol fixture, purchase lot and first inference")
     mode.add_argument("--selection",action="store_true",help="Isolated explicit source orders, mixed test balances and real local CPU inference")
     mode.add_argument("--directory",action="store_true",help="Read only personal offers with independent friend and public scopes")
@@ -52,6 +55,9 @@ def main():
     cli.add_argument("--order-bridge",type=Path,help="Native development library for this desktop commit")
     cli.add_argument("--codex", action="store_true", help="Use a verified local Codex build for the disposable desktop shared model request")
     args=cli.parse_args()
+    if args.gpu_voucher and (not args.gpu or any((args.gpu_market, args.gpu_contention, args.gpu_recovery,
+                                                args.gpu_waiter, args.gpu_handoff, args.settle_purchase))):
+        cli.error("--gpu-voucher requires --gpu with a single unmodified test Worker")
     if args.codex and not (args.first_order and args.order_desktop and args.order_bridge and
                            os.environ.get("ORANGE_CODEX_BIN") and os.environ.get("ORANGE_CODEX_BUILD_SHA256")):
         cli.error("--codex requires the local engine environment and desktop --first-order fixture")
@@ -90,13 +96,15 @@ def main():
     if issuer.hostname not in ("localhost", "127.0.0.1", "::1"):
         raise ValueError("Local identity required")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("ORANGE_", "STRIPE_"))}
-    individual_modes = ("gpu","regions","pricing","competition","free_order", "first_order", "selection", "directory", "trial", "stream", "cancel", "result")
+    individual_modes = ("voucher","gpu","regions","pricing","competition","free_order", "first_order", "selection", "directory", "trial", "stream", "cancel", "result")
     selected = next((mode for mode in individual_modes if getattr(args, mode)), "1")
-    pilot = selected in {"gpu","regions","pricing","competition","free_order", "first_order", "selection", "directory", "trial"}
+    pilot = selected in {"voucher","gpu","regions","pricing","competition","free_order", "first_order", "selection", "directory", "trial"}
     env.update(CARGO_NET_OFFLINE="true", ORANGE_PERSONAL_ORDER_TEST=selected.removesuffix("_order"),
                ORANGE_TEST_USER_CONFIG_FILE=str(config), ORANGE_TEST_MODEL_RUNTIME_ROOT=str(runtime))
     weight = runtime / (model["sha256"] + ".gguf")
-    with ExitStack() as indexes, weight_slot(weight, model), database(private / "database-url", "orange_trial_" if pilot else "orange_text_order_") as (_, url), tempfile.TemporaryDirectory(prefix="oa-personal-") as work:
+    prefix = "orange_trial_" if pilot else "orange_text_order_"
+    target = voucher_database(prefix, env) if args.voucher or args.gpu_voucher else database(private / "database-url", prefix)
+    with ExitStack() as indexes, weight_slot(weight, model), target as (_, url), tempfile.TemporaryDirectory(prefix="oa-personal-") as work:
         env["ORANGE_TEST_DATABASE_URL"] = url
         if args.regions:
             env["ORANGE_PERSONAL_MATCH_SECONDS"]=str(args.region_seconds)
@@ -117,6 +125,8 @@ def main():
         if args.gpu:
             if not all((args.gpu_host,args.gpu_socket,args.gpu_binary,args.gpu_sha256)):
                 cli.error("GPU test requires an existing control socket and a pinned orange-worker binary")
+            if args.gpu_voucher:
+                env["ORANGE_TEST_GPU_VOUCHER"]="1"
             if args.gpu_market:
                 env["ORANGE_TEST_GPU_MARKET"]=args.gpu_market
             if args.gpu_handoff:
@@ -131,6 +141,7 @@ def main():
                 ORANGE_TEST_GPU_BINARY=str(args.gpu_binary.resolve(strict=True)),ORANGE_TEST_GPU_DIGEST=args.gpu_sha256)
         if args.settle_purchase:
             env["ORANGE_TEST_SETTLE_PURCHASE"]="1"
+        if args.settle_purchase or args.voucher:
             finance=config.with_name("admin-config.json").resolve(strict=True)
             if urlsplit(json.loads(finance.read_bytes())["issuer"]).hostname not in ("localhost", "127.0.0.1", "::1"):
                 raise ValueError("Local finance identity required")

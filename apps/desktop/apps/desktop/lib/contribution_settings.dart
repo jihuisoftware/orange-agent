@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'personal_identity.dart';
+import 'ledger_amount.dart';
 import 'src/rust/api/host.dart' show BridgeError;
 import 'src/rust/api/personal_supply.dart';
 
@@ -37,10 +38,6 @@ String _describe(int days, String zone, int start, int end) {
   ];
   return '${days == 127 ? "每天" : "周${selected.join("、")}"} · ${_clock(start)} 至 ${end < start ? "次日 " : ""}${_clock(end)} · $zone';
 }
-
-bool _amount(String value) =>
-    RegExp(r'^(0|[1-9][0-9]{0,18})$').hasMatch(value) &&
-    BigInt.parse(value) <= BigInt.from(9223372036854775807);
 
 /// The parent owns expiry, account isolation, authorization and all writes.
 /// This editor is replaced when the node or schedule revision changes.
@@ -200,8 +197,14 @@ class _Editor extends State<ContributionSettings> {
 
   void _reviewRate(SupplyRate rate) {
     final kind = _rates!.modality;
-    if (!_amount(_first.text) || (kind == 'text' && !_amount(_output.text))) {
-      setState(() => _error = '最低净价必须为非负整数，不带小数或前导零。');
+    final first = ledgerInput(_first.text);
+    final output = kind == 'text' ? ledgerInput(_output.text) : '0';
+    if (first == null || output == null) {
+      setState(
+        () => _error = usdSandbox
+            ? '最低净价请输入非负美元金额，最多六位小数。'
+            : '最低净价必须为非负整数，不带小数或前导零。',
+      );
       return;
     }
     setState(() {
@@ -213,8 +216,8 @@ class _Editor extends State<ContributionSettings> {
         expectedRevision: rate.revision,
         priceVersion: rate.priceVersion,
         modality: kind,
-        minimumFirst: _first.text,
-        minimumOutput: kind == 'text' ? _output.text : '0',
+        minimumFirst: first,
+        minimumOutput: output,
       );
     });
   }
@@ -228,7 +231,9 @@ class _Editor extends State<ContributionSettings> {
     key: ValueKey('gate-$k-$id'),
     controller: c,
     enabled: !busy,
-    keyboardType: number ? TextInputType.number : TextInputType.text,
+    keyboardType: number
+        ? TextInputType.numberWithOptions(decimal: usdSandbox)
+        : TextInputType.text,
     autocorrect: false,
     enableSuggestions: false,
     decoration: InputDecoration(labelText: label),
@@ -299,13 +304,14 @@ class _Editor extends State<ContributionSettings> {
 
   Widget _offer(SupplyRate item, bool text) {
     final pending = _floor;
-    final fee = (item.feeBps / 100).toStringAsFixed(2);
+    final fee =
+        '${item.feeBps ~/ 100}.${(item.feeBps % 100).toString().padLeft(2, "0")}';
     final price = text
-        ? '输入 ${item.firstRate} / 输出 ${item.outputRate}'
-        : '每分钟 ${item.firstRate}';
+        ? '输入 ${ledgerValue(item.firstRate)} / 输出 ${ledgerValue(item.outputRate)}'
+        : '每分钟 ${ledgerValue(item.firstRate)}';
     final minimum = text
-        ? '输入 ${item.minimumFirst} / 输出 ${item.minimumOutput}'
-        : '每分钟 ${item.minimumFirst}';
+        ? '输入 ${ledgerValue(item.minimumFirst)} / 输出 ${ledgerValue(item.minimumOutput)}'
+        : '每分钟 ${ledgerValue(item.minimumFirst)}';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -321,8 +327,8 @@ class _Editor extends State<ContributionSettings> {
                 : () {
                     setState(() {
                       _rate = item;
-                      _first.text = item.minimumFirst;
-                      _output.text = item.minimumOutput;
+                      _first.text = ledgerEdit(item.minimumFirst);
+                      _output.text = ledgerEdit(item.minimumOutput);
                       _error = null;
                     });
                   },
@@ -339,7 +345,7 @@ class _Editor extends State<ContributionSettings> {
             ),
           ] else ...[
             Text(
-              '确认修改 $id 上 ${item.profile} 的最低净价？\n${text ? "输入 ${pending.minimumFirst} / 输出 ${pending.minimumOutput}（每千单位）" : "每分钟 ${pending.minimumFirst}"} 微积分',
+              '确认修改 $id 上 ${item.profile} 的最低净价？\n${text ? "输入 ${ledgerEdit(pending.minimumFirst)} / 输出 ${ledgerEdit(pending.minimumOutput)}（每千单位）" : "每分钟 ${ledgerEdit(pending.minimumFirst)}"} $inputUnit',
             ),
             const Text('同设备、同执行配置、同计费单位的报价都受影响。已开始的任务不会改价。'),
             FilledButton(
@@ -391,8 +397,8 @@ class _Editor extends State<ContributionSettings> {
           if (_rates case final rates?) ...[
             Text(
               rates.modality == 'text'
-                  ? '单位为微积分 / 每千 Token，输入和输出分别核对。'
-                  : '单位为微积分 / 分钟。',
+                  ? '单位为$inputUnit / 每千 Token，输入和输出分别核对。'
+                  : '单位为$inputUnit / 分钟。',
             ),
             if (rates.data.isEmpty) const Text('当前没有启用的报价。'),
             for (final rate in rates.data)

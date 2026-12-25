@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/personal_checkout_panel.dart';
 import 'package:orange_desktop/checkout_amount.dart';
+import 'package:orange_desktop/ledger_amount.dart';
 import 'package:orange_desktop/personal_identity.dart';
 import 'package:orange_desktop/src/rust/api/account.dart';
 import 'package:orange_desktop/src/rust/api/host.dart' show BridgeError;
@@ -20,6 +21,20 @@ class SandboxApi implements RustLibApi {
     microcredits: '9000',
   );
   List<CheckoutOffer> packs = const [pack];
+  int redemptions = 0;
+  @override
+  Future<String> crateApiPersonalCheckoutRedeemComputeCard({
+    required String handle,
+    required String pairingHandle,
+    required String confirmation,
+    required String code,
+  }) async {
+    expect(confirmation, 'ticket');
+    expect(code, 'OC-${'A' * 32}');
+    redemptions++;
+    return '10000000';
+  }
+
   int creates = 0,
       opens = 0,
       reads = 0,
@@ -242,6 +257,49 @@ void main() {
     await t.pumpWidget(const SizedBox.shrink());
     await t.pump();
   }
+
+  test('USD ledger is exact including sub-cent amounts and signed deltas', () {
+    expect(usdAmount('-1'), '-USD 0.000001');
+    expect(usdAmount('10000000'), 'USD 10.000000');
+    expect(ledgerInput('0.000019', usd: true), '19');
+    expect(
+      ledgerInput('9223372036854.775807', usd: true),
+      '9223372036854775807',
+    );
+    for (final bad in [
+      '9223372036854.775808',
+      '01',
+      '1e2',
+      '1.0000001',
+      '-1',
+      '1.',
+    ]) {
+      expect(ledgerInput(bad, usd: true), isNull);
+    }
+    expect(ledgerInput('9.5', usd: false), isNull);
+  });
+
+  testWidgets('a voucher uses the paired account without a merchant checkout', (
+    t,
+  ) async {
+    final api = await start(t, offers: []);
+    if (!usdSandbox) {
+      expect(key('card-code'), findsNothing);
+    } else {
+      await t.enterText(key('card-code'), 'bad');
+      await tap(t, key('card-redeem'));
+      expect(api.redemptions, 0);
+      await t.enterText(key('card-code'), 'OC-${'a' * 32}');
+      await tap(t, key('card-redeem'));
+      await t.pumpAndSettle();
+      expect(api.redemptions, 1);
+      expect(find.textContaining('USD 10.000000'), findsOneWidget);
+      expect(t.widget<TextField>(key('card-code')).controller!.text, isEmpty);
+      expect(api.destinations, isEmpty);
+      expect(api.creates, 0);
+    }
+    await dispose(t);
+  });
 
   test('six approved currencies retain integer precision', () {
     for (final tag in ['usd', 'eur', 'cny', 'hkd', 'sgd']) {

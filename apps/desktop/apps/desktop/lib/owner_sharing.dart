@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'ledger_amount.dart';
 import 'src/rust/api/personal_supply.dart';
 
 /// Read-only example of core/domain text_price and split_fee. Never used
@@ -93,7 +94,7 @@ class _Editor extends State<OwnerSharingEditor> {
       '${r.modelVersion} · ${r.region.toUpperCase()} · ${r.nodeId} · ${r.priceVersion}';
   String _charge(SharingRate r) => r.inputPrice == '0' && r.outputPrice == '0'
       ? '免费，不产生收益'
-      : '每千 token 输入 ${r.inputPrice}、输出 ${r.outputPrice} 微积分，平台费 ${r.feeBps ~/ 100}.${(r.feeBps % 100).toString().padLeft(2, "0")}%';
+      : '每千 token 输入 ${ledgerValue(r.inputPrice)}、输出 ${ledgerAmount(r.outputPrice)}，平台费 ${r.feeBps ~/ 100}.${(r.feeBps % 100).toString().padLeft(2, "0")}%';
 
   @override
   void dispose() {
@@ -108,7 +109,7 @@ class _Editor extends State<OwnerSharingEditor> {
     if (rate == null) return;
     final buyer = _buyer.text.trim();
     final count = int.tryParse(_jobs.text) ?? 0;
-    final cap = int.tryParse(_credits.text) ?? 0;
+    final cap = int.tryParse(ledgerInput(_credits.text) ?? '') ?? 0;
     final deadline = math.min(_page.trialUntil ?? 0, _now + 3600 * _hours);
     if (!_public &&
         (!RegExp(r'^[A-Za-z0-9_.:-]{1,128}$').hasMatch(buyer) ||
@@ -177,7 +178,7 @@ class _Editor extends State<OwnerSharingEditor> {
       final fits = result.charge <= BigInt.parse(decision.maxCredits);
       return Text(
         '试算 · ${rate.priceVersion} · 输入 1000、输出 ${rate.outputLimit} tokens\n'
-        '买家 ${result.charge}，平台费 ${result.fee}，供给方 ${result.provider} 测试微积分'
+        '买家 ${ledgerValue(result.charge)}，平台费 ${ledgerValue(result.fee)}，供给方 ${ledgerAmount(result.provider, "测试微积分")}'
         '${fits ? "" : "\n示例超出累计上限，无法按此用量接单。"}',
       );
     } on FormatException {
@@ -266,9 +267,12 @@ class _Editor extends State<OwnerSharingEditor> {
   Widget _number(TextEditingController control, String label, int length) =>
       TextField(
         controller: control,
-        keyboardType: TextInputType.number,
+        keyboardType: TextInputType.numberWithOptions(
+          decimal: usdSandbox && control == _credits,
+        ),
         inputFormatters: [
-          FilteringTextInputFormatter.digitsOnly,
+          if (!usdSandbox || control != _credits)
+            FilteringTextInputFormatter.digitsOnly,
           LengthLimitingTextInputFormatter(length),
         ],
         decoration: InputDecoration(labelText: label),
@@ -307,7 +311,7 @@ class _Editor extends State<OwnerSharingEditor> {
               const Text('仅为单笔用量示例。实际以订单计量和交付复核为准，未提交订单或入账。'),
             ],
             Text(
-              '最多 ${decision.maxJobs} 次 · 累计上限 ${decision.maxCredits} 测试微积分\n截止 ${_end(decision.endsUnix)}',
+              '最多 ${decision.maxJobs} 次 · 累计上限 ${ledgerAmount(decision.maxCredits, "测试微积分")}\n截止 ${_end(decision.endsUnix)}',
             ),
             const Text('只允许该模型推理。不会授权访问设备文件或终端。'),
           ] else ...[
@@ -355,7 +359,7 @@ class _Editor extends State<OwnerSharingEditor> {
                         : '好友授权 · ${s.buyer}\n设备 ${s.nodeId}',
                   ),
                   Text(
-                    '${s.free ? "免费" : "剩余 ${s.amountLeft} 微积分"} · 余 ${s.jobsLeft} 次 · ${_end(s.endsUnix)} 到期',
+                    '${s.free ? "免费" : "剩余 ${ledgerAmount(s.amountLeft)}"} · 余 ${s.jobsLeft} 次 · ${_end(s.endsUnix)} 到期',
                   ),
                   if (s.peakPrice != null)
                     Text('自动定价 · ${s.priceVersion} / ${s.peakPrice}'),
@@ -413,7 +417,12 @@ class _Editor extends State<OwnerSharingEditor> {
             Text(_charge(r)),
             if (!_free) _pricing(r),
             _number(_jobs, '最多接单次数', 6),
-            if (!_free) _number(_credits, '累计上限（测试微积分）', 13),
+            if (!_free)
+              _number(
+                _credits,
+                usdSandbox ? '累计上限（$inputUnit）' : '累计上限（测试微积分）',
+                13,
+              ),
             DropdownButtonFormField<int>(
               initialValue: _hours,
               decoration: const InputDecoration(labelText: '最长有效期'),

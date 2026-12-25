@@ -72,6 +72,25 @@ pub(super) fn authorization(
     Ok(header)
 }
 
+pub(super) fn usd_sandbox() -> bool {
+    std::env::var("ORANGE_USD_SANDBOX").as_deref() == Ok("1")
+}
+
+pub(super) fn check_ledger(response: &reqwest::Response) -> Result<(), BridgeError> {
+    let supplied = response.headers().get_all("x-orange-ledger");
+    let expected = if usd_sandbox() {
+        Some("usd-micro-v1")
+    } else {
+        None
+    };
+    if supplied.iter().count() != usize::from(expected.is_some())
+        || supplied.iter().next().and_then(|v| v.to_str().ok()) != expected
+    {
+        return Err(failure("ACCOUNT_LEDGER_MISMATCH"));
+    }
+    Ok(())
+}
+
 pub(super) fn transport(
     pairing: Option<&str>,
     endpoint: &PersonalApiEndpoint,
@@ -81,6 +100,14 @@ pub(super) fn transport(
         .https_only(true)
         .connect_timeout(Duration::from_secs(4))
         .timeout(Duration::from_secs(12));
+    if usd_sandbox() {
+        let mut headers = header::HeaderMap::new();
+        headers.insert(
+            "x-orange-ledger",
+            header::HeaderValue::from_static("usd-micro-v1"),
+        );
+        builder = builder.default_headers(headers);
+    }
     if endpoint.allow_local_development_certificate {
         builder = builder.no_proxy();
     }
@@ -149,6 +176,7 @@ async fn get<T: DeserializeOwned>(
             _ => "ACCOUNT_READ_UNCONFIRMED",
         }));
     }
+    check_ledger(&response)?;
     const MAX: usize = 65536;
     if response.content_length().is_some_and(|n| n > MAX as u64)
         || response

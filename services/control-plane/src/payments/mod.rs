@@ -5,6 +5,7 @@ mod refund_work;
 mod refunds;
 mod statements;
 mod stripe;
+pub mod vouchers;
 mod webhook;
 use crate::auth::{
     self,

@@ -1,4 +1,5 @@
 use orange_control_plane::api_startup::ApiSettings;
+use orange_control_plane::payments::vouchers;
 use orange_control_plane::telemetry::{self, ApiRole};
 use orange_control_plane::{
     auth::{
@@ -28,6 +29,27 @@ impl Default for ConnectorLoaders {
 }
 
 pub(crate) async fn run(#[cfg(unix)] loaders: ConnectorLoaders) -> Result<(), Box<dyn Error>> {
+    if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--usd-sandbox")) {
+        if env::var("ORANGE_ENV").as_deref() != Ok("development") {
+            return Err("USD sandbox requires development".into());
+        }
+        let store = Store::connect_development(&env::var("DATABASE_URL")?).await?;
+        let args: Vec<_> = env::args().skip(2).collect();
+        if args == ["init"] {
+            let empty: bool = sqlx::query_scalar(
+                "SELECT NOT EXISTS (SELECT FROM pg_catalog.pg_tables WHERE schemaname='public')",
+            )
+            .fetch_one(store.pool())
+            .await?;
+            if !empty {
+                return Err("use a new database for the USD sandbox".into());
+            }
+            store.migrate().await?;
+        }
+        let receipt = vouchers::operator(&store, &args).await?;
+        println!("{receipt}");
+        return Ok(());
+    }
     if env::args_os()
         .skip(1)
         .eq([std::ffi::OsString::from("--migrate-development")])
@@ -258,6 +280,7 @@ async fn serve(
             )
         })
         .transpose()?;
+    let usd = vouchers::enabled(store.pool()).await?;
     let mut app = routes::router(identity.clone()).merge(routes::confluence_router(
         identity.clone(),
         artifacts.clone(),
@@ -279,6 +302,15 @@ async fn serve(
     if let Some(p) = &payments {
         app = app.merge(p.router());
     }
+    if usd {
+        if identity.config.environment != "dev" {
+            return Err("USD sandbox requires development".into());
+        }
+        app = app.merge(vouchers::router(
+            identity.clone(),
+            env::var_os("ORANGE_STRIPE_TEST_CONFIG").is_none(),
+        ));
+    }
     if let Some(objects) = &artifacts {
         app = app.merge(orange_control_plane::artifacts::http::build_router(
             identity,
@@ -289,6 +321,9 @@ async fn serve(
     }
     let app = app.merge(orange_control_plane::health::router(store.pool().clone()));
     let edge = orange_control_plane::http_edge::HttpEdge::new(settings.http_edge);
+    let app = app.layer(axum::middleware::from_fn(move |req, next| {
+        vouchers::check_unit(usd, req, next)
+    }));
     let app = edge.protect(app);
     let (app, metrics) =
         telemetry::configure_listener(app, ApiRole::User, settings.metrics_bind).await?;

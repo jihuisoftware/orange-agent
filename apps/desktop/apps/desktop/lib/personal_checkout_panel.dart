@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import 'personal_identity.dart';
 import 'checkout_amount.dart';
+import 'ledger_amount.dart';
 import 'src/rust/api/account.dart'
     show PersonalApiEndpoint, personalApiEndpoint;
 import 'src/rust/api/host.dart' show BridgeError;
@@ -34,6 +35,7 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
   final _focus = FocusNode(skipTraversal: true);
   final _pem = TextEditingController();
   final _proof = TextEditingController();
+  final _card = TextEditingController();
   PersonalApiEndpoint? _endpoint;
   JobLogin? _login;
   CheckoutPage? _page;
@@ -98,6 +100,7 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
     _clear();
     _pem.dispose();
     _proof.dispose();
+    _card.dispose();
     _amount.dispose();
     _expand.dispose();
     _focus.dispose();
@@ -171,6 +174,7 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
     _snapshotRefund = null;
     _cancelPreview = false;
     _amount.clear();
+    _card.clear();
     _pem.clear();
     _proof.clear();
     _linked = false;
@@ -378,6 +382,58 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
     if (_active(g)) _schedule();
   }
 
+  Future<void> _redeem() async {
+    final page = _page;
+    if (_busy ||
+        !_linked ||
+        page == null ||
+        page.spendingPaused ||
+        !_compatible()) {
+      return;
+    }
+    final code = _card.text.trim().toUpperCase();
+    if (!RegExp(r'^OC-[A-F0-9]{32}$').hasMatch(code)) {
+      setState(() => _notice = '请输入 OC- 开头的完整算力卡兑换码。');
+      return;
+    }
+    final generation = ++_generation;
+    _refresh?.cancel();
+    setState(() {
+      _busy = true;
+      _notice = null;
+      _card.clear();
+    });
+    try {
+      final micros = await redeemComputeCard(
+        handle: widget.handle,
+        pairingHandle: _ref,
+        confirmation: page.confirmation,
+        code: code,
+      );
+      if (!_active(generation)) return;
+      if (!_compatible()) {
+        setState(() => _clear(message: accountConflict));
+        return;
+      }
+      setState(() {
+        _busy = false;
+        _notice = '已核对算力卡入账 ${usdAmount(micros)}。重复兑换同一卡只计一次。';
+      });
+    } catch (error) {
+      if (!_active(generation)) return;
+      if (error is BridgeError && error.code == 'CHECKOUT_REJECTED') {
+        setState(() {
+          _busy = false;
+          _notice = '无法兑换，请核对卡号、激活状态和账户。';
+        });
+      } else {
+        setState(() => _clear(message: '兑换尚未确认，请核对钱包流水或登录原账户复查同一卡。'));
+        return;
+      }
+    }
+    _schedule();
+  }
+
   Future<void> _create() async {
     final page = _page;
     final offer = _selected;
@@ -524,7 +580,7 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
   }
 
   static String _terms(CheckoutOffer offer) =>
-      '${checkoutAmount(offer.currency, offer.amountMinor)} · ${offer.microcredits} 测试微积分';
+      '${checkoutAmount(offer.currency, offer.amountMinor)} · ${ledgerAmount(offer.microcredits, "测试微积分")}';
   static const _states = {
     'created': '待打开测试支付页',
     'dispatching': '正在发起，请勿重复操作',
@@ -711,14 +767,16 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
           ),
           SelectableText('退款编号 ${last.refundId}'),
           if (last.state == 'succeeded')
-            Text('原购买批次已退回 ${last.heldMicrocredits} 测试微积分对应的金额。已消费部分不受影响。')
+            Text(
+              '原购买批次已退回 ${ledgerAmount(last.heldMicrocredits, "测试微积分")}对应的金额。已消费部分不受影响。',
+            )
           else if (const {
             'unknown',
             'dispatching',
             'pending',
           }.contains(last.state))
             Text(
-              '原批次仍冻结 ${last.heldMicrocredits} 微积分。系统会自动核对商户结果，请刷新原单，无需再次申请。',
+              '原批次仍冻结 ${ledgerAmount(last.heldMicrocredits)}。系统会自动核对商户结果，请刷新原单，无需再次申请。',
             ),
           if (!cancel &&
               const {
@@ -734,8 +792,8 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
         if (cancel || q.amountMinor != '0') ...[
           Text(
             cancel
-                ? '撤回后将释放原批次 ${last.heldMicrocredits} 微积分。'
-                : '本次申请 ${checkoutAmount(q.currency, q.amountMinor)}，冻结原批次 ${q.heldMicrocredits} 测试微积分。需独立审批，不代表退款成功。',
+                ? '撤回后将释放原批次 ${ledgerAmount(last.heldMicrocredits)}。'
+                : '本次申请 ${checkoutAmount(q.currency, q.amountMinor)}，冻结原批次 ${ledgerAmount(q.heldMicrocredits, "测试微积分")}。需独立审批，不代表退款成功。',
           ),
           Wrap(
             children: [
@@ -798,7 +856,11 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
       Text(_terms(record.offer)),
       if (record.offer.regional case final rate?) _snapshot(record.offer, rate),
       if (record.state == 'credited') ...[
-        const Text('本单已入账。无需本机 GPU，可用测试积分购买公共算力。确认报价后才会冻结额度。'),
+        Text(
+          usdSandbox
+              ? '已入账 USD 测试额度，确认算力报价后才会冻结。'
+              : '本单已入账。无需本机 GPU，可用测试积分购买公共算力。确认报价后才会冻结额度。',
+        ),
         TextButton(
           onPressed: _busy ? null : () => _switchToRefund(record),
           child: const Text('查看可退金额或申请测试退款'),
@@ -942,7 +1004,31 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
         ],
       ),
       if (!_uncertain && _after == null && !page.spendingPaused) ...[
-        _packages(page),
+        if (usdSandbox) ...[
+          Text(
+            '兑换算力卡 · USD 测试额度',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          TextField(
+            key: const ValueKey('checkout-card-code'),
+            controller: _card,
+            enabled: !_busy,
+            autocorrect: false,
+            enableSuggestions: false,
+            obscureText: true,
+            enableIMEPersonalizedLearning: false,
+            decoration: const InputDecoration(
+              labelText: 'Orange 算力卡兑换码',
+              hintText: 'OC-…',
+            ),
+          ),
+          FilledButton(
+            key: const ValueKey('checkout-card-redeem'),
+            onPressed: _busy ? null : _redeem,
+            child: const Text('兑换到当前个人账户'),
+          ),
+        ],
+        if (!usdSandbox || page.offers.isNotEmpty) _packages(page),
         if (_selected case final offer?) ...[
           if (offer.regional case final rate?) _snapshot(offer, rate),
           Text('确认向本人测试账户创建订单？\n${_terms(offer)}\n只创建测试订单，下一步再打开支付页。'),

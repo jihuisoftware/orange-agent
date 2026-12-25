@@ -127,6 +127,9 @@ fn movement(line: &WalletMovement, refunds: bool) -> bool {
                 && delta("earned:available") > 0
                 && net == 0
         }
+        "voucher" => {
+            amounts.len() == 1 && (delta("purchased:available") > 0 || delta("gift:available") > 0)
+        }
         "purchase" => amounts.len() == 1 && delta("purchased:available") > 0,
         "adjustment" => delta("purchased:refund-held") == 0,
         _ => false,

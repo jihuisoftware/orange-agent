@@ -2,6 +2,10 @@
 
 本地 macOS ARM64 开发包包含六个独立程序。订单和供给使用用户 API、Worker 网关和供给 Worker。自有设备另有个人节点、网络协调器和中继。解压或核验不会启动任一服务。用户 API 仍包含历史共享路由。本包只验证个人场景，不能据此认定其他功能已隔离或通过验收。
 
+## 个人美元沙盒
+
+新建空白开发库后，可在首次启动服务前通过 `bin/orange-user-api --usd-sandbox init` 启用美元计量、官方付费订单 5% 交易费和算力卡。客户端需设置 `ORANGE_USD_SANDBOX=1`。详情见[发卡、激活与核销说明](docs/personal-checkout.md)。旧积分库使用原来的启动方式。
+
 ## 自有设备网络实验
 
 `bin/orange-personal-node` 用于个人推理。仅在独立开发资料下配置。无需向互联网暴露推理端口。网络试验优先使用 `bin/network-coordinator managed`，内嵌短时专属回环中继，绑定失效后自动关闭。单独的 `bin/network-relay` 只用于隔离传输试验，不自动响应撤权。具体测试见 `services/network-coordinator/README.md`。其中的适配器示例和实验脚本需从同一提交的源码构建，未作为长期后台服务安装。

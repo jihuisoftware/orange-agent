@@ -156,7 +156,9 @@ impl Store {
             }
             let funded:bool=sqlx::query_scalar("SELECT EXISTS(SELECT FROM wallets w CROSS JOIN personal_trial t
                 WHERE w.owner_id=$1 AND NOT t.paused AND t.ends_at>clock_timestamp() AND t.sandbox_funds
-                  AND w.purchased::numeric+w.earned >= $2::bigint FOR SHARE OF w,t)")
+                  AND w.purchased::numeric + w.earned +
+                      CASE WHEN EXISTS(SELECT FROM personal_usd_sandbox) THEN w.gift ELSE 0 END
+                      >= $2::bigint FOR SHARE OF w,t)")
                 .bind(owner).bind(request.limit.0.units()).fetch_one(&mut **tx).await?;
             if !funded {
                 return Err(StoreError::Balance);

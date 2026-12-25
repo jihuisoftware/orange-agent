@@ -78,6 +78,14 @@ fn valid_offer(o: &CheckoutOffer) -> bool {
         && o.currency.bytes().all(|b| b.is_ascii_lowercase())
         && amount(&o.amount_minor, 99999999)
         && amount(&o.microcredits, i64::MAX)
+        && (!account::usd_sandbox()
+            || (o.currency == "usd"
+                && o.regional
+                    .as_ref()
+                    .is_none_or(|r| r.tax_minor == "0" && r.fx_fee_minor == "0")
+                && o.amount_minor
+                    .parse::<i64>()
+                    .is_ok_and(|cents| (cents * 10_000).to_string() == o.microcredits)))
 }
 fn safe_url(raw: &str) -> bool {
     let Some(suffix) = raw.strip_prefix("https://checkout.stripe.com/c/pay/cs_test_") else {
@@ -249,6 +257,7 @@ impl Access {
                 _ => "CHECKOUT_UNCONFIRMED",
             }));
         }
+        account::check_ledger(&r)?;
         const MAX: usize = 96 * 1024;
         if r.content_length().is_some_and(|n| n > MAX as u64)
             || r.headers()
@@ -347,6 +356,64 @@ impl State {
         Ok(page.clone())
     }
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CardReceipt {
+    user_id: String,
+    owner_id: String,
+    voucher_id: String,
+    kind: String,
+    unit: String,
+    usd_micros: String,
+}
+
+pub(crate) async fn redeem(
+    handle: String,
+    reference: String,
+    confirmation: String,
+    code: String,
+) -> Result<String> {
+    if !account::usd_sandbox()
+        || !code
+            .strip_prefix("OC-")
+            .is_some_and(|raw| raw.len() == 32 && raw.bytes().all(|c| c.is_ascii_hexdigit()))
+    {
+        return Err(failure("CHECKOUT_REJECTED"));
+    }
+    let a = Access::open(handle, reference).await?;
+    let (user, owner) = a
+        .local(move |state| {
+            let p = state.page.as_ref().ok_or_else(stale)?;
+            if p.spending_paused || confirmation.is_empty() || confirmation != p.confirmation {
+                return Err(stale());
+            }
+            Ok((p.user_id.clone(), p.owner_id.clone()))
+        })
+        .await?;
+    let request = a
+        .client
+        .post(endpoint("redeem")?)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(json!({"user_id":user,"owner_id":owner,"code":code}).to_string());
+    let receipt: CardReceipt = a.send(request, 200).await?;
+    a.local(move |_| {
+        if receipt.user_id != user
+            || receipt.owner_id != owner
+            || !order_id(&receipt.voucher_id)
+            || !matches!(receipt.kind.as_str(), "gift" | "purchased")
+            || receipt.unit != "usd-micro-v1"
+            || !matches!(
+                receipt.usd_micros.as_str(),
+                "5000000" | "10000000" | "20000000" | "50000000" | "100000000"
+            )
+        {
+            return Err(invalid());
+        }
+        Ok(receipt.usd_micros)
+    })
+    .await
+}
+
 pub(crate) async fn create(
     handle: String,
     reference: String,

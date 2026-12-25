@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'ledger_amount.dart';
 import 'src/rust/api/personal_order.dart' show MeteredBill;
 import 'src/rust/api/personal_supply.dart' show DeliveryEvidence;
 import 'token_cost.dart';
@@ -68,7 +69,7 @@ class DeliveryBillDetails extends StatelessWidget {
           ),
           Flexible(
             child: Text(
-              value.toString(),
+              ledgerValue(value),
               textAlign: TextAlign.end,
               style: total ? theme.textTheme.titleMedium : null,
             ),
@@ -87,12 +88,12 @@ class DeliveryBillDetails extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('计费明细 · 开发微积分', style: theme.textTheme.titleSmall),
+          Text('计费明细 · $ledgerUnit', style: theme.textTheme.titleSmall),
           const Text('输入与输出分别向上取整。'),
           line('输入费用', b.input),
           line('输出费用', b.output),
           line('本机计算合计', b.input + b.output, total: true),
-          Text('冻结上限 ${b.held} · 实际结算 ${b.paid}'),
+          Text('冻结上限 ${ledgerValue(b.held)} · 实际结算 ${ledgerValue(b.paid)}'),
           if (b.held >= b.paid) line('原冻结额中未计费', b.held - b.paid),
           if (!b.usageMatches)
             Text(

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'delivery_bill.dart';
 import 'review_confirmation.dart';
+import 'ledger_amount.dart';
 import 'src/rust/api/personal_order.dart';
 
 /// Only the current, authenticated buyer can request an assessment. No text
@@ -103,7 +104,7 @@ class _DeliveryReviewPanelState extends State<DeliveryReviewPanel>
       context,
       title: actions[action]!,
       summary:
-          '测试订单 ${a.jobId}\n实际结算 ${a.evidence.charge} 开发微积分\n'
+          '测试订单 ${a.jobId}\n实际结算 ${ledgerAmount(a.evidence.charge, "开发微积分")}\n'
           '只提交本次复核决定。不会重传文本、重跑模型或发起退款。',
       action: '确认本次操作',
       buttonKey: 'delivery-review-confirm',
@@ -196,8 +197,8 @@ class _DeliveryReviewPanelState extends State<DeliveryReviewPanel>
           Text(verified ? '服务端与本机计算一致' : '计量或分账未能核实，请发起费用复核。'),
           SelectableText(
             '设备 ${b.nodeId} · 价格版本 ${b.priceVersion}\n'
-            '输入 ${b.inputUnits} token，每千个 ${b.inputPrice} 微积分\n'
-            '输出 ${b.outputUnits} token，每千个 ${b.outputPrice} 微积分',
+            '输入 ${b.inputUnits} token，每千个 ${ledgerAmount(b.inputPrice)}\n'
+            '输出 ${b.outputUnits} token，每千个 ${ledgerAmount(b.outputPrice)}',
           ),
           DeliveryBillDetails(costs),
           Text(b.resultAvailable ? '原结果仍在保留期内。' : '原结果当前不可用。'),
@@ -228,7 +229,7 @@ class _DeliveryReviewPanelState extends State<DeliveryReviewPanel>
               'verified' => verified ? '已核对原始用量和账本，请确认结果。' : '本次核对不一致，暂不能接受结果。',
               'accepted' => '已接受核对结果。',
               'withdrawn' => '复核已撤回。',
-              'resolved' => '双方已确认结案，原测试积分结算保持不变。',
+              'resolved' => '双方已确认结案，原$testBalanceLabel结算保持不变。',
               _ => '请在个人账户的“交付复核”中查看供给方答复。复核不会自动退款。',
             }),
             Wrap(

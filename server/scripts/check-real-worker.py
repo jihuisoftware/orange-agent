@@ -38,6 +38,8 @@ elif os.environ.get("ORANGE_PERSONAL_ORDER_TEST")=="competition":
     print("PASS competing personal reservations in a single isolated PostgreSQL region. No payment or execution.")
 elif os.environ.get("ORANGE_PERSONAL_ORDER_TEST")=="free":
     print("PASS zero-balance free personal inference with PostgreSQL and 0.5B meter. No payment.")
+elif os.environ.get("ORANGE_PERSONAL_ORDER_TEST")=="voucher":
+    print("PASS personal USD voucher redeemed and settled with the pinned CPU model and 500 bps fee.")
 elif os.environ.get("ORANGE_PERSONAL_ORDER_TEST")=="first":
     print("PASS first personal purchase and 0.5B inference with PostgreSQL and loopback merchant double. No payment.")
 elif os.environ.get("ORANGE_PERSONAL_ORDER_TEST")=="selection":

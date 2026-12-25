@@ -152,6 +152,9 @@ impl Access {
             .await
             .map_err(|_| failure("ACCOUNT_CONNECTION_FAILED"))?;
         let code = response.status().as_u16();
+        if response.status().is_success() {
+            account::check_ledger(&response)?;
+        }
         if matches!(code, 401 | 403) {
             return Err(failure("ACCOUNT_KEY_INACTIVE"));
         }
@@ -647,6 +650,12 @@ pub(crate) async fn prepare(
             Ok((ticket, price, issued, pin, d))
         })
         .await?;
+    if account::usd_sandbox() {
+        let free = price.input_price.0.units() == 0 && price.output_price.0.units() == 0;
+        if price.fee_bps != if free { 0 } else { 500 } {
+            return Err(invalid());
+        }
+    }
     if pin.is_some() {
         selection::current(&pin, &price, &[], issued)?;
     }

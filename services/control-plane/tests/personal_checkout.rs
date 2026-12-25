@@ -747,3 +747,302 @@ async fn interrupted_statement(db: &Store, api: &Payments) {
         "PERSONAL_STATEMENT cutoff=fixture claim=recovered currency=jpy gross=500 fee=15 net=485 purchased=9000 discrepancies=0"
     );
 }
+
+#[tokio::test]
+async fn personal_usd_voucher_is_atomic_and_owner_bound() {
+    use orange_control_plane::payments::vouchers;
+    let url = std::env::var("ORANGE_TEST_DATABASE_URL").expect("owned personal checkout DB");
+    let parsed = reqwest::Url::parse(&url).unwrap();
+    assert!(
+        matches!(parsed.host_str(), Some("127.0.0.1" | "localhost"))
+            && parsed.path().starts_with("/orange_personal_checkout_")
+    );
+    let db = Store::connect(&url).await.unwrap();
+    let cli = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_orange-user-api"))
+            .env("ORANGE_ENV", "development")
+            .env("DATABASE_URL", &url)
+            .arg("--usd-sandbox")
+            .args(args)
+            .output()
+            .expect("sandbox CLI")
+    };
+    assert!(cli(&["init"]).status.success());
+    assert!(!cli(&["init"]).status.success());
+    assert!(vouchers::enabled(db.pool()).await.unwrap());
+    let cfg: UserOidcConfig = serde_json::from_slice(
+        &std::fs::read(std::env::var("ORANGE_TEST_USER_CONFIG_FILE").unwrap()).unwrap(),
+    )
+    .unwrap();
+    assert!(cfg.issuer.starts_with("http://127.0.0.1:") && cfg.environment == "dev");
+    let identity = UserIdentity::discover(db.pool().clone(), cfg)
+        .await
+        .unwrap();
+    let app =
+        vouchers::router(identity.clone(), true).layer(axum::middleware::from_fn(|req, next| {
+            vouchers::check_unit(true, req, next)
+        }));
+    let buyer = Buyer::new(&db).await;
+    let other = Buyer::new(&db).await;
+    let issue = |kind: &str| vec!["issue".into(), kind.into(), "10".into(), "batch1".into()];
+    let issued = cli(&["issue", "purchased", "10", "batch1"]);
+    assert!(issued.status.success());
+    let paid: Value = serde_json::from_slice(&issued.stdout).expect("card receipt");
+    let gift = vouchers::operator(&db, &issue("gift")).await.unwrap();
+    let redeem =
+        |card: &Value, b: &Buyer| json!({"user_id":b.user,"owner_id":b.owner,"code":card["code"]});
+    let call = |b: &Buyer, body: Value, unit: bool| {
+        let mut req = Request::builder()
+            .method("POST")
+            .uri(format!("{BASE}/redeem"))
+            .header("authorization", format!("Bearer {}", b.token))
+            .header("content-type", "application/json");
+        if unit {
+            req = req.header("x-orange-ledger", "usd-micro-v1");
+        }
+        app.clone()
+            .oneshot(req.body(Body::from(body.to_string())).unwrap())
+    };
+    assert_eq!(
+        call(&buyer, redeem(&paid, &buyer), false)
+            .await
+            .unwrap()
+            .status(),
+        409
+    );
+    assert_eq!(
+        call(&buyer, redeem(&paid, &buyer), true)
+            .await
+            .unwrap()
+            .status(),
+        422
+    );
+    let catalog = app
+        .clone()
+        .oneshot(
+            Request::get(format!("{BASE}/catalog"))
+                .header("authorization", format!("Bearer {}", buyer.token))
+                .header("x-orange-ledger", "usd-micro-v1")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(catalog.status(), 200);
+    assert_eq!(catalog.headers()["x-orange-ledger"], "usd-micro-v1");
+    let data: Value =
+        serde_json::from_slice(&to_bytes(catalog.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(data["owner_id"], buyer.owner);
+    assert_eq!(data["offers"], json!([]));
+    for card in [&paid, &gift] {
+        let id = card["voucher_id"].as_str().unwrap();
+        let args = ["activate".into(), id.into(), id.into(), "590000".into()];
+        assert!(cli(&["activate", id, id, "590000"]).status.success());
+        vouchers::operator(&db, &args).await.unwrap();
+        assert!(!cli(&["activate", id, id, "500000"]).status.success());
+    }
+    assert_eq!(
+        call(&other, redeem(&paid, &buyer), true)
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    let (first, retry) = tokio::join!(
+        call(&buyer, redeem(&paid, &buyer), true),
+        call(&buyer, redeem(&paid, &buyer), true)
+    );
+    for response in [first.unwrap(), retry.unwrap()] {
+        assert_eq!(response.status(), 200);
+        let receipt: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 1024).await.unwrap()).unwrap();
+        assert_eq!(receipt["usd_micros"], "10000000");
+        assert_eq!(receipt["voucher_id"], paid["voucher_id"]);
+        assert!(receipt.get("code").is_none());
+    }
+    assert_eq!(
+        call(&other, redeem(&paid, &other), true)
+            .await
+            .unwrap()
+            .status(),
+        422
+    );
+    assert_eq!(
+        call(&buyer, redeem(&gift, &buyer), true)
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    assert_eq!(buyer.credits(&db).await, 10_000_000);
+    assert_eq!(other.credits(&db).await, 0);
+    let balances:(i64,i64,i64,i64)=sqlx::query_as("SELECT gift,
+        (SELECT count(*) FROM personal_voucher_redemptions),
+        (SELECT sum(available)::bigint FROM test_purchase_lots),
+        (SELECT count(*) FROM personal_wallet_activity WHERE owner_id=$1) FROM wallets WHERE owner_id=$1")
+        .bind(&buyer.owner).fetch_one(db.pool()).await.unwrap();
+    assert_eq!(balances, (10_000_000, 2, 10_000_000, 2));
+    let sale = paid["voucher_id"].as_str().unwrap();
+    let gift_id = gift["voucher_id"].as_str().unwrap();
+    let request = uid();
+    assert!(!cli(&["void", sale]).status.success());
+    let unused = vouchers::operator(&db, &issue("gift")).await.unwrap();
+    let unused_id = unused["voucher_id"].as_str().unwrap();
+    assert!(
+        cli(&["activate", unused_id, unused_id, "0"])
+            .status
+            .success()
+    );
+    assert!(cli(&["void", unused_id]).status.success());
+    assert_eq!(
+        call(&buyer, redeem(&unused, &buyer), true)
+            .await
+            .unwrap()
+            .status(),
+        422
+    );
+    assert!(!cli(&["hold", gift_id, &request, "100"]).status.success());
+    assert!(!cli(&["hold", sale, &request, "1001"]).status.success());
+    assert!(cli(&["hold", sale, &request, "300"]).status.success());
+    assert!(cli(&["hold", sale, &request, "300"]).status.success());
+    assert!(!cli(&["hold", sale, &request, "200"]).status.success());
+    assert!(!cli(&["hold", sale, &uid(), "100"]).status.success());
+    assert_eq!(buyer.credits(&db).await, 7_000_000);
+    let checker = std::env::var("ORANGE_VOUCHER_CHECKER_URL").unwrap();
+    let checker_cli = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_orange-user-api"))
+            .env("ORANGE_ENV", "development")
+            .env("DATABASE_URL", &checker)
+            .arg("--usd-sandbox")
+            .args(args)
+            .output()
+            .expect("independent checker")
+    };
+    let fail = ["finish", sale, &request, "300", "failed", "ref_1"];
+    assert!(!cli(&fail).status.success());
+    assert!(checker_cli(&fail).status.success());
+    assert!(checker_cli(&fail).status.success());
+    assert_eq!(buyer.credits(&db).await, 10_000_000);
+    let second = uid();
+    assert!(cli(&["hold", sale, &second, "450"]).status.success());
+    let success = ["finish", sale, &second, "450", "succeeded", "ref_2"];
+    assert!(checker_cli(&success).status.success());
+    assert!(checker_cli(&success).status.success());
+    assert!(
+        !checker_cli(&["finish", sale, &second, "450", "failed", "ref_2"])
+            .status
+            .success()
+    );
+    assert_eq!(buyer.credits(&db).await, 5_500_000);
+    let summary: Value = serde_json::from_slice(&cli(&["inspect", sale]).stdout).unwrap();
+    assert_eq!(summary["refundable_cents"], "550");
+    let report: Value = serde_json::from_slice(&cli(&["report", "batch1"]).stdout).unwrap();
+    assert_eq!(report["mismatches"], 0);
+    assert_eq!(report["refunded"], "4500000");
+    assert_eq!(report["channel_cost"], "1180000");
+    assert_eq!(report["void"], 1);
+    assert!(!report.to_string().contains(sale));
+    let history = sqlx::query(include_str!("../src/auth/wallet_activity.sql"))
+        .bind(&buyer.owner)
+        .bind(&buyer.user)
+        .bind(None::<String>)
+        .bind(true)
+        .fetch_all(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(history.len(), 4);
+    use sqlx::Row;
+    for row in history {
+        assert!(matches!(
+            row.get::<&str, _>("kind"),
+            "refund_hold" | "refund_end"
+        ));
+        assert_eq!(row.get::<&str, _>("order_id"), sale);
+        assert!(row.get::<Option<String>, _>("related_reference").is_some());
+    }
+    let mut tx = db.pool().begin().await.unwrap();
+    sqlx::query(
+        "UPDATE test_purchase_lots SET spent=spent+1,available=available-1 WHERE owner_id=$1",
+    )
+    .bind(&buyer.owner)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    let drift: Value = sqlx::query_scalar(include_str!("../src/payments/vouchers/report.sql"))
+        .bind("batch1")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(drift["mismatches"], 1);
+    tx.rollback().await.unwrap();
+    println!(
+        "USD_VOUCHERS void=1 independent_review=true failed_restored=true refunded=4500000 drift_detected=true"
+    );
+    sqlx::query("UPDATE personal_job_grants SET revoked=true WHERE grant_id=$1::text::uuid")
+        .bind(&buyer.grant)
+        .execute(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(
+        call(&buyer, redeem(&paid, &buyer), true)
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    for (currency, units) in [("usd", 9000), ("eur", 5_000_000)] {
+        let err = sqlx::query(
+            "INSERT INTO test_credit_offers VALUES('acct_test','pack','price_test',$1,500,$2,true)",
+        )
+        .bind(currency)
+        .bind(units)
+        .execute(db.pool())
+        .await
+        .unwrap_err();
+        assert_eq!(
+            err.as_database_error().unwrap().code().as_deref(),
+            Some("23514")
+        );
+    }
+    sqlx::query("INSERT INTO test_credit_offers VALUES($1,'dev-pack','price_devUnits','usd',500,5000000,true)")
+        .bind(merchant::MERCHANT).execute(db.pool()).await.unwrap();
+    let (remote, addr, stop, server) = merchant::start().await;
+    let merchant_api = Payments::new(
+        identity,
+        Sandbox::loopback_fixture(merchant::config(), addr).unwrap(),
+    );
+    let combined = merchant_api.router();
+    let id = uid();
+    let usd_intent = |action: &str| {
+        let mut v = other.intent(&id, action);
+        v["offer"]["microcredits"] = json!("5000000");
+        v
+    };
+    other
+        .call(&combined, "orders", usd_intent("create"), 201)
+        .await;
+    other
+        .call(
+            &combined,
+            &format!("orders/{id}/session"),
+            usd_intent("open"),
+            200,
+        )
+        .await;
+    for _ in 0..2 {
+        other
+            .call(
+                &combined,
+                &format!("orders/{id}/reconcile"),
+                usd_intent("reconcile"),
+                200,
+            )
+            .await;
+    }
+    assert_eq!(remote.posts.load(Ordering::SeqCst), 1);
+    assert_eq!(other.credits(&db).await, 5_000_000);
+    assert_eq!(buyer.credits(&db).await, 5_500_000);
+    stop.send(()).unwrap();
+    server.await.unwrap();
+    println!("USD_CHECKOUT merchant=loopback posts=1 replay=verified credited=5000000");
+}

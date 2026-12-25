@@ -119,6 +119,7 @@ with tempfile.TemporaryDirectory(prefix='orange-worker-mtls-') as directory:
                   "pricing":"personal_order::rate_bands::price_switch",
                   "competition":"personal_order::last_slot::race_last_slot",
                   "free":"personal_order::free_order",
+                  "voucher":"personal_order::first_order::usd_voucher_order",
                   "first":"personal_order::first_order::zero_balance_purchase",
                   "selection":"personal_order::selected_order",
                   "directory":"personal_order::personal_directory_visibility",
@@ -128,6 +129,7 @@ with tempfile.TemporaryDirectory(prefix='orange-worker-mtls-') as directory:
                   "cancel":"personal_cancel::approved_pair_only_and_exactly_once",
                   "result":"personal_result::only_current_personal_grant_can_read_approved_commit"}
         command+=["input_cases::cpu_cases::pricing_cases::"+selector[environment["ORANGE_PERSONAL_ORDER_TEST"]],"--","--exact","--nocapture"]
+        if environment["ORANGE_PERSONAL_ORDER_TEST"]=="voucher":command.append("--ignored")
     elif environment.get('ORANGE_OBSERVED_MARKET_QUOTE_TEST'):
         command+=['input_cases::cpu_cases::pricing_cases::placement_cases::observed_market_quote_rechecks_after_metering_and_recovers_original_receipt','--','--exact','--nocapture']
     elif environment.get('ORANGE_OWNER_MARKET_TEST'):

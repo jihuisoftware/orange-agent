@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'ledger_amount.dart';
 import 'src/rust/api/personal_supply.dart';
 
 /// Balances are always authoritative wallet buckets. An available statement
@@ -30,7 +31,7 @@ class SupplyStatementView extends StatelessWidget {
         children: [
           Text(caption, style: theme.textTheme.labelLarge),
           Text(
-            '$amount 微积分',
+            ledgerAmount(amount),
             key: ValueKey('statement-$key'),
             style: theme.textTheme.titleMedium?.copyWith(
               fontWeight: FontWeight.bold,
@@ -78,7 +79,7 @@ class SupplyStatementView extends StatelessWidget {
               Text(title, style: Theme.of(context).textTheme.titleSmall),
               if (amount != null)
                 Text(
-                  '$amount 微积分',
+                  ledgerAmount(amount),
                   style: Theme.of(context).textTheme.titleSmall,
                 ),
             ],
@@ -124,7 +125,9 @@ class SupplyStatementView extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 10),
-                const Text('仅可用收益可用于平台消费。预留和待确认金额暂不可用，微积分不可提现。'),
+                Text(
+                  '仅可用收益可用于平台消费。预留和待确认金额暂不可用，${usdSandbox ? "测试额度" : "微积分"}不可提现。',
+                ),
               ],
             ),
           ),

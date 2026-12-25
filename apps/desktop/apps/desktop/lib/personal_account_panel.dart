@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'personal_identity.dart';
 
+import 'ledger_amount.dart';
 import 'src/rust/api/account.dart' as api;
 import 'src/rust/api/host.dart' show BridgeError;
 
@@ -406,14 +407,18 @@ class PersonalAccountPanelState extends State<PersonalAccountPanel>
           if (w != null) ...[
             const Text('个人钱包 · 余额与冻结仅属于下方账户'),
             SelectableText('个人账户 ${w.ownerId}'),
-            Text('可用（微积分）　赠送 ${w.gift} · 收益 ${w.earned} · 购买 ${w.purchased}'),
             Text(
-              '预留（微积分）　赠送 ${w.reservedGift} · 收益 ${w.reservedEarned} · 购买 ${w.reservedPurchased}',
+              '可用（${usdSandbox ? "USD 测试额度" : "微积分"}）　赠送 ${ledgerValue(w.gift)} · 收益 ${ledgerValue(w.earned)} · 购买 ${ledgerValue(w.purchased)}',
             ),
-            Text('待确认收益　${w.pendingEarned} 微积分'),
+            Text(
+              '预留（${usdSandbox ? "USD 测试额度" : "微积分"}）　赠送 ${ledgerValue(w.reservedGift)} · 收益 ${ledgerValue(w.reservedEarned)} · 购买 ${ledgerValue(w.reservedPurchased)}',
+            ),
+            Text('待确认收益　${ledgerAmount(w.pendingEarned)}'),
           ],
           if (_scope == 'earnings') ...[
-            const Text('历史入账金额可能已经使用或预留。待确认和待复核收益暂不可消费，微积分不可提现。'),
+            Text(
+              '历史入账金额可能已经使用或预留。待确认和待复核收益暂不可消费，${usdSandbox ? "测试额度" : "微积分"}不可提现。',
+            ),
             if (widget.showStatement != null)
               TextButton.icon(
                 onPressed: widget.showStatement,
@@ -435,7 +440,7 @@ class PersonalAccountPanelState extends State<PersonalAccountPanel>
             for (final item in income.data)
               ListTile(
                 title: Text(
-                  '${item.units} 微积分 · ${switch (item.state) {
+                  '${ledgerAmount(item.units)} · ${switch (item.state) {
                     'pending' => '待确认',
                     'review' => '待审核',
                     'available' => '已入账',
@@ -484,7 +489,7 @@ class PersonalAccountPanelState extends State<PersonalAccountPanel>
                   child: const Text('核对关闭状态'),
                 ),
                 subtitle: Text(
-                  '上限 ${item.limit} · 已用 ${item.spent} · 预留 ${item.reserved}（微积分）',
+                  '上限 ${ledgerValue(item.limit)} · 已用 ${ledgerValue(item.spent)} · 预留 ${ledgerValue(item.reserved)}${usdSandbox ? "" : "（微积分）"}',
                 ),
               ),
             if (closure != null) ...[
@@ -495,7 +500,7 @@ class PersonalAccountPanelState extends State<PersonalAccountPanel>
                 _ => '预算可用',
               }),
               Text(
-                '未结束作业 ${closure.openJobs} 笔 · 冻结 ${closure.reserved} 微积分 · 已消费 ${closure.spent} 微积分',
+                '未结束作业 ${closure.openJobs} 笔 · 冻结 ${ledgerAmount(closure.reserved)} · 已消费 ${ledgerAmount(closure.spent)}',
               ),
               if (closure.closureId case final id?) SelectableText('关闭编号 $id'),
             ],

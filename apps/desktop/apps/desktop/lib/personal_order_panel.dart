@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import 'personal_identity.dart';
 import 'personal_inference.dart';
+import 'ledger_amount.dart';
 import 'src/rust/api/extensions.dart' show ExtensionComputeInput;
 import 'delivery_review_panel.dart';
 import 'order_offers.dart';
@@ -643,13 +644,16 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     'ROUTE_BUSY' => '本机 Codex 未能准备请求，没有上传文本或提交订单。',
     'CHAT_LIMIT' => '请缩短本轮问题，Codex 共享推理最多 8192 字节。',
     'MCP_TRANSFER_CHANGED' => '工具选段已失效或已使用。请回到工具结果重新选择，已上传的内容无法撤回。',
-    'ORDER_PRICING_PREFLIGHT' => '设备询价暂不可用（503）。本次未上传文本，未冻结积分。请稍后重新核对设备。',
-    'ORDER_PRICE_CHANGED_PREFLIGHT' => '设备费率已变化（409）。本次未上传文本，未冻结积分。请重新选择设备。',
+    'ORDER_PRICING_PREFLIGHT' =>
+      '设备询价暂不可用（503）。本次未上传文本，未冻结$creditLabel。请稍后重新核对设备。',
+    'ORDER_PRICE_CHANGED_PREFLIGHT' =>
+      '设备费率已变化（409）。本次未上传文本，未冻结$creditLabel。请重新选择设备。',
     'ORDER_PRICING_REVIEW' =>
-      '报价服务暂不可用（503）。文本可能已上传，未提交订单，未冻结积分。请重新核对后再决定是否上传。',
+      '报价服务暂不可用（503）。文本可能已上传，未提交订单，未冻结$creditLabel。请重新核对后再决定是否上传。',
     'ORDER_PRICE_CHANGED_REVIEW' =>
-      '报价时费率已变化（409）。文本可能已上传，未提交订单，未冻结积分。请重新核对设备和费率。',
-    'ORDER_REVIEW_UNCONFIRMED' => '未收到可核对的报价。文本可能已上传，未提交订单，未冻结积分。不会自动重复上传。',
+      '报价时费率已变化（409）。文本可能已上传，未提交订单，未冻结$creditLabel。请重新核对设备和费率。',
+    'ORDER_REVIEW_UNCONFIRMED' =>
+      '未收到可核对的报价。文本可能已上传，未提交订单，未冻结$creditLabel。不会自动重复上传。',
     'ORDER_TRIAL_EXPIRED' => '邀请、可用时段或积分额度已变化。请核对原任务和最新共享额度。',
     'ORDER_SUPPLY_CHANGED' => '设备名额、授权或共享额度已变化，本次未下单。请重新选择并确认报价。',
     'ORDER_OFFER_CHANGED' => '原报价已失效、费率改变或设备不可用。本次未上传，请重新选择。',
@@ -1370,7 +1374,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       return;
     }
     final limit = int.tryParse(_limit.text);
-    final ceiling = BigInt.tryParse(_ceiling.text);
+    final ceiling = ledgerInput(_ceiling.text);
     if (_budget == null ||
         _model == null ||
         (_requireNetwork && _model?.networkEnabled != true) ||
@@ -1380,14 +1384,11 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         limit > 4096 ||
         limit >= _model!.contextTokens ||
         ceiling == null ||
-        ceiling.toString() != _ceiling.text ||
-        ceiling.isNegative ||
-        ceiling > BigInt.parse('9223372036854775807') ||
         _prompt.text.trim().isEmpty ||
         utf8.encode(_prompt.text).length > 65536) {
       setState(
         () => _notice =
-            '请选好预算、模型和地区。文本不可为空且最多 64 KiB，输出上限为 1 至 4096 个 token，费用上限为非负整数。',
+            '请选好预算、模型和地区。文本不可为空且最多 64 KiB，输出上限为 1 至 4096 个 token，费用上限为${usdSandbox ? '非负美元金额，最多六位小数' : '非负整数'}。',
       );
       return;
     }
@@ -1437,7 +1438,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         region: _region!,
         prompt: prompt,
         outputLimit: limit,
-        ceiling: _ceiling.text,
+        ceiling: ceiling,
         consentToUpload: false,
       );
     });
@@ -1865,10 +1866,13 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         key: ValueKey(key),
         enabled: !_busy,
         controller: controller,
-        keyboardType: TextInputType.number,
+        keyboardType: TextInputType.numberWithOptions(
+          decimal: usdSandbox && controller == _ceiling,
+        ),
         inputFormatters: [
-          FilteringTextInputFormatter.digitsOnly,
-          LengthLimitingTextInputFormatter(19),
+          if (!usdSandbox || controller != _ceiling)
+            FilteringTextInputFormatter.digitsOnly,
+          LengthLimitingTextInputFormatter(20),
         ],
         decoration: InputDecoration(labelText: label),
       );
@@ -1919,14 +1923,18 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     Text(switch (info.mode) {
       'paused' => '试点已暂停，无法发起新任务。',
       'expired' => '本期试点已结束。',
-      'market' => '开发市场 · 好友授权和公开挂牌分别计额。可用测试积分以本次报价为准。',
+      'market' => '开发市场 · 好友授权和公开挂牌分别计额。可用$testBalanceLabel以本次报价为准。',
       'invited' => '当前仅有好友授权。额度快照不代表设备在线。',
       _ => '当前服务未启用受邀试点。',
     }),
     if (info.routes.isEmpty && {'invited', 'market'}.contains(info.mode))
       const Text('当前未查到可用的邀请或挂牌。'),
     if ({'market', 'invited'}.contains(info.mode))
-      Text(info.sandboxFunds ? '付费任务可使用赠送、已确认收益和购买的测试积分。' : '付费任务仅使用赠送的测试积分。'),
+      Text(
+        info.sandboxFunds
+            ? '付费任务可使用赠送、已确认收益和购买的$testBalanceLabel。'
+            : '付费任务仅使用赠送的$testBalanceLabel。',
+      ),
     for (final item in info.routes)
       Padding(
         padding: const EdgeInsets.symmetric(vertical: 6),
@@ -1938,8 +1946,8 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
             ),
             SelectableText(
               '提供者 ${item.providerAlias.substring(0, 10)}\n'
-              '剩余 ${item.jobsLeft} 次 · ${item.free ? '免费' : '可用 ${item.amountLeft} 微积分'}'
-              '${!item.free && item.source == "friend_grant" ? '\n冻结 ${item.held} · 已用 ${item.spent}' : ''}'
+              '剩余 ${item.jobsLeft} 次 · ${item.free ? '免费' : '可用 ${ledgerAmount(item.amountLeft)}'}'
+              '${!item.free && item.source == "friend_grant" ? '\n冻结 ${ledgerValue(item.held)} · 已用 ${ledgerValue(item.spent)}' : ''}'
               '\n截止 ${DateTime.fromMillisecondsSinceEpoch(int.parse(item.endsUnix) * 1000).toLocal()}',
             ),
           ],
@@ -1962,21 +1970,29 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('预算是累计消费上限，不会立即扣费或发送文本。上限不能超过已入账的测试充值和可用收益之和。'),
+              Text(
+                usdSandbox
+                    ? '预算是累计消费上限，不能超过赠送、可用收益和购买额度之和。创建预算不会扣费或发送文本。'
+                    : '预算是累计消费上限，不会立即扣费或发送文本。上限不能超过已入账的测试充值和可用收益之和。',
+              ),
               TextFormField(
                 autofocus: true,
-                keyboardType: TextInputType.number,
+                keyboardType: TextInputType.numberWithOptions(
+                  decimal: usdSandbox,
+                ),
                 inputFormatters: [
-                  FilteringTextInputFormatter.digitsOnly,
-                  LengthLimitingTextInputFormatter(19),
+                  if (!usdSandbox) FilteringTextInputFormatter.digitsOnly,
+                  LengthLimitingTextInputFormatter(20),
                 ],
-                decoration: const InputDecoration(labelText: '消费上限（微积分）'),
-                validator: (value) =>
-                    RegExp(r'^[1-9][0-9]*$').hasMatch(value ?? '') &&
-                        int.tryParse(value!) != null
-                    ? null
-                    : '请输入正整数',
-                onSaved: (value) => limit = value!,
+                decoration: InputDecoration(
+                  labelText: usdSandbox ? '消费上限（USD）' : '消费上限（微积分）',
+                ),
+                validator: (value) {
+                  final units = ledgerInput(value ?? '');
+                  if (units != null && units != '0') return null;
+                  return usdSandbox ? '请输入正数，最多六位小数' : '请输入正整数';
+                },
+                onSaved: (value) => limit = ledgerInput(value!)!,
               ),
             ],
           ),
@@ -2027,7 +2043,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         _busy = false;
         _shortfall = e is BridgeError && e.code == 'ORDER_BALANCE';
         _notice = _shortfall
-            ? '可用测试积分不足或沙盒未开放。请核对余额和预算上限。'
+            ? '可用$testBalanceLabel不足或沙盒未开放。请核对余额和预算上限。'
             : '未确认创建结果，请先刷新预算。已有预算（含已关闭的预算）无法通过此入口重建。';
       });
     }
@@ -2038,7 +2054,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       if (!widget.extensionOnly &&
           _pages.isEmpty &&
           page.nextCursor == null) ...[
-        const Text('首次购买算力需要个人预算。已有测试积分或可用收益时，可以直接设置消费上限。'),
+        Text('首次购买算力需要个人预算。已有$testBalanceLabel或可用收益时，可以直接设置消费上限。'),
         Wrap(
           spacing: 8,
           children: [
@@ -2058,7 +2074,8 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     ],
     if (page.budgets.isNotEmpty)
       _pick<OrderBudget>('budget', '使用的个人预算', _budget, {
-        for (final b in page.budgets) b: '${b.label} · 剩余 ${b.remaining} 微积分',
+        for (final b in page.budgets)
+          b: '${b.label} · 剩余 ${ledgerAmount(b.remaining)}',
       }, (b) => _budget = b),
     if (_budget != null) SelectableText('预算编号 ${_budget!.id}'),
     if (page.nextCursor != null || _pages.isNotEmpty)
@@ -2168,7 +2185,11 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         ),
         SizedBox(
           width: 204,
-          child: _amount('order-ceiling', '最高费用（开发微积分）', _ceiling),
+          child: _amount(
+            'order-ceiling',
+            usdSandbox ? '最高费用（USD）' : '最高费用（开发微积分）',
+            _ceiling,
+          ),
         ),
       ],
     ),
@@ -2284,28 +2305,33 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
           onChoose: _busy ? null : (v) => setState(() => _choice = v),
         ),
       Text(
-        '询价将把上方文本上传并保存到 ${_endpoint!.origin}。取消询价不会自动删除已上传的内容。费用上限为 ${d.ceiling} 开发微积分，询价不会冻结余额。',
+        '询价将把上方文本上传并保存到 ${_endpoint!.origin}。取消询价不会自动删除已上传的内容。费用上限为 ${ledgerAmount(d.ceiling, "开发微积分")}，询价不会冻结余额。',
       ),
     ] else ...[
       const Divider(),
       Text(
-        freeOrder(q) ? '本次免费，不冻结积分' : '最高冻结 ${q.maximum} 开发微积分',
+        freeOrder(q)
+            ? '本次免费，不冻结$creditLabel'
+            : '最高冻结 ${ledgerAmount(q.maximum, "开发微积分")}',
         style: Theme.of(context).textTheme.titleLarge,
       ),
       if (!freeOrder(q)) ...[
         if (quoteBreakdown(q) case final cost?) ...[
           Text(
-            '输入 ${cost.input} + 输出上限 ${cost.output} = ${q.maximum} 开发微积分',
+            '输入 ${ledgerValue(cost.input)} + 输出上限 ${ledgerValue(cost.output)} = ${ledgerAmount(q.maximum, "开发微积分")}',
             key: const ValueKey('order-cost-breakdown'),
           ),
-          Text('按本次报价冻结后，预算预计剩余 ${cost.after} 开发微积分。'),
+          Text('按本次报价冻结后，预算预计剩余 ${ledgerAmount(cost.after, "开发微积分")}。'),
         ],
-        Text('赠送 ${q.gift}  ·  供给收益 ${q.earned}  ·  购买 ${q.purchased}'),
         Text(
-          '当前预算可用 ${q.remaining} 微积分。输入 ${q.inputUnits} 个 token，每千个 ${q.inputPrice} 微积分。输出每千个 ${q.outputPrice} 微积分。',
+          '赠送 ${ledgerValue(q.gift)}  ·  供给收益 ${ledgerValue(q.earned)}  ·  购买 ${ledgerValue(q.purchased)}',
+        ),
+        Text(
+          '当前预算可用 ${ledgerAmount(q.remaining)}。输入 ${q.inputUnits} 个 token，每千个 ${ledgerAmount(q.inputPrice)}。输出每千个 ${ledgerAmount(q.outputPrice)}。',
         ),
       ],
       Text('价格版本 ${q.priceVersion}'),
+      if (usdSandbox && !freeOrder(q)) const Text('官方算力交易费 5%，从结算额中扣除，买家无需另付。'),
       if (_choice case final chosen? when chosen.source != null)
         SelectableText(
           '${providerLabel(chosen)} · ${_regions[q.region]}\n调用编号 ${q.invocationId}',
@@ -2417,7 +2443,9 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       controller: _expand,
       title: Focus(
         focusNode: _focus,
-        child: Text(widget.extensionOnly ? '测试积分市场 · 先登录再选段' : '个人远程文本任务'),
+        child: Text(
+          widget.extensionOnly ? '$testBalanceLabel市场 · 先登录再选段' : '个人远程文本任务',
+        ),
       ),
       leading: const Icon(Icons.cloud_outlined),
       onExpansionChanged: (expanded) {
