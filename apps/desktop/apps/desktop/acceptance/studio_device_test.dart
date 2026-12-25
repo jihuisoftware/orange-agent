@@ -147,6 +147,9 @@ void main() {
         ),
       );
       final codex = Platform.environment['ORANGE_QUEUE_CODEX'] == '1';
+      await t.runAsync(
+        () => host.controlHostDispatch(handle: handle, action: 'suspend'),
+      );
       final localId = await native(
         () => enqueueStudioJobV2(
           codex: codex,
@@ -166,6 +169,17 @@ void main() {
         () => controlStudioJob(handle: handle, id: localId, action: 'pause'),
       );
       expect(await native(() => advanceStudioQueue(handle: handle)), isFalse);
+      final held = await native(
+        () => host.watchHostActivity(handle: handle, after: '0', waitMs: 0),
+      );
+      expect(held.suspended, isTrue);
+      expect(held.activeJobs, 0);
+      await t.runAsync(
+        () => host.controlHostDispatch(handle: handle, action: 'resume'),
+      );
+      final pendingRows = await native(() => studioJobs(handle: handle));
+      expect(pendingRows.singleWhere((j) => j.id == localId).phase, 'paused');
+      expect(await native(() => advanceStudioQueue(handle: handle)), isFalse);
       await wait('saved prompt', () => !c.busy && c.room?.draft == prompt);
       final remoteId = c.room!.head.id;
       await click('studio-add');
@@ -183,7 +197,8 @@ void main() {
       await t.runAsync(
         () => controlStudioJob(handle: handle, id: localId, action: 'resume'),
       );
-      await t.runAsync(queue.refresh);
+      // Do not advance from Flutter. The native dispatcher must claim
+      // both turns, even while the workbench is not reading snapshots.
       await wait(
         'two live reservations',
         () => queue.jobs.where((j) => j.phase == 'running').length == 2,

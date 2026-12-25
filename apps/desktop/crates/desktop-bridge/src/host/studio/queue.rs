@@ -5,40 +5,13 @@ use super::*;
 use crate::actor::{LiveChat, Signals};
 use crate::api::owned_node::{OwnedDevice, OwnedReview};
 use orange_agent_adapter::Engine;
-use sha2::{Digest, Sha256};
+use orange_agent_host::journal::{self, fingerprint as hash};
 use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
 
 type Shared = Arc<Mutex<Signals>>;
-const LIFETIME: i64 = 900;
-
-pub(super) fn install(c: &Connection) -> Result<()> {
-    c.execute_batch("CREATE TABLE IF NOT EXISTS studio_jobs_v1(
-      id TEXT PRIMARY KEY,session TEXT NOT NULL REFERENCES studio_sessions_v1(id) ON DELETE CASCADE,
-      revision TEXT NOT NULL,lane TEXT NOT NULL,model TEXT NOT NULL,route TEXT NOT NULL,
-      selection TEXT NOT NULL,ordinal INTEGER NOT NULL,priority INTEGER NOT NULL,
-      dependency TEXT,owner TEXT NOT NULL,expires INTEGER NOT NULL,request TEXT UNIQUE,
-      phase TEXT NOT NULL CHECK(phase IN ('queued','paused','running','stopping','done','failed','cancelled','unknown')),
-      issue TEXT,engine TEXT NOT NULL);
-      CREATE UNIQUE INDEX IF NOT EXISTS studio_job_session ON studio_jobs_v1(session)
-      WHERE phase IN ('queued','paused','running','stopping','unknown');
-      CREATE UNIQUE INDEX IF NOT EXISTS studio_job_lane ON studio_jobs_v1(lane)
-      WHERE phase IN ('running','stopping');").map_err(storage)?;
-    if !c
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('studio_jobs_v1') WHERE name='engine')",
-            [],
-            |r| r.get::<_, bool>(0),
-        )
-        .map_err(storage)?
-    {
-        c.execute_batch(
-            "ALTER TABLE studio_jobs_v1 ADD COLUMN engine TEXT NOT NULL DEFAULT 'orange.text.v1'",
-        )
-        .map_err(storage)?;
-    }
-    Ok(())
-}
+#[cfg(test)]
+use journal::LIFETIME;
 
 async fn tx<T: Send + 'static>(
     handle: String,
@@ -55,14 +28,6 @@ async fn tx<T: Send + 'static>(
     })
     .await
 }
-fn hash(parts: &[&str]) -> String {
-    let mut sha = Sha256::new();
-    for part in parts {
-        sha.update((part.len() as u64).to_be_bytes());
-        sha.update(part.as_bytes());
-    }
-    hex::encode(sha.finalize())
-}
 fn owner(h: &Host) -> String {
     hash(&[&h.view.handle])
 }
@@ -73,8 +38,7 @@ fn busy() -> BridgeError {
     failure("STUDIO_JOB_BUSY")
 }
 fn active(c: &Connection, id: &str) -> Result<Option<(String, Option<String>)>> {
-    c.query_row("SELECT phase,request FROM studio_jobs_v1 WHERE session=? AND phase IN ('queued','paused','running','stopping','unknown')",
-        [id],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(storage)
+    journal::active(c, id).map_err(storage)
 }
 pub(super) fn before_edit(c: &Connection, id: &str, action: &str) -> Result<()> {
     if let Some((phase, _)) = active(c, id)? {
@@ -95,9 +59,7 @@ pub(super) fn check_request(c: &Connection, id: &str, request: &str) -> Result<(
     Ok(())
 }
 pub(super) fn terminal(c: &Connection, id: &str, request: &str, state: &str) -> Result<()> {
-    c.execute("UPDATE studio_jobs_v1 SET phase=?,issue=NULL WHERE session=? AND request=? AND phase IN ('running','stopping','unknown')",
-        params![state,id,request]).map_err(storage)?;
-    Ok(())
+    journal::finish(c, id, request, state).map_err(storage)
 }
 pub(super) fn bind_device(
     c: &Connection,
@@ -199,25 +161,32 @@ fn add(
     ordinal: u32,
     now: i64,
 ) -> Result<()> {
-    if active(c, &j.session)?.is_some() {
-        return Err(busy());
-    }
-    if let Some(parent) = after {
-        let eligible:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM studio_jobs_v1 j JOIN studio_sessions_v1 s ON j.session=s.id
-          WHERE j.id=? AND s.project=? AND j.session<>? AND j.phase IN ('queued','running','paused','done'))",
-          params![parent,project,j.session],|r|r.get(0)).map_err(storage)?;
-        if !eligible {
-            return Err(changed());
-        }
-    }
-    let selected = serde_json::to_string(&j.selection).map_err(storage)?;
-    let n=c.execute("INSERT INTO studio_jobs_v1(id,session,revision,lane,model,route,selection,ordinal,priority,dependency,owner,expires,engine,phase)
-        SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,'queued' WHERE (SELECT count(*) FROM studio_jobs_v1 WHERE phase IN ('queued','paused','running','stopping'))<32",
-        params![j.id,j.session,j.revision,j.lane,j.model,j.route,selected,ordinal,priority,after,j.owner,now+LIFETIME,j.engine]).map_err(storage)?;
-    if n == 0 {
-        return Err(failure("STUDIO_QUEUE_FULL"));
-    }
-    Ok(())
+    let selection = serde_json::to_string(&j.selection).map_err(storage)?;
+    journal::submit(
+        c,
+        journal::Submission {
+            id: &j.id,
+            project,
+            session: &j.session,
+            revision: &j.revision,
+            lane: &j.lane,
+            model: &j.model,
+            route: &j.route,
+            selection: &selection,
+            ordinal,
+            priority,
+            after,
+            owner: &j.owner,
+            engine: &j.engine,
+        },
+        now,
+    )
+    .map_err(|e| match e {
+        journal::Error::Busy => busy(),
+        journal::Error::Changed => changed(),
+        journal::Error::Full => failure("STUDIO_QUEUE_FULL"),
+        journal::Error::Storage(e) => storage(e),
+    })
 }
 
 pub(crate) async fn enqueue(
@@ -272,36 +241,14 @@ pub(crate) async fn enqueue(
 // Recovering an interrupted worker never sends its input again. A saved
 // reservation remains visible until the original session reconciles it.
 fn recover(c: &Connection, current: &str, now: i64) -> Result<()> {
-    c.execute(
-        "UPDATE studio_jobs_v1 SET phase='paused',issue='APPROVAL_EXPIRED'
-      WHERE phase='queued' AND (owner<>? OR expires<=?)",
-        params![current, now],
-    )
-    .map_err(storage)?;
-    c.execute("UPDATE studio_jobs_v1 SET phase=CASE WHEN request IS NULL THEN 'failed' ELSE 'unknown' END,
-       issue='INTERRUPTED' WHERE phase IN ('running','stopping') AND owner<>?",[current]).map_err(storage)?;
-    c.execute("UPDATE studio_jobs_v1 SET phase='failed',issue='DEPENDENCY_FAILED'
-       WHERE phase IN ('queued','paused') AND dependency IS NOT NULL AND NOT EXISTS
-       (SELECT 1 FROM studio_jobs_v1 p WHERE p.id=studio_jobs_v1.dependency AND p.phase NOT IN ('failed','cancelled'))",[]).map_err(storage)?;
-    Ok(())
+    journal::recover(c, current, now).map_err(storage)
 }
+#[cfg(test)]
 fn claim(c: &Connection, current: &str, now: i64) -> Result<Option<Job>> {
-    recover(c, current, now)?;
-    let id:Option<String>=c.query_row("SELECT j.id FROM studio_jobs_v1 j
-        LEFT JOIN studio_jobs_v1 p ON p.id=j.dependency
-        WHERE j.phase='queued' AND j.owner=? AND j.expires>? AND (j.dependency IS NULL OR p.phase='done')
-        AND (SELECT count(*) FROM studio_jobs_v1 WHERE phase IN ('running','stopping'))<2
-        AND NOT EXISTS(SELECT 1 FROM studio_jobs_v1 k WHERE k.phase IN ('running','stopping','unknown') AND k.lane=j.lane)
-        ORDER BY j.priority DESC,j.rowid LIMIT 1",params![current,now],|r|r.get(0)).optional().map_err(storage)?;
-    let Some(id) = id else { return Ok(None) };
-    ensure(
-        c.execute(
-            "UPDATE studio_jobs_v1 SET phase='running' WHERE id=? AND phase='queued'",
-            [&id],
-        )
-        .map_err(storage)?,
-    )?;
-    get(c, &id).map(Some)
+    journal::claim(c, current, now, true)
+        .map_err(storage)?
+        .map(|claim| get(c, &claim.id))
+        .transpose()
 }
 
 pub(crate) async fn list(handle: String) -> Result<Vec<StudioJob>> {
@@ -525,10 +472,24 @@ async fn dispatch_device(
     Err(failure("OWNED_UNCONFIRMED"))
 }
 pub(crate) async fn advance(handle: String) -> Result<bool> {
-    let job = local(handle.clone(), |h, c| claim(c, &owner(h), runs::now()?)).await?;
-    let Some(job) = job else { return Ok(false) };
-    let id = job.id;
-    let result = if job.lane == "local" {
+    let Some(claim) = take(handle.clone(), true).await?.0 else {
+        return Ok(false);
+    };
+    execute(handle, claim).await
+}
+pub(crate) async fn take(
+    handle: String,
+    allow_local: bool,
+) -> Result<(Option<journal::Claim>, Option<i64>)> {
+    local(handle, move |h, c| {
+        let next = journal::claim(c, &owner(h), runs::now()?, allow_local).map_err(storage)?;
+        Ok((next, journal::next_expiry(c).map_err(storage)?))
+    })
+    .await
+}
+pub(crate) async fn execute(handle: String, claim: journal::Claim) -> Result<bool> {
+    let id = claim.id;
+    let result = if claim.local {
         run_local(handle.clone(), id.clone()).await
     } else {
         run_device(handle.clone(), id.clone()).await

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import 'owned_model.dart';
 import 'src/rust/api/studio.dart';
+import 'src/rust/api/host.dart' show watchHostActivity;
 
 const workingPhases = {'queued', 'running', 'stopping', 'paused'};
 String jobPhase(StudioJob job) => switch (job.phase) {
@@ -18,15 +19,15 @@ String jobPhase(StudioJob job) => switch (job.phase) {
   _ => '结果待核对',
 };
 
-/// Flutter drives only a bounded number of requests. SQLite owns admission,
-/// per-device capacity, ordering and completion. Never retry a failed dispatch.
+/// This view follows host events. A lost cursor reloads authorized snapshots;
+/// no read, timer or widget lifecycle decision can claim a pending turn.
 class StudioQueue extends ChangeNotifier {
   StudioQueue(this.handle);
   final String handle;
   List<StudioJob> jobs = const [];
-  Timer? _timer;
+  bool _watching = false;
   bool _closed = false, _reading = false, _again = false;
-  int _active = 0;
+
   String? issue;
   int get pending => jobs
       .where((j) => workingPhases.contains(j.phase) || j.phase == 'unknown')
@@ -37,7 +38,7 @@ class StudioQueue extends ChangeNotifier {
     _epoch++;
     concealed = true;
     jobs = const [];
-    _timer?.cancel();
+
     notifyListeners();
   }
 
@@ -50,13 +51,14 @@ class StudioQueue extends ChangeNotifier {
 
   Future<void> refresh() async {
     if (!_live) return;
+    if (!_watching) unawaited(_watch());
     if (_reading) {
       _again = true;
       return;
     }
     _reading = true;
     final epoch = _epoch;
-    _timer?.cancel();
+
     try {
       final rows = await studioJobs(handle: handle);
       if (!_live || epoch != _epoch) return;
@@ -64,17 +66,6 @@ class StudioQueue extends ChangeNotifier {
       issue = null;
       jobs = rows;
       if (dirty) notifyListeners();
-      if (!_live) return;
-      final ready = jobs.where(
-        (j) =>
-            j.phase == 'queued' &&
-            (j.after == null ||
-                jobs.any((p) => p.id == j.after && p.phase == 'done')),
-      );
-      final slots = (2 - _active).clamp(0, 2);
-      for (final _ in ready.take(slots)) {
-        unawaited(_advance());
-      }
     } catch (_) {
       if (_live) {
         jobs = const [];
@@ -87,32 +78,52 @@ class StudioQueue extends ChangeNotifier {
         if (_again) {
           _again = false;
           unawaited(refresh());
-        } else if (_active > 0 ||
-            jobs.any(
-              (j) => const {'running', 'stopping', 'queued'}.contains(j.phase),
-            )) {
-          _timer = Timer(
-            Duration(milliseconds: _active > 0 ? 550 : 2500),
-            refresh,
-          );
         }
       }
     }
   }
 
-  Future<void> _advance() async {
-    _active++;
-    var claimed = false;
+  Future<void> _watch() async {
+    _watching = true;
+    var after = '0';
+    final epoch = _epoch;
     try {
-      claimed = await advanceStudioQueue(handle: handle);
+      while (_live && epoch == _epoch) {
+        final rendering = jobs.any(
+          (j) => j.phase == 'running' || j.phase == 'stopping',
+        );
+        final frame = await watchHostActivity(
+          handle: handle,
+          after: after,
+          waitMs: after == '0'
+              ? 0
+              : rendering
+              ? 550
+              : 15000,
+        );
+        if (!_live || epoch != _epoch) return;
+        after = frame.sequence;
+        if (frame.reset ||
+            rendering ||
+            frame.activeJobs > 0 ||
+            frame.events.any(
+              (e) => e.kind.startsWith('job_') || e.kind == 'queue_changed',
+            )) {
+          await refresh();
+        }
+        if (after == '0') {
+          await Future<void>.delayed(const Duration(milliseconds: 300));
+        }
+      }
     } catch (_) {
-      if (_live) {
-        issue = '任务状态待核对。请查看原会话。';
+      if (_live && epoch == _epoch) {
+        issue = '进度连接已断开。刷新可重新核对，已提交任务不会重发。';
+        jobs = const [];
         notifyListeners();
       }
     } finally {
-      _active--;
-      if (_live && claimed) unawaited(refresh());
+      _watching = false;
+      if (_live && epoch != _epoch) unawaited(_watch());
     }
   }
 
@@ -131,7 +142,7 @@ class StudioQueue extends ChangeNotifier {
   @override
   void dispose() {
     _closed = true;
-    _timer?.cancel();
+
     super.dispose();
   }
 }

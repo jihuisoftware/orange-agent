@@ -1030,6 +1030,28 @@ Future<ModelServiceView> chooseLocalModel({
   file: file,
 );
 
+Future<HostActivity> watchHostActivity({
+  required String handle,
+  required String after,
+  required int waitMs,
+}) => RustLib.instance.api.crateApiHostWatchHostActivity(
+  handle: handle,
+  after: after,
+  waitMs: waitMs,
+);
+
+Future<void> controlHostDispatch({
+  required String handle,
+  required String action,
+  String? id,
+  String? revision,
+}) => RustLib.instance.api.crateApiHostControlHostDispatch(
+  handle: handle,
+  action: action,
+  id: id,
+  revision: revision,
+);
+
 class AgentRunView {
   final List<LocalSourceReference>? sourceReferences;
 
@@ -2057,6 +2079,115 @@ class ForkRunRequest {
           instruction == other.instruction &&
           maxSteps == other.maxSteps &&
           maxInvocations == other.maxInvocations;
+}
+
+class HostActivity {
+  final String sequence;
+  final bool reset;
+  final bool suspended;
+  final int activeJobs;
+  final String? runningId;
+  final String? runningRevision;
+  final bool pauseRequested;
+  final List<HostHold> blocked;
+  final List<HostEvent> events;
+  final String? issue;
+
+  const HostActivity({
+    required this.sequence,
+    required this.reset,
+    required this.suspended,
+    required this.activeJobs,
+    this.runningId,
+    this.runningRevision,
+    required this.pauseRequested,
+    required this.blocked,
+    required this.events,
+    this.issue,
+  });
+
+  @override
+  int get hashCode =>
+      sequence.hashCode ^
+      reset.hashCode ^
+      suspended.hashCode ^
+      activeJobs.hashCode ^
+      runningId.hashCode ^
+      runningRevision.hashCode ^
+      pauseRequested.hashCode ^
+      blocked.hashCode ^
+      events.hashCode ^
+      issue.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is HostActivity &&
+          runtimeType == other.runtimeType &&
+          sequence == other.sequence &&
+          reset == other.reset &&
+          suspended == other.suspended &&
+          activeJobs == other.activeJobs &&
+          runningId == other.runningId &&
+          runningRevision == other.runningRevision &&
+          pauseRequested == other.pauseRequested &&
+          blocked == other.blocked &&
+          events == other.events &&
+          issue == other.issue;
+}
+
+/// A bounded, metadata-only stream. A cursor gap requires the existing
+/// permission-checked job and mission snapshots, never resubmission.
+class HostEvent {
+  final String sequence;
+  final String kind;
+  final String id;
+  final String revision;
+
+  const HostEvent({
+    required this.sequence,
+    required this.kind,
+    required this.id,
+    required this.revision,
+  });
+
+  @override
+  int get hashCode =>
+      sequence.hashCode ^ kind.hashCode ^ id.hashCode ^ revision.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is HostEvent &&
+          runtimeType == other.runtimeType &&
+          sequence == other.sequence &&
+          kind == other.kind &&
+          id == other.id &&
+          revision == other.revision;
+}
+
+class HostHold {
+  final String id;
+  final String revision;
+  final String code;
+
+  const HostHold({
+    required this.id,
+    required this.revision,
+    required this.code,
+  });
+
+  @override
+  int get hashCode => id.hashCode ^ revision.hashCode ^ code.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is HostHold &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          revision == other.revision &&
+          code == other.code;
 }
 
 class HostView {

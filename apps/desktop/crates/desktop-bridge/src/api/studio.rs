@@ -198,7 +198,12 @@ pub async fn sync_studio_device(
     revision: String,
     cancel: bool,
 ) -> Result<StudioDeviceProgress, BridgeError> {
-    studio::device::sync(handle, id, revision, cancel).await
+    let observer = crate::actor::dispatch::control(&handle)?;
+    let progress = studio::device::sync(handle, id, revision, cancel).await?;
+    if progress.session.pending_peer.is_none() {
+        observer.wake_queue();
+    }
+    Ok(progress)
 }
 
 /// Derived on demand from the original journals. Contains no prompt,
@@ -242,7 +247,13 @@ pub async fn change_studio_project(
     action: String,
     value: String,
 ) -> Result<(), BridgeError> {
-    studio::change_project(handle, id, revision, action, value).await
+    let dispatch = crate::actor::dispatch::control(&handle)?;
+    let changed_queue = matches!(action.as_str(), "delete" | "clear_pending");
+    studio::change_project(handle, id, revision, action, value).await?;
+    if changed_queue {
+        dispatch.wake_queue();
+    }
+    Ok(())
 }
 pub async fn studio_sessions(
     handle: String,
@@ -268,7 +279,13 @@ pub async fn change_studio_session(
     action: String,
     value: String,
 ) -> Result<(), BridgeError> {
-    studio::change_session(handle, id, revision, action, value).await
+    let dispatch = crate::actor::dispatch::control(&handle)?;
+    let changed_queue = matches!(action.as_str(), "delete" | "clear_pending");
+    studio::change_session(handle, id, revision, action, value).await?;
+    if changed_queue {
+        dispatch.wake_queue();
+    }
+    Ok(())
 }
 pub async fn fork_studio_session(
     handle: String,
@@ -512,10 +529,13 @@ pub async fn enqueue_studio_job_v2(
     after: Option<String>,
     codex: bool,
 ) -> Result<String, BridgeError> {
-    studio::queue::enqueue(
+    let dispatch = crate::actor::dispatch::control(&handle)?;
+    let id = studio::queue::enqueue(
         handle, id, revision, model_id, device, selection, priority, after, codex,
     )
-    .await
+    .await?;
+    dispatch.wake_queue();
+    Ok(id)
 }
 pub async fn studio_jobs(handle: String) -> Result<Vec<StudioJob>, BridgeError> {
     studio::queue::list(handle).await
@@ -525,9 +545,21 @@ pub async fn control_studio_job(
     id: String,
     action: String,
 ) -> Result<(), BridgeError> {
-    studio::queue::control(handle, id, action).await
+    let dispatch = crate::actor::dispatch::control(&handle)?;
+    studio::queue::control(handle, id, action).await?;
+    dispatch.wake_queue();
+    Ok(())
 }
 /// Run at most one ready job. The native journal arbitrates concurrent callers.
 pub async fn advance_studio_queue(handle: String) -> Result<bool, BridgeError> {
-    studio::queue::advance(handle).await
+    let control = crate::actor::dispatch::control(&handle)?;
+    let state = control.snapshot();
+    if state.suspended || state.closed || state.running.is_some() {
+        return Ok(false);
+    }
+    let advanced = studio::queue::advance(handle).await?;
+    if advanced {
+        control.wake_queue();
+    }
+    Ok(advanced)
 }

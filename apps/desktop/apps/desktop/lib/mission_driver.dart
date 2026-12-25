@@ -3,7 +3,8 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 
 import 'src/rust/api/collaboration.dart';
-import 'src/rust/api/host.dart' show BridgeError;
+import 'src/rust/api/host.dart'
+    show BridgeError, controlHostDispatch, watchHostActivity;
 
 String missionMessage(Object e) => switch (e) {
   BridgeError(code: 'MISSION_ENGINE_CHANGED') =>
@@ -35,12 +36,14 @@ String missionMessage(Object e) => switch (e) {
   _ => '无法核对本机记录。请刷新进度，不要重复提交。',
 };
 
-/// The host owns the persist-before-dispatch transaction. This foreground pump
-/// only offers due revisions and retains no task outputs after notification.
+/// Rust owns deadlines, dispatch and fairness. The client observes snapshots
+/// and only explicitly initiated step commands run through advance().
 class MissionDriver extends ChangeNotifier with WidgetsBindingObserver {
   MissionDriver(this.handle);
   final String handle;
-  Timer? _timer;
+  bool _watching = false;
+  String? _nativeRevision;
+  Future<void> _commands = Future<void>.value();
   bool _disposed = false,
       _foreground = true,
       _focused = true,
@@ -49,7 +52,7 @@ class MissionDriver extends ChangeNotifier with WidgetsBindingObserver {
   int _generation = 0;
   String? running, _pause, error;
   String? _stopping;
-  String? _last;
+
   final Map<String, ({String revision, String reason})> _blocked = {};
   int _view = 0;
   int _snapshot = 0;
@@ -94,6 +97,7 @@ class MissionDriver extends ChangeNotifier with WidgetsBindingObserver {
     final state = WidgetsBinding.instance.lifecycleState;
     _foreground = _runnable(state);
     _focused = state == null || state == AppLifecycleState.resumed;
+    unawaited(_command(_foreground ? 'missions_on' : 'missions_off'));
     unawaited(refresh());
   }
 
@@ -111,7 +115,7 @@ class MissionDriver extends ChangeNotifier with WidgetsBindingObserver {
     _foreground = _runnable(state);
     if (!_foreground) {
       _generation++;
-      _timer?.cancel();
+      unawaited(_command('missions_off'));
     }
     if (!visible) {
       _view++;
@@ -122,6 +126,7 @@ class MissionDriver extends ChangeNotifier with WidgetsBindingObserver {
     }
     notifyListeners();
     if (foreground && !wasRunnable) {
+      unawaited(_command('missions_on'));
       unawaited(refresh());
     } else if (visible) {
       // Restoring focus must not reschedule or retry an approved step.
@@ -140,7 +145,7 @@ class MissionDriver extends ChangeNotifier with WidgetsBindingObserver {
   void dispose() {
     _disposed = true;
     _generation++;
-    _timer?.cancel();
+
     if (_observing) WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -151,8 +156,9 @@ class MissionDriver extends ChangeNotifier with WidgetsBindingObserver {
       _blocked.clear();
       error = null;
     }
-    if (busy) return;
-    _timer?.cancel();
+    if (!_watching && _observing) unawaited(_watch());
+    await _command(retry ? 'retry_ready' : 'refresh');
+    if (busy || !foreground) return;
     final n = ++_generation;
     final view = ++_view;
     try {
@@ -167,7 +173,6 @@ class MissionDriver extends ChangeNotifier with WidgetsBindingObserver {
             !all.any((s) => s.id == id && s.revision == item.revision),
       );
       if (_blocked.isEmpty) error = null;
-      _schedule(all);
     } catch (e) {
       if (!foreground || n != _generation) return;
       if (visible) error = missionMessage(e);
@@ -175,44 +180,107 @@ class MissionDriver extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
-  void _schedule(List<MissionSummary> scheduled) {
-    _timer?.cancel();
-    if (!foreground || busy) return;
-    final candidates =
-        scheduled
-            .where(
-              (r) =>
-                  r.state == 'active' &&
-                  r.automatic &&
-                  _blocked[r.id]?.revision != r.revision,
-            )
-            .toList()
-          ..sort((a, b) {
-            if (a.id == b.id) return 0;
-            if (a.id == _last) return 1;
-            if (b.id == _last) return -1;
-            return int.parse(a.startUnix).compareTo(int.parse(b.startUnix));
-          });
-    if (candidates.isEmpty) return;
-    final now = DateTime.now().millisecondsSinceEpoch;
-    final due = candidates
-        .where((r) => int.parse(r.startUnix) * 1000 <= now)
-        .firstOrNull;
-    if (due == null) {
-      final start = candidates
-          .map((r) => int.parse(r.startUnix))
-          .reduce((a, b) => a < b ? a : b);
-      _timer = Timer(
-        Duration(milliseconds: (start * 1000 - now).clamp(100, 60000)),
-        () => _schedule(scheduled),
-      );
-      return;
-    }
-    _timer = Timer(const Duration(milliseconds: 600), () {
-      if (foreground && !busy) {
-        unawaited(advance(due.id, due.revision, automatic: true));
+  Future<void> _command(String action, {String? id, String? revision}) {
+    _commands = _commands.then((_) async {
+      if (_disposed) return;
+      try {
+        await controlHostDispatch(
+          handle: handle,
+          action: action,
+          id: id,
+          revision: revision,
+        );
+      } catch (e) {
+        if (visible) {
+          error = missionMessage(e);
+          if (action == 'pause_at_boundary') _pause = null;
+          notifyListeners();
+        }
       }
     });
+    return _commands;
+  }
+
+  Future<void> _watch() async {
+    _watching = true;
+    var cursor = '0';
+    try {
+      while (!_disposed) {
+        final next = await watchHostActivity(
+          handle: handle,
+          after: cursor,
+          waitMs: cursor == '0' ? 0 : 15000,
+        );
+        if (_disposed) return;
+        cursor = next.sequence;
+        if (cursor == '0') {
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+        }
+        if (!foreground) continue;
+        if (!_waiting) {
+          final changed =
+              running != next.runningId ||
+              _nativeRevision != next.runningRevision;
+          running = next.runningId;
+          _nativeRevision = next.runningRevision;
+          if (running == null) _pause = null;
+          if (changed) notifyListeners();
+        }
+        for (final event in next.events.where(
+          (e) => e.kind == 'mission_settled',
+        )) {
+          if (!foreground) break;
+          final held = next.blocked
+              .where((h) => h.id == event.id && h.revision == event.revision)
+              .firstOrNull;
+          if (held != null) {
+            final why = missionMessage(
+              BridgeError(code: held.code, correlationId: ''),
+            );
+            _blocked[event.id] = (revision: event.revision, reason: why);
+            if (visible) error = why;
+            notifyListeners();
+            continue;
+          }
+          _blocked.remove(event.id);
+          try {
+            final value = await loadMissionRevision(
+              handle: handle,
+              id: event.id,
+              revision: event.revision,
+            );
+            if (foreground && !_waiting && _stopping != value.id) {
+              _announce(value);
+            }
+          } on BridgeError catch (e) {
+            // A newer actor turn or a user deletion supersedes this event.
+            if (e.code != 'MISSION_CHANGED') rethrow;
+          }
+        }
+        if (next.reset) {
+          for (final held in next.blocked) {
+            _blocked[held.id] = (
+              revision: held.revision,
+              reason: missionMessage(
+                BridgeError(code: held.code, correlationId: ''),
+              ),
+            );
+          }
+        }
+        if (visible &&
+            (next.reset ||
+                next.events.any((e) => e.kind == 'mission_settled'))) {
+          await browse();
+        }
+      }
+    } catch (e) {
+      if (visible) {
+        error = missionMessage(e);
+        notifyListeners();
+      }
+    } finally {
+      _watching = false;
+    }
   }
 
   bool stopping(String id) => _stopping == id;
@@ -242,6 +310,10 @@ class MissionDriver extends ChangeNotifier with WidgetsBindingObserver {
   void pauseAfterStep(String id) {
     if (running != id) return;
     _pause = id;
+    final revision = _nativeRevision;
+    if (!_waiting && revision != null) {
+      unawaited(_command('pause_at_boundary', id: id, revision: revision));
+    }
     notifyListeners();
   }
 
@@ -259,11 +331,11 @@ class MissionDriver extends ChangeNotifier with WidgetsBindingObserver {
     required bool automatic,
   }) async {
     if (!foreground || busy) return;
-    _timer?.cancel();
+
     _generation++;
     _view++;
     running = id;
-    _last = id;
+
     _waiting = true;
     notifyListeners();
     try {

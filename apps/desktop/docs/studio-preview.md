@@ -634,3 +634,9 @@ python3.12 -I owned-node.py --state "$HOME/.orange-pool" --model "$MODEL" --port
 ## 临时设备联调
 
 在已获授权的私有 SSH 控制连接上，使用 `apps/desktop/scripts/check-ubuntu-queue.py`。参数为 `--host`、`--socket`、已校验的 Linux 临时节点 `--node` 及 `--node-sha256`、Mac 开发模型目录 `--runtime` 和测试用 `--model-host`。先准备已通过离线验证的固定 Codex 与桌面桥接。此测试只支持已有本机 0.5B、Ubuntu 单卡节点和既有 Qwen3.5 9B 权重的开发环境。模型和节点仅走回环端口，测试另建资料，检查两个任务领取、第三个草稿、回执与 GPU 回收。SSH 转发不证明真实跨网可达。
+
+## 调度与进度恢复
+
+个人会话后台队列和已批准的自动协作计划由 Rust Host 调度。Flutter 通过只读事件游标和当前授权下的快照跟踪状态。关闭进度面板不会发出新命令；原应用进程仍需保持运行。网络回执不明的任务继续查原编号。已排队但超过授权时间的任务不会因重开界面自动获准。隐藏窗口与完全退出分别处理。
+
+在仓库根目录运行 `cargo test --offline --locked -p orange-agent-host`，可独立验证队列领取、游标、重启和步骤边界暂停。测试执行器使用本机字数统计。模型推理需另外验证桌面适配器。

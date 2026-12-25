@@ -511,6 +511,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   GoalSummary dco_decode_goal_summary(dynamic raw);
 
   @protected
+  HostActivity dco_decode_host_activity(dynamic raw);
+
+  @protected
+  HostEvent dco_decode_host_event(dynamic raw);
+
+  @protected
+  HostHold dco_decode_host_hold(dynamic raw);
+
+  @protected
   HostView dco_decode_host_view(dynamic raw);
 
   @protected
@@ -607,6 +616,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<GoalSummary> dco_decode_list_goal_summary(dynamic raw);
+
+  @protected
+  List<HostEvent> dco_decode_list_host_event(dynamic raw);
+
+  @protected
+  List<HostHold> dco_decode_list_host_hold(dynamic raw);
 
   @protected
   List<KnowledgeHit> dco_decode_list_knowledge_hit(dynamic raw);
@@ -2100,6 +2115,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   GoalSummary sse_decode_goal_summary(SseDeserializer deserializer);
 
   @protected
+  HostActivity sse_decode_host_activity(SseDeserializer deserializer);
+
+  @protected
+  HostEvent sse_decode_host_event(SseDeserializer deserializer);
+
+  @protected
+  HostHold sse_decode_host_hold(SseDeserializer deserializer);
+
+  @protected
   HostView sse_decode_host_view(SseDeserializer deserializer);
 
   @protected
@@ -2234,6 +2258,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<GoalSummary> sse_decode_list_goal_summary(SseDeserializer deserializer);
+
+  @protected
+  List<HostEvent> sse_decode_list_host_event(SseDeserializer deserializer);
+
+  @protected
+  List<HostHold> sse_decode_list_host_hold(SseDeserializer deserializer);
 
   @protected
   List<KnowledgeHit> sse_decode_list_knowledge_hit(
@@ -4153,6 +4183,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_goal_summary(GoalSummary self, SseSerializer serializer);
 
   @protected
+  void sse_encode_host_activity(HostActivity self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_host_event(HostEvent self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_host_hold(HostHold self, SseSerializer serializer);
+
+  @protected
   void sse_encode_host_view(HostView self, SseSerializer serializer);
 
   @protected
@@ -4322,6 +4361,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     List<GoalSummary> self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_list_host_event(
+    List<HostEvent> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_host_hold(List<HostHold> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_knowledge_hit(

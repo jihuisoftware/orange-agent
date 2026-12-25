@@ -40,43 +40,7 @@ fn name(value: &str) -> Result<&str> {
 }
 pub(super) fn db(root: &Path) -> Result<Connection> {
     let conn = personal_jobs::open(root).map_err(storage)?;
-    conn.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;
-    CREATE TABLE IF NOT EXISTS studio_projects_v1(
-      id TEXT PRIMARY KEY,revision TEXT NOT NULL,title TEXT NOT NULL,pinned INTEGER NOT NULL DEFAULT 0,
-      workspace TEXT,version TEXT,CHECK((workspace IS NULL)=(version IS NULL)));
-    INSERT OR IGNORE INTO studio_projects_v1(id,revision,title) VALUES('personal','initial','个人会话');
-    CREATE TABLE IF NOT EXISTS studio_preferred_device_v1(
-      project TEXT PRIMARY KEY REFERENCES studio_projects_v1(id) ON DELETE CASCADE,
-      peer TEXT NOT NULL,device TEXT NOT NULL,model_sha TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS studio_sessions_v1(
-      id TEXT PRIMARY KEY,project TEXT NOT NULL REFERENCES studio_projects_v1(id) ON DELETE CASCADE,
-      revision TEXT NOT NULL,title TEXT NOT NULL,pinned INTEGER NOT NULL DEFAULT 0,
-      archived INTEGER NOT NULL DEFAULT 0,updated INTEGER NOT NULL,draft TEXT NOT NULL DEFAULT '',
-      pending TEXT,model TEXT);
-    CREATE INDEX IF NOT EXISTS studio_directory_v1 ON studio_sessions_v1(project,archived,pinned,updated);
-    CREATE TABLE IF NOT EXISTS studio_editor_v1(
-      session TEXT PRIMARY KEY REFERENCES studio_sessions_v1(id) ON DELETE CASCADE,
-      peer TEXT,device TEXT,model_sha TEXT,local_profile TEXT NOT NULL,protocol TEXT NOT NULL,
-      output_limit INTEGER NOT NULL, recent_device INTEGER NOT NULL CHECK(recent_device IN (0,1)),
-      CHECK((peer IS NULL)=(model_sha IS NULL) AND (peer IS NULL)=(device IS NULL)));
-    CREATE TABLE IF NOT EXISTS studio_turns_v1(
-      session TEXT NOT NULL REFERENCES studio_sessions_v1(id) ON DELETE CASCADE,
-      ordinal INTEGER NOT NULL,question TEXT NOT NULL,answer TEXT NOT NULL,
-      PRIMARY KEY(session,ordinal));
-    CREATE TABLE IF NOT EXISTS studio_lookups_v1(
-      session TEXT PRIMARY KEY REFERENCES studio_sessions_v1(id) ON DELETE CASCADE,
-      task TEXT NOT NULL UNIQUE, approval TEXT NOT NULL, binding TEXT NOT NULL,
-      ordinal INTEGER NOT NULL, expires INTEGER NOT NULL, claimed INTEGER NOT NULL CHECK(claimed IN (0,1)));
-    CREATE TABLE IF NOT EXISTS studio_device_pending_v1(
-      session TEXT PRIMARY KEY REFERENCES studio_sessions_v1(id) ON DELETE CASCADE,
-      task TEXT UNIQUE NOT NULL,peer TEXT NOT NULL,proof TEXT NOT NULL,selection TEXT NOT NULL,started INTEGER NOT NULL);
-    CREATE TRIGGER IF NOT EXISTS studio_end_device AFTER UPDATE OF pending ON studio_sessions_v1
-      WHEN NEW.pending IS NULL BEGIN DELETE FROM studio_device_pending_v1 WHERE session=NEW.id; END;
-    CREATE TABLE IF NOT EXISTS studio_usage_v1(
-      session TEXT NOT NULL,ordinal INTEGER NOT NULL,usage TEXT NOT NULL,
-      PRIMARY KEY(session,ordinal),
-      FOREIGN KEY(session,ordinal) REFERENCES studio_turns_v1(session,ordinal) ON DELETE CASCADE);").map_err(storage)?;
-    queue::install(&conn)?;
+    orange_agent_host::journal::install(&conn).map_err(storage)?;
     Ok(conn)
 }
 async fn local<T: Send + 'static>(

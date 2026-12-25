@@ -18,6 +18,7 @@ use std::{
 use tokio::sync::{oneshot, watch};
 
 mod creation;
+pub(crate) mod dispatch;
 mod schedules;
 pub(crate) use schedules::schedule_permit;
 #[cfg(target_vendor = "apple")]
@@ -362,6 +363,7 @@ pub(crate) fn model_service(handle: &str) -> Result<crate::service::Client, Brid
 }
 type Task = Box<dyn FnOnce(&mut HostRegistry, &tokio::runtime::Runtime) + Send>;
 struct Session {
+    dispatch: orange_agent_host::scheduler::Control,
     root: PathBuf,
     view: HostView,
     queue: mpsc::SyncSender<Task>,
@@ -401,6 +403,8 @@ pub(crate) fn initialize(path: &Path) -> Result<HostView, BridgeError> {
     let signals = Arc::new(Mutex::new(Signals::default()));
     let closed = Arc::new(AtomicBool::new(false));
     let owned_path = path.to_owned();
+    let dispatch = orange_agent_host::scheduler::Control::default();
+    let pump = dispatch.clone();
     let worker_signals = signals.clone();
     let worker_closed = closed.clone();
     std::thread::Builder::new()
@@ -432,6 +436,11 @@ pub(crate) fn initialize(path: &Path) -> Result<HostView, BridgeError> {
                     return;
                 }
             };
+            let scheduler = orange_agent_host::scheduler::Scheduler::new(
+                dispatch::Desktop(view.handle.clone()),
+                pump.clone(),
+            );
+            let worker = runtime.spawn(scheduler.run());
             if initial.send(Ok(view)).is_err() {
                 return;
             }
@@ -441,6 +450,8 @@ pub(crate) fn initialize(path: &Path) -> Result<HostView, BridgeError> {
                 }
                 task(&mut host, &runtime);
             }
+            pump.close();
+            worker.abort();
             drop(host);
             runtime.shutdown_timeout(Duration::from_secs(1));
         })
@@ -456,12 +467,15 @@ pub(crate) fn initialize(path: &Path) -> Result<HostView, BridgeError> {
         .canonicalize()
         .map_err(|_| failure("STORAGE_UNAVAILABLE"))?;
     *registry = Some(Session {
+        dispatch: dispatch.clone(),
         root,
         view: view.clone(),
         queue,
         signals,
         closed,
     });
+    drop(registry);
+    dispatch.wake_queue();
     Ok(view)
 }
 pub(crate) fn inspect(handle: &str) -> Result<HostView, BridgeError> {
@@ -478,6 +492,7 @@ pub(crate) fn close(handle: &str) -> Result<(), BridgeError> {
         return Err(failure("STALE_HOST_HANDLE"));
     }
     if let Some(session) = registry.take() {
+        session.dispatch.close();
         session.closed.store(true, Ordering::Release);
         session
             .signals

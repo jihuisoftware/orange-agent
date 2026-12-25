@@ -1740,3 +1740,60 @@ pub async fn choose_local_model(
 ) -> Result<ModelServiceView, BridgeError> {
     crate::host::choose_model(handle, expected_file, file).await
 }
+
+/// A bounded, metadata-only stream. A cursor gap requires the existing
+/// permission-checked job and mission snapshots, never resubmission.
+pub struct HostEvent {
+    pub sequence: String,
+    pub kind: String,
+    pub id: String,
+    pub revision: String,
+}
+pub struct HostHold {
+    pub id: String,
+    pub revision: String,
+    pub code: String,
+}
+pub struct HostActivity {
+    pub sequence: String,
+    pub reset: bool,
+    pub suspended: bool,
+    pub active_jobs: u32,
+    pub running_id: Option<String>,
+    pub running_revision: Option<String>,
+    pub pause_requested: bool,
+    pub blocked: Vec<HostHold>,
+    pub events: Vec<HostEvent>,
+    pub issue: Option<String>,
+}
+pub async fn watch_host_activity(
+    handle: String,
+    after: String,
+    wait_ms: u32,
+) -> Result<HostActivity, BridgeError> {
+    crate::actor::dispatch::updates(handle, after, wait_ms).await
+}
+pub async fn control_host_dispatch(
+    handle: String,
+    action: String,
+    id: Option<String>,
+    revision: Option<String>,
+) -> Result<(), BridgeError> {
+    use orange_agent_host::scheduler::Command;
+    let command = match (action.as_str(), id, revision) {
+        ("refresh", None, None) => Command::Refresh,
+        ("missions_on", None, None) => Command::ObserveMissions { enabled: true },
+        ("missions_off", None, None) => Command::ObserveMissions { enabled: false },
+        ("retry_ready", None, None) => Command::RetryReady,
+        ("suspend", None, None) => Command::Suspend,
+        ("resume", None, None) => Command::Resume,
+        ("pause_at_boundary", Some(id), Some(revision)) => {
+            Command::PauseAtBoundary { id, revision }
+        }
+        _ => return Err(crate::host::failure("HOST_INVALID_COMMAND")),
+    };
+    if !crate::actor::dispatch::control(&handle)?.command(command) {
+        return Err(crate::host::failure("HOST_COMMAND_STALE"));
+    }
+    Ok(())
+}
