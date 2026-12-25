@@ -1,7 +1,9 @@
 //! Selected-file retrieval. Persistence is an explicit host choice, with live revalidation after reopening.
+pub mod concepts;
 mod persistence;
 mod private_directory;
 mod saved_collections;
+mod vectors;
 use super::*;
 use cap_fs_ext::MetadataExt;
 pub use persistence::{withdraw_closed, withdraw_closed_with_authority};
@@ -53,6 +55,7 @@ fn check_live(collection: &KnowledgeCollection, stop: &AtomicBool) -> Result<(),
 }
 
 struct Source {
+    vectors: Option<Vec<vectors::Passage>>,
     _file: cap_std::fs::File,
     identity: (u64, u64, i128),
     sha: String,
@@ -185,6 +188,39 @@ impl KnowledgeCollection {
         request: KnowledgeRequest,
         publish: impl FnOnce(KnowledgeResult) -> T + Send + 'static,
     ) -> Result<T, KnowledgeError> {
+        self.execute_mode(owner, environment, policy, request, false, publish)
+            .await
+    }
+
+    /// Explicit hybrid mode. Existing tool/API calls retain literal-AND semantics.
+    pub async fn search_hybrid<T: Send + 'static>(
+        &self,
+        owner: &str,
+        environment: &str,
+        policy: &str,
+        query: Search,
+        publish: impl FnOnce(KnowledgeResult) -> T + Send + 'static,
+    ) -> Result<T, KnowledgeError> {
+        self.execute_mode(
+            owner,
+            environment,
+            policy,
+            KnowledgeRequest::KnowledgeSearch(query),
+            true,
+            publish,
+        )
+        .await
+    }
+
+    async fn execute_mode<T: Send + 'static>(
+        &self,
+        owner: &str,
+        environment: &str,
+        policy: &str,
+        request: KnowledgeRequest,
+        hybrid: bool,
+        publish: impl FnOnce(KnowledgeResult) -> T + Send + 'static,
+    ) -> Result<T, KnowledgeError> {
         if self.revoked.load(Ordering::Acquire) || self.grant.is_revoked() {
             return Err(WorkspaceError::Revoked.into());
         }
@@ -213,7 +249,7 @@ impl KnowledgeCollection {
             let mut index = this.index.lock().map_err(|_| KnowledgeError::Storage)?;
             check_live(&this, &stop)?;
             let result = match request {
-                KnowledgeRequest::KnowledgeSearch(q) => index.search(&this, q, &stop)?,
+                KnowledgeRequest::KnowledgeSearch(q) => index.search(&this, q, &stop, hybrid)?,
                 KnowledgeRequest::KnowledgeRead(q) => index.read(&this, q, &stop)?,
             };
             check_live(&this, &stop)?;
@@ -265,6 +301,7 @@ fn snapshot(root: &Dir, path: &str) -> Result<(Source, String), KnowledgeError> 
     }
     Ok((
         Source {
+            vectors: None,
             _file: file,
             identity: key,
             sha,
@@ -393,9 +430,10 @@ impl Index {
         c: &KnowledgeCollection,
         path: &str,
         stop: &AtomicBool,
+        hybrid: bool,
     ) -> Result<(), KnowledgeError> {
         check_live(c, stop)?;
-        let (source, text) = match snapshot(&c.grant.inner.directory, path) {
+        let (mut source, text) = match snapshot(&c.grant.inner.directory, path) {
             Ok(value) => value,
             Err(err) => {
                 self.forget(path)?;
@@ -419,11 +457,17 @@ impl Index {
                 }
             }
         };
-        if let Some(old) = self.sources.get(path)
+        if let Some(old) = self.sources.get_mut(path)
             && old.sha == source.sha
             && old.identity == source.identity
         {
+            if hybrid && old.vectors.is_none() {
+                old.vectors = Some(vectors::build(c, stop, &text)?);
+            }
             return Ok(());
+        }
+        if hybrid {
+            source.vectors = Some(vectors::build(c, stop, &text)?);
         }
         use rusqlite::OptionalExtension;
         let key = self.path_key(path);
@@ -499,6 +543,7 @@ impl Index {
         c: &KnowledgeCollection,
         q: Search,
         stop: &AtomicBool,
+        hybrid: bool,
     ) -> Result<KnowledgeResult, KnowledgeError> {
         let limit = q.limit.unwrap_or(8);
         if q.collection_id != c.id {
@@ -527,7 +572,12 @@ impl Index {
             .iter()
             .filter(|p| refresh_all || q.path.as_ref().is_none_or(|f| f == *p))
         {
-            self.refresh(c, path, stop)?;
+            self.refresh(
+                c,
+                path,
+                stop,
+                hybrid && q.path.as_ref().is_none_or(|p| p == path),
+            )?;
             if !self.sources.contains_key(path) && q.path.as_ref().is_none_or(|f| f == path) {
                 unavailable_sources += 1;
             }
@@ -550,6 +600,25 @@ impl Index {
                 })?
                 .collect::<Result<Vec<_>, _>>()?
         };
+        // A posting may never bypass the original literal check by entering
+        // the vector candidate set under a different rank.
+        let exact = if hybrid {
+            found.iter().cloned().collect::<BTreeSet<_>>()
+        } else {
+            BTreeSet::new()
+        };
+        let query = hybrid.then(|| vectors::Embedding::new(&q.query));
+        if let Some(vector) = &query {
+            found = vectors::merge(
+                c,
+                stop,
+                &self.sources,
+                q.path.as_deref(),
+                vector,
+                found,
+                limit,
+            )?;
+        }
         let truncated = found.len() > limit;
         found.truncate(limit);
         let mut verified = BTreeMap::new();
@@ -573,7 +642,13 @@ impl Index {
                 .map(|(_, _, v)| v)
                 .ok_or(KnowledgeError::Stale)?;
             let present = terms(chunk).into_iter().collect::<BTreeSet<_>>();
-            if !words.is_subset(&present) {
+            let literal = !hybrid || exact.contains(&(path.clone(), sha.clone(), lo, hi));
+            if literal && !words.is_subset(&present)
+                || !literal
+                    && !query
+                        .as_ref()
+                        .is_some_and(|vector| vector.matches(&vectors::Embedding::new(chunk)))
+            {
                 return Err(KnowledgeError::Stale);
             }
             use rusqlite::OptionalExtension;
@@ -646,7 +721,7 @@ impl Index {
             .clone();
         hit.path = path;
         if !self.sources.contains_key(&hit.path) {
-            self.refresh(c, &hit.path, stop)?;
+            self.refresh(c, &hit.path, stop, false)?;
             let retained: bool = self.db.query_row(
                 "SELECT EXISTS(SELECT 1 FROM issued WHERE hit=? AND sha=?)",
                 params![q.hit_id, q.expected_sha256],
@@ -708,6 +783,111 @@ mod tests {
             path: None,
         })
     }
+    #[tokio::test]
+    async fn hybrid_ranks_only_live_selected_sources_and_preserves_exact_search() {
+        let base = tempdir().unwrap();
+        let root = base.path().join("sources");
+        let private = base.path().join("private");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(&private).unwrap();
+        for (file, body) in [
+            ("a.txt", "Check VRAM when starting the worker."),
+            ("b.txt", "显存 故障"),
+            ("duplicate.txt", "显存 故障"),
+            ("unselected.txt", "显存 and VRAM are synonyms."),
+        ] {
+            std::fs::write(root.join(file), body).unwrap();
+        }
+        let g = WorkspaceGrant::open("owner", "grant", "policy", &root, &[private]).unwrap();
+        let c = KnowledgeCollection::open(
+            g.clone(),
+            "docs",
+            vec!["a.txt".into(), "b.txt".into(), "duplicate.txt".into()],
+        )
+        .unwrap();
+        let query = |path: Option<&str>| Search {
+            collection_id: "docs".into(),
+            query: "显存".into(),
+            path: path.map(str::to_owned),
+            limit: Some(10),
+        };
+        let hits = |r| match r {
+            KnowledgeResult::KnowledgeSearch { hits, .. } => hits,
+            _ => panic!("search result"),
+        };
+        let exact = c
+            .execute(
+                "owner",
+                g.environment(),
+                "policy",
+                KnowledgeRequest::KnowledgeSearch(query(None)),
+                hits,
+            )
+            .await
+            .unwrap();
+        assert_eq!(exact.len(), 1);
+        let mixed = c
+            .search_hybrid("owner", g.environment(), "policy", query(None), hits)
+            .await
+            .unwrap();
+        assert_eq!(mixed.len(), 2);
+        assert_eq!(mixed[0].path, "b.txt");
+        assert_eq!(mixed[1].path, "a.txt");
+        assert!(
+            c.search_hybrid(
+                "owner",
+                g.environment(),
+                "policy",
+                query(Some("unselected.txt")),
+                hits
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            c.search_hybrid("other", g.environment(), "policy", query(None), hits)
+                .await
+                .is_err()
+        );
+        let key = &mixed[1];
+        let read = KnowledgeRequest::KnowledgeRead(Read {
+            collection_id: "docs".into(),
+            hit_id: key.hit_id.clone(),
+            expected_sha256: key.source_sha256.clone(),
+            start_byte: None,
+            end_byte: None,
+        });
+        assert!(
+            c.execute("owner", g.environment(), "policy", read.clone(), |r| r)
+                .await
+                .is_ok()
+        );
+        std::fs::write(root.join("a.txt"), "Other topic").unwrap();
+        assert!(
+            c.execute("owner", g.environment(), "policy", read, |r| r)
+                .await
+                .is_err()
+        );
+        assert!(
+            c.search_hybrid(
+                "owner",
+                g.environment(),
+                "policy",
+                query(Some("a.txt")),
+                hits
+            )
+            .await
+            .unwrap()
+            .is_empty()
+        );
+        g.request_revoke();
+        assert!(
+            c.search_hybrid("owner", g.environment(), "policy", query(None), hits)
+                .await
+                .is_err()
+        );
+    }
+
     #[tokio::test]
     async fn owner_and_revocation_gate_publication_and_drain() {
         let base = tempdir().expect("fixture");
