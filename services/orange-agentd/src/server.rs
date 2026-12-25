@@ -42,8 +42,7 @@ struct Listener {
     socket: UnixListener,
 }
 impl Listener {
-    fn bind(profile: &Path) -> Result<Self> {
-        let path = ipc::socket(profile).map_err(transport)?;
+    fn bind(path: PathBuf) -> Result<Self> {
         // The Runtime journal lock must already be held. Never unlink a
         // live socket or any other kind of entry, including a symlink.
         if fs::symlink_metadata(&path).is_ok() {
@@ -116,38 +115,67 @@ impl State {
         let list = studio::studio_model_directory(self.handle.clone(), model, include_owned)
             .await
             .map_err(code)?;
-        Ok(list
-            .into_iter()
-            .map(|opt| {
-                let (key, name) = if let Some(d) = &opt.device {
-                    (
-                        format!(
-                            "peer-{}",
+        let mut targets = Vec::new();
+        for opt in list {
+            let (key, name) = if let Some(d) = &opt.device {
+                let link = orange_desktop_bridge::api::owned_node::read_owned_link(
+                    self.handle.clone(),
+                    d.peer.clone(),
+                )
+                .await
+                .map_err(code)?;
+                let (path, pin) = match link {
+                    Some(l) if l.state == "active" => {
+                        let label = if l.direct_active {
+                            "私网直连"
+                        } else {
+                            "指定中继"
+                        };
+                        let relay = l.relay.ok_or_else(reject)?;
+                        let id = l.binding_id.ok_or_else(reject)?;
+                        (
+                            format!("{label} · {relay}"),
                             fingerprint(&[
-                                &d.peer,
-                                &d.device,
-                                &d.endpoint,
-                                &d.model_sha256,
-                                &d.backend
-                            ])
-                        ),
-                        format!("{} · {}", d.endpoint, d.model_sha256),
-                    )
-                } else {
-                    (
-                        format!("local-{}", opt.model_sha256),
-                        format!("本机 · {}", opt.model_sha256),
-                    )
+                                label,
+                                &l.request_id,
+                                &id,
+                                &relay,
+                                l.direct_node.as_deref().unwrap_or(""),
+                            ]),
+                        )
+                    }
+                    Some(l) if matches!(l.state.as_str(), "activating" | "revoking") => continue,
+                    _ => ("局域网".into(), String::new()),
                 };
-                Target {
-                    key,
-                    name,
-                    local: opt.local_model_id,
-                    peer: opt.device,
-                    available: opt.availability == "idle",
-                }
-            })
-            .collect())
+                (
+                    format!(
+                        "peer-{}",
+                        fingerprint(&[
+                            &d.peer,
+                            &d.device,
+                            &d.endpoint,
+                            &d.model_sha256,
+                            &d.backend,
+                            &pin
+                        ])
+                    ),
+                    format!("{} · {} · {}", path, d.endpoint, d.model_sha256),
+                )
+            } else {
+                (
+                    format!("local-{}", opt.model_sha256),
+                    format!("本机 · {}", opt.model_sha256),
+                )
+            };
+            targets.push(Target {
+                key,
+                name,
+                local: opt.local_model_id,
+                peer: opt.device,
+                available: opt.availability == "idle",
+            });
+        }
+        Ok(targets)
     }
     async fn target(&self, key: &str) -> Result<Target> {
         self.targets(key.starts_with("peer-"))
@@ -389,12 +417,28 @@ impl State {
             _ => Err(reject()),
         }
     }
+    // This is the only endpoint suitable for a user-supplied private
+    // tunnel. It never accepts an owner frame or returns a host identifier.
+    async fn delegated(&self, mut s: UnixStream) -> io::Result<()> {
+        ipc::verify_peer(&s)?;
+        let cmd: Command =
+            tokio::time::timeout(Duration::from_secs(3), ipc::read(&mut s, 512)).await??;
+        if !matches!(cmd, Command::Redeem { .. }) {
+            return Err(ipc::forbidden());
+        }
+        let reply = self.handle(None, cmd).await.map_err(|_| ipc::forbidden())?;
+        tokio::time::timeout(Duration::from_secs(3), ipc::write(&mut s, &reply, 256)).await?
+    }
+
     async fn serve(&self, mut s: UnixStream) -> io::Result<()> {
         ipc::verify_peer(&s)?;
         let req: Request =
             tokio::time::timeout(Duration::from_secs(3), ipc::read(&mut s, ipc::MAX_REQUEST))
                 .await??;
-        if req.version != VERSION || Uuid::parse_str(&req.id).is_err() {
+        if req.version != VERSION
+            || Uuid::parse_str(&req.id).is_err()
+            || matches!(req.command, Command::Redeem { .. })
+        {
             return Err(ipc::forbidden());
         }
         let shutdown = matches!(req.command, Command::Shutdown);
@@ -483,7 +527,11 @@ async fn listen(profile: &Path, handle: &str, options: &[String]) -> Result<()> 
     }) {
         return Err(reject());
     }
-    let listener = Listener::bind(profile)?;
+    let listener = Listener::bind(ipc::socket(profile).map_err(transport)?)?;
+    let delegated = flag("--delegation")
+        .then(|| Listener::bind(profile.join("task.sock")))
+        .transpose()?;
+    let guest_slots = Arc::new(Semaphore::new(4));
     if flag("--local") && flag("--managed") {
         return Err(reject());
     }
@@ -541,6 +589,17 @@ async fn listen(profile: &Path, handle: &str, options: &[String]) -> Result<()> 
                 state.offers.lock().await.retain(|_,v|v.expires>Instant::now());
                 state.grants.lock().await.retain(|_,v|v.expires>Instant::now());
             },
+            guest=async {
+                match &delegated {
+                    Some(l) => l.socket.accept().await,
+                    None => std::future::pending().await,
+                }
+            }=>{
+                let (socket,_)=guest.map_err(transport)?;
+                let Ok(permit)=guest_slots.clone().try_acquire_owned() else{continue};
+                let actor=state.clone();
+                tokio::spawn(async move{let _permit=permit;let _=actor.delegated(socket).await;});
+            },
             client=listener.socket.accept()=>{
                 let (socket,_)=client.map_err(transport)?;
                 let Ok(permit)=capacity.clone().try_acquire_owned() else{continue};
@@ -549,6 +608,7 @@ async fn listen(profile: &Path, handle: &str, options: &[String]) -> Result<()> 
             },
         }
     }
+    drop(delegated);
     drop(listener);
     if let Some(instance) = owned_instance {
         host::stop_model_service(handle.to_owned(), instance)
@@ -589,15 +649,23 @@ pub async fn run() -> Result<()> {
         if action == "redeem" && !matches!(input.command, Command::Redeem { .. }) {
             return Err(reject());
         }
-        let response = ipc::exchange(root, input.instance, input.command)
-            .await
-            .map_err(transport)?;
         if action == "redeem" {
-            if response.error.is_some() {
-                return Err(reject());
-            }
-            println!("{}", response.value);
+            let path = root.join("task.sock");
+            ipc::verify_socket(&path).map_err(transport)?;
+            let reply = tokio::time::timeout(Duration::from_secs(20), async {
+                let mut conn = UnixStream::connect(&path).await?;
+                ipc::verify_peer(&conn)?;
+                ipc::write(&mut conn, &input.command, 512).await?;
+                ipc::read::<Value>(&mut conn, 256).await
+            })
+            .await
+            .map_err(transport)?
+            .map_err(transport)?;
+            println!("{}", reply);
         } else {
+            let response = ipc::exchange(root, input.instance, input.command)
+                .await
+                .map_err(transport)?;
             println!("{}", serde_json::to_string(&response).map_err(transport)?);
         }
         Ok(())

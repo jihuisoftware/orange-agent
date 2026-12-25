@@ -9,6 +9,7 @@ import 'src/rust/frb_generated.dart';
 import 'local_agent_shell.dart';
 import 'personal_navigation.dart';
 import 'desktop_connection.dart';
+import 'daemon_client.dart';
 import 'first_run_guide.dart';
 
 Future<String> applicationDataDirectory() async {
@@ -51,6 +52,18 @@ Future<void> main() async {
       await stderr.flush();
       exit(3);
     }
+  }
+  final profile = Platform.environment['ORANGE_AGENTD_PROFILE'];
+  if (profile != null) {
+    await RustLib.init();
+    runApp(
+      MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: ThemeData(colorSchemeSeed: Colors.deepOrange),
+        home: DaemonClient(profile: profile),
+      ),
+    );
+    return;
   }
   final connection = DesktopConnection(
     initializeBridge: () async {

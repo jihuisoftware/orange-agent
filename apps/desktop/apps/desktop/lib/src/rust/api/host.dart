@@ -1074,6 +1074,18 @@ Future<AgentRunView> drivePersonalRun({
   expectedRevision: expectedRevision,
 );
 
+/// Explicit daemon-client mode. This surface cannot start a service, issue
+/// cross-device management grants, open a workspace or acquire a Host lock.
+Future<String> agentdRequest({
+  required String profile,
+  String? instance,
+  required String commandJson,
+}) => RustLib.instance.api.crateApiHostAgentdRequest(
+  profile: profile,
+  instance: instance,
+  commandJson: commandJson,
+);
+
 class AgentRunView {
   final List<LocalSourceReference>? sourceReferences;
 

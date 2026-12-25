@@ -53,6 +53,26 @@ def signed_helper(folder):
         unsigned_development_build=receipt["files"]["codex"],sha256=digest(helper),binary=info)
 
 
+def service_kit(dest,desk,tree,clean):
+    # An optional foreground command, never installed or launched by the app.
+    target=WORK/"daemon-target"
+    cargo=Path(output("rustup","which","--toolchain","1.98.1","cargo"))
+    env=dict(clean,PATH=str(cargo.parent)+":"+clean["PATH"],CARGO_TARGET_DIR=str(target),
+             CARGO_INCREMENTAL="0",ORANGE_MODEL_BUNDLE_SHA256=digest(desk/".local/model-bundle/manifest.json"),
+             RUSTFLAGS=f"--remap-path-prefix={tree}=/orange-agent",ZERO_AR_DATE="1",TZ="UTC",
+             DYLD_FALLBACK_LIBRARY_PATH=str(cargo.parent.parent/"lib"))
+    run(cargo,"build","--manifest-path",tree/"Cargo.toml","-p","orange-agentd","--release",
+        "--locked","--offline","--target","aarch64-apple-darwin",env=env,cwd=tree,timeout=1800)
+    dest.mkdir()
+    binary=dest/"orange-agentd"
+    copy(target/"aarch64-apple-darwin/release"/binary.name,binary)
+    copy(tree/"services/orange-agentd/README.md",dest/"README.md")
+    binary.chmod(0o755)
+    run("codesign","--force","--sign","-","--timestamp=none","--identifier","dev.orangeagent.agentd",binary)
+    run("codesign","--verify","--strict",binary)
+    return dict(sha256=digest(binary),binary=binary_info(binary),protocol=1,installed=False)
+
+
 def project_kit(dest,desk,tree):
     # The external runner retains a separate user-granted directory boundary.
     # The UI cannot use its own sandbox access as a runner pairing.
@@ -142,7 +162,7 @@ def probe(app, helper_digest, project_pins, dev):
 def make():
     require(sys.platform=="darwin" and os.uname().machine=="arm64" and __debug__,"Requires Apple Silicon and Python assertions")
     commit=output("git","rev-parse","HEAD",cwd=ROOT)
-    require(not output("git","status","--porcelain","--","apps/desktop","core","engines","dev","scripts/package_personal_mac.py",cwd=ROOT),"Commit and review inputs first")
+    require(not output("git","status","--porcelain","--","apps/desktop","core","engines","dev","services/orange-agentd","scripts/package_personal_mac.py",cwd=ROOT),"Commit and review inputs first")
     verify_bundle(STAGED)
     require(not any(STAGED.glob("*.gguf")),"Model weights must remain separate")
     require(shutil.disk_usage(WORK).free>20*1024**3,"Not enough build space")
@@ -176,6 +196,7 @@ def make():
         env.update(ORANGE_CODEX_BUILD_SHA256=engine["sha256"],SOURCE_DATE_EPOCH=output("git","show","-s","--format=%ct",commit,cwd=ROOT),
                    CARGO_BUILD_JOBS="2",CARGO_NET_OFFLINE="true",RUSTUP_TOOLCHAIN="1.98.1",FLUTTER_SUPPRESS_ANALYTICS="true")
         env.pop("CARGO_TARGET_DIR",None)
+        service=service_kit(volume/"Orange-Service",desk,tree,env)
         run(sys.executable,"-B",desk/"scripts/package-desktop-release.py","--build-checkout",
             env=env,cwd=desk,timeout=1800)
         product,=(desk/"apps/desktop/build/macos/Build/Products/Release").glob("*.app")
@@ -213,6 +234,9 @@ def make():
             mounted=mount/app.name
             run("codesign","--verify","--deep","--strict",mounted)
             require(digest(mounted/"Contents/Helpers/codex")==engine["sha256"],"Image changed engine")
+            daemon=mount/"Orange-Service/orange-agentd"
+            require(digest(daemon)==service["sha256"],"Image changed the service")
+            run("codesign","--verify","--strict",daemon)
             kit=mount/"Orange-Project"
             require(digest(kit/"Orange-Project.command")==project_pins["OrangeProjectLauncher"] and
                     digest(kit/"PROGRAMS.sha256")==project_pins["OrangeProjectManifest"],"Image changed runner")
@@ -222,7 +246,7 @@ def make():
         require(output("git","rev-parse","HEAD",cwd=ROOT)==commit,"Source moved during packaging")
         image.rename(target)
         atomic(receipt,dict(commit=commit,version=version,sha256=digest(target),bytes=target.stat().st_size,
-               engine=engine,project=project_pins,verification=report,development_only=True,
+               engine=engine,project=project_pins,service=service,verification=report,development_only=True,
                independent_clean_install=False,weights_included=False))
         print(target)
     except BaseException:

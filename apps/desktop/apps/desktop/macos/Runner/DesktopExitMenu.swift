@@ -15,6 +15,7 @@ final class DesktopExitMenu: NSObject, NSWindowDelegate {
   private var pause: NSMenuItem?
   private var release: NSMenuItem?
   private var activity: NSMenuItem?
+  private let standalone = ProcessInfo.processInfo.environment["ORANGE_AGENTD_PROFILE"] != nil
   private var allowIdle = true
   var command: ((String, @escaping (Bool) -> Void) -> Void)?
   private var idleDelay: TimeInterval { 300 }
@@ -133,6 +134,9 @@ final class DesktopExitMenu: NSObject, NSWindowDelegate {
     dialog.informativeText = background +
       "退出会结束桌面会话，未提交的草稿可能丢失。已提交的远程任务仍可能运行并计费。\n\n" +
       "本机算力供给状态未知。退出桌面端不会停止独立 Worker。请在供给服务中暂停接单，等现有任务完成后再停止服务。"
+    if standalone {
+      dialog.informativeText = background + "退出只会断开此客户端，未提交的草稿会丢失。已授权的后台任务会继续运行。需要取消时，请先回到任务列表。"
+    }
     dialog.addButton(withTitle: "返回桌面").keyEquivalent = "\u{1b}"
     if allowHide { dialog.addButton(withTitle: "隐藏到菜单栏") }
     let quit = dialog.addButton(withTitle: "退出桌面端")
@@ -164,21 +168,26 @@ final class DesktopExitMenu: NSObject, NSWindowDelegate {
     menu.autoenablesItems = false
     shownVersion += 1
     menu.addItem(withTitle: "显示 Orange Agent", action: #selector(restore), keyEquivalent: "").target = self
-    status = menu.addItem(withTitle: "正在核对任务…", action: nil, keyEquivalent: "")
-    activity = menu.addItem(withTitle: "仅显示本次隐藏期间的更新", action: nil, keyEquivalent: "")
-    status?.isEnabled = false
-    activity?.isEnabled = false
-    menu.addItem(.separator())
-    pause = menu.addItem(withTitle: "暂停新任务调度", action: #selector(toggleDispatch), keyEquivalent: "")
-    pause?.target = self
-    pause?.isEnabled = false
-    release = menu.addItem(withTitle: "释放空闲本机模型", action: #selector(releaseModel), keyEquivalent: "")
-    release?.target = self
-    release?.isEnabled = false
-    let auto = menu.addItem(withTitle: "隐藏后空闲 5 分钟释放模型", action: #selector(toggleIdle(_:)), keyEquivalent: "")
-    auto.target = self
-    auto.state = allowIdle ? .on : .off
-    menu.addItem(withTitle: "独立 Worker 请单独管理", action: nil, keyEquivalent: "").isEnabled = false
+    if standalone {
+      button.toolTip = "Orange Agent 独立服务客户端"
+      menu.addItem(withTitle: "显示窗口以核对后台任务", action: nil, keyEquivalent: "").isEnabled = false
+    } else {
+      status = menu.addItem(withTitle: "正在核对任务…", action: nil, keyEquivalent: "")
+      activity = menu.addItem(withTitle: "仅显示本次隐藏期间的更新", action: nil, keyEquivalent: "")
+      status?.isEnabled = false
+      activity?.isEnabled = false
+      menu.addItem(.separator())
+      pause = menu.addItem(withTitle: "暂停新任务调度", action: #selector(toggleDispatch), keyEquivalent: "")
+      pause?.target = self
+      pause?.isEnabled = false
+      release = menu.addItem(withTitle: "释放空闲本机模型", action: #selector(releaseModel), keyEquivalent: "")
+      release?.target = self
+      release?.isEnabled = false
+      let auto = menu.addItem(withTitle: "隐藏后空闲 5 分钟释放模型", action: #selector(toggleIdle(_:)), keyEquivalent: "")
+      auto.target = self
+      auto.state = allowIdle ? .on : .off
+      menu.addItem(withTitle: "独立 Worker 请单独管理", action: nil, keyEquivalent: "").isEnabled = false
+    }
     menu.addItem(.separator())
     menu.addItem(withTitle: "退出桌面端…", action: #selector(requestQuit), keyEquivalent: "").target = self
     item.menu = menu
@@ -186,6 +195,7 @@ final class DesktopExitMenu: NSObject, NSWindowDelegate {
     window.orderOut(nil)
     command?("hidden") { [weak self] ok in if !ok { self?.unavailable() } }
     idleTimer?.invalidate()
+    guard !standalone else { return }
     idleTimer = Timer.scheduledTimer(timeInterval: idleDelay, target: self, selector: #selector(tick), userInfo: nil, repeats: true)
   }
 

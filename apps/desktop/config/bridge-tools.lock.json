@@ -86,6 +86,7 @@
     "chooseLocalModel",
     "closeHost",
     "controlHostDispatch",
+    "agentdRequest",
     "watchHostActivity",
     "closeModelDownload",
     "closeModelImport",

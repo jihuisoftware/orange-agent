@@ -1,0 +1,35 @@
+# Orange Agent 独立个人服务 · V0.5 开发预览
+
+用于把已批准的个人文本任务留给独立 Rust 进程。默认桌面仍使用进程内 Host。服务端复用同一份 Rust 桥接业务和 SQLite 日志，运行时不加载 Flutter。没有登录项、系统服务或网络监听器。直接关闭启动服务的终端可能停止执行。
+
+## 试用
+
+把 Orange-Service 和应用复制到本机。先在终端用单独的空目录试用。目录必须为当前用户独占的绝对真实路径，不能经符号链接，连同 /agent.sock 最长 100 字节。不要与正在使用的桌面共用资料。macOS 沙盒客户端只能访问已获准目录，未获准时使用同一用户的终端客户端，勿放宽目录权限。
+
+```sh
+cd Orange-Service
+profile="$(mktemp -d /private/tmp/oa.XXXXXXXX)"
+printf '%s\n' "$profile"
+./orange-agentd serve "$profile"
+```
+
+在另一终端把 profile 指向刚打印的目录。下面只读取队列。
+
+```sh
+printf '%s\n' '{"command":{"op":"status"}}' | ./orange-agentd client "$profile"
+```
+
+可在启动桌面可执行文件时设置环境变量 `ORANGE_AGENTD_PROFILE` 为该目录，打开专用任务窗口。它不会初始化第二个 Host，也不会在断线后切回另一个资料目录。关闭客户端不停止服务。可先暂停调度，核对任务与结果，再在服务终端按 Ctrl+C。非正常中断后，重新启动并查询原任务，未知结果禁止自动重发。
+
+## 选择能力
+
+- 空服务只用于核对已有任务。使用 `--local` 连接该资料中已就绪的 service 模型会话。macOS 可改用 `--managed` 和环境变量 `ORANGE_AGENTD_APP` 指向同一批构建的应用真实路径，仅启动已有受管模型，不下载权重。两者互斥。Codex 为可选项，`ORANGE_CODEX_BIN` 必须指向应用内 Contents/Helpers/codex 且摘要匹配。默认使用 Orange。
+- `--owned` 允许用户点选已配对设备。复用已有登记和路由，显示局域网、指定中继或私网直连。模型和路径绑定到本次预览，切换后需重新核对。登记、路由切换和撤销使用普通桌面。两种模式不可同时写同一资料。
+- `--missions` 单独启用已授权协作调度，需要本机模型。独立窗口只提供个人单轮文本任务，不附带历史和项目工具。
+- 客户端每次从标准输入读取一份 JSON。首次 status 获取 instance，后续命令在 command 同级带上 instance。协议 v1，命令见 core/agent-host/src/ipc.rs。preview 的确认票只用一次，90 秒失效。重启会换实例，未确认票立即作废。
+
+## 受限委托
+
+默认关闭。显式加 `--delegation` 后，机主通过 client 的 grant 指定一个 job 与 may_cancel，获得最多五分钟的票据。新授权替换同任务旧票，withdraw 立即撤销。只通过可信私密渠道传票，不写入参数或日志。仅 task.sock 可接收受限命令。绝不能转发完整权限的 agent.sock。
+
+另一设备需由机主另行配置双端认证的私有通道，只将 task.sock 连接到当前用户专有目录的同名套接字。运行 `./orange-agentd redeem "$profile"`，从标准输入提供 command（op 为 redeem，ticket 为该票，action 为 status 或 cancel）。只能读该任务阶段或在明确授权后请求取消一次。不能读取回答、下发任务或访问文件。该程序不安装隧道或开放远程登录。未验证公网、独立干净 Mac 或持续后台运行。

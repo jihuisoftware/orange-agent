@@ -1815,3 +1815,39 @@ pub async fn drive_personal_run(
 ) -> Result<AgentRunView, BridgeError> {
     crate::host::drive_personal_run(handle, run_id, expected_revision).await
 }
+
+/// Explicit daemon-client mode. This surface cannot start a service, issue
+/// cross-device management grants, open a workspace or acquire a Host lock.
+pub async fn agentd_request(
+    profile: String,
+    instance: Option<String>,
+    command_json: String,
+) -> Result<String, BridgeError> {
+    #[cfg(unix)]
+    {
+        use orange_agent_host::ipc::{self, Command};
+        if command_json.len() > ipc::MAX_REQUEST {
+            return Err(crate::host::failure("IPC_INPUT"));
+        }
+        let command: Command =
+            serde_json::from_str(&command_json).map_err(|_| crate::host::failure("IPC_INPUT"))?;
+        if matches!(
+            command,
+            Command::Grant { .. }
+                | Command::Withdraw { .. }
+                | Command::Redeem { .. }
+                | Command::Shutdown
+        ) {
+            return Err(crate::host::failure("IPC_COMMAND_DENIED"));
+        }
+        let reply = ipc::exchange(std::path::Path::new(&profile), instance, command)
+            .await
+            .map_err(|_| crate::host::failure("IPC_UNCONFIRMED"))?;
+        serde_json::to_string(&reply).map_err(|_| crate::host::failure("IPC_PROTOCOL"))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (profile, instance, command_json);
+        Err(crate::host::failure("IPC_UNAVAILABLE"))
+    }
+}
