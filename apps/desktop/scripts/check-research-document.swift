@@ -41,6 +41,51 @@ enum DocumentChecks {
       precondition(actual == data)
       precondition((try? PersonalAttachment.save(data,to:output,ext:ext,digest:digest)) == nil)
     }
+    let note = ["Orange & <demo>", "https://example.invalid/notes", hash, "=1+1",
+                "Local analysis", String(repeating: "收入 12.50 & report evidence <foo> ", count: 110)]
+    let payload = try JSONEncoder().encode([note,note])
+    let pin = SHA256.hash(data:payload).map { String(format:"%02x",$0) }.joined()
+    for ext in ResearchOffice.formats {
+      let out = folder.appendingPathComponent("research."+ext)
+      precondition((try? ResearchOffice.save(payload,to:out,ext:ext,digest:"wrong")) == nil)
+      try ResearchOffice.save(payload,to:out,ext:ext,digest:pin)
+      precondition((try? ResearchOffice.save(payload,to:out,ext:ext,digest:pin)) == nil)
+      if ext == "pdf" {
+        let (plain,_) = try PersonalAttachment.documentText(out)
+        precondition(plain.contains("Orange") && plain.contains("report evidence") && plain.contains("第 2 页"))
+      }
+    }
+    let inspect = Process()
+    inspect.executableURL = URL(fileURLWithPath:"/usr/bin/python3")
+    inspect.arguments = ["-IB","-c",#"""
+import pathlib,zipfile,posixpath as pp,xml.etree.ElementTree as ET
+for ext,expected in [('docx','word/document.xml'),('xlsx','xl/worksheets/sheet1.xml'),('pptx','ppt/slides/slide1.xml')]:
+    with zipfile.ZipFile('research.'+ext) as z:
+        names=z.namelist()
+        assert not z.testzip() and expected in names and len(names)==len(set(names))
+        parts={name:ET.fromstring(z.read(name)) for name in names}
+        types={e.attrib['PartName'][1:] for e in parts['[Content_Types].xml'] if 'PartName' in e.attrib}
+        assert types=={n for n in names if n.endswith('.xml') and n!='[Content_Types].xml'}
+        assert 'Orange & <demo>' in ''.join(parts[expected].itertext())
+        for path,root in parts.items():
+            assert not any(e.tag.split('}')[-1] in ['f','hyperlink','instrText','fldSimple','oleObj'] for e in root.iter())
+            if path.endswith('.rels'):
+                for item in root:
+                    assert 'TargetMode' not in item.attrib
+                    dest=pp.normpath(pp.join(pp.dirname(pp.dirname(path)),item.attrib['Target']))
+                    assert dest in names,dest
+        if ext=='xlsx':
+            cells=parts[expected].findall('.//{*}c')
+            assert len(cells)==18 and all(c.get('t')=='inlineStr' for c in cells)
+            assert '=1+1' in ''.join(parts[expected].itertext())
+        if ext=='pptx': assert 'ppt/slides/slide3.xml' in names
+print('PASS Word, Excel and PowerPoint ZIP integrity, XML, internal relationships, multipage slides and inert text')
+"""#]
+    inspect.currentDirectoryURL = folder
+    try inspect.run()
+    inspect.waitUntilExit()
+    precondition(inspect.terminationStatus == 0)
+    print("PASS paginated report PDF, digest and no overwrite")
     let link = folder.appendingPathComponent("link.txt")
     try fm.createSymbolicLink(at: link, withDestinationURL: file)
     precondition((try? PersonalAttachment.documentText(link)) == nil)

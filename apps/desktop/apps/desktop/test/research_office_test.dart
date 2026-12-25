@@ -70,10 +70,14 @@ void main() {
       expect(report.render(), contains('https://docs.python.org/3/'));
       expect(report.render(), contains('SHA-256 ${"c" * 64}'));
       expect(report.render(), isNot(contains('Private detail')));
+      expect(report.office(), isNot(contains('Private detail')));
+      expect(report.office(), contains('summarize'));
+      expect(report.office(), contains('chapter'));
       report.remove(0);
       expect(report.render(), isNot(contains('Public notes')));
       report.clear();
       expect(report.items, isEmpty);
+      expect(report.office, throwsFormatException);
     },
   );
   test('batch file index de-duplicates content and preserves file names', () {

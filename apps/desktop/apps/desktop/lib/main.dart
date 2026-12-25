@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -54,6 +55,31 @@ Future<void> main() async {
     }
   }
   final profile = Platform.environment['ORANGE_AGENTD_PROFILE'];
+  if (Platform.environment['ORANGE_AGENT_VERIFY_SERVICE'] == '1') {
+    try {
+      if (profile == null) throw StateError('no test profile');
+      await RustLib.init();
+      final result = jsonDecode(
+        await agentdRequest(profile: profile, commandJson: '{"op":"status"}'),
+      );
+      final data = result['value'];
+      if (result['version'] != 1 ||
+          result['error'] != null ||
+          data['owned'] != false ||
+          data['delegation'] != false ||
+          data['jobs'] is! List ||
+          (data['jobs'] as List).isNotEmpty) {
+        throw StateError('unexpected profile');
+      }
+      stdout.writeln('ORANGE_SERVICE_VERIFIED v1');
+      await stdout.flush();
+      exit(0);
+    } catch (_) {
+      stderr.writeln('ORANGE_SERVICE_UNCONFIRMED');
+      await stderr.flush();
+      exit(4);
+    }
+  }
   if (profile != null) {
     await RustLib.init();
     runApp(

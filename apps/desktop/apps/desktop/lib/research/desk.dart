@@ -45,6 +45,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
       filter = TextEditingController(),
       question = TextEditingController();
   final history = <ReadingPage>[];
+  final readingList = <Uri>{};
   final brief = ResearchReport();
   String? fileIndex;
   int index = -1, epoch = 0, limit = 12;
@@ -95,6 +96,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
     address.clear();
     results = const [];
     history.clear();
+    readingList.clear();
     brief.clear();
     fileIndex = null;
     index = -1;
@@ -208,6 +210,21 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
       showPage(value);
     }
   });
+  Future<void> readList(int n) async {
+    final selected = readingList.toList();
+    await readSelection(
+      selected,
+      client: client,
+      current: () => live(n),
+      allow: (uri, i) => allow(uri, '阅读清单 · $i / ${selected.length}'),
+      receive: (value) => setState(() {
+        readingList.remove(value.url);
+        showPage(value);
+        message = '已读取 ${selected.length - readingList.length} 页，可在最近的网页快照中查找。';
+      }),
+    );
+  }
+
   Future<void> search() => perform((n) async {
     final text = address.text.trim();
     final language = lang;
@@ -311,7 +328,10 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
       saveBytes(n, Uint8List.fromList(utf8.encode(text)), ext);
   Future<void> saveBytes(int n, Uint8List bytes, String ext) async {
     if (!live(n)) return;
-    if (bytes.length > 65536) throw const FormatException('导出超过 64 KiB，请减少选段。');
+    final bound = const {'docx', 'xlsx', 'pptx', 'pdf'}.contains(ext)
+        ? 192 * 1024
+        : 65536;
+    if (bytes.length > bound) throw const FormatException('导出内容过大，请减少选段。');
     final token = await native.invokeMethod<String>(
       ext == 'txt'
           ? 'choosePersonalAttachmentDestination'
@@ -344,7 +364,20 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
     ),
-    trailing: const Icon(Icons.arrow_forward),
+    trailing: IconButton(
+      tooltip: readingList.contains(item.url) ? '移出阅读清单' : '加入阅读清单',
+      onPressed:
+          busy || (!readingList.contains(item.url) && readingList.length >= 3)
+          ? null
+          : () => setState(() {
+              if (!readingList.remove(item.url)) readingList.add(item.url);
+            }),
+      icon: Icon(
+        readingList.contains(item.url)
+            ? Icons.playlist_add_check
+            : Icons.playlist_add,
+      ),
+    ),
     onTap: busy ? null : () => navigate(item.url),
   );
   @override
@@ -448,6 +481,25 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
                   title: Text('搜索结果 · ${results.length}'),
                   children: [for (final item in results) link(item)],
                 ),
+              if (readingList.isNotEmpty) ...[
+                const Divider(),
+                Text('阅读清单 · ${readingList.length} / 3 · 逐页确认，取消后停止'),
+                for (final uri in readingList)
+                  ListTile(
+                    title: Text(uri.toString()),
+                    trailing: IconButton(
+                      tooltip: '移除网址',
+                      onPressed: busy
+                          ? null
+                          : () => setState(() => readingList.remove(uri)),
+                      icon: const Icon(Icons.close),
+                    ),
+                  ),
+                OutlinedButton(
+                  onPressed: busy ? null : () => perform(readList),
+                  child: const Text('依次核对网址'),
+                ),
+              ],
               if (busy && message != null) const LinearProgressIndicator(),
               if (message != null) Text(message!),
               if (fileIndex case final catalog?)
@@ -497,6 +549,28 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
                                 perform((n) => export(n, brief.render(), 'md')),
                       child: const Text('另存报告 Markdown'),
                     ),
+                    if (Platform.isMacOS) ...[
+                      const Text('按上方摘录生成新文件，内容仅作为文字，不含外链、公式或宏。'),
+                      Wrap(
+                        spacing: 8,
+                        children: [
+                          for (final fmt in const {
+                            'docx': 'Word',
+                            'xlsx': 'Excel',
+                            'pptx': 'PowerPoint',
+                            'pdf': 'PDF',
+                          }.entries)
+                            OutlinedButton(
+                              onPressed: busy
+                                  ? null
+                                  : () => perform(
+                                      (n) => export(n, brief.office(), fmt.key),
+                                    ),
+                              child: Text(fmt.value),
+                            ),
+                        ],
+                      ),
+                    ],
                   ],
                 ),
               if (doc != null) ...[
@@ -525,6 +599,28 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
                 Text(
                   '${matches.length} 段匹配 · 已选 ${selected.length} 段 · $size 字节',
                 ),
+                if (history.where((p) => p.url != null).length >= 2)
+                  ExpansionTile(
+                    title: const Text('最近的网页快照 · 本机查找'),
+                    children: [
+                      for (final (i, entry) in history.indexed)
+                        if (entry.url != null)
+                          ListTile(
+                            selected: i == index,
+                            title: Text(
+                              '${entry.name} · ${entry.find(filter.text).length} 段匹配',
+                            ),
+                            subtitle: Text(entry.url.toString()),
+                            onTap: busy || i == index
+                                ? null
+                                : () {
+                                    final term = filter.text;
+                                    go(i);
+                                    filter.text = term;
+                                  },
+                          ),
+                    ],
+                  ),
                 if (filter.text.trim().isNotEmpty && matches.isNotEmpty)
                   TextButton(
                     onPressed: busy
@@ -665,7 +761,10 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
         ),
       ),
       actions: [
-        if (doc != null)
+        if (doc != null ||
+            readingList.isNotEmpty ||
+            results.isNotEmpty ||
+            fileIndex != null)
           TextButton(
             onPressed: busy ? null : () => setState(clear),
             child: const Text('清空快照'),

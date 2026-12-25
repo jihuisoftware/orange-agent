@@ -40,6 +40,30 @@ class ResearchReport {
 
   void remove(int index) => _items.removeAt(index);
   void clear() => _items.clear();
+  String office() {
+    if (_items.isEmpty) throw const FormatException('没有可导出的摘录。');
+    return jsonEncode([
+      for (final note in _items)
+        [
+              note.name,
+              note.source,
+              note.digest,
+              note.question ?? '',
+              note.answer ?? '',
+              note.evidence,
+            ]
+            .map(
+              (v) => v.replaceAll(
+                RegExp(
+                  r'[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\u202a-\u202e\u2066-\u2069]',
+                ),
+                '',
+              ),
+            )
+            .toList(),
+    ]);
+  }
+
   String render() => _render(_items);
 
   // Indent every untrusted line so neither linked images nor embedded HTML

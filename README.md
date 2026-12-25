@@ -2,7 +2,7 @@
 
 面向个人的 AI 助手。先让一台 Mac 在断网时完成本地任务，再连接自己的 GPU，最后验证可信算力共享。
 
-**V0.5 个人版 · 开发中**　当前源码版本为 `0.5.0+114`。请通过安装包清单中的 Git 提交识别对应源码。此仓库提供源码，模型权重、安装包、测试资料和开发机配置单独管理。
+**V0.5 个人版 · 开发中**　当前源码版本为 `0.5.0+115`。请通过安装包清单中的 Git 提交识别对应源码。此仓库提供源码，模型权重、安装包、测试资料和开发机配置单独管理。
 
 在「项目与会话」的输入框下方选择本机或已配对设备。点星标设置项目首选，已有会话保留各自模型。输入问题后选「＋ → 后台执行这一轮」核对文本和目标，按需启用本机 Codex。标题栏「后台任务」可查看进度或回到原会话。详见[会话与多任务](apps/desktop/docs/studio-preview.md#后台执行与任务中心)。
 
@@ -13,6 +13,8 @@
 在「项目与会话」点「＋ → 文档与网页」可[查阅文件和公开网页、汇总 CSV、制作带来源的报告](apps/desktop/docs/research.md)。
 
 项目工具还可以[隔离测试与修复 Rust、Python 和 TypeScript 工程](apps/desktop/docs/portable-projects.md)。
+
+关闭窗口时可选择隐藏到菜单栏。完全退出会结束进程内执行。需要在客户端退出后继续个人文本任务，可手动启动[独立个人服务](services/orange-agentd/README.md)。默认不开启委托，不自动安装常驻服务。
 
 ## Mac 开发安装包
 
@@ -26,7 +28,7 @@ V0.5 个人版使用根目录的 `Cargo.toml` 和 `Cargo.lock`。15 个 Rust 工
 |---|---|
 | [core](core/) | Agent 与模型 Runtime、领域、协议和平台文件访问 |
 | [network](network/) | 网络 SDK、协议、协调器及中继 |
-| [services](services/) | 控制面和 Worker |
+| [services](services/) | 控制面、Worker 与可选个人后台服务 |
 | [server](server/) | 配置、对外契约、模型后端、运维和发布脚本 |
 | [apps/desktop](apps/desktop/) | Flutter、Rust 桥接与项目工具 |
 

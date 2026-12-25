@@ -347,3 +347,28 @@ class ResearchClient {
     );
   }
 }
+
+/// A closed list of links chosen by the reader. No traversal, retries or
+/// implicit permission to follow links from the newly opened pages.
+Future<void> readSelection(
+  List<Uri> urls, {
+  required ResearchClient client,
+  required bool Function() current,
+  required Future<bool> Function(Uri, int) allow,
+  required void Function(ReadingPage) receive,
+}) async {
+  final selected = List<Uri>.unmodifiable(urls);
+  if (selected.isEmpty ||
+      selected.length > 3 ||
+      selected.toSet().length != selected.length ||
+      !selected.every(permittedPage)) {
+    throw const FormatException('请选择 1 至 3 个不同的公开网页。');
+  }
+  for (final (i, url) in selected.indexed) {
+    if (!current() || !await allow(url, i + 1) || !current()) return;
+    final page = await client.open(url);
+    if (!current()) return;
+    if (page.url != url) throw const FormatException('页面来源已变化，停止访问。');
+    receive(page);
+  }
+}

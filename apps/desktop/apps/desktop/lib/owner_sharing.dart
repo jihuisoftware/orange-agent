@@ -5,6 +5,36 @@ import 'package:flutter/services.dart';
 
 import 'src/rust/api/personal_supply.dart';
 
+/// Read-only example of core/domain text_price and split_fee. Never used
+/// as an order quote, a settlement or an input to the approval request.
+({BigInt charge, BigInt fee, BigInt provider}) sharingExample(
+  SharingRate rate, {
+  required int input,
+  required int output,
+}) {
+  if (input < 0 ||
+      output < 0 ||
+      output > rate.outputLimit ||
+      rate.feeBps < 0 ||
+      rate.feeBps > 10000) {
+    throw const FormatException('计量范围无效');
+  }
+  final max = BigInt.parse('9223372036854775807');
+  BigInt line(int amount, String price) {
+    if (!RegExp(r'^(0|[1-9][0-9]{0,18})$').hasMatch(price) ||
+        BigInt.parse(price) > max) {
+      throw const FormatException('费率无效');
+    }
+    return (BigInt.from(amount) * BigInt.parse(price) + BigInt.from(999)) ~/
+        BigInt.from(1000);
+  }
+
+  final charge = line(input, rate.inputPrice) + line(output, rate.outputPrice);
+  if (charge > max) throw const FormatException('计量溢出');
+  final fee = charge * BigInt.from(rate.feeBps) ~/ BigInt.from(10000);
+  return (charge: charge, fee: fee, provider: charge - fee);
+}
+
 /// A refreshed account or page discards the pending confirmation and draft.
 class OwnerSharingEditor extends StatefulWidget {
   const OwnerSharingEditor({
@@ -92,6 +122,10 @@ class _Editor extends State<OwnerSharingEditor> {
       setState(() => _error = '请检查任务次数与累计额度上限。');
       return;
     }
+    if (_clock.elapsed.inSeconds >= 300) {
+      setState(() => _error = '费率快照已过期，请刷新后重新核对。');
+      return;
+    }
     if (deadline <= _now) {
       setState(() => _error = '试点已暂停或到期，请刷新。');
       return;
@@ -133,8 +167,51 @@ class _Editor extends State<OwnerSharingEditor> {
     });
   }
 
+  Widget _example(SharingRate rate, SharingIntent decision) {
+    try {
+      final result = sharingExample(
+        rate,
+        input: 1000,
+        output: rate.outputLimit,
+      );
+      final fits = result.charge <= BigInt.parse(decision.maxCredits);
+      return Text(
+        '试算 · ${rate.priceVersion} · 输入 1000、输出 ${rate.outputLimit} tokens\n'
+        '买家 ${result.charge}，平台费 ${result.fee}，供给方 ${result.provider} 测试微积分'
+        '${fits ? "" : "\n示例超出累计上限，无法按此用量接单。"}',
+      );
+    } on FormatException {
+      return const Text('本次用量无法试算，请核对费率。');
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant OwnerSharingEditor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (identical(widget.page, oldWidget.page)) return;
+    _clock.reset();
+    _pending = null;
+    _closing = null;
+    _selected = null;
+    _peak = null;
+    _public = false;
+    _hours = 1;
+    _error = null;
+    _buyer.clear();
+    _jobs.text = '1';
+    _credits.clear();
+  }
+
   void _confirm(SharingIntent decision) {
     if (!identical(_pending, decision)) return;
+    if (decision.rate != null &&
+        (_now >= decision.endsUnix || _clock.elapsed.inSeconds >= 300)) {
+      setState(() {
+        _pending = null;
+        _error = '授权预览或费率快照已过期，请刷新后重新核对。';
+      });
+      return;
+    }
     setState(() => _pending = null);
     widget.onConfirm(
       SharingIntent(
@@ -222,6 +299,12 @@ class _Editor extends State<OwnerSharingEditor> {
             if (decision.peakRate case final upper?) ...[
               Text('自动定价 · 高档 ${upper.priceVersion} · ${_charge(upper)}'),
               const Text(_rule),
+            ],
+            if (!decision.approveFree) ...[
+              _example(r, decision),
+              if (decision.peakRate case final upper?)
+                _example(upper, decision),
+              const Text('仅为单笔用量示例。实际以订单计量和交付复核为准，未提交订单或入账。'),
             ],
             Text(
               '最多 ${decision.maxJobs} 次 · 累计上限 ${decision.maxCredits} 测试微积分\n截止 ${_end(decision.endsUnix)}',

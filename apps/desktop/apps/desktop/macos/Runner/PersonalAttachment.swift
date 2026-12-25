@@ -166,6 +166,11 @@ enum PersonalAttachment {
           !bytes.isEmpty, bytes.count <= bound,
           SHA256.hash(data: bytes).map({ String(format: "%02x", $0) }).joined() == digest
     else { throw Failure.invalid }
+    try writeFresh(bytes, to: url, ext: ext)
+  }
+
+  static func writeFresh(_ bytes: Data, to url: URL, ext: String) throws {
+    guard url.isFileURL, url.pathExtension.lowercased() == ext, !bytes.isEmpty else { throw Failure.invalid }
     let fd = Darwin.open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
     guard fd >= 0 else { throw Failure.unavailable }
     var original = stat()
@@ -272,7 +277,7 @@ final class PersonalAttachmentPicker {
     guard let args = call.arguments as? [String: Any] else { result(invalid); return }
     let research = call.method == "chooseResearchDestination"
     if research || call.method == "choosePersonalAttachmentDestination" {
-      let permitted = research ? ["md","csv"] : ["png","wav","txt"]
+      let permitted = research ? ["md","csv"] + ResearchOffice.formats : ["png","wav","txt"]
       guard let ext = args["extension"] as? String, permitted.contains(ext),
             let type = UTType(filenameExtension: ext), let digest = args["sha256"] as? String,
             digest.utf8.count == 64, digest.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
@@ -308,7 +313,11 @@ final class PersonalAttachmentPicker {
     DispatchQueue.global(qos: .userInitiated).async {
       defer { if scoped { selected.url.stopAccessingSecurityScopedResource() } }
       do {
-        try PersonalAttachment.save(bytes, to: selected.url, ext: selected.ext, digest: selected.digest)
+        if ResearchOffice.formats.contains(selected.ext) {
+          try ResearchOffice.save(bytes, to: selected.url, ext: selected.ext, digest: selected.digest)
+        } else {
+          try PersonalAttachment.save(bytes, to: selected.url, ext: selected.ext, digest: selected.digest)
+        }
         DispatchQueue.main.async { result(true) }
       } catch {
         DispatchQueue.main.async { result(invalid) }

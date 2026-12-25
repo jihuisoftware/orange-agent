@@ -69,6 +69,36 @@ class _Site extends ResearchClient {
 }
 
 void main() {
+  test(
+    'selected pages require fresh grants and never follow automatically',
+    () async {
+      final site = _Site();
+      final next = sample().links.single.url;
+      final snapshots = <ReadingPage>[];
+      bool live = true;
+      Future<void> run(List<Uri> list, {bool revoke = false}) => readSelection(
+        list,
+        client: site,
+        current: () => live,
+        allow: (u, i) async {
+          if (revoke) live = false;
+          return i == 1;
+        },
+        receive: snapshots.add,
+      );
+      await expectLater(run([base, base]), throwsFormatException);
+      await expectLater(
+        run([base, Uri.parse('http://dart.dev/')]),
+        throwsFormatException,
+      );
+      expect(site.reads, 0);
+      await run([base, next]);
+      expect(site.reads, 1);
+      expect(snapshots.single.url, base);
+      await run([base], revoke: true);
+      expect(site.reads, 1);
+    },
+  );
   test('read only article, safe destinations, no ambient credentials', () {
     final page = sample();
     expect(

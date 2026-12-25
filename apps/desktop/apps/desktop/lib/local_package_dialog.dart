@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import 'agent_controller.dart';
+import 'extension_permissions.dart';
 import 'src/rust/api/host.dart';
 
 Future<bool> manageLocalPackage(
@@ -29,6 +30,14 @@ class _PackageDialog extends StatefulWidget {
 class _PackageState extends State<_PackageDialog> {
   final manifest = TextEditingController();
   LocalPackageReview? review;
+  LocalSkillChoice? active;
+  List<LocalSkillChoice> versions = [];
+  bool checked = false;
+  bool get requireCheck =>
+      !removing &&
+      review != null &&
+      !review!.installed &&
+      skillChanges(active, review!).isNotEmpty;
   String? failure;
   bool busy = false;
   bool get removing => widget.remove != null;
@@ -64,13 +73,29 @@ class _PackageState extends State<_PackageDialog> {
       review = null;
     });
     try {
-      final candidate = await widget.commands.reviewPackage(manifest.text);
+      final commands = widget.commands;
+      final candidate = await commands.reviewPackage(manifest.text);
+      final catalog = commands is LocalSkillCommands
+          ? await (commands as LocalSkillCommands).listSkills()
+          : <LocalSkillChoice>[];
+      final family = catalog
+          .where((row) => row.skillId == candidate.skillId)
+          .toList();
+      final enabled = family.where((row) => row.enabled).singleOrNull;
+      if (enabled != null && enabled.revision != candidate.activationRevision) {
+        throw StateError('selection changed');
+      }
       if (!mounted) return;
       if (removing &&
           (!candidate.installed || candidate.digest != widget.remove!.digest)) {
         setState(() => failure = '所选版本已变化，请关闭窗口并重新读取目录。');
       } else {
-        setState(() => review = candidate);
+        setState(() {
+          active = enabled;
+          checked = false;
+          versions = family;
+          review = candidate;
+        });
       }
     } catch (_) {
       if (mounted) {
@@ -83,7 +108,12 @@ class _PackageState extends State<_PackageDialog> {
 
   Future<void> confirm() async {
     final accepted = review;
-    if (busy || accepted == null || accepted.installed != removing) return;
+    if (busy ||
+        accepted == null ||
+        accepted.installed != removing ||
+        (requireCheck && !checked)) {
+      return;
+    }
     setState(() {
       busy = true;
       failure = null;
@@ -140,6 +170,17 @@ class _PackageState extends State<_PackageDialog> {
                     '${reviewed.displayName} · ${reviewed.version}',
                   ),
                   SelectableText(reviewed.skillId),
+                  if (!removing && versions.isNotEmpty) ...[
+                    Text('已安装 · ${versions.map((v) => v.version).join("、")}'),
+                    if (active case final current?) ...[
+                      Text('正在使用 ${current.version}，安装不会切换版本。'),
+                      if (current.instruction != reviewed.instruction)
+                        ExpansionTile(
+                          title: const Text('当前版本指令'),
+                          children: [SelectableText(current.instruction)],
+                        ),
+                    ],
+                  ],
                   const SizedBox(height: 12),
                   SelectableText(reviewed.instruction),
                   const SizedBox(height: 12),
@@ -148,6 +189,15 @@ class _PackageState extends State<_PackageDialog> {
                         ? '工具权限：无'
                         : '可申请工具：${reviewed.tools.join('、')}',
                   ),
+                  if (requireCheck)
+                    CheckboxListTile(
+                      title: const Text('已核对变更，安装后保持停用'),
+                      subtitle: Text(skillChanges(active, reviewed).join('\n')),
+                      value: checked,
+                      onChanged: busy
+                          ? null
+                          : (v) => setState(() => checked = v == true),
+                    ),
                   SelectableText('SHA-256  ${reviewed.digest}'),
                   Text(
                     removing
@@ -178,7 +228,7 @@ class _PackageState extends State<_PackageDialog> {
             ),
           if (reviewed != null && reviewed.installed == removing)
             FilledButton(
-              onPressed: busy ? null : confirm,
+              onPressed: busy || (requireCheck && !checked) ? null : confirm,
               child: Text(removing ? '确认卸载' : '确认安装'),
             ),
         ],

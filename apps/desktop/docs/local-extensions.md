@@ -31,3 +31,5 @@ swiftc -module-cache-path "$scratch/swift" apps/desktop/macos/Runner/PersonalAtt
 - MCP_DRAFT 与 MCP_UI 必须实际调用模型和回环服务。MCP_DATA 覆盖结构化字段和文件内容。MCP_INTEROP 仅在独立 SDK 服务通过时产生，服务端需观察到会话 DELETE。
 - MCP_FAULTS 使用本地故障服务。检查描述漂移、错误结构、响应丢失、执行中撤权。MCP_RESTART 用第二个桌面测试进程核对未知状态不重放。SQLite 先按当前启用版本预记 unknown，再发送一次工具调用。结果也按同一版本原子提交。执行中撤权无法取消已经送达的外部效果。
 - 协议范围见 [传输](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)、[初始化](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) 和 [工具](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)。只使用受限工具子集。输入附件为单个 media_base64 字段，需声明 type 为 string、contentEncoding 为 base64、contentMediaType 为 image/png 或 audio/wav。不会向服务传递路径。
+
+更换 MCP 工具时，界面会标记读写声明、媒体输入、参数与结果结构、协议、相同版本号但摘要变化及数字版本回退。遇到这些变更须核对后才能替换，替换后保持停用。只读声明是服务提示，不能代替每次调用授权。

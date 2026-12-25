@@ -4,6 +4,54 @@ import 'package:orange_desktop/owner_sharing.dart';
 import 'package:orange_desktop/src/rust/api/personal_supply.dart';
 
 void main() {
+  test('sandbox examples conserve fee and match domain rounding', () {
+    SharingRate price(String a, String b) => SharingRate(
+      rateGroup: 'group',
+      nodeId: 'node',
+      region: 'us',
+      modelVersion: 'small',
+      modelSha256: 'model',
+      priceVersion: 'base',
+      inputPrice: a,
+      outputPrice: b,
+      outputLimit: 128,
+      feeBps: 200,
+      basis: 'test',
+    );
+    final sample = sharingExample(
+      price('2000', '6000'),
+      input: 512,
+      output: 128,
+    );
+    expect(sample.charge, BigInt.from(1792));
+    expect(sample.fee, BigInt.from(35));
+    expect(sample.provider + sample.fee, sample.charge);
+    expect(
+      sharingExample(price('1', '1'), input: 1, output: 1).charge,
+      BigInt.two,
+    );
+    expect(
+      sharingExample(
+        price('9007199254740993', '0'),
+        input: 1000,
+        output: 0,
+      ).charge.toString(),
+      '9007199254740993',
+    );
+    expect(
+      () => sharingExample(
+        price('9223372036854775807', '1'),
+        input: 1000,
+        output: 1,
+      ),
+      throwsFormatException,
+    );
+    expect(
+      () => sharingExample(price('1', '1'), input: 1, output: 129),
+      throwsFormatException,
+    );
+  });
+
   final page = OwnerSharing(
     userId: 'supplier',
     ownerId: 'owner',
@@ -134,6 +182,8 @@ void main() {
       expect(changes, isEmpty);
       expect(find.textContaining('自动定价 · 高档 peak'), findsOneWidget);
       expect(find.textContaining('15 分钟'), findsOneWidget);
+      expect(find.textContaining('试算 · base'), findsOneWidget);
+      expect(find.textContaining('供给方 16 测试微积分'), findsOneWidget);
       await tap(t, find.byKey(const ValueKey('sharing-confirm')));
       expect(changes.single.rate?.priceVersion, 'base');
       expect(changes.single.peakRate?.priceVersion, 'peak');

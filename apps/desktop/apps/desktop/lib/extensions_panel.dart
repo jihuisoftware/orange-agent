@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+
+import 'extension_permissions.dart';
+
 import 'package:flutter/services.dart';
 
 import 'chat_gateway.dart';
@@ -96,6 +99,7 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
   ExtensionPlugin? selected;
   ExtensionTool? installing;
   ExtensionPlugin? replacing;
+  String? acknowledged;
   ExtensionReview? review;
   ExtensionAnswer? answer;
   final market = GlobalKey<PersonalOrderPanelState>();
@@ -182,6 +186,7 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
     selected = null;
     installing = null;
     replacing = null;
+    acknowledged = null;
     review = null;
     answer = null;
     transfer = null;
@@ -419,6 +424,11 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
     String action, [
     ExtensionPlugin? plugin,
   ]) async {
+    if (action == 'update' &&
+        extensionWarnings(plugin!.tool, t).isNotEmpty &&
+        acknowledged != t.pin) {
+      return;
+    }
     await perform((n) async {
       if (action == 'update') {
         final old = plugin!;
@@ -979,13 +989,30 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
             if (t != null) ...[
               if (replacing case final old?) ...[
                 ...changes(old.tool, t),
+                if (extensionWarnings(old.tool, t).isNotEmpty)
+                  CheckboxListTile(
+                    title: const Text('已核对本次变更，保持新版停用'),
+                    subtitle: Text(extensionWarnings(old.tool, t).join('\n')),
+                    value: acknowledged == t.pin,
+                    onChanged: busy
+                        ? null
+                        : (on) => setState(
+                            () => acknowledged = on == true ? t.pin : null,
+                          ),
+                  ),
                 FilledButton(
                   key: const ValueKey('mcp-confirm-update'),
-                  onPressed: busy ? null : () => configure(t, 'update', old),
+                  onPressed:
+                      busy ||
+                          (extensionWarnings(old.tool, t).isNotEmpty &&
+                              acknowledged != t.pin)
+                      ? null
+                      : () => configure(t, 'update', old),
                   child: const Text('确认更换并停用'),
                 ),
               ] else ...[
                 ...descriptor(t),
+                for (final warning in extensionWarnings(null, t)) Text(warning),
                 const Text('只保存工具描述与版本摘要，不启动外部程序。请先核对服务来源，安装后默认停用。'),
                 FilledButton(
                   onPressed: busy ? null : () => configure(t, 'install'),
@@ -1135,6 +1162,7 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
                   setState(() {
                     installing = t;
                     replacing = found;
+                    acknowledged = null;
                     note = null;
                   });
                   scrollTop();
