@@ -20,7 +20,7 @@
 
 ## 单仓开发
 
-V0.5 个人版使用根目录的 `Cargo.toml` 和 `Cargo.lock`。14 个 Rust 工程共用一套源码。Web、Admin、企业和团队仍暂停。
+V0.5 个人版使用根目录的 `Cargo.toml` 和 `Cargo.lock`。15 个 Rust 工程共用一套源码。Web、Admin、企业和团队仍暂停。
 
 | 目录 | 职责 |
 |---|---|

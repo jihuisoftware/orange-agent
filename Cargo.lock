@@ -3737,11 +3737,13 @@ version = "0.1.0"
 dependencies = [
  "hex",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "sha2 0.11.1",
  "thiserror 2.0.21",
  "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -3771,6 +3773,19 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "unicode-normalization",
+ "uuid",
+]
+
+[[package]]
+name = "orange-agentd"
+version = "0.1.0"
+dependencies = [
+ "orange-agent-host",
+ "orange-desktop-bridge",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tokio",
  "uuid",
 ]
 

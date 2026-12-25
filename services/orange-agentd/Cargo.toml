@@ -1,0 +1,17 @@
+[package]
+name = "orange-agentd"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+orange-agent-host.workspace = true
+orange-desktop-bridge = { path = "../../apps/desktop/crates/desktop-bridge" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true

@@ -1,0 +1,607 @@
+use orange_agent_host::{
+    ipc::{self, Command, Request, Response, VERSION},
+    journal::fingerprint,
+};
+use orange_desktop_bridge::api::{host, owned_node::OwnedDevice, studio};
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    fs,
+    io::{self, Read},
+    os::unix::fs::{MetadataExt, PermissionsExt},
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use tokio::{
+    net::{UnixListener, UnixStream},
+    sync::{Mutex, Semaphore, watch},
+};
+use uuid::Uuid;
+
+type Result<T> = std::result::Result<T, String>;
+fn transport(_: impl std::fmt::Debug) -> String {
+    "IPC_UNAVAILABLE".into()
+}
+fn code(e: host::BridgeError) -> String {
+    e.code
+}
+fn id() -> String {
+    Uuid::new_v4().to_string()
+}
+fn ticket() -> String {
+    format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
+}
+fn reject() -> String {
+    "APPROVAL_INVALID".into()
+}
+
+struct Listener {
+    path: PathBuf,
+    ino: u64,
+    socket: UnixListener,
+}
+impl Listener {
+    fn bind(profile: &Path) -> Result<Self> {
+        let path = ipc::socket(profile).map_err(transport)?;
+        // The Runtime journal lock must already be held. Never unlink a
+        // live socket or any other kind of entry, including a symlink.
+        if fs::symlink_metadata(&path).is_ok() {
+            ipc::verify_socket(&path).map_err(transport)?;
+            match std::os::unix::net::UnixStream::connect(&path) {
+                Err(e) if e.kind() == io::ErrorKind::ConnectionRefused => {
+                    fs::remove_file(&path).map_err(transport)?
+                }
+                _ => return Err("HOST_BUSY".into()),
+            }
+        }
+        let socket = UnixListener::bind(&path).map_err(transport)?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).map_err(transport)?;
+        ipc::verify_socket(&path).map_err(transport)?;
+        Ok(Self {
+            ino: path.symlink_metadata().map_err(transport)?.ino(),
+            path,
+            socket,
+        })
+    }
+}
+impl Drop for Listener {
+    fn drop(&mut self) {
+        if ipc::verify_socket(&self.path).is_ok()
+            && self
+                .path
+                .symlink_metadata()
+                .is_ok_and(|m| m.ino() == self.ino)
+        {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
+struct Offer {
+    target: String,
+    text: String,
+    limit: u32,
+    codex: bool,
+    expires: Instant,
+}
+struct Grant {
+    job: String,
+    may_cancel: bool,
+    expires: Instant,
+}
+struct State {
+    handle: String,
+    instance: String,
+    local: Option<String>,
+    owned: bool,
+    delegation: bool,
+    offers: Mutex<HashMap<String, Offer>>,
+    grants: Mutex<HashMap<String, Grant>>,
+    shutdown: watch::Sender<bool>,
+}
+struct Target {
+    key: String,
+    name: String,
+    local: Option<String>,
+    peer: Option<OwnedDevice>,
+    available: bool,
+}
+impl State {
+    async fn targets(&self, include_owned: bool) -> Result<Vec<Target>> {
+        if include_owned && !self.owned {
+            return Err("OWNED_DISABLED".into());
+        }
+        let model = self.local.clone();
+        let list = studio::studio_model_directory(self.handle.clone(), model, include_owned)
+            .await
+            .map_err(code)?;
+        Ok(list
+            .into_iter()
+            .map(|opt| {
+                let (key, name) = if let Some(d) = &opt.device {
+                    (
+                        format!(
+                            "peer-{}",
+                            fingerprint(&[
+                                &d.peer,
+                                &d.device,
+                                &d.endpoint,
+                                &d.model_sha256,
+                                &d.backend
+                            ])
+                        ),
+                        format!("{} · {}", d.endpoint, d.model_sha256),
+                    )
+                } else {
+                    (
+                        format!("local-{}", opt.model_sha256),
+                        format!("本机 · {}", opt.model_sha256),
+                    )
+                };
+                Target {
+                    key,
+                    name,
+                    local: opt.local_model_id,
+                    peer: opt.device,
+                    available: opt.availability == "idle",
+                }
+            })
+            .collect())
+    }
+    async fn target(&self, key: &str) -> Result<Target> {
+        self.targets(key.starts_with("peer-"))
+            .await?
+            .into_iter()
+            .find(|r| r.key == key && r.available)
+            .ok_or_else(|| "MODEL_CHANGED".into())
+    }
+    async fn jobs(&self) -> Result<Vec<studio::StudioJob>> {
+        Ok(studio::studio_jobs(self.handle.clone())
+            .await
+            .map_err(code)?
+            .into_iter()
+            .filter(|j| j.project == "personal")
+            .collect())
+    }
+    async fn job(&self, id: &str) -> Result<studio::StudioJob> {
+        self.jobs()
+            .await?
+            .into_iter()
+            .find(|j| j.id == id)
+            .ok_or_else(|| "JOB_UNAVAILABLE".into())
+    }
+    async fn handle(&self, instance: Option<&str>, cmd: Command) -> Result<Value> {
+        if !matches!(cmd, Command::Status | Command::Redeem { .. })
+            && instance != Some(self.instance.as_str())
+        {
+            return Err("STALE_INSTANCE".into());
+        }
+        let h = self.handle.clone();
+        match cmd {
+            Command::Status | Command::Changes { .. } => {
+                let (after, ms) = if let Command::Changes { after, wait_ms } = cmd {
+                    (after, wait_ms.min(15000))
+                } else {
+                    (0, 0)
+                };
+                let frame = host::watch_host_activity(h, after.to_string(), ms)
+                    .await
+                    .map_err(code)?;
+                let rows=self.jobs().await?.into_iter().map(|j|json!({"id":j.id,"phase":j.phase,"model":j.model,"device":j.device,"codex":j.codex,"issue":j.issue})).collect::<Vec<_>>();
+                Ok(
+                    json!({"sequence":frame.sequence,"reset":frame.reset,"suspended":frame.suspended,
+                    "active":frame.active_jobs,"jobs":rows,"owned":self.owned,"delegation":self.delegation}),
+                )
+            }
+            Command::Models { include_owned } => {
+                let targets = self
+                    .targets(include_owned)
+                    .await?
+                    .into_iter()
+                    .map(|r| json!({"target":r.key,"name":r.name,"available":r.available}))
+                    .collect::<Vec<_>>();
+                Ok(json!(targets))
+            }
+            Command::Preview {
+                target,
+                text,
+                limit,
+                codex,
+            } => {
+                if text.trim().is_empty()
+                    || text.len() > 3000
+                    || text.contains('\0')
+                    || !matches!(limit, 64 | 128 | 256 | 512)
+                {
+                    return Err(reject());
+                }
+                let route = self.target(&target).await?;
+                let mut pending = self.offers.lock().await;
+                pending.retain(|_, o| o.expires > Instant::now());
+                if pending.len() >= 12 {
+                    return Err("REVIEW_LIMIT".into());
+                }
+                let key = ticket();
+                let preview = json!({"ticket":key,"name":route.name,"target":target,"text":text,"limit":limit,"codex":codex,"valid_seconds":90});
+                pending.insert(
+                    key,
+                    Offer {
+                        target,
+                        text,
+                        limit,
+                        codex,
+                        expires: Instant::now() + Duration::from_secs(90),
+                    },
+                );
+                Ok(preview)
+            }
+            Command::Discard { ticket } => {
+                self.offers.lock().await.remove(&ticket);
+                Ok(Value::Null)
+            }
+            Command::Confirm { ticket } => {
+                let offer = self
+                    .offers
+                    .lock()
+                    .await
+                    .remove(&ticket)
+                    .ok_or_else(reject)?;
+                if offer.expires <= Instant::now() {
+                    return Err(reject());
+                }
+                let route = self.target(&offer.target).await?;
+                if offer.expires <= Instant::now() {
+                    return Err(reject());
+                }
+                let room = studio::checkpoint_studio_editor(
+                    h.clone(),
+                    "personal".into(),
+                    None,
+                    None,
+                    offer.text,
+                    studio::StudioPreferences {
+                        device: route.peer.clone(),
+                        local_profile: "current".into(),
+                        protocol: "chat_completions".into(),
+                        output_limit: offer.limit,
+                        recent_device: false,
+                    },
+                )
+                .await
+                .map_err(code)?;
+                if offer.expires <= Instant::now() {
+                    return Err(reject());
+                }
+                let job = studio::enqueue_studio_job_v2(
+                    h,
+                    room.head.id,
+                    room.head.revision,
+                    route.local,
+                    route.peer,
+                    studio::StudioContext {
+                        ordinals: vec![],
+                        protocol: "chat_completions".into(),
+                        output_limit: offer.limit,
+                    },
+                    false,
+                    None,
+                    offer.codex,
+                )
+                .await
+                .map_err(code)?;
+                Ok(json!({"job":job}))
+            }
+            Command::Answer { job } => {
+                let j = self.job(&job).await?;
+                if j.phase != "done" || j.ordinal == 0 {
+                    return Err("RESULT_NOT_COMMITTED".into());
+                }
+                let room = studio::open_studio_session(h, j.session)
+                    .await
+                    .map_err(code)?;
+                if room.head.project_id != "personal" {
+                    return Err(reject());
+                }
+                let turn = room
+                    .turns
+                    .get((j.ordinal - 1) as usize)
+                    .ok_or_else(reject)?;
+                if self.job(&job).await?.phase != "done" {
+                    return Err(reject());
+                }
+                Ok(json!({"job":job,"answer":turn.answer}))
+            }
+            Command::Control { job, action } => {
+                self.job(&job).await?;
+                if !matches!(
+                    action.as_str(),
+                    "pause" | "resume" | "cancel" | "prioritize" | "normal"
+                ) {
+                    return Err(reject());
+                }
+                studio::control_studio_job(h, job, action)
+                    .await
+                    .map_err(code)?;
+                Ok(Value::Null)
+            }
+            Command::Suspend | Command::Resume => {
+                let action = if matches!(cmd, Command::Suspend) {
+                    "suspend"
+                } else {
+                    "resume"
+                };
+                host::control_host_dispatch(h, action.into(), None, None)
+                    .await
+                    .map_err(code)?;
+                Ok(Value::Null)
+            }
+            Command::Grant { job, may_cancel } if self.delegation => {
+                self.job(&job).await?;
+                let mut grants = self.grants.lock().await;
+                grants.retain(|_, g| g.job != job && g.expires > Instant::now());
+                if grants.len() >= 8 {
+                    return Err("GRANT_LIMIT".into());
+                }
+                let token = ticket();
+                grants.insert(
+                    token.clone(),
+                    Grant {
+                        job,
+                        may_cancel,
+                        expires: Instant::now() + Duration::from_secs(300),
+                    },
+                );
+                Ok(json!({"ticket":token,"valid_seconds":300,"may_cancel":may_cancel}))
+            }
+            Command::Withdraw { job } => {
+                self.grants.lock().await.retain(|_, g| g.job != job);
+                Ok(Value::Null)
+            }
+            Command::Redeem { ticket, action } if self.delegation => {
+                let mut grants = self.grants.lock().await;
+                let g = grants
+                    .get(&ticket)
+                    .filter(|g| g.expires > Instant::now())
+                    .ok_or_else(reject)?;
+                let j = self.job(&g.job).await?;
+                if g.expires <= Instant::now() {
+                    return Err(reject());
+                }
+                match action.as_str() {
+                    "status" => Ok(json!({"phase":j.phase})),
+                    "cancel" if g.may_cancel => {
+                        grants.remove(&ticket);
+                        studio::control_studio_job(h, j.id, "cancel".into())
+                            .await
+                            .map_err(code)?;
+                        Ok(json!({"requested":true}))
+                    }
+                    _ => Err(reject()),
+                }
+            }
+            Command::Shutdown => {
+                host::control_host_dispatch(h, "suspend".into(), None, None)
+                    .await
+                    .map_err(code)?;
+                Ok(json!({"stopping":true}))
+            }
+            _ => Err(reject()),
+        }
+    }
+    async fn serve(&self, mut s: UnixStream) -> io::Result<()> {
+        ipc::verify_peer(&s)?;
+        let req: Request =
+            tokio::time::timeout(Duration::from_secs(3), ipc::read(&mut s, ipc::MAX_REQUEST))
+                .await??;
+        if req.version != VERSION || Uuid::parse_str(&req.id).is_err() {
+            return Err(ipc::forbidden());
+        }
+        let shutdown = matches!(req.command, Command::Shutdown);
+        let result = self.handle(req.instance.as_deref(), req.command).await;
+        let stopping = shutdown && result.is_ok();
+        let (error, value) = match result {
+            Ok(v) => (None, v),
+            Err(e) => (Some(e), Value::Null),
+        };
+        let response = Response {
+            version: VERSION,
+            id: req.id,
+            instance: self.instance.clone(),
+            error,
+            value,
+        };
+        let sent = tokio::time::timeout(
+            Duration::from_secs(3),
+            ipc::write(&mut s, &response, ipc::MAX_RESPONSE),
+        )
+        .await;
+        if stopping {
+            self.shutdown.send_replace(true);
+        }
+        sent?
+    }
+}
+#[cfg(target_os = "macos")]
+async fn managed(profile: &Path, handle: &str) -> Result<(String, String)> {
+    let app = std::env::var_os("ORANGE_AGENTD_APP").ok_or_else(|| "APP_REQUIRED".to_string())?;
+    let app = PathBuf::from(app);
+    if !app.is_absolute() || app.canonicalize().map_err(transport)? != app {
+        return Err(reject());
+    }
+    let system = std::process::Command::new("/usr/bin/sw_vers")
+        .arg("-productVersion")
+        .env_clear()
+        .output()
+        .map_err(transport)?;
+    if !system.status.success() {
+        return Err(transport(()));
+    }
+    let mut version = String::from_utf8(system.stdout)
+        .map_err(transport)?
+        .trim()
+        .to_owned();
+    if version.matches('.').count() == 1 {
+        version.push_str(".0");
+    }
+    let service = host::configure_model_service(
+        handle.into(),
+        app.join("Contents").to_str().ok_or_else(reject)?.into(),
+        profile
+            .join("engine-ipc")
+            .to_str()
+            .ok_or_else(reject)?
+            .into(),
+        version,
+    )
+    .await
+    .map_err(code)?;
+    if !service.installed {
+        return Err("MODEL_NOT_INSTALLED".into());
+    }
+    let started =
+        host::start_model_service(handle.into(), format!("model-{}", Uuid::new_v4().simple()))
+            .await
+            .map_err(code)?;
+    let model = host::current_model_connection(handle.into())
+        .await
+        .map_err(code)?;
+    Ok((model.model_id, started.instance_id.ok_or_else(reject)?))
+}
+#[cfg(not(target_os = "macos"))]
+async fn managed(_profile: &Path, _handle: &str) -> Result<(String, String)> {
+    Err("MODEL_PLATFORM_UNAVAILABLE".into())
+}
+
+async fn listen(profile: &Path, handle: &str, options: &[String]) -> Result<()> {
+    let flag = |name: &str| options.iter().any(|s| s == name);
+    if options.iter().any(|s| {
+        !matches!(
+            s.as_str(),
+            "--local" | "--owned" | "--delegation" | "--missions" | "--managed"
+        )
+    }) {
+        return Err(reject());
+    }
+    let listener = Listener::bind(profile)?;
+    if flag("--local") && flag("--managed") {
+        return Err(reject());
+    }
+    let mut owned_instance = None;
+    let local = if flag("--managed") {
+        let (model, instance) = managed(profile, handle).await?;
+        owned_instance = Some(instance);
+        Some(model)
+    } else if flag("--local") {
+        let connected = host::connect_local_model(
+            handle.to_owned(),
+            profile
+                .join("service")
+                .to_str()
+                .ok_or_else(reject)?
+                .to_string(),
+        )
+        .await
+        .map_err(code)?;
+        Some(connected.model_id)
+    } else {
+        None
+    };
+    if flag("--missions") {
+        if local.is_none() {
+            return Err("LOCAL_MODEL_REQUIRED".into());
+        }
+        host::control_host_dispatch(handle.to_owned(), "missions_on".into(), None, None)
+            .await
+            .map_err(code)?;
+    }
+    let (shutdown, mut stopping) = watch::channel(false);
+    let state = Arc::new(State {
+        handle: handle.to_owned(),
+        local,
+        instance: id(),
+        owned: flag("--owned"),
+        delegation: flag("--delegation"),
+        shutdown,
+        offers: Mutex::default(),
+        grants: Mutex::default(),
+    });
+    let capacity = Arc::new(Semaphore::new(16));
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .map_err(transport)?;
+    let mut sweep = tokio::time::interval(Duration::from_secs(10));
+    println!("orange-agentd ready v{VERSION}");
+    loop {
+        tokio::select! {
+            biased;
+            _=stopping.changed()=>break,
+            _=term.recv()=>break,
+            _=tokio::signal::ctrl_c()=>break,
+            _=sweep.tick()=>{
+                state.offers.lock().await.retain(|_,v|v.expires>Instant::now());
+                state.grants.lock().await.retain(|_,v|v.expires>Instant::now());
+            },
+            client=listener.socket.accept()=>{
+                let (socket,_)=client.map_err(transport)?;
+                let Ok(permit)=capacity.clone().try_acquire_owned() else{continue};
+                let actor=state.clone();
+                tokio::spawn(async move{let _permit=permit;let _=actor.serve(socket).await;});
+            },
+        }
+    }
+    drop(listener);
+    if let Some(instance) = owned_instance {
+        host::stop_model_service(handle.to_owned(), instance)
+            .await
+            .map_err(code)?;
+    }
+    Ok(())
+}
+
+pub async fn run() -> Result<()> {
+    let args = std::env::args().skip(1).collect::<Vec<_>>();
+    let [action, path, opts @ ..] = args.as_slice() else {
+        return Err("usage: orange-agentd serve|client|redeem PRIVATE_PROFILE".into());
+    };
+    let root = Path::new(path);
+    ipc::socket(root).map_err(transport)?;
+    if action == "serve" {
+        let host = host::initialize_host(path.clone()).map_err(code)?;
+        let result = listen(root, &host.handle, opts).await;
+        host::close_host(host.handle).map_err(code)?;
+        result
+    } else if matches!(action.as_str(), "client" | "redeem") && opts.is_empty() {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Input {
+            instance: Option<String>,
+            command: Command,
+        }
+        let mut body = Vec::new();
+        io::stdin()
+            .take(ipc::MAX_REQUEST as u64 + 1)
+            .read_to_end(&mut body)
+            .map_err(transport)?;
+        if body.len() > ipc::MAX_REQUEST {
+            return Err(reject());
+        }
+        let input: Input = serde_json::from_slice(&body).map_err(|_| reject())?;
+        if action == "redeem" && !matches!(input.command, Command::Redeem { .. }) {
+            return Err(reject());
+        }
+        let response = ipc::exchange(root, input.instance, input.command)
+            .await
+            .map_err(transport)?;
+        if action == "redeem" {
+            if response.error.is_some() {
+                return Err(reject());
+            }
+            println!("{}", response.value);
+        } else {
+            println!("{}", serde_json::to_string(&response).map_err(transport)?);
+        }
+        Ok(())
+    } else {
+        Err("invalid action".into())
+    }
+}

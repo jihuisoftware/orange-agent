@@ -13,5 +13,8 @@ sha2.workspace = true
 hex.workspace = true
 thiserror.workspace = true
 
-[dev-dependencies]
 serde_json.workspace = true
+uuid.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true

@@ -1,5 +1,5 @@
 [workspace]
-members = ["core/agent-host", "core/agent-adapter", "apps/desktop/crates/desktop-bridge", "core/domain", "core/protocol", "core/agent-runtime", "core/model-runtime", "core/platform-files", "services/worker", "services/control-plane", "network/orange-network-protocol", "network/orange-network", "network/network-coordinator", "network/network-relay"]
+members = ["services/orange-agentd", "core/agent-host", "core/agent-adapter", "apps/desktop/crates/desktop-bridge", "core/domain", "core/protocol", "core/agent-runtime", "core/model-runtime", "core/platform-files", "services/worker", "services/control-plane", "network/orange-network-protocol", "network/orange-network", "network/network-coordinator", "network/network-relay"]
 resolver = "2"
 
 [workspace.package]

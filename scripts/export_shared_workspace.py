@@ -20,11 +20,12 @@ SDK = ["network/orange-network-protocol", "network/orange-network"]
 SERVER = ["services/control-plane", "services/worker", "network/network-coordinator", "network/network-relay"]
 ADAPTER = "core/agent-adapter"
 HOST = "core/agent-host"
+DAEMON = "services/orange-agentd"
 MEMBERS = {
-    "personal": CORE + SDK + SERVER + [BRIDGE, ADAPTER, HOST],
+    "personal": CORE + SDK + SERVER + [BRIDGE, ADAPTER, HOST, DAEMON],
     "server": CORE + SDK + SERVER,
     "node": CORE[:-1] + SDK + ["services/worker"],
-    "desktop": CORE + SDK + [BRIDGE, ADAPTER, HOST],
+    "desktop": CORE + SDK + [BRIDGE, ADAPTER, HOST, DAEMON],
 }
 CLOUD = ["server/scripts/" + name for name in ("cloud-workspace-driver.py", "cloud_tools.py",
           "cloud/qualify_guest.py", "cloud/workspace_payload.rs")]
