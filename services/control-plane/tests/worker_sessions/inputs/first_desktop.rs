@@ -36,6 +36,16 @@ impl Desktop {
         );
         let traffic = std::sync::Arc::new(recovery::Traffic::default());
         let api = traffic.wrap(api.merge(payments));
+        let usd = orange_control_plane::payments::vouchers::enabled(pool)
+            .await
+            .unwrap();
+        let api = if usd {
+            api.layer(axum::middleware::from_fn(|req, next| {
+                orange_control_plane::payments::vouchers::check_unit(true, req, next)
+            }))
+        } else {
+            api
+        };
         let service = tokio::spawn(async move { axum::serve(listener, api).await });
         let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../server/scripts/review_desktop.py");
@@ -64,7 +74,7 @@ impl Desktop {
             .arg(port.to_string())
             .arg(desktop)
             .arg(std::env::var_os("ORANGE_FIRST_BRIDGE").expect("paired library"))
-            .arg("first-order")
+            .arg(if usd { "voucher" } else { "first-order" })
             .spawn()
             .expect("driver");
 
@@ -121,6 +131,47 @@ impl Desktop {
         std::fs::rename(temp, dir.path().join(format!("{role}.proof")))
             .expect("publish test proof");
     }
+    pub(super) async fn submit_card(&mut self, c: &Case, code: &str) -> (String, Value) {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let pending = self.dir.path().join("code.tmp");
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&pending)
+            .unwrap()
+            .write_all(code.as_bytes())
+            .unwrap();
+        std::fs::rename(pending, self.dir.path().join("test-card")).unwrap();
+        self.pair(c, "checkout", "checkout:test").await;
+        self.pair(c, "order", "text:order").await;
+        let untouched: bool = sqlx::query_scalar(
+            "SELECT purchased=10000000 AND reserved_purchased=0 AND NOT EXISTS(SELECT FROM jobs WHERE owner_id=$1)
+             AND (SELECT count(*) FROM test_purchase_lots WHERE owner_id=$1)=1
+             FROM wallets WHERE owner_id=$1")
+            .bind(&c.f.owner).fetch_one(c.f.d.store.pool()).await.unwrap();
+        assert!(untouched);
+        self.signal("verified-credit");
+        self.read_submission(c).await
+    }
+
+    pub(super) async fn read_card(mut self, c: &Case) {
+        self.signal("settled");
+        self.pair(c, "result", "text:result").await;
+        self.pair(c, "history", "wallet:activity").await;
+        self.wait_for("verified-wallet").await;
+        self.wait_for_exit().await;
+        let closed:bool=sqlx::query_scalar(
+            "SELECT count(DISTINCT desktop_scope)=4 AND count(*)=4 FROM personal_job_grants WHERE revoked
+             AND owner_id=$1 AND desktop_scope IN ('checkout:test','text:order','text:result','wallet:activity')")
+            .bind(&c.f.owner).fetch_one(c.f.d.store.pool()).await.unwrap();
+        assert!(closed);
+        println!(
+            "USD_DESKTOP tls=true card_replays=1 budget=true fee_bps=500 jobs=1 recovered=true read=true refund_verified=true grants_closed=4"
+        );
+    }
+
     pub(super) async fn submit(
         &mut self,
         c: &Case,
@@ -182,6 +233,13 @@ impl Desktop {
             self.signal("retry-match");
             self.pair(c, "reconnect", "text:order").await;
         }
+        let (key, job) = self.read_submission(c).await;
+        if let Some(other) = alternative {
+            other.finish(c, job["job_id"].as_str().unwrap()).await;
+        }
+        (order, key, job)
+    }
+    async fn read_submission(&mut self, c: &Case) -> (String, Value) {
         let path = self.wait_for("submitted.json").await;
         let data: Value = serde_json::from_slice(&std::fs::read(path).expect("job reference"))
             .expect("references");
@@ -199,11 +257,23 @@ impl Desktop {
         .await
         .expect("approved purchase hold");
         assert!(correct);
-        if let Some(other) = alternative {
-            other.finish(c, id).await;
-        }
-        (order, key.to_owned(), json!({"job_id":id}))
+        (key.to_owned(), json!({"job_id":id}))
     }
+    async fn wait_for_exit(&mut self) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
+        loop {
+            if let Some(status) = self.process.try_wait().expect("Flutter driver status") {
+                assert!(status.success());
+                return;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "desktop result read timeout"
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
     async fn check_cancelled(c: &Case) {
         let refund: bool = sqlx::query_scalar(
             "SELECT r.state='cancelled' AND r.held_units=1800 AND r.provider_refund_id IS NULL
@@ -254,18 +324,7 @@ impl Desktop {
             std::fs::File::create_new(self.dir.path().join("return-complete"))
                 .expect("statement sealed");
         }
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
-        loop {
-            if let Some(status) = self.process.try_wait().expect("Flutter driver status") {
-                assert!(status.success());
-                break;
-            }
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "desktop result read timeout"
-            );
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
+        self.wait_for_exit().await;
         let revoked: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM personal_job_grants WHERE owner_id=$1 AND revoked
             AND desktop_scope IN('text:order','text:result','checkout:test','refund:test')",
@@ -295,5 +354,9 @@ impl Desktop {
 impl Drop for Desktop {
     fn drop(&mut self) {
         self.service.abort();
+        if matches!(self.process.try_wait(), Ok(None)) {
+            let _ = self.process.kill();
+            let _ = self.process.wait();
+        }
     }
 }

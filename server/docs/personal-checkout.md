@@ -18,6 +18,21 @@ orange-user-api --usd-sandbox activate <voucher_id> <sale_ref> 590000
 
 从仓库根目录用 `python3.12 -B server/scripts/check-personal-checkout.py --vouchers` 验证发卡、并发兑换、账户和撤权。用 `python3.12 -B server/scripts/check-personal-order.py --voucher` 验证真实本机 0.5B 推理、分账和冻结归零。两者均使用项目本机开发依赖和临时测试库。
 
+### 个人桌面和解包服务验收
+
+以下命令在已准备好本地身份服务、PostgreSQL、Flutter、Rust 和锁定的 0.5B 模型的开发机上运行。先核对桌面与服务端的配套清单。将 `BRIDGE` 设为已挂载应用内 `Contents/Frameworks/orange_desktop_bridge.framework/Versions/A/orange_desktop_bridge` 的绝对路径，`ARCHIVE` 设为服务包路径，`SHA256` 取自独立构建回执。
+
+```sh
+python3.12 -B server/scripts/check-personal-order.py --voucher \
+  --order-desktop apps/desktop --order-bridge "$BRIDGE"
+python3.12 -B server/scripts/check-personal-voucher-recovery.py \
+  --archive "$ARCHIVE" --sha256 "$SHA256"
+```
+
+第一条使用桌面原生桥接、回环 TLS、源码中的个人 API 路由及真实 CPU 推理。临时用户从零余额开始，重复兑换一张卡，先尝试超出余额 1 微美元的预算，再设置有效预算。确认好友报价后只执行一次。桌面读回原任务、结果和整美分退款后的钱包，关闭四项授权。测试同时核对机主收益复核后的再次消费。
+
+第二条直接运行服务包里的用户 API。用两个独立的临时账户竞争同一卡，重启后检查归属和撤权，再验证并发冻结、重复回执和相互冲突的终态。测试仅在一次性数据库中模拟回执写入失败，核对钱包、购买批次与流水同时回滚。两个测试均不发起外部支付。
+
 ## 算力卡退款与对账（迁移 152）
 
 以下操作在本机美元沙盒内执行。销售凭证须用不含个人信息的唯一编号。仅使用卡片编号、销售凭证或退款编号执行查询和审核，避免把卡密写入命令行。

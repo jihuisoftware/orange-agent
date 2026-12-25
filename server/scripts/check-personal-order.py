@@ -51,7 +51,7 @@ def main():
     cli.add_argument("--review-desktop",type=Path,help="Reviewed desktop project containing the personal review acceptance driver")
     cli.add_argument("--review-bridge",type=Path,help="Matching library for the desktop driver")
     cli.add_argument("--settle-purchase", action="store_true", help="Desktop purchase of public capacity, disputes, provider credit release, remaining refund and statement in the disposable trial")
-    cli.add_argument("--order-desktop",type=Path,help="Desktop source tree for the --first-order or --settle-purchase private TLS bridge check")
+    cli.add_argument("--order-desktop",type=Path,help="Desktop source tree for the --voucher, --first-order or --settle-purchase private TLS bridge check")
     cli.add_argument("--order-bridge",type=Path,help="Native development library for this desktop commit")
     cli.add_argument("--codex", action="store_true", help="Use a verified local Codex build for the disposable desktop shared model request")
     args=cli.parse_args()
@@ -80,7 +80,7 @@ def main():
     if args.settle_purchase and (not (args.first_order or args.gpu) or not args.order_desktop or
                                  any((args.gpu_market, args.gpu_contention, args.gpu_recovery, args.gpu_handoff, args.gpu_waiter))):
         cli.error("--settle-purchase requires the desktop and a single --first-order or --gpu trial")
-    if bool(args.order_desktop)!=bool(args.order_bridge) or (args.order_desktop and not (args.first_order or args.settle_purchase)):
+    if bool(args.order_desktop)!=bool(args.order_bridge) or (args.order_desktop and not (args.first_order or args.voucher or args.settle_purchase)):
         cli.error("Use --order-desktop and --order-bridge together for a purchase trial")
     if bool(args.review_desktop)!=bool(args.review_bridge) or (args.review_desktop and args.dialogue!='quality'):
         cli.error('The paired desktop and library require --trial --dialogue quality')

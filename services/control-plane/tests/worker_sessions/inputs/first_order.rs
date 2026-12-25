@@ -571,7 +571,7 @@ async fn zero_balance_purchase() {
     );
 }
 
-pub(super) async fn redeem_and_budget(c: &mut Case, kind: &str, cost: &str) -> (String, String) {
+async fn issue_card(c: &Case, kind: &str, cost: &str) -> Value {
     use orange_control_plane::payments::vouchers;
     let db = &c.f.d.store;
     let card = vouchers::operator(
@@ -584,6 +584,13 @@ pub(super) async fn redeem_and_budget(c: &mut Case, kind: &str, cost: &str) -> (
     vouchers::operator(db, &["activate".into(), id.into(), id.into(), cost.into()])
         .await
         .unwrap();
+    card
+}
+
+pub(super) async fn redeem_and_budget(c: &mut Case, kind: &str, cost: &str) -> (String, String) {
+    use orange_control_plane::payments::vouchers;
+    let card = issue_card(c, kind, cost).await;
+    let id = card["voucher_id"].as_str().unwrap();
     let (_, token) = grant(c, "checkout:test", "op1", &c.f.user, false).await;
     let req = Request::post("/api/v1/automation/test-checkout/redeem")
         .header("authorization", format!("Bearer {token}"))
@@ -627,7 +634,7 @@ async fn usd_voucher_order() {
         .execute(db.pool())
         .await
         .unwrap();
-    let (mut c, gateway, connection, node, journal, _, _) = trial_fixture().await;
+    let (mut c, gateway, mut connection, mut node, journal, _, _) = trial_fixture().await;
     operator(&["start", "--sandbox-funds"]);
     provision_buyer(&mut c, false).await;
     redeem_and_budget(&mut c, "gift", "0").await;
@@ -646,12 +653,37 @@ async fn usd_voucher_order() {
         wrong.as_database_error().unwrap().code().as_deref(),
         Some("23514")
     );
-    let (id, order) = redeem_and_budget(&mut c, "purchased", "590000").await;
-    let (key, input) = selected(&c, &order, false).await;
-    let approval = approve_selection(&c, &order, &key, &input).await;
-    assert_eq!(approval["terms"]["fee_bps"], 500);
-    let (status, job) = call(&c, &order, "submit", Some(&key), &approval).await;
-    assert_eq!(status, 200, "{job}");
+    let (id, key, job, desktop) = if let Some(path) = std::env::var_os("ORANGE_FIRST_DESKTOP") {
+        let card = issue_card(&c, "purchased", "590000").await;
+        let app = orange_control_plane::payments::vouchers::router(c.f.identity.clone(), true);
+        let mut driver = Desktop::start(&c, path, app).await;
+        let (key, job) = {
+            let submission = driver.submit_card(&c, card["code"].as_str().unwrap());
+            tokio::pin!(submission);
+            loop {
+                tokio::select! {
+                    result=&mut submission=>break result,
+                    _=tokio::time::sleep(Duration::from_secs(10))=>{
+                        assert!(connection.heartbeat_node_control("priced-test",&mut node).await.unwrap().is_empty());
+                    }
+                }
+            }
+        };
+        (
+            card["voucher_id"].as_str().unwrap().to_owned(),
+            key,
+            job,
+            Some(driver),
+        )
+    } else {
+        let (id, order) = redeem_and_budget(&mut c, "purchased", "590000").await;
+        let (key, input) = selected(&c, &order, false).await;
+        let approval = approve_selection(&c, &order, &key, &input).await;
+        assert_eq!(approval["terms"]["fee_bps"], 500);
+        let (status, job) = call(&c, &order, "submit", Some(&key), &approval).await;
+        assert_eq!(status, 200, "{job}");
+        (id, key, job, None)
+    };
     let (broker, supervisor) = broker(&c.f).await;
     let engine = runtime();
     let worker = run_delivery(
@@ -668,6 +700,9 @@ async fn usd_voucher_order() {
     .await;
     let job_id = job["job_id"].as_str().unwrap();
     let (pending, _) = verify_card_order(&c, &id, &key, job_id).await;
+    if let Some(driver) = desktop {
+        driver.read_card(&c).await;
+    }
     worker.connection.close();
     gateway.stop().await;
     income::mature(&c, job_id, pending).await;
