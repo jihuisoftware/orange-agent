@@ -449,6 +449,27 @@ class ModelController extends ChangeNotifier {
     }
   }
 
+  Future<bool> releaseUnused({required bool automatic}) async {
+    final instance = view?.instanceId;
+    if (!_alive || busy || view?.phase != 'ready' || instance == null) {
+      return false;
+    }
+    final n = _epoch;
+    final stopped = await api.releaseIdleModel(
+      handle: handle,
+      instanceId: instance,
+      automatic: automatic,
+    );
+    if (!current(n) || !stopped || view?.instanceId != instance) return false;
+    beforeStop();
+    await refresh();
+    if (current(n)) {
+      notice = '空闲模型已释放。';
+      changed();
+    }
+    return true;
+  }
+
   Future<void> stop() async {
     if (stopping) return;
     final request = starting || startUnconfirmed ? _startId : null;

@@ -17,7 +17,7 @@ fn transport() -> Result<Client> {
         .build()
         .map_err(|_| failure("ROUTE_OFFLINE"))
 }
-async fn bounded(mut response: Response) -> Result<Value> {
+pub(super) async fn bounded(mut response: Response) -> Result<Value> {
     if !response.status().is_success() {
         return Err(failure(match response.status().as_u16() {
             401 | 403 => "ROUTE_DENIED",
@@ -40,6 +40,19 @@ async fn bounded(mut response: Response) -> Result<Value> {
 }
 fn parse_list(port: u16, protocol: &str, body: Value) -> Result<Vec<TextRoute>> {
     validate(port, protocol)?;
+    catalog_for(
+        &format!("http://127.0.0.1:{port}"),
+        "loopback",
+        protocol,
+        body,
+    )
+}
+pub(super) fn catalog_for(
+    endpoint: &str,
+    location: &str,
+    protocol: &str,
+    body: Value,
+) -> Result<Vec<TextRoute>> {
     let ollama = protocol == OLLAMA;
     let rows = body[if ollama { "models" } else { "data" }]
         .as_array()
@@ -67,6 +80,39 @@ fn parse_list(port: u16, protocol: &str, body: Value) -> Result<Vec<TextRoute>> 
         {
             continue;
         }
+        // Never infer capability from a model name. A provider can narrow
+        // the accepted text surface, but cannot grant tools or a larger budget.
+        if ["input_modalities", "output_modalities"]
+            .into_iter()
+            .any(|field| {
+                item.get(field).is_some_and(|v| {
+                    !v.as_array()
+                        .is_some_and(|modes| modes.iter().any(|m| m == "text"))
+                })
+            })
+        {
+            continue;
+        }
+        if item.get("supported_protocols").is_some_and(|v| {
+            !v.as_array()
+                .is_some_and(|ps| ps.iter().any(|p| p == protocol))
+        }) {
+            continue;
+        }
+        let context = match item.get("context_length") {
+            None => None,
+            Some(v) => match v.as_u64().filter(|v| (128..=16_777_216).contains(v)) {
+                Some(n) => Some(n as u32),
+                None => continue,
+            },
+        };
+        let max_output = match item.get("max_output_tokens") {
+            None => MAX,
+            Some(v) => match v.as_u64().filter(|v| *v >= 64) {
+                Some(n) => n.min(u64::from(MAX)) as u32,
+                None => continue,
+            },
+        };
         let identity = orange_protocol::request_digest(
             "loopback-catalog-v1",
             &json!([
@@ -83,7 +129,7 @@ fn parse_list(port: u16, protocol: &str, body: Value) -> Result<Vec<TextRoute>> 
         }
         out.push(pin(TextRoute {
             id: String::new(),
-            location: "loopback".into(),
+            location: location.into(),
             protocol: protocol.into(),
             model: name.into(),
             identity,
@@ -93,9 +139,9 @@ fn parse_list(port: u16, protocol: &str, body: Value) -> Result<Vec<TextRoute>> 
                 "OpenAI-compatible"
             }
             .into(),
-            endpoint: format!("http://127.0.0.1:{port}"),
-            context_tokens: None,
-            max_output: MAX,
+            endpoint: endpoint.into(),
+            context_tokens: context,
+            max_output,
             needs_approval: true,
             permits_references: false,
         })?);
@@ -123,7 +169,7 @@ pub(super) async fn models(port: u16, protocol: &str) -> Result<Vec<TextRoute>> 
         .map_err(|_| failure("ROUTE_OFFLINE"))?;
     parse_list(port, protocol, bounded(response).await?)
 }
-fn payload(v: &LoopbackReview) -> Result<(&'static str, Value)> {
+pub(super) fn payload(v: &LoopbackReview) -> Result<(&'static str, Value)> {
     budget(v.output_limit)?;
     let msg = json!([{"role":"user","content":v.question}]);
     match v.route.protocol.as_str() {
@@ -156,7 +202,11 @@ fn single(v: &Value) -> Result<&Value> {
     };
     Ok(one)
 }
-fn parse_reply(v: &LoopbackReview, json: Value, started: Instant) -> Result<TextReceipt> {
+pub(super) fn parse_reply(
+    v: &LoopbackReview,
+    json: Value,
+    started: Instant,
+) -> Result<TextReceipt> {
     if json["model"] != v.route.model || !json["error"].is_null() {
         return Err(protocol_error());
     }
@@ -235,6 +285,9 @@ fn parse_reply(v: &LoopbackReview, json: Value, started: Instant) -> Result<Text
 
 pub(super) async fn send(p: &Pending) -> Result<TextReceipt> {
     let v = &p.view;
+    if p.external.is_some() || v.route.location != "loopback" {
+        return Err(stale());
+    }
     let started = Instant::now();
     let routes = models(p.port, &v.route.protocol).await?;
     if !routes.contains(&v.route)
@@ -278,6 +331,29 @@ mod tests {
             },
             id,
         )
+    }
+    #[test]
+    fn catalog_rejects_nontext_routes_and_limits_declared_capacity() {
+        let body = json!({"data":[
+            {"id":"photo","output_modalities":["image"]},
+            {"id":"wrong-protocol","supported_protocols":["responses"]},
+            {"id":"text","max_output_tokens":128,"context_length":2048},
+            {"id":"malformed","context_length":-1}
+        ]});
+        let routes = catalog_for("https://api.example.org", "https", CHAT, body).unwrap();
+        assert_eq!(routes.len(), 1);
+        let route = routes.into_iter().next().unwrap();
+        assert_eq!(route.max_output, 128);
+        assert_eq!(route.context_tokens, Some(2048));
+        let id = route.id.clone();
+        let mut store = Registry {
+            available: vec![Loopback { route, port: 443 }],
+            ..Default::default()
+        };
+        assert_eq!(
+            store.preview(id, "test".into(), 256).unwrap_err().code,
+            "ROUTE_BUDGET"
+        );
     }
     #[test]
     fn scope_and_budget_are_not_silently_changed() {

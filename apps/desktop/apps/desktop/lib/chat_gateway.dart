@@ -208,6 +208,27 @@ class ChatGateway {
   );
   Future<List<gateway.TextRoute>> discover(int port, String protocol) => gateway
       .discoverLoopbackModels(handle: handle, port: port, protocol: protocol);
+  Future<List<gateway.TextRoute>> discoverHttps(
+    String origin,
+    String protocol,
+    String key,
+  ) => gateway.discoverExternalModels(
+    handle: handle,
+    origin: origin,
+    protocol: protocol,
+    key: key,
+  );
+  Future<gateway.TextReceipt> sendHttps(
+    gateway.LoopbackReview review,
+    String origin,
+    String key,
+  ) => gateway.confirmExternalChat(
+    handle: handle,
+    origin: origin,
+    key: key,
+    requestId: review.requestId,
+    digest: review.digest,
+  );
   Future<gateway.LoopbackReview> reviewService(
     String route,
     String question,

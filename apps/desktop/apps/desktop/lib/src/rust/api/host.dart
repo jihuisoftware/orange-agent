@@ -1052,6 +1052,17 @@ Future<void> controlHostDispatch({
   revision: revision,
 );
 
+/// Stop only an unused local instance. Does not cancel tasks or remote work.
+Future<bool> releaseIdleModel({
+  required String handle,
+  required String instanceId,
+  required bool automatic,
+}) => RustLib.instance.api.crateApiHostReleaseIdleModel(
+  handle: handle,
+  instanceId: instanceId,
+  automatic: automatic,
+);
+
 class AgentRunView {
   final List<LocalSourceReference>? sourceReferences;
 

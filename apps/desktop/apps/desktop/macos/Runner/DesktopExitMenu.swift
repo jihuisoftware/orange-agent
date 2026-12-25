@@ -7,6 +7,92 @@ final class DesktopExitMenu: NSObject, NSWindowDelegate {
   private weak var window: NSWindow?
   private var tray: NSStatusItem?
   private var prompt: NSAlert?
+  private var idleTimer: Timer?
+  private var paused = false
+  private var closing = false
+  private var shownVersion = 0
+  private var status: NSMenuItem?
+  private var pause: NSMenuItem?
+  private var release: NSMenuItem?
+  private var activity: NSMenuItem?
+  private var allowIdle = true
+  var command: ((String, @escaping (Bool) -> Void) -> Void)?
+  private var idleDelay: TimeInterval { 300 }
+
+  func statusChanged(active: Int, paused: Bool, updates: Int, issue: Bool, model: Bool) {
+    guard let tray, (0...3).contains(active), updates >= 0 else { return }
+    self.paused = paused
+    status?.title = paused ? "已暂停新任务 · 执行中 \(active)" : "正在执行 · \(active)"
+    activity?.title = issue ? "部分任务待核对" : "已结束的任务或步骤 · \(updates)"
+    pause?.title = paused ? "恢复新任务调度" : "暂停新任务调度"
+    pause?.isEnabled = true
+    release?.isEnabled = model
+    release?.title = model ? "释放空闲本机模型" : "本机模型未启动"
+    tray.button?.title = issue ? "Orange !" : (active > 0 ? "Orange · \(active)" : updates > 0 ? "Orange ✓" : "Orange")
+  }
+
+  func unavailable() {
+    status?.title = "任务状态待核对"
+    pause?.isEnabled = false
+    release?.isEnabled = false
+    tray?.button?.title = "Orange ?"
+  }
+
+  @objc func toggleDispatch() {
+    guard pause?.isEnabled == true, let command else { return }
+    let generation = shownVersion
+    let requested = !paused
+    pause?.isEnabled = false
+    command(requested ? "suspend" : "resume") { [weak self] ok in
+      guard let self, self.shownVersion == generation else { return }
+      if !ok { self.unavailable(); return }
+      self.paused = requested
+      self.pause?.title = requested ? "恢复新任务调度" : "暂停新任务调度"
+      self.pause?.isEnabled = true
+    }
+  }
+  @objc func releaseModel() { requestRelease(automatic: false) }
+  @objc private func tick() { requestRelease(automatic: true) }
+  private func requestRelease(automatic: Bool) {
+    guard release?.isEnabled == true, let command, !automatic || allowIdle else { return }
+    let generation = shownVersion
+    command(automatic ? "idle" : "release") { [weak self] ok in
+      guard let self, self.shownVersion == generation else { return }
+      if ok {
+        self.release?.isEnabled = false
+        self.release?.title = "已释放空闲本机模型"
+      } else if !automatic {
+        self.status?.title = "模型使用中或状态未确认，未释放"
+      }
+    }
+  }
+  @objc private func toggleIdle(_ sender: NSMenuItem) {
+    allowIdle.toggle()
+    sender.state = allowIdle ? .on : .off
+  }
+
+  private func finishQuit() {
+    guard let command else { terminate(); return }
+    guard !closing else { return }
+    closing = true
+    let generation = shownVersion
+    func failed() {
+      guard closing, generation == shownVersion, let window else { return }
+      closing = false
+      let warning = NSAlert()
+      warning.messageText = "尚未确认桌面已安全退出"
+      warning.informativeText = "草稿或任务可能尚未保存。请返回核对，或明确选择仍然退出。"
+      warning.addButton(withTitle: "返回核对")
+      warning.addButton(withTitle: "仍然退出")
+      warning.beginSheetModal(for: window) { [weak self] response in
+        if response == .alertSecondButtonReturn { self?.terminate() }
+      }
+    }
+    command("prepareQuit") { [weak self] ok in
+      guard let self, self.closing, self.shownVersion == generation else { return }
+      if ok { self.closing = false; self.terminate() } else { failed() }
+    }
+  }
   private let terminate: @MainActor () -> Void
 
   init(window: NSWindow, terminate: @escaping @MainActor () -> Void = { NSApp.terminate(nil) }) {
@@ -39,7 +125,7 @@ final class DesktopExitMenu: NSObject, NSWindowDelegate {
   }
 
   private func ask(allowHide: Bool) {
-    guard let window = window, window.attachedSheet == nil, prompt == nil else { return }
+    guard !closing, let window = window, window.attachedSheet == nil, prompt == nil else { return }
     let dialog = NSAlert()
     prompt = dialog
     dialog.messageText = allowHide ? "如何关闭 Orange Agent？" : "退出 Orange Agent 桌面端？"
@@ -58,7 +144,7 @@ final class DesktopExitMenu: NSObject, NSWindowDelegate {
       case .alertSecondButtonReturn where allowHide:
         self.hide()
       case .alertSecondButtonReturn where !allowHide, .alertThirdButtonReturn where allowHide:
-        self.terminate()
+        self.finishQuit()
       default:
         break
       }
@@ -75,13 +161,32 @@ final class DesktopExitMenu: NSObject, NSWindowDelegate {
     button.title = "Orange"
     button.toolTip = "Orange Agent 桌面端仍在运行，独立 Worker 状态未知"
     let menu = NSMenu()
+    menu.autoenablesItems = false
+    shownVersion += 1
     menu.addItem(withTitle: "显示 Orange Agent", action: #selector(restore), keyEquivalent: "").target = self
-    menu.addItem(withTitle: "算力供给状态未知", action: nil, keyEquivalent: "")
+    status = menu.addItem(withTitle: "正在核对任务…", action: nil, keyEquivalent: "")
+    activity = menu.addItem(withTitle: "仅显示本次隐藏期间的更新", action: nil, keyEquivalent: "")
+    status?.isEnabled = false
+    activity?.isEnabled = false
+    menu.addItem(.separator())
+    pause = menu.addItem(withTitle: "暂停新任务调度", action: #selector(toggleDispatch), keyEquivalent: "")
+    pause?.target = self
+    pause?.isEnabled = false
+    release = menu.addItem(withTitle: "释放空闲本机模型", action: #selector(releaseModel), keyEquivalent: "")
+    release?.target = self
+    release?.isEnabled = false
+    let auto = menu.addItem(withTitle: "隐藏后空闲 5 分钟释放模型", action: #selector(toggleIdle(_:)), keyEquivalent: "")
+    auto.target = self
+    auto.state = allowIdle ? .on : .off
+    menu.addItem(withTitle: "独立 Worker 请单独管理", action: nil, keyEquivalent: "").isEnabled = false
     menu.addItem(.separator())
     menu.addItem(withTitle: "退出桌面端…", action: #selector(requestQuit), keyEquivalent: "").target = self
     item.menu = menu
     tray = item
     window.orderOut(nil)
+    command?("hidden") { [weak self] ok in if !ok { self?.unavailable() } }
+    idleTimer?.invalidate()
+    idleTimer = Timer.scheduledTimer(timeInterval: idleDelay, target: self, selector: #selector(tick), userInfo: nil, repeats: true)
   }
 
   @objc func restore() {
@@ -97,7 +202,13 @@ final class DesktopExitMenu: NSObject, NSWindowDelegate {
   }
 
   private func clearTray() {
-    if let item = tray { NSStatusBar.system.removeStatusItem(item) }
+    guard let item = tray else { return }
+    shownVersion += 1
+    idleTimer?.invalidate()
+    idleTimer = nil
+    command?("visible") { _ in }
+    status = nil; pause = nil; release = nil; activity = nil
+    NSStatusBar.system.removeStatusItem(item)
     tray = nil
   }
 }

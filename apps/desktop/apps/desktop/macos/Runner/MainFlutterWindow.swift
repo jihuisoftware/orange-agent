@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 class MainFlutterWindow: NSWindow {
   private var nearbyPair: NearbyPair?
   private var platformChannel: FlutterMethodChannel?
+  private var backgroundChannel: FlutterMethodChannel?
   private var modelActivityChannel: FlutterMethodChannel?
   private var imageTextChannel: FlutterMethodChannel?
   private var imageTextJob: LocalImageText?
@@ -122,6 +123,26 @@ class MainFlutterWindow: NSWindow {
         return
       }
       self.readText(call, result: result)
+    }
+
+    let background = FlutterMethodChannel(name: "orange_agent/background",
+        binaryMessenger: flutterViewController.engine.binaryMessenger)
+    backgroundChannel = background
+    exitMenu.command = { [weak self] action, completion in
+      guard let channel = self?.backgroundChannel else { completion(false); return }
+      channel.invokeMethod(action, arguments: nil) { result in
+        completion(result as? Bool ?? false)
+      }
+    }
+    background.setMethodCallHandler { [weak self] call, result in
+      guard let self else { result(false); return }
+      if call.method == "unavailable" { self.exitMenu.unavailable(); result(nil); return }
+      guard call.method == "status", let args = call.arguments as? [String: Any],
+            let active = args["active"] as? Int, let paused = args["paused"] as? Bool,
+            let updates = args["updates"] as? Int, let issue = args["issue"] as? Bool,
+            let model = args["model"] as? Bool else { result(FlutterMethodNotImplemented); return }
+      self.exitMenu.statusChanged(active: active, paused: paused, updates: updates, issue: issue, model: model)
+      result(nil)
     }
 
     modelActivityChannel = FlutterMethodChannel(name: "orange_agent/model_activity", binaryMessenger: flutterViewController.engine.binaryMessenger)

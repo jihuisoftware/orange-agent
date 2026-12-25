@@ -93,7 +93,7 @@ mod task_memory;
 pub(crate) use managed::{
     cancel_model_start, choose_model, close_model_download, close_model_import,
     configure_model_service, current_model_connection, download_model, import_model,
-    inspect_model_service, start_model_service, stop_model_service,
+    inspect_model_service, release_idle_model, start_model_service, stop_model_service,
 };
 pub(crate) use runs::{
     advance_run, advance_run_from_checkpoint, answer_user_question, approve_creation_tool,
@@ -197,6 +197,7 @@ struct Host {
         orange_agent_runtime::workspace::patch::authority::EditFileGrant,
     >,
     model: Option<runs::ModelConnection>,
+    model_idle: Arc<Mutex<std::time::Instant>>,
     service: Option<crate::service::Client>,
     task_memory: std::collections::HashMap<String, task_memory::TaskMemory>,
     run_grants: std::collections::HashMap<String, workspace::WorkspaceGrant>,
@@ -332,6 +333,7 @@ impl HostRegistry {
             #[cfg(target_vendor = "apple")]
             run_edit_grants: std::collections::HashMap::new(),
             model: None,
+            model_idle: Arc::new(Mutex::new(std::time::Instant::now())),
             service: None,
             task_memory: Default::default(),
             run_grants: std::collections::HashMap::new(),

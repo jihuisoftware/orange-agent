@@ -1797,3 +1797,12 @@ pub async fn control_host_dispatch(
     }
     Ok(())
 }
+
+/// Stop only an unused local instance. Does not cancel tasks or remote work.
+pub async fn release_idle_model(
+    handle: String,
+    instance_id: String,
+    automatic: bool,
+) -> Result<bool, BridgeError> {
+    crate::host::release_idle_model(handle, instance_id, automatic).await
+}

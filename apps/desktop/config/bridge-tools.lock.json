@@ -104,6 +104,7 @@
     "inspectExportRetirement",
     "inspectForkFamily",
     "inspectHost",
+    "releaseIdleModel",
     "inspectLocalModelFile",
     "inspectModelCache",
     "inspectModelService",
@@ -779,6 +780,8 @@
         "routedLocalChat",
         "reviewDeviceChat",
         "discoverLoopbackModels",
+        "discoverExternalModels",
+        "confirmExternalChat",
         "reviewLoopbackChat",
         "confirmLoopbackChat",
         "discardLoopbackChat"

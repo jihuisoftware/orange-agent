@@ -432,3 +432,65 @@ mod origin_failover_tests {
         assert!(!origin_unavailable(&CacheError::Http(401)));
     }
 }
+
+/// Unlike the explicit stop command this operation cannot cancel a run. The
+/// actor rechecks activity against the live instance, ignoring cached UI state.
+pub(crate) async fn release_idle_model(
+    handle: String,
+    instance: String,
+    automatic: bool,
+) -> Result<bool, BridgeError> {
+    crate::actor::call(handle.clone(),move|registry,rt|{
+        let service=registry.service(&handle)?;
+        let view=service.view()?;
+        if view.phase!="ready" || view.instance_id.as_deref()!=Some(instance.as_str()){
+            return Ok(false)
+        }
+        let ids={
+            let controls=registry.signals.lock().map_err(|_|failure("HOST_INTERNAL"))?;
+            if controls.model_reserved(){return Ok(false)}
+            controls.runs.keys().cloned().collect::<Vec<_>>()
+        };
+        let h=registry.current(&handle)?;
+        let Some(model)=h.model.as_ref() else{return Ok(false)};
+        if !idle_enough(automatic,h.model_idle.lock().map_err(|_|failure("HOST_INTERNAL"))?.elapsed(),
+          std::sync::Arc::strong_count(&model.gateway)) {return Ok(false)}
+        for id in ids {
+            let run=h.journal.agent_view(LOCAL_OWNER,&id).map_err(|_|failure("RUN_STORAGE_UNAVAILABLE"))?;
+            use orange_agent_runtime::engine::Phase;
+            if matches!(run.phase,Phase::Ready|Phase::ModelPending|Phase::ToolsPending|Phase::AwaitingUser){return Ok(false)}
+        }
+        if collaboration::expects_local_model(&h.root)?{return Ok(false)}
+        let db=studio::db(&h.root)?;
+        let pending:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM studio_jobs_v1 WHERE lane='local' AND phase IN ('queued','running','stopping','unknown'))",[],|r|r.get(0))
+            .map_err(|_|failure("STUDIO_STORAGE"))?;
+        if pending{return Ok(false)}
+        drop(db);
+        let stopped=rt.block_on(service.stop(&instance))?;
+        if !matches!(stopped.phase.as_str(),"stopped"|"idle"){return Ok(false)}
+        h.model=None;
+        h.txt=None;
+        Ok(true)
+    }).await
+}
+
+fn idle_enough(automatic: bool, elapsed: std::time::Duration, connections: usize) -> bool {
+    connections == 1 && (!automatic || elapsed >= std::time::Duration::from_secs(300))
+}
+
+#[cfg(test)]
+mod idle_tests {
+    use super::*;
+    #[test]
+    fn explicit_release_cannot_interrupt_an_in_flight_clone() {
+        use std::time::Duration;
+        assert!(!idle_enough(true, Duration::from_secs(299), 1));
+        assert!(idle_enough(true, Duration::from_secs(300), 1));
+        assert!(idle_enough(false, Duration::ZERO, 1));
+        assert!(!idle_enough(false, Duration::from_secs(500), 2));
+        let mut signals = crate::actor::Signals::default();
+        assert!(!signals.model_reserved());
+        signals.chat = Some(("ticket".into(), tokio::sync::watch::channel(false).0));
+        assert!(signals.model_reserved());
+    }
+}

@@ -157,6 +157,18 @@ pub(crate) struct Signals {
     pub closed_imports: HashSet<String>,
 }
 impl Signals {
+    pub(crate) fn model_reserved(&self) -> bool {
+        self.chat.is_some()
+            || self.mission.is_some()
+            || !self.background.is_empty()
+            || self.txt.is_some()
+            || self.workflow.is_some()
+            || !self.schedules.is_empty()
+            || self
+                .vision
+                .as_ref()
+                .is_some_and(|(_, c)| c.receiver_count() > 0)
+    }
     pub fn stop_all(&self) {
         for (stop, _) in self.background.values() {
             stop.send_replace(true);

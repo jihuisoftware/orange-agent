@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/chat_panel.dart';
+import 'package:orange_desktop/chat_routes.dart';
 import 'package:orange_desktop/src/rust/api/gateway.dart';
 
 import 'chat_gateway_test.dart' show Fixture;
@@ -62,6 +63,72 @@ class Services extends Fixture {
   }
 }
 
+class ExternalFixture extends Services {
+  static const target = TextRoute(
+    id: 'https-test',
+    location: 'https',
+    protocol: 'chat_completions',
+    model: 'sample',
+    backend: 'test',
+    endpoint: 'https://api.example.org',
+    identity: 'test',
+    maxOutput: 256,
+    contextTokens: 4096,
+    needsApproval: true,
+    permitsReferences: false,
+  );
+  @override
+  Future<List<TextRoute>> discoverHttps(
+    String origin,
+    String protocol,
+    String key,
+  ) async {
+    expect(origin, target.endpoint);
+    expect(key, 'temporary-token');
+    expect(protocol, 'chat_completions');
+    loads++;
+    return [target];
+  }
+
+  @override
+  Future<LoopbackReview> reviewService(
+    String route,
+    String question,
+    int limit,
+  ) async {
+    expect(route, target.id);
+    expect(question, 'approved text');
+    return LoopbackReview(
+      route: target,
+      requestId: 'one',
+      question: question,
+      outputLimit: limit,
+      expiresUnix: '4102444800',
+      digest: 'approval',
+    );
+  }
+
+  @override
+  Future<TextReceipt> sendHttps(
+    LoopbackReview review,
+    String origin,
+    String key,
+  ) async {
+    expect(origin, target.endpoint);
+    expect(key, 'temporary-token');
+    expect(review.question, 'approved text');
+    expect(review.digest, 'approval');
+    posts++;
+    return TextReceipt(
+      route: target,
+      requestId: review.requestId,
+      text: 'verified',
+      outputLimit: review.outputLimit,
+      elapsedMs: 18,
+    );
+  }
+}
+
 Future<void> tap(WidgetTester t, Finder f, {bool settle = true}) async {
   await t.ensureVisible(f);
   await t.pump();
@@ -103,6 +170,43 @@ Future<void> preview(WidgetTester t, Services api) async {
 }
 
 void main() {
+  testWidgets(
+    'external catalog and single prompt are separate, key is never carried to another host',
+    (t) async {
+      final api = ExternalFixture();
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: LocalServiceDialog(api: api, https: true)),
+        ),
+      );
+      final origin = find.byKey(const ValueKey('https-origin'));
+      final token = find.byKey(const ValueKey('https-key'));
+      expect(t.widget<TextField>(token).obscureText, true);
+      await t.enterText(origin, 'https://api.example.org');
+      await t.enterText(token, 'temporary-token');
+      expect(api.loads, 0);
+      await tap(t, find.text('授权读取模型列表'));
+      expect(api.loads, 1);
+      expect(api.posts, 0);
+      expect(find.textContaining('上下文 4096 tokens'), findsOneWidget);
+      await t.enterText(
+        find.byKey(const ValueKey('service-question')),
+        'approved text',
+      );
+      await tap(t, find.text('预览发送内容'));
+      expect(api.posts, 0);
+      await tap(t, find.text('仅批准本次发送'));
+      expect(api.posts, 1);
+      expect(find.text('verified'), findsOneWidget);
+      await t.enterText(origin, 'https://other.example.org');
+      expect(t.widget<TextField>(token).controller!.text, isEmpty);
+      await t.pumpAndSettle();
+      expect(find.text('verified'), findsNothing);
+      expect(api.loads, 1);
+      expect(api.posts, 1);
+    },
+  );
+
   testWidgets(
     'preview is separate, expires in two minutes and loses authority on inactivity',
     (t) async {

@@ -9,7 +9,15 @@ typedef StudioDirectoryLoader = Future<List<StudioModelOption>> Function(
   bool includeOwned,
 );
 
-enum ModelSetup { local, settings, devices, sharedTask, publicTask }
+enum ModelSetup {
+  local,
+  settings,
+  devices,
+  sharedTask,
+  publicTask,
+  service,
+  https,
+}
 
 class ProjectModelChoice {
   const ProjectModelChoice(this.device);
@@ -303,6 +311,27 @@ class _PickerState extends State<StudioModelPicker> {
                   if (!snapshot.hasData) return const LinearProgressIndicator();
                   return catalog(snapshot.requireData);
                 },
+              ),
+              const Divider(),
+              ExpansionTile(
+                key: const ValueKey('model-center'),
+                tilePadding: EdgeInsets.zero,
+                title: const Text('其他模型接口'),
+                subtitle: const Text('单次文本 · 独立预览 · 不带入项目内容'),
+                children: [
+                  ListTile(
+                    leading: const Icon(Icons.dns_outlined),
+                    title: const Text('本机 API'),
+                    subtitle: const Text('Ollama、Chat Completions、Responses'),
+                    onTap: () => Navigator.pop(context, ModelSetup.service),
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.https_outlined),
+                    title: const Text('外部 HTTPS 模型'),
+                    subtitle: const Text('Chat Completions、Responses · 按次授权'),
+                    onTap: () => Navigator.pop(context, ModelSetup.https),
+                  ),
+                ],
               ),
               if (widget.sharedTasks) ...[
                 const Divider(),

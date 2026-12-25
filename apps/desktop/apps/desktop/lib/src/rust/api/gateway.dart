@@ -134,6 +134,33 @@ Future<List<OrderOffer>> codexSharedOffers({
 Future<String> probePackagedCodex() =>
     RustLib.instance.api.crateApiGatewayProbePackagedCodex();
 
+/// Per-dialog model directory. Never stores the supplied bearer token.
+Future<List<TextRoute>> discoverExternalModels({
+  required String handle,
+  required String origin,
+  required String protocol,
+  required String key,
+}) => RustLib.instance.api.crateApiGatewayDiscoverExternalModels(
+  handle: handle,
+  origin: origin,
+  protocol: protocol,
+  key: key,
+);
+
+Future<TextReceipt> confirmExternalChat({
+  required String handle,
+  required String origin,
+  required String key,
+  required String requestId,
+  required String digest,
+}) => RustLib.instance.api.crateApiGatewayConfirmExternalChat(
+  handle: handle,
+  origin: origin,
+  key: key,
+  requestId: requestId,
+  digest: digest,
+);
+
 class LoopbackReview {
   final TextRoute route;
   final String requestId;

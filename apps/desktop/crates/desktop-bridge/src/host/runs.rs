@@ -122,7 +122,16 @@ pub(super) struct ModelConnection {
     pub view: ModelConnectionView,
     pub gateway: std::sync::Arc<dyn ModelGateway + Send + Sync>,
 }
+struct ModelUse<'a>(&'a std::sync::Mutex<std::time::Instant>);
+impl Drop for ModelUse<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut last) = self.0.lock() {
+            *last = std::time::Instant::now();
+        }
+    }
+}
 struct LocalGateway {
+    last: std::sync::Arc<std::sync::Mutex<std::time::Instant>>,
     id: String,
     alias: String,
     client: LlamaClient,
@@ -136,6 +145,7 @@ impl LocalGateway {
     ) -> Result<orange_protocol::model::ResponseCandidate, orange_protocol::model::GatewayIssue>
     {
         use orange_protocol::model::GatewayIssue;
+        let _usage = ModelUse(&self.last);
         if request.model_version != self.id
             || (self.alias == "orange-local-qwen-coder-v1" && !request.tools.is_empty())
         {
@@ -597,10 +607,16 @@ impl HostRegistry {
                 verification: "local-development-configuration".into(),
             };
             host.txt = None;
+            host.model_idle = std::sync::Arc::new(std::sync::Mutex::new(std::time::Instant::now()));
             host.model = Some(ModelConnection {
                 identity: Some(identity),
                 view: view.clone(),
-                gateway: std::sync::Arc::new(LocalGateway { id, alias, client }),
+                gateway: std::sync::Arc::new(LocalGateway {
+                    id,
+                    alias,
+                    client,
+                    last: host.model_idle.clone(),
+                }),
             });
             Ok(view)
         }

@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 
 import 'owned_model.dart';
 import 'src/rust/api/studio.dart';
-import 'src/rust/api/host.dart' show watchHostActivity;
+import 'src/rust/api/host.dart' show watchHostActivity, controlHostDispatch;
 
 const workingPhases = {'queued', 'running', 'stopping', 'paused'};
 String jobPhase(StudioJob job) => switch (job.phase) {
@@ -32,6 +32,21 @@ class StudioQueue extends ChangeNotifier {
   int get pending => jobs
       .where((j) => workingPhases.contains(j.phase) || j.phase == 'unknown')
       .length;
+  bool dispatchPaused = false;
+  Future<void> toggleDispatch() async {
+    try {
+      await controlHostDispatch(
+        handle: handle,
+        action: dispatchPaused ? 'resume' : 'suspend',
+      );
+    } catch (_) {
+      if (_live) {
+        issue = '无法切换调度状态，请重新核对。';
+        notifyListeners();
+      }
+    }
+  }
+
   bool concealed = false;
   int _epoch = 0;
   void conceal() {
@@ -103,6 +118,10 @@ class StudioQueue extends ChangeNotifier {
         );
         if (!_live || epoch != _epoch) return;
         after = frame.sequence;
+        if (dispatchPaused != frame.suspended) {
+          dispatchPaused = frame.suspended;
+          notifyListeners();
+        }
         if (frame.reset ||
             rendering ||
             frame.activeJobs > 0 ||
@@ -174,6 +193,12 @@ class _StudioQueueDialogState extends State<StudioQueueDialog> {
           children: [
             const Expanded(child: Text('后台任务')),
             IconButton(
+              key: const ValueKey('queue-global-pause'),
+              onPressed: queue.toggleDispatch,
+              tooltip: queue.dispatchPaused ? '恢复新任务调度' : '暂停新任务调度',
+              icon: Icon(queue.dispatchPaused ? Icons.play_arrow : Icons.pause),
+            ),
+            IconButton(
               tooltip: '刷新任务',
               onPressed: queue.refresh,
               icon: const Icon(Icons.refresh),
@@ -206,6 +231,7 @@ class _StudioQueueDialogState extends State<StudioQueueDialog> {
                   ),
                 ],
               ),
+              if (queue.dispatchPaused) const Text('已暂停领取新任务。执行中的任务仍可完成。'),
               if (queue.issue case final notice?) Text(notice),
               const SizedBox(height: 8),
               if (visible.isEmpty)

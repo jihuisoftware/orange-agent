@@ -15,6 +15,11 @@ import Cocoa
     let quit = appMenu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     var attempts = 0
     let controller = DesktopExitMenu(window: window) { attempts += 1 }
+    var commands = [String]()
+    controller.command = { action, callback in
+      commands.append(action)
+      callback(true)
+    }
     controller.install(in: menu)
     precondition(window.delegate === controller && quit.target === controller)
     func button(_ title: String, _ root: NSView?) -> NSButton? {
@@ -43,7 +48,14 @@ import Cocoa
       { click("隐藏到菜单栏") },
       {
         precondition(!window.isVisible && attempts == 0)
+        precondition(commands == ["hidden"])
+        controller.statusChanged(active: 2, paused: false, updates: 1, issue: false, model: true)
+        controller.toggleDispatch()
+        controller.toggleDispatch()
+        controller.releaseModel()
+        precondition(commands == ["hidden","suspend","resume","release"])
         controller.restore()
+        precondition(commands.last == "visible")
       },
       {
         precondition(window.isVisible && attempts == 0)
@@ -61,7 +73,7 @@ import Cocoa
       },
       { click("退出桌面端") },
       {
-        precondition(attempts == 2)
+        precondition(attempts == 2 && commands.suffix(2) == ["prepareQuit","prepareQuit"])
         print("PASS AppKit cancel, repeated close, menu bar hide, restore, quit cancellation and both explicit quit actions")
         exit(0)
       },

@@ -156,3 +156,22 @@ pub async fn probe_packaged_codex() -> Result<String, BridgeError> {
     }
     Ok(Engine::Codex.text_profile())
 }
+
+/// Per-dialog model directory. Never stores the supplied bearer token.
+pub async fn discover_external_models(
+    handle: String,
+    origin: String,
+    protocol: String,
+    key: String,
+) -> Result<Vec<TextRoute>, BridgeError> {
+    gateway::discover_external(handle, origin, protocol, key).await
+}
+pub async fn confirm_external_chat(
+    handle: String,
+    origin: String,
+    key: String,
+    request_id: String,
+    digest: String,
+) -> Result<TextReceipt, BridgeError> {
+    gateway::send_reviewed(handle, request_id, digest, Some((origin, key))).await
+}

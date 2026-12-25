@@ -20,6 +20,7 @@ import 'creation_panel.dart';
 import 'editing_panel.dart';
 import 'first_run_guide.dart';
 import 'model_controller.dart';
+import 'desktop_background.dart';
 import 'model_panel.dart';
 import 'owned_node_panel.dart';
 import 'extensions_panel.dart';
@@ -69,6 +70,7 @@ class _LocalAgentShellState extends State<LocalAgentShell>
   late final RetentionController retention;
   late final MemoryController memory;
   ModelController? models;
+  DesktopBackground? background;
   final diagnostics = PersonalDiagnostics();
 
   late final MissionDriver missions;
@@ -132,6 +134,13 @@ class _LocalAgentShellState extends State<LocalAgentShell>
     memory.refresh();
     models?.addListener(recordModelState);
     models?.configure();
+    if (Platform.isMacOS && widget.manageService) {
+      background = DesktopBackground(
+        widget.host.handle,
+        models,
+        () async => await workbench.currentState?.checkpointForQuit() ?? true,
+      )..start();
+    }
   }
 
   @override
@@ -141,6 +150,7 @@ class _LocalAgentShellState extends State<LocalAgentShell>
 
   @override
   void dispose() {
+    background?.dispose();
     WidgetsBinding.instance.removeObserver(this);
     pendingProjectDraft = null;
     goalSession.dispose();

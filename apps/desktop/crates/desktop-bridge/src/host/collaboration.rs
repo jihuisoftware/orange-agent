@@ -541,6 +541,21 @@ pub(super) fn summary(m: Mission) -> MissionSummary {
     }
 }
 
+pub(super) fn expects_local_model(root: &Path) -> Result<bool> {
+    let c = db(root)?;
+    let mut q = c.prepare("SELECT id FROM missions_v1").map_err(storage)?;
+    for id in q
+        .query_map([], |r| r.get::<_, String>(0))
+        .map_err(storage)?
+    {
+        let m = read(&c, &id.map_err(storage)?)?;
+        if m.state == "active" && m.plan.automatic && !expired(&m, runs::now()?)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub(crate) async fn list(handle: String) -> Result<Vec<MissionSummary>> {
     local(handle, move |_, c| {
         let mut query = c

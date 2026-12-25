@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import 'chat_gateway.dart';
 import 'chat_reference.dart';
+import 'chat_routes.dart' show LocalServiceDialog;
 import 'src/rust/api/memory.dart' show MemorySelection;
 import 'extensions_panel.dart';
 import 'studio_sources.dart';
@@ -763,6 +764,14 @@ class StudioPanelState extends State<StudioPanel> {
         return;
       }
       selectDevice(choice.device);
+    } else if (choice == ModelSetup.service || choice == ModelSetup.https) {
+      await showDialog<void>(
+        context: context,
+        builder: (_) => LocalServiceDialog(
+          api: widget.gateway,
+          https: choice == ModelSetup.https,
+        ),
+      );
     } else if (choice == ModelSetup.sharedTask ||
         choice == ModelSetup.publicTask) {
       // Keep the local/owned model and draft untouched. An order is a
@@ -996,6 +1005,12 @@ class StudioPanelState extends State<StudioPanel> {
       ),
     );
     return yes == true && mounted && c.live(generation);
+  }
+
+  Future<bool> checkpointForQuit() async {
+    if (!dirty) return true;
+    if (c.hidden || c.sending || _dispatching || c.busy) return false;
+    return await _saveEditor() && !dirty;
   }
 
   Future<bool> leave() async {

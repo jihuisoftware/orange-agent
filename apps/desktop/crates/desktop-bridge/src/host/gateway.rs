@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
 use uuid::Uuid;
+mod external;
 mod loopback;
 type Result<T> = std::result::Result<T, BridgeError>;
 pub(super) const CHAT: &str = "chat_completions";
@@ -141,6 +142,7 @@ pub(crate) async fn routes(handle: String) -> Result<Vec<TextRoute>> {
 pub(super) struct Registry {
     nonce: Option<String>,
     available: Vec<Loopback>,
+    external: Option<external::Binding>,
     pending: Option<Pending>,
 }
 #[derive(Clone)]
@@ -149,6 +151,7 @@ struct Loopback {
     port: u16,
 }
 struct Pending {
+    external: Option<external::Binding>,
     view: LoopbackReview,
     issued: Instant,
     port: u16,
@@ -200,6 +203,9 @@ impl Registry {
             .iter()
             .find(|r| r.route.id == id)
             .ok_or_else(stale)?;
+        if limit > item.route.max_output || item.route.context_tokens.is_some_and(|n| n <= limit) {
+            return Err(failure("ROUTE_BUDGET"));
+        }
         let mut view = LoopbackReview {
             route: item.route.clone(),
             request_id: Uuid::new_v4().to_string(),
@@ -209,7 +215,11 @@ impl Registry {
             digest: String::new(),
         };
         view.digest = orange_protocol::request_digest(
-            "orange-loopback-text-v1",
+            if self.external.is_some() {
+                "orange-https-text-v1"
+            } else {
+                "orange-loopback-text-v1"
+            },
             &(
                 &view.route,
                 &view.request_id,
@@ -220,6 +230,7 @@ impl Registry {
         )
         .map_err(|_| invalid())?;
         self.pending = Some(Pending {
+            external: self.external.clone(),
             view: view.clone(),
             port: item.port,
             issued: Instant::now(),
@@ -274,6 +285,50 @@ pub(crate) async fn discard(handle: String, id: String) -> Result<()> {
 }
 
 pub(crate) async fn confirm(handle: String, id: String, proof: String) -> Result<TextReceipt> {
+    send_reviewed(handle, id, proof, None).await
+}
+
+pub(crate) async fn discover_external(
+    handle: String,
+    origin: String,
+    protocol: String,
+    key: String,
+) -> Result<Vec<TextRoute>> {
+    let binding = external::Binding::new(&origin, &protocol, &key)?;
+    let nonce = Uuid::new_v4().to_string();
+    let (owner, ticket) = (handle.clone(), nonce.clone());
+    crate::actor::call(handle.clone(), move |registry, _| {
+        registry.current(&owner)?.routes = Registry {
+            nonce: Some(ticket),
+            ..Registry::default()
+        };
+        Ok(())
+    })
+    .await?;
+    let routes = binding.models(&key).await?;
+    crate::actor::call(handle.clone(), move |registry, _| {
+        let state = &mut registry.current(&handle)?.routes;
+        if state.nonce.as_deref() != Some(&nonce) {
+            return Err(stale());
+        }
+        state.available = routes
+            .iter()
+            .map(|v| Loopback {
+                route: v.clone(),
+                port: 443,
+            })
+            .collect();
+        state.external = Some(binding);
+        Ok(routes)
+    })
+    .await
+}
+pub(crate) async fn send_reviewed(
+    handle: String,
+    id: String,
+    proof: String,
+    credential: Option<(String, String)>,
+) -> Result<TextReceipt> {
     let (host, request) = (handle.clone(), id.clone());
     let (pending, mut cancellation) = crate::actor::call(handle.clone(), move |r, _| {
         let pending = r.current(&host)?.routes.take(&request, &proof)?;
@@ -290,10 +345,19 @@ pub(crate) async fn confirm(handle: String, id: String, proof: String) -> Result
         Ok((pending, rx))
     })
     .await?;
+    let submit = async {
+        match (&pending.external, credential) {
+            (None, None) => loopback::send(&pending).await,
+            (Some(link), Some((origin, key))) if link.origin() == origin => {
+                link.send(&pending, &key).await
+            }
+            _ => Err(stale()),
+        }
+    };
     let answer = tokio::select! {
         biased;
         _=cancellation.changed()=>Err(failure("CHAT_CANCELLED")),
-        value=loopback::send(&pending)=>value
+        value=submit=>value
     };
     crate::actor::call(handle.clone(), move |r, _| {
         let _ = r.current(&handle)?;

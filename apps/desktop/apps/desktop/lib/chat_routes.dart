@@ -87,7 +87,8 @@ class UsageLine extends StatelessWidget {
 /// The caller supplies only a gateway. No conversation, documents or references
 /// are available to a separately installed service.
 class LocalServiceDialog extends StatefulWidget {
-  const LocalServiceDialog({super.key, required this.api});
+  const LocalServiceDialog({super.key, required this.api, this.https = false});
+  final bool https;
   final ChatGateway api;
   @override
   State<LocalServiceDialog> createState() => _LocalServiceState();
@@ -96,8 +97,10 @@ class LocalServiceDialog extends StatefulWidget {
 class _LocalServiceState extends State<LocalServiceDialog>
     with WidgetsBindingObserver {
   final port = TextEditingController(text: '11434');
+  final origin = TextEditingController(), credential = TextEditingController();
+  String get address => origin.text.trim().toLowerCase();
   final question = TextEditingController();
-  String protocol = 'ollama_chat';
+  late String protocol = widget.https ? 'chat_completions' : 'ollama_chat';
   int limit = 256, epoch = 0;
   List<TextRoute> routes = const [];
   TextRoute? selected;
@@ -145,6 +148,9 @@ class _LocalServiceState extends State<LocalServiceDialog>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     invalidate();
+    origin.dispose();
+    credential.clear();
+    credential.dispose();
     port.dispose();
     question.dispose();
     super.dispose();
@@ -152,7 +158,13 @@ class _LocalServiceState extends State<LocalServiceDialog>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed && mounted) setState(clear);
+    if (state != AppLifecycleState.resumed && mounted) {
+      setState(() {
+        clear();
+        credential.clear();
+        origin.clear();
+      });
+    }
   }
 
   void fail(int n, Object error, {bool sent = false}) {
@@ -163,13 +175,16 @@ class _LocalServiceState extends State<LocalServiceDialog>
       if (code == 'ROUTE_CHANGED') clear();
       final why = switch (code) {
         'ROUTE_CHANGED' => '模型列表或授权已变化，请重新读取。',
-        'ROUTE_EMPTY' => '没有找到可用的本机模型。',
-        'ROUTE_OFFLINE' => '无法连接，请检查本机服务和端口。',
+        'ROUTE_EMPTY' => '没有找到可用的文本模型。',
+        'ROUTE_OFFLINE' =>
+          widget.https ? '无法连接，请检查服务地址和证书。' : '无法连接，请检查本机服务和端口。',
         'ROUTE_BUSY' => '服务繁忙，请稍后再试。',
-        'ROUTE_DENIED' => '服务要求身份凭据，本窗口不发送密钥。',
+        'ROUTE_DENIED' =>
+          widget.https ? '接口拒绝访问或地址不可用。请核对域名与授权。' : '服务要求身份凭据，本窗口不发送密钥。',
         'ROUTE_INCOMPLETE' => '回答未完成，未采用部分内容。',
         'ROUTE_BUDGET' => '回答超出所选用量上限。',
-        'ROUTE_INVALID' => '请检查问题，最多 3000 个 UTF-8 字节。',
+        'ROUTE_INVALID' =>
+          widget.https ? '请核对 HTTPS 域名、凭据及问题长度。' : '请检查问题，最多 3000 个 UTF-8 字节。',
         _ => '未能核对服务、模型或回答，请检查协议。',
       };
       notice = sent ? '$why 本次结果未确认，不会自动重发。' : why;
@@ -178,23 +193,31 @@ class _LocalServiceState extends State<LocalServiceDialog>
 
   Future<void> load() async {
     if (locked) return;
-    final number = int.tryParse(port.text);
+    final number = widget.https ? 443 : int.tryParse(port.text);
     setState(clear);
-    if (number == null || number < 1024 || number > 65535) {
+    if (widget.https &&
+        !RegExp(r'^https://[a-z0-9.-]+\.[a-z0-9-]+$').hasMatch(address)) {
+      setState(() => notice = '请只填 HTTPS 域名，不包含路径、端口或密钥。');
+      return;
+    }
+    if (number == null || !widget.https && (number < 1024 || number > 65535)) {
       setState(() => notice = '请输入 1024 到 65535 之间的端口。');
       return;
     }
     final n = epoch;
     setState(() => busy = true);
     try {
-      final items = await widget.api.discover(number, protocol);
+      final items = widget.https
+          ? await widget.api.discoverHttps(address, protocol, credential.text)
+          : await widget.api.discover(number, protocol);
       if (!current(n)) return;
       if (items.isEmpty ||
           items.any(
             (r) =>
                 r.protocol != protocol ||
-                r.location != 'loopback' ||
-                r.endpoint != 'http://127.0.0.1:$number' ||
+                r.location != (widget.https ? 'https' : 'loopback') ||
+                r.endpoint !=
+                    (widget.https ? address : 'http://127.0.0.1:$number') ||
                 !r.needsApproval ||
                 r.permitsReferences,
           )) {
@@ -215,6 +238,11 @@ class _LocalServiceState extends State<LocalServiceDialog>
     if (locked || route == null) return;
     final api = widget.api;
     final text = question.text.trim();
+    if (limit > route.maxOutput ||
+        limit >= (route.contextTokens ?? 0x7fffffff)) {
+      setState(() => notice = '输出上限超过该模型可用范围，请调低后再预览。');
+      return;
+    }
     final n = ++epoch;
     setState(() {
       busy = true;
@@ -265,7 +293,9 @@ class _LocalServiceState extends State<LocalServiceDialog>
     final n = ++epoch;
     setState(() => busy = true);
     try {
-      final reply = await widget.api.sendService(r);
+      final reply = widget.https
+          ? await widget.api.sendHttps(r, address, credential.text)
+          : await widget.api.sendService(r);
       if (!current(n)) return;
       if (reply.route != r.route ||
           reply.requestId != r.requestId ||
@@ -285,20 +315,57 @@ class _LocalServiceState extends State<LocalServiceDialog>
   @override
   Widget build(BuildContext context) => AlertDialog(
     scrollable: true,
-    title: const Text('其他本机服务'),
+    title: Text(widget.https ? '外部 HTTPS 模型' : '其他本机服务'),
     content: SizedBox(
       width: 480,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text(
-            '只连接 127.0.0.1。请仅使用可信的免费本机服务，服务本身可能转发或保存问题。不会附带历史、记忆、附件或密钥。',
-          ),
+          if (widget.https) ...[
+            const Text(
+              '只使用你信任且已确认免费的接口。读取列表会向所填域名发送可选凭据。批准提问时会再次核对列表，只发送当前文本，不带入会话、记忆或文件。服务可能保存请求。',
+            ),
+            TextField(
+              key: const ValueKey('https-origin'),
+              controller: origin,
+              enabled: !locked,
+              autocorrect: false,
+              enableSuggestions: false,
+              enableIMEPersonalizedLearning: false,
+              decoration: const InputDecoration(
+                labelText: 'HTTPS 服务地址',
+                hintText: 'https://api.example.org',
+              ),
+              onChanged: (_) => setState(() {
+                clear();
+                credential.clear();
+              }),
+            ),
+            TextField(
+              key: const ValueKey('https-key'),
+              controller: credential,
+              enabled: !locked,
+              obscureText: true,
+              autocorrect: false,
+              enableSuggestions: false,
+              enableIMEPersonalizedLearning: false,
+              autofillHints: null,
+              maxLength: 2048,
+              decoration: const InputDecoration(
+                labelText: '临时令牌（可选）',
+                helperText: '不写入配置，切到后台或修改地址后清除。',
+              ),
+              onChanged: (_) => setState(clear),
+            ),
+          ] else
+            const Text(
+              '只连接 127.0.0.1。请仅使用可信的免费本机服务，服务本身可能转发或保存问题。不会附带历史、记忆、附件或密钥。',
+            ),
           RouteControls(
             protocol: protocol,
             limit: limit,
-            external: true,
+            external: !widget.https,
             onProtocol: locked
                 ? null
                 : (p) => setState(() {
@@ -309,23 +376,24 @@ class _LocalServiceState extends State<LocalServiceDialog>
                   }),
             onLimit: locked ? null : (v) => setState(() => limit = v),
           ),
-          TextField(
-            controller: port,
-            enabled: !locked,
-            keyboardType: TextInputType.number,
-            inputFormatters: [
-              FilteringTextInputFormatter.digitsOnly,
-              LengthLimitingTextInputFormatter(5),
-            ],
-            decoration: const InputDecoration(
-              labelText: '服务端口',
-              prefixText: '127.0.0.1:',
+          if (!widget.https)
+            TextField(
+              controller: port,
+              enabled: !locked,
+              keyboardType: TextInputType.number,
+              inputFormatters: [
+                FilteringTextInputFormatter.digitsOnly,
+                LengthLimitingTextInputFormatter(5),
+              ],
+              decoration: const InputDecoration(
+                labelText: '服务端口',
+                prefixText: '127.0.0.1:',
+              ),
+              onChanged: (_) => setState(clear),
             ),
-            onChanged: (_) => setState(clear),
-          ),
           OutlinedButton(
             onPressed: locked ? null : load,
-            child: const Text('读取模型列表'),
+            child: Text(widget.https ? '授权读取模型列表' : '读取模型列表'),
           ),
           if (routes.isNotEmpty)
             DropdownButton<TextRoute>(
@@ -348,6 +416,10 @@ class _LocalServiceState extends State<LocalServiceDialog>
                         selected = r;
                       }
                     }),
+            ),
+          if (selected case final model?)
+            Text(
+              '文本问答 · 输出上限 ${model.maxOutput} tokens · ${model.contextTokens == null ? "未声明上下文" : "上下文 ${model.contextTokens} tokens"}',
             ),
           if (pending case final r?) ...[
             Text(
