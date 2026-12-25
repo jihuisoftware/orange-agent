@@ -53,24 +53,79 @@ def signed_helper(folder):
         unsigned_development_build=receipt["files"]["codex"],sha256=digest(helper),binary=info)
 
 
+def service_programs(dest,desk):
+    # Helpers signed for sandbox inheritance can only run under the app.
+    # Select the original tested CLI builds independently, before signing
+    # the desktop copies. Never change the application's entitlements.
+    stage=Path(output(ROOT/"dev","engine","stage","codex","--offline",cwd=ROOT))
+    contents=dest/"Contents"
+    copy(stage,contents)
+    helpers=contents/"Helpers"
+    resources=contents/"Resources/OrangeModelService"
+    resources.mkdir()
+    staged=desk/".local/model-bundle"
+    verify_bundle(staged)
+    manifest=json.loads((staged/"manifest.json").read_bytes())
+    require(manifest["test_model_included"] is False,"Weights are not shipped")
+    copy(staged/"licenses",resources/"licenses")
+    for name,source in (("orange-model-host",DESK/"target/debug/orange-model-host"),
+                        ("llama-server",ROOT/"server/.local/model-runtime/build/bin/llama-server")):
+        program=helpers/name
+        copy(source,program)
+        program.chmod(0o755)
+        sha=digest(program)
+        require(sha==manifest["unsigned_sha256"][name],"Unverified standalone "+name)
+        manifest["files"][name]=dict(sha256=sha,bytes=program.stat().st_size,executable=True)
+        manifest["binaries"][name]=binary_info(program)
+    codex=helpers/"codex"
+    evidence=json.loads((contents/"Resources/Licenses/Codex/build.json").read_bytes())
+    require(digest(codex)==evidence["files"]["codex"],"Standalone engine changed")
+    binary_info(codex)
+    for file in ("codex","llama-server","orange-model-host"):
+        run("codesign","--verify","--strict",helpers/file)
+    with tempfile.TemporaryDirectory(dir=WORK) as tmp:
+        env={"HOME":tmp,"PATH":"/usr/bin:/bin"}
+        for name in ("codex","llama-server"):
+            run(helpers/name,"--version",env=env,cwd=tmp,timeout=20,
+                stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        probe=subprocess.run([helpers/"orange-model-host"],env=env,cwd=tmp,timeout=20,capture_output=True)
+        require(probe.returncode==1 and b"usage: orange-model-host" in probe.stderr,
+                "Standalone model supervisor could not start")
+    atomic(resources/"manifest.json",manifest)
+    return dict(model_manifest=digest(resources/"manifest.json"),codex=digest(codex),
+                supervisor=digest(helpers/"orange-model-host"),backend=digest(helpers/"llama-server"))
+
+
 def service_kit(dest,desk,tree,clean):
     # An optional foreground command, never installed or launched by the app.
+    dest.mkdir()
+    programs=service_programs(dest,desk)
     target=WORK/"daemon-target"
     cargo=Path(output("rustup","which","--toolchain","1.98.1","cargo"))
     env=dict(clean,PATH=str(cargo.parent)+":"+clean["PATH"],CARGO_TARGET_DIR=str(target),
-             CARGO_INCREMENTAL="0",ORANGE_MODEL_BUNDLE_SHA256=digest(desk/".local/model-bundle/manifest.json"),
+             CARGO_INCREMENTAL="0",ORANGE_MODEL_BUNDLE_SHA256=programs["model_manifest"],
+             ORANGE_CODEX_BUILD_SHA256=programs["codex"],
              RUSTFLAGS=f"--remap-path-prefix={tree}=/orange-agent",ZERO_AR_DATE="1",TZ="UTC",
              DYLD_FALLBACK_LIBRARY_PATH=str(cargo.parent.parent/"lib"))
     run(cargo,"build","--manifest-path",tree/"Cargo.toml","-p","orange-agentd","--release",
         "--locked","--offline","--target","aarch64-apple-darwin",env=env,cwd=tree,timeout=1800)
-    dest.mkdir()
     binary=dest/"orange-agentd"
     copy(target/"aarch64-apple-darwin/release"/binary.name,binary)
     copy(tree/"services/orange-agentd/README.md",dest/"README.md")
     binary.chmod(0o755)
     run("codesign","--force","--sign","-","--timestamp=none","--identifier","dev.orangeagent.agentd",binary)
     run("codesign","--verify","--strict",binary)
-    return dict(sha256=digest(binary),binary=binary_info(binary),protocol=1,installed=False)
+    return dict(sha256=digest(binary),binary=binary_info(binary),programs=programs,protocol=1,installed=False)
+
+
+def verify_service(folder,service):
+    daemon=folder/"orange-agentd"
+    require(digest(daemon)==service["sha256"],"Image changed the service")
+    run("codesign","--verify","--strict",daemon)
+    for key,relative in (("model_manifest","Resources/OrangeModelService/manifest.json"),
+                         ("codex","Helpers/codex"),("supervisor","Helpers/orange-model-host"),
+                         ("backend","Helpers/llama-server")):
+        require(digest(folder/"Contents"/relative)==service["programs"][key],"Image changed "+key)
 
 
 def project_kit(dest,desk,tree):
@@ -234,9 +289,7 @@ def make():
             mounted=mount/app.name
             run("codesign","--verify","--deep","--strict",mounted)
             require(digest(mounted/"Contents/Helpers/codex")==engine["sha256"],"Image changed engine")
-            daemon=mount/"Orange-Service/orange-agentd"
-            require(digest(daemon)==service["sha256"],"Image changed the service")
-            run("codesign","--verify","--strict",daemon)
+            verify_service(mount/"Orange-Service",service)
             kit=mount/"Orange-Project"
             require(digest(kit/"Orange-Project.command")==project_pins["OrangeProjectLauncher"] and
                     digest(kit/"PROGRAMS.sha256")==project_pins["OrangeProjectManifest"],"Image changed runner")
