@@ -395,6 +395,7 @@
         "readCheckoutStatusCatalog",
         "redeemComputeCard",
         "createTestCheckout",
+        "readUnconfirmedTestCheckout",
         "readTestCheckout",
         "openTestCheckout",
         "cancelTestCheckout",

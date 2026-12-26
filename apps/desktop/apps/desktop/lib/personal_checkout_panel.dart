@@ -44,6 +44,7 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
   final _amount = TextEditingController();
   bool _cancelPreview = false;
   CheckoutOffer? _selected;
+  CheckoutOffer? _pendingCreation;
   String? _currency;
   CheckoutRecord? _order;
   String? _notice, _browserOrder;
@@ -97,6 +98,7 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _expanded = false;
     _clear();
     _pem.dispose();
     _proof.dispose();
@@ -184,6 +186,7 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
     _uncertain = false;
     _order = null;
     _selected = null;
+    _pendingCreation = null;
     _currency = null;
     _page = null;
     _browserOrder = null;
@@ -319,9 +322,9 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
 
   void _schedule() {
     _refresh?.cancel();
-    if (!_linked || _hidden) return;
+    if (!_linked || _hidden || _pendingCreation != null) return;
     _refresh = Timer(const Duration(seconds: 12), () async {
-      if (!mounted || !_linked || _hidden) return;
+      if (!mounted || !_linked || _hidden || _pendingCreation != null) return;
       if (_busy) {
         _schedule();
         return;
@@ -336,7 +339,7 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
 
   String? _after;
   Future<void> _load({String? after, bool automatic = false}) async {
-    if (!_linked) return;
+    if (!_linked || _pendingCreation != null) return;
     final g = ++_generation;
     if (!automatic) {
       setState(() {
@@ -352,6 +355,12 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
         after: after,
       );
       if (!_active(g)) return;
+      if (usdSandbox &&
+          (!page.offers.every(_matchesDollarLedger) ||
+              !page.orders.every((o) => _matchesDollarLedger(o.offer)))) {
+        setState(() => _clear(message: '报价与美元账本不一致，已断开测试充值授权。'));
+        return;
+      }
       if (!canDisplayPersonalRead(
             widget.otherIdentity,
             page.userId,
@@ -437,7 +446,13 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
   Future<void> _create() async {
     final page = _page;
     final offer = _selected;
-    if (_busy || page == null || offer == null || _uncertain) return;
+    if (_busy ||
+        page == null ||
+        offer == null ||
+        _uncertain ||
+        _pendingCreation != null) {
+      return;
+    }
     if (!page.offers.contains(offer) ||
         !checkoutMinorDigits.containsKey(offer.currency) ||
         (_currency != null && _currency != offer.currency)) {
@@ -474,7 +489,66 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
         _busy = false;
       });
     } catch (e) {
-      if (_active(g)) setState(() => _failure(e));
+      if (!_active(g)) return;
+      setState(() {
+        if (!_compatible()) {
+          _clear(message: accountConflict);
+        } else if (e is BridgeError && e.code == 'CHECKOUT_CREATION_PENDING') {
+          _pendingCreation = offer;
+          _busy = false;
+          _uncertain = true;
+          _notice = '未收到创建回执，已暂停新订单。请核对原单。';
+        } else {
+          _failure(e);
+        }
+      });
+    }
+    if (_active(g)) _schedule();
+  }
+
+  Future<void> _recoverCreation() async {
+    final offer = _pendingCreation;
+    if (offer == null || _busy || !_linked || _hidden) return;
+    if (!_compatible()) {
+      setState(() => _clear(message: accountConflict));
+      return;
+    }
+    final g = ++_generation;
+    setState(() {
+      _busy = true;
+      _notice = null;
+    });
+    try {
+      final original = await readUnconfirmedTestCheckout(
+        handle: widget.handle,
+        pairingHandle: _ref,
+      );
+      if (!_active(g)) return;
+      if (!_compatible() ||
+          original.offer != offer ||
+          original.orderId.isEmpty) {
+        setState(() => _clear(message: '无法核实原订单与账户，已断开授权。'));
+        return;
+      }
+      setState(() {
+        _order = original;
+        _pendingCreation = null;
+        _uncertain = false;
+        _busy = false;
+        _notice = '已找回原订单。未重新下单或打开支付页。';
+      });
+    } catch (e) {
+      if (!_active(g)) return;
+      setState(() {
+        if (!_compatible()) {
+          _clear(message: accountConflict);
+        } else if (e is BridgeError && e.code == 'CHECKOUT_CREATION_PENDING') {
+          _notice = '原单暂时无法确认。稍后可再次查询，请勿重新下单。';
+          _busy = false;
+        } else {
+          _failure(e);
+        }
+      });
     }
     if (_active(g)) _schedule();
   }
@@ -579,8 +653,17 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
     if (_active(g)) _schedule();
   }
 
-  static String _terms(CheckoutOffer offer) =>
-      '${checkoutAmount(offer.currency, offer.amountMinor)} · ${ledgerAmount(offer.microcredits, "测试微积分")}';
+  static bool _matchesDollarLedger(CheckoutOffer offer) {
+    final rate = offer.regional;
+    return offer.currency == 'usd' &&
+        RegExp(r'^[1-9][0-9]{0,7}$').hasMatch(offer.amountMinor) &&
+        offer.microcredits == '${offer.amountMinor}0000' &&
+        (rate == null || (rate.taxMinor == '0' && rate.fxFeeMinor == '0'));
+  }
+
+  static String _terms(CheckoutOffer offer) => usdSandbox
+      ? '${checkoutAmount(offer.currency, offer.amountMinor)} · 测试额度'
+      : '${checkoutAmount(offer.currency, offer.amountMinor)} · ${ledgerAmount(offer.microcredits, "测试微积分")}';
   static const _states = {
     'created': '待打开测试支付页',
     'dispatching': '正在发起，请勿重复操作',
@@ -1120,7 +1203,19 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
             if (page.restrictedOrders.contains(_order?.orderId))
               const Text('这笔订单正在核对，请勿重复支付。'),
           ],
-          if (_order case final order?) _details(order) else _catalog(page),
+          if (_pendingCreation case final offer?) ...[
+            Text(_terms(offer)),
+            const Text('只按本次授权保留的订单编号查询。断开授权后，请从原账户的测试订单列表核对。'),
+            OutlinedButton.icon(
+              key: const ValueKey('checkout-recover-create'),
+              icon: const Icon(Icons.receipt_long_outlined),
+              onPressed: _busy ? null : _recoverCreation,
+              label: const Text('只读核对刚才的订单'),
+            ),
+          ] else if (_order case final order?)
+            _details(order)
+          else
+            _catalog(page),
         ],
       ],
     ),

@@ -97,6 +97,12 @@ pub async fn create_test_checkout(
 ) -> Result<CheckoutRecord, BridgeError> {
     checkout::create(handle, pairing_handle, confirmation, offer).await
 }
+pub async fn read_unconfirmed_test_checkout(
+    handle: String,
+    pairing_handle: String,
+) -> Result<CheckoutRecord, BridgeError> {
+    checkout::recover_create(handle, pairing_handle).await
+}
 pub async fn read_test_checkout(
     handle: String,
     pairing_handle: String,

@@ -208,6 +208,16 @@ impl Catalog {
 pub(super) struct State {
     page: Option<CheckoutPage>,
     ticket: Option<Uuid>,
+    // Cleared with the checkout grant. Never retain a hosted link, browser
+    // input, card code or merchant credential for recovery.
+    creation: Option<Creation>,
+}
+struct Creation {
+    order: String,
+    offer: CheckoutOffer,
+    user: String,
+    owner: String,
+    merchant: String,
 }
 struct Access {
     handle: String,
@@ -319,6 +329,7 @@ pub(crate) async fn catalog(
     }
     let ticket = Uuid::new_v4();
     a.local(move |s| {
+        s.no_pending_create()?;
         s.ticket = Some(ticket);
         Ok(())
     })
@@ -343,7 +354,67 @@ pub(crate) async fn catalog(
     .await
 }
 impl State {
+    fn no_pending_create(&self) -> Result<()> {
+        if self.creation.is_some() {
+            return Err(failure("CHECKOUT_CREATION_PENDING"));
+        }
+        Ok(())
+    }
+
+    fn begin_create(
+        &mut self,
+        confirmation: &str,
+        offer: &CheckoutOffer,
+        ticket: Uuid,
+    ) -> Result<(CheckoutPage, String)> {
+        let page = self.consume(confirmation, offer)?;
+        let order = Uuid::new_v4().to_string();
+        self.creation = Some(Creation {
+            order: order.clone(),
+            offer: offer.clone(),
+            user: page.user_id.clone(),
+            owner: page.owner_id.clone(),
+            merchant: page.merchant_id.clone(),
+        });
+        self.ticket = Some(ticket);
+        Ok((page, order))
+    }
+
+    fn original(&self) -> Result<&Creation> {
+        let page = self.page.as_ref().ok_or_else(stale)?;
+        self.creation
+            .as_ref()
+            .filter(|c| {
+                c.user == page.user_id && c.owner == page.owner_id && c.merchant == page.merchant_id
+            })
+            .ok_or_else(stale)
+    }
+
+    fn finish_create(
+        &mut self,
+        ticket: Uuid,
+        wire: Wire,
+        recovery: bool,
+    ) -> Result<CheckoutRecord> {
+        if self.ticket != Some(ticket) {
+            return Err(stale());
+        }
+        let original = self.original()?;
+        let record = wire.record(&original.owner, false, false)?.record;
+        if record.order_id != original.order
+            || record.offer != original.offer
+            || (!recovery && record.state != "created")
+        {
+            return Err(invalid());
+        }
+        let page = self.page.as_mut().ok_or_else(stale)?;
+        page.orders.insert(0, record.clone());
+        self.creation = None;
+        Ok(record)
+    }
+
     fn consume(&mut self, confirmation: &str, offer: &CheckoutOffer) -> Result<CheckoutPage> {
+        self.no_pending_create()?;
         let page = self.page.as_mut().ok_or_else(stale)?;
         if page.spending_paused
             || confirmation.is_empty()
@@ -383,6 +454,7 @@ pub(crate) async fn redeem(
     let a = Access::open(handle, reference).await?;
     let (user, owner) = a
         .local(move |state| {
+            state.no_pending_create()?;
             let p = state.page.as_ref().ok_or_else(stale)?;
             if p.spending_paused || confirmation.is_empty() || confirmation != p.confirmation {
                 return Err(stale());
@@ -422,33 +494,55 @@ pub(crate) async fn create(
 ) -> Result<CheckoutRecord> {
     let a = Access::open(handle, reference).await?;
     let ticket = Uuid::new_v4();
-    let (page, offer) = a
+    let (page, order, offer) = a
         .local(move |s| {
-            let p = s.consume(&confirmation, &offer)?;
-            s.ticket = Some(ticket);
-            Ok((p, offer))
+            let (p, order) = s.begin_create(&confirmation, &offer, ticket)?;
+            Ok((p, order, offer))
         })
         .await?;
-    let order = Uuid::new_v4().to_string();
-    let wire: Wire = a
+    let response = a
         .send(a.request("create", "orders", &order, &page, &offer)?, 201)
-        .await?;
-    let record = wire.record(&page.owner_id, false, false)?.record;
-    if record.order_id != order || record.offer != offer || record.state != "created" {
-        return Err(invalid());
-    }
-    a.local(move |s| {
-        if s.ticket != Some(ticket) {
-            return Err(stale());
+        .await;
+    a.local(move |s| match response {
+        Ok(wire) => s.finish_create(ticket, wire, false),
+        Err(e) => {
+            if s.ticket != Some(ticket) || s.original()?.order != order {
+                return Err(stale());
+            }
+            if e.code == "CHECKOUT_UNCONFIRMED" {
+                return Err(failure("CHECKOUT_CREATION_PENDING"));
+            }
+            s.creation = None;
+            Err(e)
         }
-        s.page
-            .as_mut()
-            .ok_or_else(stale)?
-            .orders
-            .insert(0, record.clone());
-        Ok(record)
     })
     .await
+}
+
+/// Read only the previously reserved UUID. A 404 may race the original
+/// transaction, so it cannot clear the reservation or permit another POST.
+pub(crate) async fn recover_create(handle: String, reference: String) -> Result<CheckoutRecord> {
+    let a = Access::open(handle, reference).await?;
+    let ticket = Uuid::new_v4();
+    let order = a
+        .local(move |s| {
+            let order = s.original()?.order.clone();
+            s.ticket = Some(ticket);
+            Ok(order)
+        })
+        .await?;
+    let request = a.client.get(endpoint(&format!("orders/{order}"))?);
+    let wire = a.send(request, 200).await.map_err(|e| {
+        if matches!(
+            e.code.as_str(),
+            "CHECKOUT_UNCONFIRMED" | "CHECKOUT_NOT_AVAILABLE"
+        ) {
+            failure("CHECKOUT_CREATION_PENDING")
+        } else {
+            e
+        }
+    })?;
+    a.local(move |s| s.finish_create(ticket, wire, true)).await
 }
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Operation {
@@ -481,6 +575,7 @@ pub(crate) async fn act(
     let ticket = Uuid::new_v4();
     let (page, offer) = a
         .local(move |s| {
+            s.no_pending_create()?;
             let p = s.page.as_mut().ok_or_else(stale)?;
             if p.spending_paused && op == Operation::Open {
                 return Err(failure("CHECKOUT_REJECTED"));
@@ -684,6 +779,48 @@ mod tests {
         }
     }
     #[test]
+    fn lost_create_only_recovers_the_reserved_order_for_the_same_grant() {
+        let page = catalog().checked().unwrap();
+        let mut s = State {
+            page: Some(page.clone()),
+            ..Default::default()
+        };
+        let ticket = Uuid::new_v4();
+        let (_, id) = s
+            .begin_create(&page.confirmation, &offer(), ticket)
+            .unwrap();
+        assert!(order_id(&id));
+        assert!(s.page.as_ref().unwrap().orders.is_empty());
+        assert!(
+            matches!(s.begin_create(&page.confirmation,&offer(), Uuid::new_v4()),Err(e) if e.code=="CHECKOUT_CREATION_PENDING")
+        );
+        let wire = || Wire {
+            order_id: id.clone(),
+            ..record()
+        };
+        for i in 0..3 {
+            let mut wrong = wire();
+            match i {
+                0 => wrong.order_id = Uuid::new_v4().to_string(),
+                1 => wrong.owner_id = "other".into(),
+                _ => wrong.offer.offer_id = "other-pack".into(),
+            }
+            assert!(s.finish_create(ticket, wrong, true).is_err());
+            assert_eq!(s.original().unwrap().order, id);
+        }
+        s.page.as_mut().unwrap().merchant_id = "other".into();
+        assert!(s.original().is_err());
+        s.page = Some(page);
+        assert!(s.finish_create(Uuid::new_v4(), wire(), true).is_err());
+        assert!(s.finish_create(ticket, wire(), false).is_err());
+        let saved = s.finish_create(ticket, wire(), true).unwrap();
+        assert_eq!(saved.order_id, id);
+        assert_eq!(saved.state, "open");
+        assert!(s.original().is_err());
+        assert!(s.finish_create(ticket, wire(), true).is_err());
+        assert_eq!(s.page.unwrap().orders.len(), 1);
+    }
+    #[test]
     fn offer_is_exact_and_approval_consumed_once() {
         let mut bad = catalog();
         bad.test_mode = false;
@@ -698,7 +835,7 @@ mod tests {
         let confirmation = p.confirmation.clone();
         let mut state = State {
             page: Some(p),
-            ticket: None,
+            ..Default::default()
         };
         let mut changed = offer();
         changed.currency = "jpy".into();

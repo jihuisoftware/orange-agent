@@ -14,13 +14,13 @@ import 'package:orange_desktop/src/rust/api/personal_jobs.dart';
 import 'package:orange_desktop/src/rust/frb_generated.dart';
 
 class SandboxApi implements RustLibApi {
-  static const pack = CheckoutOffer(
+  static final pack = CheckoutOffer(
     offerId: 'dev-pack',
     currency: 'usd',
     amountMinor: '500',
-    microcredits: '9000',
+    microcredits: usdSandbox ? '5000000' : '9000',
   );
-  List<CheckoutOffer> packs = const [pack];
+  List<CheckoutOffer> packs = [pack];
   int redemptions = 0;
   @override
   Future<String> crateApiPersonalCheckoutRedeemComputeCard({
@@ -46,6 +46,8 @@ class SandboxApi implements RustLibApi {
       url = 'https://checkout.stripe.com/c/pay/cs_test_Example1#opaque';
   bool paused = false;
   bool revoked = false, wrongRoute = false, unknown = false;
+  bool lostCreate = false;
+  int recoveryReads = 0;
   Completer<CheckoutReply>? delayed;
   PersonalIdentity? other;
   final destinations = <String>[];
@@ -117,6 +119,33 @@ class SandboxApi implements RustLibApi {
     creates++;
     expect(confirmation, 'ticket');
     expect(offer, pack);
+    if (lostCreate) {
+      throw const BridgeError(
+        code: 'CHECKOUT_CREATION_PENDING',
+        correlationId: 'lost',
+      );
+    }
+    return record;
+  }
+
+  @override
+  Future<CheckoutRecord> crateApiPersonalCheckoutReadUnconfirmedTestCheckout({
+    required String handle,
+    required String pairingHandle,
+  }) async {
+    recoveryReads++;
+    if (revoked) {
+      throw const BridgeError(
+        code: 'ACCOUNT_KEY_INACTIVE',
+        correlationId: 'revoked',
+      );
+    }
+    if (recoveryReads == 1) {
+      throw const BridgeError(
+        code: 'CHECKOUT_CREATION_PENDING',
+        correlationId: 'race',
+      );
+    }
     return record;
   }
 
@@ -317,19 +346,21 @@ void main() {
     }
   });
   testWidgets(
-    'switching currency clears prior approval and cannot create an order',
+    usdSandbox
+        ? 'a mixed currency catalog cannot create a USD order'
+        : 'switching currency clears prior approval and cannot create an order',
     (t) async {
       final api = await start(
         t,
-        offers: const [
+        offers: [
           SandboxApi.pack,
-          CheckoutOffer(
+          const CheckoutOffer(
             offerId: 'yen',
             currency: 'jpy',
             amountMinor: '500',
             microcredits: '2000',
           ),
-          CheckoutOffer(
+          const CheckoutOffer(
             offerId: 'not-enabled',
             currency: 'xxx',
             amountMinor: '1',
@@ -338,12 +369,20 @@ void main() {
         ],
       );
       expect(key('offer-not-enabled'), findsNothing);
-      await tap(t, key('offer-dev-pack'));
-      expect(key('create'), findsOneWidget);
-      await tap(t, key('currency-jpy'));
-      expect(key('create'), findsNothing);
-      expect(key('offer-dev-pack'), findsNothing);
-      expect(find.text('JPY 500 · 2000 测试微积分'), findsOneWidget);
+      if (usdSandbox) {
+        expect(api.retired, 1);
+        expect(find.textContaining('报价与美元账本不一致'), findsOneWidget);
+        expect(key('offer-dev-pack'), findsNothing);
+        expect(key('currency-jpy'), findsNothing);
+        expect(key('create'), findsNothing);
+      } else {
+        await tap(t, key('offer-dev-pack'));
+        expect(key('create'), findsOneWidget);
+        await tap(t, key('currency-jpy'));
+        expect(key('create'), findsNothing);
+        expect(key('offer-dev-pack'), findsNothing);
+        expect(find.text('JPY 500 · 2000 测试微积分'), findsOneWidget);
+      }
       expect(api.creates, 0);
       expect(api.opens, 0);
       await dispose(t);
@@ -365,6 +404,27 @@ void main() {
       await dispose(t);
     },
   );
+  if (usdSandbox) {
+    testWidgets('one extra microdollar closes the quote before approval', (
+      t,
+    ) async {
+      final api = await start(
+        t,
+        offers: const [
+          CheckoutOffer(
+            offerId: 'dev-pack',
+            currency: 'usd',
+            amountMinor: '500',
+            microcredits: '5000001',
+          ),
+        ],
+      );
+      expect(find.textContaining('报价与美元账本不一致'), findsOneWidget);
+      expect(key('offer-dev-pack'), findsNothing);
+      expect((api.retired, api.creates, api.opens), (1, 0, 0));
+      await dispose(t);
+    });
+  }
 
   test('refund input does not round fractional yen or cents', () {
     expect(checkoutMinorInput('usd', '1.25'), '125');
@@ -414,15 +474,68 @@ void main() {
         ),
       ],
     );
-    await tap(t, key('offer-yen'));
-    expect(key('snapshot'), findsOneWidget);
-    expect(find.textContaining('换算后 JPY 450'), findsOneWidget);
-    expect(find.textContaining('税费 JPY 40 · 换汇费 JPY 10'), findsOneWidget);
-    expect(find.textContaining('合计 JPY 500'), findsOneWidget);
+    if (usdSandbox) {
+      expect(find.textContaining('报价与美元账本不一致'), findsOneWidget);
+      expect(key('offer-yen'), findsNothing);
+      expect(key('snapshot'), findsNothing);
+      expect(api.retired, 1);
+    } else {
+      await tap(t, key('offer-yen'));
+      expect(key('snapshot'), findsOneWidget);
+      expect(find.textContaining('换算后 JPY 450'), findsOneWidget);
+      expect(find.textContaining('税费 JPY 40 · 换汇费 JPY 10'), findsOneWidget);
+      expect(find.textContaining('合计 JPY 500'), findsOneWidget);
+    }
     expect(api.creates, 0);
     expect(api.opens, 0);
     await dispose(t);
   });
+
+  testWidgets(
+    'lost checkout creation only offers an explicit read of the same order',
+    (t) async {
+      final api = await start(t)
+        ..lostCreate = true;
+      await create(t, api);
+      await t.pump(const Duration(seconds: 25));
+      expect(api.recoveryReads, 0);
+      expect(key('offer-dev-pack'), findsNothing);
+      expect(key('open'), findsNothing);
+      await tap(t, key('recover-create'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('原单暂时无法确认'), findsOneWidget);
+      expect(key('create'), findsNothing);
+      api.state = 'open';
+      await tap(t, key('recover-create'));
+      await t.pumpAndSettle();
+      expect(find.text('订单 order-1'), findsOneWidget);
+      expect(key('recover-create'), findsNothing);
+      expect(key('open'), findsOneWidget);
+      expect(
+        (api.creates, api.recoveryReads, api.opens, api.reconciles),
+        (1, 2, 0, 0),
+      );
+      expect(api.destinations, isEmpty);
+      await dispose(t);
+    },
+  );
+
+  testWidgets(
+    'revoking the grant prevents recovery from showing the old order',
+    (t) async {
+      final api = await start(t)
+        ..lostCreate = true;
+      await create(t, api);
+      api.revoked = true;
+      await tap(t, key('recover-create'));
+      await t.pumpAndSettle();
+      expect(find.text('订单 order-1'), findsNothing);
+      expect(key('recover-create'), findsNothing);
+      expect(api.retired, 1);
+      expect((api.creates, api.opens), (1, 0));
+      await dispose(t);
+    },
+  );
 
   testWidgets(
     'return only reads the original order, never credits or opens another page',
@@ -590,6 +703,7 @@ void main() {
       expect(api.reconciles, 0);
       expect(api.retired, 1);
       expect(find.textContaining('9000'), findsNothing);
+      expect(find.textContaining('USD 5.00'), findsNothing);
       expect(find.textContaining('订单 order-1'), findsNothing);
       expect(api.destinations, [api.url]);
       await dispose(t);

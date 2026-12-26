@@ -72,6 +72,14 @@ Future<CheckoutRecord> createTestCheckout({
   offer: offer,
 );
 
+Future<CheckoutRecord> readUnconfirmedTestCheckout({
+  required String handle,
+  required String pairingHandle,
+}) => RustLib.instance.api.crateApiPersonalCheckoutReadUnconfirmedTestCheckout(
+  handle: handle,
+  pairingHandle: pairingHandle,
+);
+
 Future<CheckoutRecord> readTestCheckout({
   required String handle,
   required String pairingHandle,
