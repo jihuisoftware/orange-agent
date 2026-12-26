@@ -1,5 +1,24 @@
 import 'src/rust/api/host.dart';
 
+/// Closing signals the old actor, whose SQLite lock may outlive the view.
+/// Only retry opening this same profile. Never close another process, change
+/// directories or retry any command on an existing host.
+Future<HostView> openPersonalProfile(
+  String path, {
+  Future<HostView> Function({required String applicationDataDirectory}) open =
+      initializeHost,
+}) async {
+  const delays = [50, 100, 200, 400, 800, 1000];
+  for (var i = 0; ; i++) {
+    try {
+      return await open(applicationDataDirectory: path);
+    } on BridgeError catch (error) {
+      if (error.code != 'HOST_BUSY' || i == delays.length) rethrow;
+      await Future<void>.delayed(Duration(milliseconds: delays[i]));
+    }
+  }
+}
+
 class BridgeStartupFailure implements Exception {
   const BridgeStartupFailure(this.cause);
   final Object cause;

@@ -625,6 +625,9 @@
       ],
       "functions": [
         "createMission",
+        "createDeviceMission",
+        "reviewDeviceAssignment",
+        "syncDeviceAssignment",
         "suggestMissionGraph",
         "editMissionDraft",
         "listMissions",

@@ -2,6 +2,7 @@
 //! One write transaction precedes inference; only its matching claim may finish.
 use super::{BridgeError, Host, chat, failure, gateway, local_txt, personal_jobs, runs};
 use crate::api::collaboration::*;
+pub(crate) mod device;
 pub(crate) mod graph;
 pub(crate) mod replan;
 use orange_agent_adapter::Engine;
@@ -184,10 +185,7 @@ pub(super) fn validate(m: &Mission) -> Result<()> {
             Uuid::parse_str(v).is_err() || (m.state == "draft" && *v != m.revision)
         })
         || digest(m)? != m.approval
-        || !m
-            .model_id
-            .strip_prefix("local-")
-            .is_some_and(orange_protocol::valid_digest)
+        || !device::valid_target(m)
         || !text(&m.model_label, 160)
         || Uuid::parse_str(&m.id).is_err()
         || Uuid::parse_str(&m.revision).is_err()
@@ -390,7 +388,17 @@ fn change(
     let tx = c
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(storage)?;
-    let mut m = read(&tx, id)?;
+    let m = change_in(&tx, id, rev, edit)?;
+    tx.commit().map_err(storage)?;
+    Ok(m)
+}
+fn change_in(
+    tx: &rusqlite::Transaction<'_>,
+    id: &str,
+    rev: &str,
+    edit: impl FnOnce(&mut Mission) -> Result<()>,
+) -> Result<Mission> {
+    let mut m = read(tx, id)?;
     if m.revision != rev {
         return Err(conflict());
     }
@@ -418,7 +426,6 @@ fn change(
     {
         return Err(conflict());
     }
-    tx.commit().map_err(storage)?;
     Ok(m)
 }
 async fn local<T: Send + 'static>(
@@ -584,10 +591,8 @@ pub(crate) async fn approve(
     approval: String,
 ) -> Result<Mission> {
     local(handle, move |h, c| {
+        device::check_target(h, c, &read_at(c, &id, Some(&rev))?)?;
         change(c, &id, &rev, |m| {
-            if model(h)?.0 != m.model_id {
-                return Err(failure("CHAT_MODEL_CHANGED"));
-            }
             ready_engine(&m.plan)?;
             authorize(m, &approval, runs::now()?)
         })
@@ -657,6 +662,9 @@ fn room(m: &Mission, i: usize) -> bool {
     m.progress[i].attempts < 8 && m.spent + protected + m.plan.assignments[i].limit <= m.plan.budget
 }
 pub(super) fn retry_step(m: &mut Mission, slot: &str, at: i64) -> Result<()> {
+    if device::peer(m).is_some() && m.state == "uncertain" {
+        return Err(conflict());
+    }
     if !matches!(
         m.state.as_str(),
         "failed" | "uncertain" | "active" | "paused"
@@ -939,6 +947,9 @@ pub(crate) async fn advance(
         let mut work = vec![];
         let mut engine = Engine::Orange;
         let claimed = change(&mut c, &id, &rev, |m| {
+            if device::peer(m).is_some() {
+                return Err(failure("MISSION_DEVICE_REVIEW"));
+            }
             let at = runs::now()?;
             if !expired(m, at)? {
                 if model(host)?.0 != m.model_id {

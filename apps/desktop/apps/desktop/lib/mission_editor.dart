@@ -43,6 +43,8 @@ class MissionEditor extends StatefulWidget {
     required this.objective,
     required this.requiredText,
     required this.save,
+    this.saveDevice,
+    this.boundDevice,
     this.planningGateway,
     this.canPlan,
     required this.cancel,
@@ -57,6 +59,8 @@ class MissionEditor extends StatefulWidget {
   final MissionPlan? source;
   final bool editExisting;
   final Future<void> Function(MissionPlan) save;
+  final Future<void> Function(MissionPlan, String)? saveDevice;
+  final String? boundDevice;
   final VoidCallback cancel;
   @override
   State<MissionEditor> createState() => _Editor();
@@ -106,6 +110,8 @@ class _Editor extends State<MissionEditor> with WidgetsBindingObserver {
   late String objective;
   bool auto = false, saving = false;
   bool codex = false, parallel = false;
+  OwnedDevice? target;
+  bool get onDevice => target != null || widget.boundDevice != null;
   int delay = 0, window = 86400, budget = 2048;
   String? error;
   @override
@@ -160,7 +166,7 @@ class _Editor extends State<MissionEditor> with WidgetsBindingObserver {
 
   void loadTasks(MissionPlan p) {
     steps.clear();
-    parallel = p.parallel == true;
+    parallel = !onDevice && p.parallel == true;
     for (final a in p.assignments) {
       steps.add(
         _Task(
@@ -183,23 +189,15 @@ class _Editor extends State<MissionEditor> with WidgetsBindingObserver {
     }
   }
 
-  Future<MissionPlan?> deviceProposal(
-    String source,
-    bool engine,
-    bool Function() current,
-  ) async {
-    final api = widget.planningGateway!;
-    if (ModelNeed.requiresLocal(source)) {
-      throw const FormatException('目标仅限本机处理。');
-    }
-    final devices = (await api.devices())
+  Future<OwnedDevice?> choosePeer(bool Function() current) async {
+    final devices = (await widget.planningGateway!.devices())
         .where(DevicePlanDraft.eligible)
         .toList();
     if (!current() || !mounted) return null;
     if (devices.isEmpty) {
       throw const FormatException('没有已配对且默认使用 Qwen3.5 9B 的 GPU 设备。');
     }
-    final device = await _review<OwnedDevice>(
+    return _review<OwnedDevice>(
       context: context,
       builder: (ctx) => SimpleDialog(
         title: const Text('选择已配对的 9B 设备'),
@@ -212,6 +210,44 @@ class _Editor extends State<MissionEditor> with WidgetsBindingObserver {
         ],
       ),
     );
+  }
+
+  Future<void> chooseExecution() async {
+    final run = ++generation;
+    bool current() =>
+        mounted && generation == run && widget.canPlan?.call() == true;
+    setState(() {
+      saving = true;
+      error = null;
+    });
+    try {
+      final picked = await choosePeer(current);
+      if (picked == null || !current()) return;
+      setState(() {
+        target = picked;
+        codex = false;
+        parallel = false;
+        auto = false;
+      });
+    } on FormatException catch (e) {
+      if (current()) setState(() => error = e.message);
+    } catch (_) {
+      if (current()) setState(() => error = '无法读取已配对设备，请检查设备状态。');
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
+  }
+
+  Future<MissionPlan?> deviceProposal(
+    String source,
+    bool engine,
+    bool Function() current,
+  ) async {
+    final api = widget.planningGateway!;
+    if (ModelNeed.requiresLocal(source)) {
+      throw const FormatException('目标仅限本机处理。');
+    }
+    final device = await choosePeer(current);
     if (!current() || device == null) return null;
     final draft = await DevicePlanDraft.prepare(
       api,
@@ -323,7 +359,7 @@ class _Editor extends State<MissionEditor> with WidgetsBindingObserver {
                 const SizedBox(height: 12),
                 Text(
                   device
-                      ? '这是设备生成的分工建议。采用后只更新本机草稿，保留原预算和时间设置。实际分支需要本机模型和独立批准。'
+                      ? '采用后只更新本机草稿。执行设备需另选，计划和每次外发分别批准。'
                       : useModel
                       ? '这是本机模型建议，采用后替换当前编辑中的步骤。保留原预算与时间设置，保存和执行仍需确认。'
                       : '采用后替换当前编辑中的步骤，保留预算和时间设置。尚未调用模型，也不会自动保存或执行。',
@@ -443,6 +479,18 @@ class _Editor extends State<MissionEditor> with WidgetsBindingObserver {
 
   Future<void> save() async {
     if (saving) return;
+    if (onDevice &&
+        [
+          objective,
+          for (final t in steps) ...[
+            t.instruction,
+            t.requiredText,
+            t.forbidden,
+          ],
+        ].any(ModelNeed.requiresLocal)) {
+      setState(() => error = ModelNeed.privateNotice);
+      return;
+    }
     if (objective.trim().isEmpty ||
         steps.any((t) => t.instruction.trim().isEmpty) ||
         steps.last.requiredText.trim().isEmpty ||
@@ -495,7 +543,12 @@ class _Editor extends State<MissionEditor> with WidgetsBindingObserver {
       saving = true;
     });
     try {
-      await widget.save(plan);
+      final device = target;
+      if (device == null) {
+        await widget.save(plan);
+      } else {
+        await widget.saveDevice!(plan, device.peer);
+      }
     } finally {
       if (mounted) setState(() => saving = false);
     }
@@ -672,7 +725,7 @@ class _Editor extends State<MissionEditor> with WidgetsBindingObserver {
         field('avoid-$i', '不得包含的文字（可选）', t.forbidden, (v) => t.forbidden = v),
         CheckboxListTile(
           contentPadding: EdgeInsets.zero,
-          title: const Text('检查未通过时允许自动纠正一次'),
+          title: Text(onDevice ? '检查未通过时可另行批准纠正一次' : '检查未通过时允许自动纠正一次'),
           value: t.repair,
           onChanged: (v) => setState(() => t.repair = v!),
         ),
@@ -695,9 +748,36 @@ class _Editor extends State<MissionEditor> with WidgetsBindingObserver {
             widget.editExisting ? '编辑协作草稿' : '新建协作目标',
             style: Theme.of(context).textTheme.titleLarge,
           ),
-          const Text('每个角色单独调用本机模型，只读取目标和指定产出。所有分支需汇入最后一步。保存后还需单独批准。'),
-          if (const bool.fromEnvironment('ORANGE_CODEX_PREVIEW') ||
-              widget.source?.engine != null)
+          const Text('各角色只读取目标、自己的指令和指定产出。所有分支需汇入最后一步。保存后还需批准。'),
+          if (widget.boundDevice != null)
+            Text('执行设备 · ${widget.boundDevice}，逐步预览并确认发送。')
+          else if (!widget.editExisting && widget.saveDevice != null)
+            ListTile(
+              key: const ValueKey('mission-execution'),
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(onDevice ? Icons.devices : Icons.computer),
+              title: Text(
+                onDevice
+                    ? '执行位置 · Qwen3.5 9B · ${target!.endpoint}'
+                    : '执行位置 · 本机',
+              ),
+              subtitle: Text(
+                onDevice
+                    ? 'Orange 手动逐步执行，每次发送前核对完整内容。'
+                    : '也可改用自有 9B 设备，切换后使用 Orange 逐步执行。',
+              ),
+              trailing: TextButton(
+                onPressed: saving
+                    ? null
+                    : onDevice
+                    ? () => setState(() => target = null)
+                    : chooseExecution,
+                child: Text(onDevice ? '改用本机' : '选择设备'),
+              ),
+            ),
+          if (!onDevice &&
+              (const bool.fromEnvironment('ORANGE_CODEX_PREVIEW') ||
+                  widget.source?.engine != null))
             SwitchListTile(
               key: const ValueKey('mission-codex'),
               contentPadding: EdgeInsets.zero,
@@ -736,7 +816,7 @@ class _Editor extends State<MissionEditor> with WidgetsBindingObserver {
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.devices_outlined),
               title: const Text('让自有 9B 设备建议分工'),
-              subtitle: const Text('先选择设备并核对外发内容。只起草计划，分支仍在本机执行。'),
+              subtitle: const Text('先选择设备并核对外发内容。仅起草计划，不改变执行位置。'),
               onTap: saving ? null : () => decompose(device: true),
             ),
           if (widget.planningGateway != null)
@@ -750,14 +830,15 @@ class _Editor extends State<MissionEditor> with WidgetsBindingObserver {
               leading: const Icon(Icons.auto_awesome_outlined),
               onTap: saving ? null : () => decompose(useModel: true),
             ),
-          SwitchListTile(
-            key: const ValueKey('mission-parallel'),
-            contentPadding: EdgeInsets.zero,
-            title: const Text('并行处理独立分支'),
-            subtitle: const Text('最多两个已满足前置条件的起草步骤。共用本机模型和总预算，每个分支只看自己的输入。'),
-            value: parallel,
-            onChanged: (v) => setState(() => parallel = v),
-          ),
+          if (!onDevice)
+            SwitchListTile(
+              key: const ValueKey('mission-parallel'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('并行处理独立分支'),
+              subtitle: const Text('最多两个已满足前置条件的起草步骤。共用本机模型和总预算，每个分支只看自己的输入。'),
+              value: parallel,
+              onChanged: (v) => setState(() => parallel = v),
+            ),
           for (final (i, t) in steps.indexed) assignment(i, t),
           Wrap(
             spacing: 12,
@@ -781,7 +862,7 @@ class _Editor extends State<MissionEditor> with WidgetsBindingObserver {
             ],
           ),
           const Divider(),
-          Text('首次执行最多 $reserved tokens，含自动纠正最多 $ceiling tokens。'),
+          Text('首次执行最多 $reserved tokens，含纠正最多 $ceiling tokens。'),
           Wrap(
             spacing: 16,
             runSpacing: 6,
@@ -801,14 +882,15 @@ class _Editor extends State<MissionEditor> with WidgetsBindingObserver {
               }, (v) => window = v),
             ],
           ),
-          SwitchListTile(
-            key: const ValueKey('mission-auto'),
-            contentPadding: EdgeInsets.zero,
-            title: const Text('到时间后自动执行'),
-            subtitle: const Text('只在桌面位于前台且原模型可用时启动下一步。切换页面仍会执行，退出后保留进度。'),
-            value: auto,
-            onChanged: (v) => setState(() => auto = v),
-          ),
+          if (!onDevice)
+            SwitchListTile(
+              key: const ValueKey('mission-auto'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('到时间后自动执行'),
+              subtitle: const Text('只在桌面位于前台且原模型可用时启动下一步。切换页面仍会执行，退出后保留进度。'),
+              value: auto,
+              onChanged: (v) => setState(() => auto = v),
+            ),
           if (auto)
             choice('delay', '批准后等待', delay, {
               if (widget.source case final p?)

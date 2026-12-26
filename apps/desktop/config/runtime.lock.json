@@ -42,11 +42,11 @@
   },
   "cargo": {
     "desktop": {
-      "Cargo.lock": "ab9aa4659434afcd25cdff15ae6428ce2d96f8dac4c764e624f5a0497273e1b4",
+      "Cargo.lock": "b13b6c3fa7df37819e2fda667ea98be0f8da59273c6b408ff47328e733721b15",
       "Cargo.toml": "d73131d1e09e865c5c9c61d5f1afc47599e798a468dd17b641b9e8288c51c41f"
     },
     "personal": {
-      "Cargo.lock": "19b9f1f62fabf9493b95d8ac0c0286642afc21e31664f0ab5c676450af0beb43",
+      "Cargo.lock": "ae269778bbefb013d1e1c913e6b15c097b6b16243d4823b91a8d401b0b87b4a1",
       "Cargo.toml": "574fffc1edcc69d77206343ddeb984d4844ea077d636bc33fe0633b1bba43b6b"
     }
   },
@@ -334,7 +334,7 @@
     "core/protocol/tests/pricing_units.rs": "c17270067ebeb44747ef2c484eef159421ab6268e330328c6535ee0ceee2e7de",
     "core/protocol/tests/worker_wire_vectors.rs": "65f77ea48443b9f86933afae7c75618b9b79746394739ec892d929be5afda0c5"
   },
-  "origin_commit": "eec9f0f94764df1b1252a48d55a1dbb7334e5430",
+  "origin_commit": "e0d2879419de46273947674f780e7c50886d1e3b",
   "schema": "orange-workspace-runtime-v1",
   "version": "0.1.0"
 }

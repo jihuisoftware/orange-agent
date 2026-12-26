@@ -1,10 +1,26 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/mission_editor.dart';
+import 'package:orange_desktop/chat_gateway.dart';
+import 'package:orange_desktop/owned_model.dart';
+import 'package:orange_desktop/src/rust/api/owned_node.dart' show OwnedDevice;
 import 'package:orange_desktop/src/rust/api/collaboration.dart';
 import 'package:orange_desktop/src/rust/frb_generated.dart';
 
 class _Plan implements RustLibApi {
+  @override
+  Future<List<OwnedDevice>> crateApiOwnedNodeListOwnedDevices({
+    required String handle,
+  }) async => const [
+    OwnedDevice(
+      peer: 'test-peer',
+      device: 'test',
+      endpoint: 'https://127.0.0.1:4000',
+      state: 'ready',
+      modelSha256: LocalWeights.nine,
+      backend: 'nvidia-llama.cpp',
+    ),
+  ];
   @override
   Future<MissionPlan> crateApiCollaborationSuggestMissionGraph({
     required String objective,
@@ -51,6 +67,7 @@ void main() {
     WidgetTester t,
     ValueChanged<MissionPlan> save, {
     MissionPlan? from,
+    Future<void> Function(MissionPlan, String)? saveDevice,
     List<String> instructions = const [],
   }) async {
     await t.pumpWidget(
@@ -65,6 +82,11 @@ void main() {
                 instructions: instructions,
                 source: from,
                 save: (p) async => save(p),
+                saveDevice: saveDevice,
+                planningGateway: saveDevice == null
+                    ? null
+                    : const ChatGateway('fixture'),
+                canPlan: () => true,
                 cancel: () {},
               ),
             ),
@@ -81,6 +103,34 @@ void main() {
     await t.tap(f);
     await t.pumpAndSettle();
   }
+
+  testWidgets(
+    'device selection removes unattended dispatch and saves only a draft',
+    (t) async {
+      RustLib.initMock(api: _Plan());
+      addTearDown(RustLib.dispose);
+      MissionPlan? saved;
+      await mount(
+        t,
+        (_) => fail('unexpected local fallback'),
+        saveDevice: (v, key) async {
+          expect(key, 'test-peer');
+          saved = v;
+        },
+      );
+      final automatic = find.byKey(const ValueKey('mission-auto'));
+      await tap(t, automatic);
+      await tap(t, find.text('选择设备'));
+      await tap(t, find.text('https://127.0.0.1:4000'));
+      expect(automatic, findsNothing);
+      expect(find.byKey(const ValueKey('mission-parallel')), findsNothing);
+      expect(saved, isNull);
+      await tap(t, find.text('保存并核对计划'));
+      expect(saved!.automatic, isFalse);
+      expect(saved!.engine, isNull);
+      expect(saved!.parallel, isNull);
+    },
+  );
 
   testWidgets('suggested steps require explicit adoption and approval', (
     t,

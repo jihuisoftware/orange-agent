@@ -101,9 +101,7 @@ Future<void> main() async {
         rethrow;
       }
     },
-    openHost: () async => initializeHost(
-      applicationDataDirectory: await applicationDataDirectory(),
-    ),
+    openHost: () async => openPersonalProfile(await applicationDataDirectory()),
   );
   runApp(
     OrangeDesktopApp(

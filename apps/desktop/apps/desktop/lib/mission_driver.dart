@@ -7,6 +7,14 @@ import 'src/rust/api/host.dart'
     show BridgeError, controlHostDispatch, watchHostActivity;
 
 String missionMessage(Object e) => switch (e) {
+  BridgeError(code: 'MISSION_PRIVATE') => '本步含仅本机标记或疑似凭据，已阻止发送。请改用本机处理。',
+  BridgeError(code: 'MISSION_DEVICE_CHANGED' || 'OWNED_CHANGED') =>
+    '原配对或设备模型已变更，请核对设备。不会改用其他模型。',
+  BridgeError(code: 'MISSION_DEVICE_UNKNOWN' || 'OWNED_UNCONFIRMED') =>
+    '设备结果未确认，只可查询原任务。',
+  BridgeError(code: 'MISSION_DEVICE_LIMIT') =>
+    '请核对执行窗口、剩余额度或本步输入。设备请求最多 3000 字节。',
+  BridgeError(code: 'MISSION_DEVICE_REVIEW') => '请先预览本步的设备请求。',
   BridgeError(code: 'MISSION_ENGINE_CHANGED') =>
     '原引擎版本与批准的计划不一致。请核对原记录，未改用其他引擎。',
   BridgeError(code: 'CODEX_UNAVAILABLE') => '未找到已核验的本机 Codex。请恢复原引擎后再继续。',

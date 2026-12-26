@@ -114,10 +114,8 @@ pub(crate) async fn review(
 ) -> Result<Mission> {
     local(handle, move |h, c| {
         if let Some(proof) = approval {
+            device::check_target(h, c, &read_at(c, &id, Some(&revision))?)?;
             change(c, &id, &revision, |m| {
-                if model(h)?.0 != m.model_id {
-                    return Err(failure("CHAT_MODEL_CHANGED"));
-                }
                 ready_engine(&m.plan)?;
                 apply(m, &slot, &proof, runs::now()?)
             })
@@ -226,10 +224,8 @@ pub(crate) async fn review_set(
 ) -> Result<Mission> {
     local(handle, move |h, c| {
         if let Some(proof) = approval {
+            device::check_target(h, c, &read_at(c, &id, Some(&revision))?)?;
             change(c, &id, &revision, |m| {
-                if model(h)?.0 != m.model_id {
-                    return Err(failure("CHAT_MODEL_CHANGED"));
-                }
                 ready_engine(&m.plan)?;
                 apply_set(m, &proof, runs::now()?)
             })

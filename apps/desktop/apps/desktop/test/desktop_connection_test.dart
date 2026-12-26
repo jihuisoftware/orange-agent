@@ -17,6 +17,27 @@ const host = HostView(
 );
 
 void main() {
+  testWidgets('profile reopen waits for the same lock and stops on other errors', (t) async {
+    final paths = <String>[];
+    Future<HostView> open({required String applicationDataDirectory}) async {
+      paths.add(applicationDataDirectory);
+      if (paths.length < 3) throw const BridgeError(code:'HOST_BUSY',correlationId:'busy');
+      return host;
+    }
+    final attempt = openPersonalProfile('fixture',open:open);
+    await t.pump();
+    await t.pump(const Duration(milliseconds:50));
+    await t.pump(const Duration(milliseconds:100));
+    expect(await attempt,host);
+    expect(paths,['fixture','fixture','fixture']);
+    var opens=0;
+    await expectLater(openPersonalProfile('fixture',open:({required applicationDataDirectory}) async {
+      opens++;
+      throw const BridgeError(code:'WORKSPACE_CONFLICT',correlationId:'conflict');
+    }),throwsA(isA<BridgeError>()));
+    expect(opens,1);
+  });
+
   test('shares an in-flight load, retries a failed load and retains a ready bridge', () async {
     final load = Completer<void>();
     var loads = 0, opens = 0;

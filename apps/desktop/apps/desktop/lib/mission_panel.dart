@@ -9,6 +9,11 @@ import 'text_goal_session.dart';
 import 'src/rust/api/host.dart' show BridgeError;
 import 'mission_editor.dart';
 import 'src/rust/api/collaboration.dart';
+import 'src/rust/api/owned_node.dart' as owned;
+import 'owned_model.dart' show LocalWeights;
+import 'studio_routing.dart' show ModelNeed;
+
+bool _device(Mission m) => m.modelId.startsWith('owned-9b:');
 
 String phaseLabel(String state) => switch (state) {
   'draft' => '待批准',
@@ -34,6 +39,7 @@ String missionIssue(String? code) => switch (code) {
   'budget' => '剩余额度不足',
   'context' => '上文过长，请另建计划并减少依赖或单步输出。',
   'unconfirmed' => '本次预留按上限计入。不会自动重试。',
+  'device' => '设备回执显示失败、取消或过期。保留原步骤的预留用量。',
   _ => '',
 };
 String _duration(int seconds) {
@@ -91,7 +97,7 @@ List<String> draftChanges(MissionPlan before, MissionPlan after) {
           prior.forbiddenText != a.forbiddenText)
         '检查条件',
       if (prior.limit != a.limit) '上限改为 ${a.limit} tokens',
-      if (prior.repairOnce != a.repairOnce) '自动纠正',
+      if (prior.repairOnce != a.repairOnce) '纠正设置',
     ];
     if (fields.isNotEmpty) changes.add('${a.slot} · ${fields.join("、")}');
   }
@@ -138,6 +144,15 @@ class _PanelState extends State<MissionPanel> {
   int epoch = 0;
   late int observed;
   final top = GlobalKey();
+  DialogRoute<bool>? deviceDialog;
+  void hidePreview() {
+    final dialog = deviceDialog;
+    deviceDialog = null;
+    if (dialog == null) return;
+    scheduleMicrotask(() {
+      if (dialog.isActive) dialog.navigator?.removeRoute(dialog);
+    });
+  }
 
   @override
   void initState() {
@@ -154,6 +169,7 @@ class _PanelState extends State<MissionPanel> {
 
   @override
   void dispose() {
+    hidePreview();
     ++epoch;
     driver.removeListener(changed);
     super.dispose();
@@ -162,6 +178,7 @@ class _PanelState extends State<MissionPanel> {
   void changed() {
     if (!mounted) return;
     if (!driver.visible) {
+      hidePreview();
       proposed = null;
       epoch++;
       selected = null;
@@ -398,6 +415,131 @@ class _PanelState extends State<MissionPanel> {
     }
   }
 
+  Future<Mission> deviceStep(Mission m) async {
+    final n = epoch;
+    bool live() => current(n) && selected?.revision == m.revision;
+    final preview = await reviewDeviceAssignment(
+      handle: handle,
+      id: m.id,
+      revision: m.revision,
+    );
+    bool submitted = false;
+    try {
+      final question = preview.question;
+      if (!mounted || !live()) return m;
+      if (m.modelId != 'owned-9b:${preview.peer}' ||
+          preview.modelSha256 != LocalWeights.nine ||
+          preview.backend != 'nvidia-llama.cpp' ||
+          question == null ||
+          preview.outputLimit == null ||
+          !ChatGateway.validUntil(preview.expiresUnix)) {
+        throw const FormatException('stale preview');
+      }
+      if (ModelNeed.requiresLocal(question)) {
+        throw const BridgeError(code: 'MISSION_PRIVATE', correlationId: '');
+      }
+      final route = DialogRoute<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('发送本步到自有设备？'),
+          scrollable: true,
+          content: SizedBox(
+            width: 540,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Qwen3.5 9B · ${preview.endpoint}'),
+                Text('最多 ${preview.outputLimit} 输出 tokens · 不收费。仅发送以下文本。'),
+                const Divider(),
+                SelectableText(question),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('返回'),
+            ),
+            FilledButton(
+              key: const ValueKey('mission-device-send'),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('仅发送这一步'),
+            ),
+          ],
+        ),
+      );
+      deviceDialog = route;
+      final allowed = await Navigator.of(context).push(route);
+      if (allowed != true || !live()) return m;
+      if (!ChatGateway.validUntil(preview.expiresUnix)) {
+        throw const BridgeError(code: 'MISSION_CHANGED', correlationId: '');
+      }
+      submitted = true;
+      try {
+        await owned.confirmOwnedAction(
+          handle: handle,
+          reviewId: preview.reviewId,
+          digest: preview.digest,
+        );
+      } catch (_) {
+        // A lost response after commit is recoverable only by the original id.
+        final latest = await loadMission(handle: handle, id: m.id);
+        if (!latest.progress.any((p) => p.request == preview.reviewId)) rethrow;
+        return latest;
+      }
+      final next = await loadMission(handle: handle, id: m.id);
+      if (!next.progress.any((p) => p.request == preview.reviewId)) {
+        throw const BridgeError(code: 'MISSION_CHANGED', correlationId: '');
+      }
+      return next;
+    } finally {
+      if (current(n)) deviceDialog = null;
+      if (!submitted) {
+        await owned.discardOwnedReview(
+          handle: handle,
+          reviewId: preview.reviewId,
+        );
+      }
+    }
+  }
+
+  void watchReceipt(Mission m, int n) {
+    if (!_device(m) || m.state != 'uncertain') return;
+    final end = DateTime.now().add(const Duration(minutes: 2));
+    bool live() =>
+        current(n) &&
+        !working &&
+        selected?.id == m.id &&
+        selected?.revision == m.revision;
+    Future<void> poll() async {
+      while (live() && DateTime.now().isBefore(end)) {
+        await Future<void>.delayed(const Duration(seconds: 1));
+        if (!live()) return;
+        try {
+          final next = await syncDeviceAssignment(
+            handle: handle,
+            id: m.id,
+            revision: m.revision,
+          );
+          if (!live()) return;
+          if (next.state == 'uncertain') continue;
+          setState(() {
+            selected = next;
+            confirmation = null;
+            note = null;
+          });
+          await browse();
+          return;
+        } catch (_) {
+          if (live()) setState(() => note = '暂未确认设备结果。可查询原任务，不会重新提交。');
+          return;
+        }
+      }
+    }
+
+    unawaited(poll());
+  }
+
   Future<void> action(Future<Mission> Function() operation) async {
     if (working || !driver.visible) return;
     final n = ++epoch;
@@ -437,6 +579,7 @@ class _PanelState extends State<MissionPanel> {
       if (current(n)) {
         setState(() => working = false);
         if (reschedule) {
+          if (selected case final m?) watchReceipt(m, n);
           unawaited(driver.refresh());
         } else {
           unawaited(browse());
@@ -566,6 +709,16 @@ class _PanelState extends State<MissionPanel> {
                   key: ValueKey(revising?.revision),
                   source: revising?.plan ?? copy,
                   editExisting: revising != null,
+                  boundDevice: revising != null && _device(revising!)
+                      ? revising!.modelLabel
+                      : null,
+                  saveDevice: (plan, peer) => action(
+                    () => createDeviceMission(
+                      handle: handle,
+                      plan: plan,
+                      peer: peer,
+                    ),
+                  ),
                   cancel: discardEdits,
                   save: saveDraft,
                 )
@@ -581,9 +734,7 @@ class _PanelState extends State<MissionPanel> {
   }
 
   Iterable<Widget> listing() sync* {
-    yield const Text(
-      '规划、起草、复核和定稿分别使用独立上下文。输出保存在本机，未单独加密。协作目标只调用同一个本机通用模型，不读取目录、记忆或设备。',
-    );
+    yield const Text('各角色使用独立上下文，不读取目录或记忆。默认使用本机模型，自有设备需逐步确认。结果保存在本机，未单独加密。');
     yield Wrap(
       spacing: 10,
       children: [
@@ -653,6 +804,7 @@ class _PanelState extends State<MissionPanel> {
 
   Iterable<Widget> details(Mission m) sync* {
     final p = m.plan;
+    final remote = _device(m);
     final running = driver.running == m.id;
     final locked = driver.busy || working;
     final passed = m.progress.where((e) => e.state == 'passed').length;
@@ -731,6 +883,24 @@ class _PanelState extends State<MissionPanel> {
     yield Text(
       '${p.engine == null ? "Orange" : "Codex"} · ${m.modelLabel} · ${p.automatic ? "自动执行" : "手动逐步执行"}',
     );
+    if (remote) {
+      yield const Text('每步发送前核对目标、指令和引用产出。批准计划不会自动发送，设备用量按本步上限预留。');
+      if (m.state == 'uncertain') {
+        yield OutlinedButton(
+          key: const ValueKey('mission-device-sync'),
+          onPressed: locked
+              ? null
+              : () => action(
+                  () => syncDeviceAssignment(
+                    handle: handle,
+                    id: m.id,
+                    revision: m.revision,
+                  ),
+                ),
+          child: const Text('查询设备原任务'),
+        );
+      }
+    }
     if (p.parallel == true) {
       yield const Text(
         '独立起草分支最多两个并行。优先处理后续依赖链预计用量更高的分支，共用总预算。暂停会等待本组结束，取消会通知组内所有调用。',
@@ -773,8 +943,16 @@ class _PanelState extends State<MissionPanel> {
             FilledButton(
               onPressed: locked || !due
                   ? null
+                  : remote
+                  ? () => action(() => deviceStep(m))
                   : () => driver.advance(m.id, m.revision, automatic: false),
-              child: Text(p.parallel == true ? '执行下一组' : '执行下一步'),
+              child: Text(
+                remote
+                    ? '预览下一步发送内容'
+                    : p.parallel == true
+                    ? '执行下一组'
+                    : '执行下一步',
+              ),
             ),
           OutlinedButton(
             onPressed: locked ? null : () => command(m, 'pause'),
@@ -896,7 +1074,7 @@ class _PanelState extends State<MissionPanel> {
       );
       yield Text(a.instruction);
       yield Text(
-        '${a.inputs.isEmpty ? "独立处理" : "读取 ${a.inputs.join("、")}"} · 最多 ${a.limit} tokens${a.repairOnce ? " · 可自动纠正一次" : ""}',
+        '${a.inputs.isEmpty ? "独立处理" : "读取 ${a.inputs.join("、")}"} · 最多 ${a.limit} tokens${a.repairOnce ? (remote ? " · 可另行批准纠正一次" : " · 可自动纠正一次") : ""}',
         style: Theme.of(context).textTheme.bodySmall,
       );
       if (a.requiredText.isNotEmpty) yield Text('必含「${a.requiredText}」');
@@ -988,7 +1166,8 @@ class _PanelState extends State<MissionPanel> {
           );
         }
       }
-      if (['failed', 'uncertain'].contains(status.state) &&
+      if (!(remote && m.state == 'uncertain') &&
+          ['failed', 'uncertain'].contains(status.state) &&
           ['active', 'paused', 'failed', 'uncertain'].contains(m.state) &&
           (m.state != 'uncertain' || status.state == 'uncertain') &&
           status.issue != 'context' &&
@@ -996,7 +1175,9 @@ class _PanelState extends State<MissionPanel> {
         yield confirm(
           'retry-$i',
           '重试第 ${i + 1} 步',
-          '将再次调用本机模型。原先未确认的额度不会退回。自动目标会继续调度。',
+          remote
+              ? '仅恢复为待执行，下一步仍需预览并批准发送。'
+              : '将再次调用本机模型。原先未确认的额度不会退回。自动目标会继续调度。',
           () => unawaited(
             action(
               () => retryMissionAssignment(
@@ -1065,7 +1246,7 @@ class _PanelState extends State<MissionPanel> {
       yield confirm(
         'stop',
         '取消目标',
-        '后续步骤将停止，已保存记录仍保留。',
+        remote ? '停止协作和结果同步。已发送的任务可能仍在设备上运行，可在自有设备中取消。' : '后续步骤将停止，已保存记录仍保留。',
         () => command(m, 'cancel'),
       );
     }
@@ -1089,7 +1270,7 @@ class _PanelState extends State<MissionPanel> {
           confirm(
             'remove',
             '删除协作目标',
-            '所有已保存的指令、进度及产出会从本机移除。',
+            remote ? '删除本机协作记录。设备上的任务需在自有设备中单独清除。' : '所有已保存的指令、进度及产出会从本机移除。',
             () => unawaited(remove(m)),
           ),
       ],

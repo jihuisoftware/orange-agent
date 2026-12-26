@@ -8,6 +8,7 @@ import re
 import runpy
 import shlex
 import subprocess
+import sys
 import tempfile
 
 from environment import APP,ROOT,tool_environment
@@ -19,7 +20,9 @@ import os,sys,signal,json,hashlib,subprocess,tempfile,sqlite3,select
 from urllib.parse import urlsplit
 from pathlib import Path
 os.umask(0o077)
-size,digest,model=sys.argv[1:]
+size,digest,model=sys.argv[1:4]
+count=int(sys.argv[4]) if len(sys.argv)==5 else 1
+assert count in (1,3)
 assert 0<int(size)<=268435456
 home=Path.home()/'.local/share/orange-personal'
 def idle():
@@ -51,7 +54,10 @@ with tempfile.TemporaryDirectory(prefix='oa-queue-',dir='/tmp') as name:
             assert info['device']==offer['device'] and offer['model_sha256']==model
             assert urlsplit(offer['endpoint']).hostname=='127.0.0.1'
             print(json.dumps(offer),flush=True)
-            assert select.select([sys.stdin],[],[],390)[0] and sys.stdin.buffer.readline(12)==b'finish\n'
+            if not select.select([sys.stdin],[],[],390)[0] or sys.stdin.buffer.readline(12)!=b'finish\n':
+                with sqlite3.connect((root/'node.sqlite').as_uri()+'?mode=ro',uri=True) as db:
+                    print('REMOTE_TASKS',db.execute('SELECT count(*) FROM tasks').fetchone()[0],file=sys.stderr)
+                raise RuntimeError('Trial ended before receipt')
         finally:
             if p.poll() is None:p.send_signal(signal.SIGINT)
             try:p.wait(timeout=55)
@@ -61,14 +67,14 @@ with tempfile.TemporaryDirectory(prefix='oa-queue-',dir='/tmp') as name:
                 raise
         assert p.returncode==0
     with sqlite3.connect((root/'node.sqlite').as_uri()+'?mode=ro',uri=True) as db:
-        assert db.execute('SELECT state,answer FROM tasks').fetchall()==[('deleted',None)]
+        assert db.execute('SELECT state,answer FROM tasks').fetchall()==[('deleted',None)]*count
     with sqlite3.connect((root/'broker.sqlite').as_uri()+'?mode=ro',uri=True) as db:
         assert db.execute('SELECT state FROM slots').fetchall()==[('idle',)]
-        assert db.execute('SELECT state FROM grants').fetchall()==[('released',)]
+        assert db.execute('SELECT state FROM grants').fetchall()==[('released',)]*count
     receipt=json.loads((root/'engine/process.json').read_bytes())
     assert receipt['model_sha256']==model and receipt['phase']=='stopped' and receipt['cpu_only'] is False
 assert idle()==prior
-print('GPU_QUEUE 9B=true tasks=1 slot=idle grant=released peers=unchanged scratch=removed',flush=True)
+print(f'GPU_QUEUE 9B=true tasks={count} slot=idle grant=released peers=unchanged scratch=removed',flush=True)
 """
 
 def main():
@@ -79,23 +85,28 @@ def main():
         parser.add_argument('--'+name,type=Path,help='Only used by the separate dual-model fixture')
     parser.add_argument('--host',required=True)
     mode=parser.add_mutually_exclusive_group()
+    mode.add_argument('--mission',action='store_true',help='Three approved 9B-only text assignments with read-only recovery')
     mode.add_argument('--plan',action='store_true',help='One 9B-only proposal, no local inference or delegated execution')
     mode.add_argument('--repair',action='store_true',help='Use only two synthetic Dart statements in a temporary project')
     parser.add_argument('--node-sha256',required=True)
     args=parser.parse_args()
-    if not (args.plan or args.repair) and not (args.runtime and args.model_host):
-        parser.error('Choose --plan or --repair for an isolated 9B-only run or explicitly supply both local fixture paths')
+    if not (args.plan or args.mission or args.repair) and not (args.runtime and args.model_host):
+        parser.error('Choose --mission, --plan or --repair for an isolated 9B-only run or explicitly supply both local fixture paths')
     if not (__debug__ and os.getenv('ORANGE_CODEX_BIN') and re.fullmatch('[a-z0-9_-]+@[A-Za-z0-9.-]+',args.host)
             and args.socket.is_socket() and args.socket.stat().st_uid==os.getuid()):
         parser.error('Need a pinned engine and an authorized private SSH socket')
     os.umask(0o077)
+    # Catch stale native hooks before starting an isolated GPU node.
+    subprocess.run([sys.executable,'-B',ROOT/'scripts/model-bundle-fingerprint.py','--hook-input'],
+                   stdout=subprocess.DEVNULL,check=True)
     args.references=args.gateway=False
     lab=runpy.run_path(str(ROOT/'scripts/check-ubuntu-relay.py'))
     ssh=['ssh','-F','/dev/null','-S',str(args.socket),'-T','-oBatchMode=yes','-oStrictHostKeyChecking=yes','-oForwardAgent=no']
     subprocess.run([*ssh,'-O','check',args.host],check=True,timeout=6)
     binary=args.node.read_bytes()
     assert binary.startswith(b'\x7fELF') and hashlib.sha256(binary).hexdigest()==args.node_sha256
-    program=shlex.join(['python3','-IBu','-c',REMOTE,str(len(binary)),args.node_sha256,lab['NINE']])
+    count=3 if args.mission else 1
+    program=shlex.join(['python3','-IBu','-c',REMOTE,str(len(binary)),args.node_sha256,lab['NINE'],str(count)])
     def test(root,_args):
         env,tools=tool_environment()
         env.update(ORANGE_TEST_QUEUE='1',ORANGE_QUEUE_CODEX='1',ORANGE_OWNED_FIXTURE=str(root),
@@ -135,15 +146,21 @@ def main():
                     suite=['acceptance/project_desk_test.dart','--name','bounded Flutter scope'] if args.repair else ['acceptance/studio_device_test.dart']
                     if args.plan:
                         suite=['acceptance/mission_device_test.dart']
+                    if args.mission:
+                        suite=['acceptance/mission_execution_test.dart']
                     result=subprocess.run([tools['flutter'],'--no-version-check','--suppress-analytics','test',
                         '--no-pub','--reporter','expanded','--dart-define=ORANGE_CODEX_PREVIEW=true',*suite],
                         cwd=APP,env=env,timeout=320,capture_output=True,text=True)
                     expected='DEVICE_REPAIR previews=2 submissions=1 codex=true' if args.repair else 'STUDIO_QUEUE dual=true independent=true parallel=true replay=false codex=true'
                     if args.plan:
                         expected='DEVICE_PLAN previews=2 submissions=1 missions=0 replay=denied private=denied'
+                    if args.mission:
+                        expected='DEVICE_MISSION submissions=3 restart=true merge=accepted replay=denied private_inputs=isolated'
                     if result.returncode or expected not in result.stdout or 'All tests passed!' not in result.stdout:
-                        for line in result.stdout.splitlines():
-                            if any(s in line for s in ['Timeout ','acceptance/studio_device_test.dart ','project_desk_test.dart:', 'Missing ', 'Error:','EXCEPTION','Expected:','Actual:','未确认','未完成','未通过']):
+                        for line in (result.stdout+'\n'+result.stderr).splitlines():
+                            if line.startswith('Bad state: Model bundle fingerprint verification failed'):
+                                print('Native bundle does not match the current Runtime pin.')
+                            if any(s in line for s in ['DEVICE_FAILURE ', 'DEVICE_STEP ', 'BridgeError', 'mission_execution_test.dart:', 'Timeout ','acceptance/studio_device_test.dart ','project_desk_test.dart:', 'Missing ', 'Error:','EXCEPTION','Expected:','Actual:','未确认','未完成','未通过']):
                                 print(line[:180])
                         raise RuntimeError('Isolated GPU turn not verified')
                     if args.repair:
@@ -157,13 +174,13 @@ def main():
                 remote.stdin.write(b'finish\n')
                 remote.stdin.flush()
                 receipt=receive()
-                assert receipt==b'GPU_QUEUE 9B=true tasks=1 slot=idle grant=released peers=unchanged scratch=removed'
+                assert receipt==f'GPU_QUEUE 9B=true tasks={count} slot=idle grant=released peers=unchanged scratch=removed'.encode()
                 print(receipt.decode(),flush=True)
             finally:
                 remote.stdin.close()
                 assert remote.wait(timeout=70)==0
     with tempfile.TemporaryDirectory(prefix='oa-desk-case-' if args.repair else 'oa-own-',dir='/private/tmp') as folder:
-        if args.repair or args.plan:
+        if args.repair or args.plan or args.mission:
             test(Path(folder),args)
         else:
             runpy.run_path(str(ROOT/'scripts/check-chat.py'))['local'](Path(folder),args,run_case=test)

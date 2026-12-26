@@ -29,6 +29,7 @@ use std::{
 };
 use uuid::Uuid;
 
+pub(super) use wire::QWEN35_9B;
 use wire::*;
 
 // Peers reject absolute expiries beyond now + TTL. With whole-second
@@ -64,6 +65,7 @@ pub(super) struct Pending {
 }
 enum Purpose {
     Direct,
+    Mission(super::collaboration::device::Link),
     Chat(Box<super::studio::device::Link>),
     #[cfg(target_os = "macos")]
     Repair(Box<super::project_desk::repair::Pending>),
@@ -71,7 +73,7 @@ enum Purpose {
 impl Purpose {
     fn model(&self, default: &str) -> String {
         match self {
-            Self::Direct => default.to_owned(),
+            Self::Direct | Self::Mission(_) => default.to_owned(),
             Self::Chat(s) => s.model_sha256.clone(),
             #[cfg(target_os = "macos")]
             Self::Repair(_) => QWEN35_9B.into(),
@@ -119,7 +121,7 @@ fn unknown<T>(_: T) -> BridgeError {
 fn storage<T>(_: T) -> BridgeError {
     failure("OWNED_STORAGE")
 }
-fn db(host: &Host) -> Result<Connection> {
+pub(super) fn db(host: &Host) -> Result<Connection> {
     let db = personal_jobs::open(&host.root)?;
     network::install(&db)?;
     db.execute_batch("PRAGMA synchronous=FULL;
@@ -484,6 +486,16 @@ pub(crate) async fn review_pair(handle: String, raw: String) -> Result<OwnedRevi
     })
     .await
 }
+pub(super) async fn review_mission(
+    handle: String,
+    peer: String,
+    text: String,
+    limit: u32,
+    link: super::collaboration::device::Link,
+) -> Result<OwnedReview> {
+    prepare_review(handle, peer, text, limit, Purpose::Mission(link)).await
+}
+
 pub(crate) async fn review_text(handle: String, peer: String, text: String) -> Result<OwnedReview> {
     review_limited(handle, peer, text, 256).await
 }
@@ -658,6 +670,7 @@ async fn confirm_impl(
             Command::Submit{question:q,paired_model}=>{
                 match pending.purpose {
                     Purpose::Direct=>(),
+                    Purpose::Mission(link)=>link.reserve(&db,&v)?,
                     Purpose::Chat(link)=>super::studio::device::reserve_turn(h,&db,*link,&v)?,
                     #[cfg(target_os="macos")]
                     Purpose::Repair(link)=>link.reserve(h,_rt,&db,&v)?,

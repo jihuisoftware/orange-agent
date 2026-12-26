@@ -5,6 +5,7 @@
 
 import '../frb_generated.dart';
 import 'host.dart';
+import 'owned_node.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
@@ -16,6 +17,39 @@ Future<Mission> createMission({
 }) => RustLib.instance.api.crateApiCollaborationCreateMission(
   handle: handle,
   plan: plan,
+);
+
+/// Save only. Neither this operation nor plan approval authorizes a device request.
+Future<Mission> createDeviceMission({
+  required String handle,
+  required MissionPlan plan,
+  required String peer,
+}) => RustLib.instance.api.crateApiCollaborationCreateDeviceMission(
+  handle: handle,
+  plan: plan,
+  peer: peer,
+);
+
+/// Confirm the exact single-use review with confirm_owned_action.
+Future<OwnedReview> reviewDeviceAssignment({
+  required String handle,
+  required String id,
+  required String revision,
+}) => RustLib.instance.api.crateApiCollaborationReviewDeviceAssignment(
+  handle: handle,
+  id: id,
+  revision: revision,
+);
+
+/// Read only the original device operation. Never sends a new question.
+Future<Mission> syncDeviceAssignment({
+  required String handle,
+  required String id,
+  required String revision,
+}) => RustLib.instance.api.crateApiCollaborationSyncDeviceAssignment(
+  handle: handle,
+  id: id,
+  revision: revision,
 );
 
 /// Changes a saved, unapproved draft in place. This cannot start a step.

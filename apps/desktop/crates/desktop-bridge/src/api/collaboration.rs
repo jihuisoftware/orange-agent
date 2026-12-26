@@ -87,6 +87,30 @@ pub struct MissionSummary {
 pub async fn create_mission(handle: String, plan: MissionPlan) -> Result<Mission, BridgeError> {
     engine::create(handle, plan).await
 }
+/// Save only. Neither this operation nor plan approval authorizes a device request.
+pub async fn create_device_mission(
+    handle: String,
+    plan: MissionPlan,
+    peer: String,
+) -> Result<Mission, BridgeError> {
+    engine::device::create(handle, plan, peer).await
+}
+/// Confirm the exact single-use review with confirm_owned_action.
+pub async fn review_device_assignment(
+    handle: String,
+    id: String,
+    revision: String,
+) -> Result<super::owned_node::OwnedReview, BridgeError> {
+    engine::device::preview(handle, id, revision).await
+}
+/// Read only the original device operation. Never sends a new question.
+pub async fn sync_device_assignment(
+    handle: String,
+    id: String,
+    revision: String,
+) -> Result<Mission, BridgeError> {
+    engine::device::sync(handle, id, revision).await
+}
 /// Changes a saved, unapproved draft in place. This cannot start a step.
 pub async fn edit_mission_draft(
     handle: String,
