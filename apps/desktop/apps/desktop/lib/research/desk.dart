@@ -21,11 +21,13 @@ class ResearchDesk extends StatefulWidget {
     required this.model,
     required this.current,
     this.client,
+    this.now = DateTime.now,
   });
   final ChatGateway gateway;
   final String? model;
   final bool Function() current;
   final ResearchClient? client;
+  final DateTime Function() now;
   @override
   State<ResearchDesk> createState() => _ResearchState();
 }
@@ -57,7 +59,11 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
   bool busy = false, allowFind = false, explore = false, codex = false;
   ReadingSession? session;
   ResearchAnswer? result;
-  Timer? poll;
+  Timer? poll, scheduled;
+  ReadingDelta? delta;
+  bool changesOnly = false;
+  String? due;
+
   DialogRoute<bool>? approval;
 
   @override
@@ -72,7 +78,16 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
   }
 
   bool live(int n) => mounted && epoch == n && widget.current();
+  void cancelCheck() {
+    scheduled?.cancel();
+    scheduled = null;
+    due = null;
+  }
+
   void resetPage() {
+    cancelCheck();
+    delta = null;
+    changesOnly = false;
     session?.cancel();
     session = null;
     selected.clear();
@@ -152,7 +167,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
         message = switch (e) {
           FormatException() => e.message,
           PlatformException(code: 'MEDIA_TOO_LARGE') => '文件超过大小限制。',
-          PlatformException() => '无法提取文字。请检查格式、权限或 PDF 加密状态。',
+          PlatformException() => '无法提取文字。请检查文件格式、权限或加密状态。',
           TimeoutException() || SocketException() => '请求未完成，请检查网络。不会自动重发。',
           _ => '无法确认来源或操作结果。请核对后重试。',
         };
@@ -210,6 +225,57 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
       showPage(value);
     }
   });
+  Future<void> checkPage(int n, ReadingPage source) async {
+    if (!live(n) || !identical(page, source)) return;
+    final url = source.url;
+    if (url == null || !permittedPage(url)) return;
+    final refreshed = await client.open(url);
+    if (!live(n) || !identical(page, source)) return;
+    final diff = ReadingDelta(source, refreshed);
+    setState(() {
+      showPage(refreshed);
+      delta = diff;
+      message = diff.added.isEmpty && diff.removed.isEmpty
+          ? '本次读取的正文段落没有增减。'
+          : '复查完成。旧版可从后退按钮查看。';
+    });
+  }
+
+  Future<void> reviewCheck(int n, ReadingPage source, int minutes) async {
+    final url = source.url;
+    if (!live(n) ||
+        url == null ||
+        !permittedPage(url) ||
+        !identical(page, source) ||
+        !const {0, 5, 15}.contains(minutes)) {
+      return;
+    }
+    final title = minutes == 0 ? '重新访问并比较正文' : '$minutes 分钟后仅复查一次，切页或失焦取消';
+    if (!await allow(url, title) || !live(n) || !identical(page, source)) {
+      return;
+    }
+    cancelCheck();
+    if (minutes == 0) return checkPage(n, source);
+    final delay = Duration(minutes: minutes);
+    final when = widget.now().add(delay);
+    final watch = Stopwatch()..start();
+    due = when.toLocal().toIso8601String().substring(11, 16);
+    scheduled = Timer(delay, () {
+      if (!mounted) return;
+      setState(cancelCheck);
+      if (!widget.current() ||
+          !identical(page, source) ||
+          busy ||
+          watch.elapsed > delay + const Duration(seconds: 30) ||
+          widget.now().difference(when).abs() > const Duration(seconds: 30) ||
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+        setState(() => message = '复查条件已变化，已取消本次访问。');
+        return;
+      }
+      unawaited(perform((ticket) => checkPage(ticket, source)));
+    });
+  }
+
   Future<void> readList(int n) async {
     final selected = readingList.toList();
     await readSelection(
@@ -247,7 +313,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
   Future<void> document(int n) async {
     final data = await native.invokeMapMethod<String, dynamic>(
       'selectResearchDocument',
-      ['pdf', 'md', 'txt', 'csv', 'html', 'htm'],
+      ['pdf', 'docx', 'xlsx', 'pptx', 'md', 'txt', 'csv', 'html', 'htm'],
     );
     if (!live(n) || data == null) return;
     final value = await Isolate.run(() => readDocument(data));
@@ -287,6 +353,9 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
   Future<void> indexFiles(int n) async {
     final records = await native.invokeListMethod<Map>('selectResearchFiles', [
       'pdf',
+      'docx',
+      'xlsx',
+      'pptx',
       'md',
       'txt',
       'csv',
@@ -384,7 +453,10 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final doc = page;
-    final matches = doc?.find(filter.text) ?? const <int>[];
+    final found = doc?.find(filter.text) ?? const <int>[];
+    final matches = changesOnly && delta != null
+        ? found.where(delta!.added.toSet().contains).toList()
+        : found;
     final size = selected.isEmpty
         ? 0
         : utf8.encode(doc!.extract(selected)).length;
@@ -449,7 +521,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
               ),
               if (Platform.isMacOS)
                 const Text(
-                  'PDF 最多 8 MiB、80 页。UTF-8 文本、Markdown、CSV 或 HTML 最多 512 KiB。',
+                  'PDF（最多 80 页）、DOCX、XLSX、PPTX 每份最多 8 MiB。仅提取文字，跳过公式、批注和嵌入内容。UTF-8 文本、Markdown、CSV 或 HTML 最多 512 KiB。',
                 ),
               const SizedBox(height: 12),
               TextField(
@@ -575,6 +647,68 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
                 ),
               if (doc != null) ...[
                 const Divider(height: 28),
+                if (doc.url != null) ...[
+                  if (scheduled != null)
+                    TextButton(
+                      onPressed: () => setState(cancelCheck),
+                      child: Text('取消 $due 的单次复查'),
+                    )
+                  else
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        TextButton(
+                          onPressed: busy
+                              ? null
+                              : () => perform((n) => reviewCheck(n, doc, 0)),
+                          child: const Text('复查网页变化'),
+                        ),
+                        PopupMenuButton<int>(
+                          enabled: !busy,
+                          onSelected: (minutes) =>
+                              perform((n) => reviewCheck(n, doc, minutes)),
+                          itemBuilder: (_) => [
+                            for (final m in [5, 15])
+                              PopupMenuItem(
+                                value: m,
+                                child: Text('$m 分钟后复查一次'),
+                              ),
+                          ],
+                          child: const Padding(
+                            padding: EdgeInsets.all(12),
+                            child: Text('定时复查'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  if (delta case final diff?) ...[
+                    Text(
+                      '新增 ${diff.added.length} 段 · 移除 ${diff.removed.length} 段${diff.partial ? " · 仅比较截取范围" : ""}',
+                    ),
+                    if (diff.added.isNotEmpty)
+                      FilterChip(
+                        label: const Text('仅看新增段落'),
+                        selected: changesOnly,
+                        onSelected: busy
+                            ? null
+                            : (v) => setState(() {
+                                changesOnly = v;
+                                selected.clear();
+                                result = null;
+                                limit = 12;
+                              }),
+                      ),
+                    if (diff.removed.isNotEmpty)
+                      ExpansionTile(
+                        title: const Text('旧版移除内容'),
+                        children: [
+                          for (final line in diff.removed.take(20)) Text(line),
+                          if (diff.removed.length > 20)
+                            const Text('仅列出前 20 段，可后退查看旧版快照。'),
+                        ],
+                      ),
+                  ],
+                ],
                 if (doc.tableWarning case final warning?)
                   Text('无法汇总，仍可阅读原文。$warning'),
                 if (doc.sheet case final sheet?)

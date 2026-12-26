@@ -23,8 +23,8 @@ enum PersonalAttachment {
     let ext = url.pathExtension.lowercased()
     let bound: Int
     if document {
-      guard ["txt", "md", "csv", "pdf", "html", "htm"].contains(ext) else { throw Failure.invalid }
-      bound = ext == "pdf" ? 8 * 1024 * 1024 : 512 * 1024
+      guard (["txt", "md", "csv", "pdf", "html", "htm"]+OfficeReader.formats).contains(ext) else { throw Failure.invalid }
+      bound = ext == "pdf" || OfficeReader.formats.contains(ext) ? 8 * 1024 * 1024 : 512 * 1024
     } else {
       bound = try vision && ["png","jpg","jpeg"].contains(ext) ? 16 * 1024 * 1024 : (extensionInput && ["csv", "ics", "md", "txt"].contains(ext) ? 32768 : limit(ext))
     }
@@ -61,7 +61,11 @@ enum PersonalAttachment {
   static func documentText(_ url: URL) throws -> (String, String) {
     let data = try read(url, document: true)
     let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-    if url.pathExtension.lowercased() == "pdf" {
+    let ext=url.pathExtension.lowercased()
+    if OfficeReader.formats.contains(ext) {
+      return (try OfficeReader.extract(data, ext:ext), digest)
+    }
+    if ext == "pdf" {
       guard let pdf = PDFDocument(data: data), !pdf.isEncrypted, pdf.allowsCopying,
             (1...80).contains(pdf.pageCount) else { throw Failure.invalid }
       var parts: [String] = []
@@ -144,7 +148,7 @@ enum PersonalAttachment {
     var total = 0
     for url in urls {
       let ext = url.pathExtension.lowercased()
-      guard ["pdf","md","txt","csv"].contains(ext) else { throw Failure.invalid }
+      guard (["pdf","md","txt","csv"]+OfficeReader.formats).contains(ext) else { throw Failure.invalid }
       let granted = url.startAccessingSecurityScopedResource()
       defer { if granted { url.stopAccessingSecurityScopedResource() } }
       let (text, digest) = try documentText(url)
@@ -215,7 +219,7 @@ final class PersonalAttachmentPicker {
     let vision = call.method == "selectVisionSnapshot"
     let extensionInput = call.method == "selectExtensionInput"
     if document || vision || call.method == "selectPersonalAttachment" || call.method == "selectLocalMedia" || extensionInput {
-      let allowed = document ? ["pdf","txt","md","csv","html","htm"] : vision ? ["png","jpg","jpeg"] : extensionInput ? ["csv", "ics", "md", "txt"] : ["txt", "png", "wav"]
+      let allowed = document ? ["pdf","txt","md","csv","html","htm"] + OfficeReader.formats : vision ? ["png","jpg","jpeg"] : extensionInput ? ["csv", "ics", "md", "txt"] : ["txt", "png", "wav"]
       guard let formats = call.arguments as? [String], !formats.isEmpty,
             formats.allSatisfy({ allowed.contains($0) }) else {
         result(FlutterError(code: "MEDIA_FORMAT", message: nil, details: nil))

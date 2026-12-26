@@ -33,6 +33,7 @@
 		A93B772011CC3D011A500A32 /* PersonalLoginURL.swift in Sources */ = {isa = PBXBuildFile; fileRef = A93B772011CC3D011A500A31 /* PersonalLoginURL.swift */; };
 		70D00AF45169E1AFB7936A02 /* PersonalAttachment.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70D00AF45169E1AFB7936A01 /* PersonalAttachment.swift */; };
 		73B00AF45169E1AFB7936A02 /* ResearchOffice.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73B00AF45169E1AFB7936A01 /* ResearchOffice.swift */; };
+		73C00AF45169E1AFB7936A02 /* OfficeReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73C00AF45169E1AFB7936A01 /* OfficeReader.swift */; };
 		70D00AF45169E1AFB7936B02 /* LocalImageText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70D00AF45169E1AFB7936B01 /* LocalImageText.swift */; };
 		A93B772011CC3D011A500A42 /* WorkerInspection.swift in Sources */ = {isa = PBXBuildFile; fileRef = A93B772011CC3D011A500A41 /* WorkerInspection.swift */; };
 		A93B772011CC3D011A500B72 /* ProjectToolInspection.swift in Sources */ = {isa = PBXBuildFile; fileRef = A93B772011CC3D011A500B71 /* ProjectToolInspection.swift */; };
@@ -87,6 +88,7 @@
 		A93B772011CC3D011A500A31 /* PersonalLoginURL.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonalLoginURL.swift; sourceTree = "<group>"; };
 		70D00AF45169E1AFB7936A01 /* PersonalAttachment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonalAttachment.swift; sourceTree = "<group>"; };
 		73B00AF45169E1AFB7936A01 /* ResearchOffice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResearchOffice.swift; sourceTree = "<group>"; };
+		73C00AF45169E1AFB7936A01 /* OfficeReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfficeReader.swift; sourceTree = "<group>"; };
 		70D00AF45169E1AFB7936B01 /* LocalImageText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalImageText.swift; sourceTree = "<group>"; };
 		A93B772011CC3D011A500A41 /* WorkerInspection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkerInspection.swift; sourceTree = "<group>"; };
 		A93B772011CC3D011A500B71 /* ProjectToolInspection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectToolInspection.swift; sourceTree = "<group>"; };
@@ -194,6 +196,7 @@
 				A93B772011CC3D011A500A31 /* PersonalLoginURL.swift */,
 				70D00AF45169E1AFB7936A01 /* PersonalAttachment.swift */,
 				73B00AF45169E1AFB7936A01 /* ResearchOffice.swift */,
+				73C00AF45169E1AFB7936A01 /* OfficeReader.swift */,
 				70D00AF45169E1AFB7936B01 /* LocalImageText.swift */,
 				A93B772011CC3D011A500A41 /* WorkerInspection.swift */,
 				A93B772011CC3D011A500B71 /* ProjectToolInspection.swift */,
@@ -415,6 +418,7 @@
 				A93B772011CC3D011A500A32 /* PersonalLoginURL.swift in Sources */,
 				70D00AF45169E1AFB7936A02 /* PersonalAttachment.swift in Sources */,
 				73B00AF45169E1AFB7936A02 /* ResearchOffice.swift in Sources */,
+				73C00AF45169E1AFB7936A02 /* OfficeReader.swift in Sources */,
 				70D00AF45169E1AFB7936B02 /* LocalImageText.swift in Sources */,
 				A93B772011CC3D011A500A42 /* WorkerInspection.swift in Sources */,
 				A93B772011CC3D011A500B72 /* ProjectToolInspection.swift in Sources */,

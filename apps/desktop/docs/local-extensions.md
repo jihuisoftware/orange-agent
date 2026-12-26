@@ -19,7 +19,7 @@ python3.12 -I -m venv "$scratch/sdk"
 "$scratch/sdk/bin/python" -I -m pip --isolated install --only-binary=:all: --no-cache-dir --index-url https://pypi.org/simple -r scripts/mcp-interop.requirements.txt
 python3.12 -B scripts/check-chat.py --extensions --sdk-python "$scratch/sdk/bin/python" \
   --runtime "$SERVER/.local/model-runtime" --model-host "$MODEL_HOST"
-swiftc -module-cache-path "$scratch/swift" apps/desktop/macos/Runner/PersonalAttachment.swift \
+swiftc -module-cache-path "$scratch/swift" apps/desktop/macos/Runner/{PersonalAttachment,OfficeReader}.swift \
   scripts/check-personal-attachment.swift -o "$scratch/files"
 "$scratch/files"
 ```

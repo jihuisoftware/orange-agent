@@ -69,6 +69,26 @@ class _Site extends ResearchClient {
 }
 
 void main() {
+  test('recheck keeps occurrence counts and refuses other destinations', () {
+    ReadingPage snapshot(String text, Uri url) => ReadingPage.snapshot(
+      name: 'fixture',
+      url: url,
+      text: text,
+      digest: 'a' * 64,
+    );
+    final before = snapshot('one\ntwo\none', base);
+    final after = snapshot('two\nthree\none', base);
+    final diff = ReadingDelta(before, after);
+    expect(diff.added, [1]);
+    expect(diff.removed, ['one']);
+    expect(
+      () => ReadingDelta(
+        before,
+        snapshot('other', Uri.parse('https://dart.dev/index.html')),
+      ),
+      throwsFormatException,
+    );
+  });
   test(
     'selected pages require fresh grants and never follow automatically',
     () async {
@@ -233,6 +253,7 @@ void main() {
   testWidgets(
     'reader requires per-address approval and clears the page on focus loss',
     (t) async {
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       final site = _Site();
       await t.pumpWidget(
         MaterialApp(
@@ -242,6 +263,7 @@ void main() {
               model: null,
               current: () => true,
               client: site,
+              now: t.binding.clock.now,
             ),
           ),
         ),
@@ -267,9 +289,28 @@ void main() {
       await tap('仅允许此次访问');
       expect(site.reads, 1);
       expect(find.textContaining('Prices start at'), findsOneWidget);
+      await tap('复查网页变化');
+      await tap('取消');
+      expect(site.reads, 1);
+      await tap('定时复查');
+      await tap('5 分钟后复查一次');
+      await tap('仅允许此次访问');
+      expect(find.textContaining('的单次复查'), findsOneWidget);
+      expect(t.binding.lifecycleState, AppLifecycleState.resumed);
+      await t.pump(const Duration(minutes: 5));
+      await t.pumpAndSettle();
+      expect(site.reads, 2);
+      expect(find.textContaining('新增 0 段'), findsOneWidget);
+      await t.pump(const Duration(minutes: 5));
+      expect(site.reads, 2);
+      await tap('定时复查');
+      await tap('5 分钟后复查一次');
+      await tap('仅允许此次访问');
       t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       await t.pump();
       expect(find.textContaining('Prices start at'), findsNothing);
+      await t.pump(const Duration(minutes: 5));
+      expect(site.reads, 2);
       t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await t.pumpWidget(const SizedBox.shrink());
     },

@@ -79,12 +79,43 @@ for ext,expected in [('docx','word/document.xml'),('xlsx','xl/worksheets/sheet1.
             assert len(cells)==18 and all(c.get('t')=='inlineStr' for c in cells)
             assert '=1+1' in ''.join(parts[expected].itertext())
         if ext=='pptx': assert 'ppt/slides/slide3.xml' in names
+        with zipfile.ZipFile('compressed.'+ext,'w',zipfile.ZIP_DEFLATED) as compact:
+            for n in z.namelist():
+                compact.writestr(n,z.read(n))
+with zipfile.ZipFile('example.xlsx','w',zipfile.ZIP_DEFLATED) as f:
+    f.writestr('xl/workbook.xml','<workbook xmlns:r="urn:rel"><sheets><sheet r:id="a" name="works"/><sheet r:id="b" name="Private" state="hidden"/></sheets></workbook>')
+    f.writestr('xl/_rels/workbook.xml.rels','<Relationships><Relationship Id="a" Type="urn:x/worksheet" Target="/xl/worksheets/sheet1.xml"/></Relationships>')
+    f.writestr('xl/sharedStrings.xml','<sst><si><t>Confidential</t></si><si><r><t>Orange</t></r><r><t>中文</t></r></si></sst>')
+    f.writestr('xl/worksheets/sheet1.xml','<worksheet><sheetData><row><c r="B2" t="s"><v>1</v></c><c r="C2"><f>private_formula()</f><v>777</v></c></row><row hidden="1"><c r="A3" t="s"><v>0</v></c></row></sheetData></worksheet>')
+for name,text in [('doctype','<!DOCTYPE w:document><w:document/>'),('empty','<invalid/>'),('limit','a'*4200000)]:
+    with zipfile.ZipFile(name+'.docx','w',zipfile.ZIP_DEFLATED) as f:
+        f.writestr('word/document.xml',text)
 print('PASS Word, Excel and PowerPoint ZIP integrity, XML, internal relationships, multipage slides and inert text')
 """#]
     inspect.currentDirectoryURL = folder
     try inspect.run()
     inspect.waitUntilExit()
     precondition(inspect.terminationStatus == 0)
+    let formats = OfficeReader.formats
+    for ext in formats {
+      let original = folder.appendingPathComponent("research."+ext)
+      let packed = folder.appendingPathComponent("compressed."+ext)
+      let (a,sha) = try PersonalAttachment.documentText(original)
+      let (b,shaB) = try PersonalAttachment.documentText(packed)
+      precondition(a == b && sha != shaB && a.contains("Orange & <demo>") && a.contains("report evidence"))
+      let truncated = try Data(contentsOf:packed).dropLast()
+      precondition((try? OfficeReader.extract(truncated,ext:ext)) == nil)
+    }
+    let inputs = formats.map { folder.appendingPathComponent("compressed."+$0) }
+    let batch = try PersonalAttachment.fileIndex(inputs)
+    precondition(batch.count == 3)
+    let (cells,_) = try PersonalAttachment.documentText(folder.appendingPathComponent("example.xlsx"))
+    precondition(cells.contains("B2 Orange中文") && cells.contains("[公式已省略]"))
+    precondition(!cells.contains("Confidential") && !cells.contains("private_formula") && !cells.contains("777"))
+    for label in ["doctype","empty","limit"] {
+      precondition((try? PersonalAttachment.documentText(folder.appendingPathComponent(label+".docx"))) == nil)
+    }
+    print("PASS stored + deflated Office round trips, batch, shared strings, hidden rows, formula exclusion and malformed input")
     print("PASS paginated report PDF, digest and no overwrite")
     let link = folder.appendingPathComponent("link.txt")
     try fm.createSymbolicLink(at: link, withDestinationURL: file)

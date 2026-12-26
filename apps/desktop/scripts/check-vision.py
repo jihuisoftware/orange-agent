@@ -35,12 +35,12 @@ def check(app,weights,live):
     scripts=app.parents[1]/'scripts'
     with tempfile.TemporaryDirectory(dir=app.parents[1]) as tmp:
         test=Path(tmp)/'input'
-        subprocess.run(['swiftc','-module-cache-path',str(Path(tmp)/'swift'),app/'macos/Runner/PersonalAttachment.swift',
+        subprocess.run(['swiftc','-module-cache-path',str(Path(tmp)/'swift'),app/'macos/Runner/PersonalAttachment.swift',app/'macos/Runner/OfficeReader.swift',
                         scripts/'check-vision-input.swift','-o',test],check=True,timeout=90)
         subprocess.run([test,page,excerpt,dest],check=True,timeout=20)
         ocr=Path(tmp)/'ocr'
         subprocess.run(['swiftc','-warnings-as-errors','-module-cache-path',str(Path(tmp)/'swift'),
-                        app/'macos/Runner/PersonalAttachment.swift',app/'macos/Runner/LocalImageText.swift',
+                        app/'macos/Runner/PersonalAttachment.swift',app/'macos/Runner/OfficeReader.swift',app/'macos/Runner/LocalImageText.swift',
                         scripts/'check-image-text.swift','-o',ocr],check=True,timeout=90)
         subprocess.run([ocr,'--bilingual',dest/'bilingual.png'],check=True,timeout=120)
 

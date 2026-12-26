@@ -372,3 +372,44 @@ Future<void> readSelection(
     receive(page);
   }
 }
+
+/// Compare occurrences, not just sets. A re-ordered paragraph is unchanged.
+class ReadingDelta {
+  final List<int> added;
+  final List<String> removed;
+  final bool partial;
+  const ReadingDelta._(this.added, this.removed, this.partial);
+
+  factory ReadingDelta(ReadingPage before, ReadingPage after) {
+    final url = before.url;
+    if (url == null || !permittedPage(url) || url != after.url) {
+      throw const FormatException('复查页面来源已变化。');
+    }
+    final counts = <String, int>{};
+    for (final text in before.blocks) {
+      counts[text] = (counts[text] ?? 0) + 1;
+    }
+    final added = <int>[];
+    for (final (i, text) in after.blocks.indexed) {
+      final n = counts[text] ?? 0;
+      if (n > 0) {
+        counts[text] = n - 1;
+      } else {
+        added.add(i);
+      }
+    }
+    final removed = <String>[];
+    for (final text in before.blocks) {
+      final n = counts[text] ?? 0;
+      if (n > 0) {
+        removed.add(text);
+        counts[text] = n - 1;
+      }
+    }
+    return ReadingDelta._(
+      List.unmodifiable(added),
+      List.unmodifiable(removed),
+      before.truncated || after.truncated,
+    );
+  }
+}
