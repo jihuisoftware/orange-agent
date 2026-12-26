@@ -13,6 +13,25 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 use uuid::Uuid;
 
+/// Ephemeral, local query vector for callers ranking already-authorized
+/// memory excerpts. It stores no source bytes or cross-workspace index.
+pub struct VectorQuery(vectors::Embedding);
+impl VectorQuery {
+    pub fn new(text: &str) -> Self {
+        Self(vectors::Embedding::new(text))
+    }
+
+    /// Quantized relevance for stable ranking. This is not a probability.
+    pub fn relevance(&self, candidate: &str) -> u16 {
+        let weight = self.0.similarity(&vectors::Embedding::new(candidate));
+        if weight < 0.13 {
+            0
+        } else {
+            (weight.clamp(0., 1.) * 1000.).round() as u16
+        }
+    }
+}
+
 const MAX_DOCS: usize = 32;
 const MAX_SOURCE: usize = 256 * 1024;
 const CHUNK_BYTES: usize = 1024;
@@ -462,12 +481,13 @@ impl Index {
             && old.identity == source.identity
         {
             if hybrid && old.vectors.is_none() {
-                old.vectors = Some(vectors::build(c, stop, &text)?);
+                old.vectors = Some(vectors::build(c, stop, &text, None)?);
             }
             return Ok(());
         }
         if hybrid {
-            source.vectors = Some(vectors::build(c, stop, &text)?);
+            let prior = self.sources.get(path).and_then(|s| s.vectors.as_deref());
+            source.vectors = Some(vectors::build(c, stop, &text, prior)?);
         }
         use rusqlite::OptionalExtension;
         let key = self.path_key(path);
@@ -1068,6 +1088,15 @@ mod tests {
             !grant.is_revoked(),
             "collection withdrawal should not revoke other workspace uses"
         );
+    }
+
+    #[test]
+    fn memory_vectors_use_the_same_threshold_normalization_and_concepts() {
+        let cue = VectorQuery::new("显存");
+        assert!(cue.relevance("Reduce VRAM usage") > cue.relevance("Meeting summary"));
+        assert_eq!(VectorQuery::new("GPU").relevance("notgpu"), 0);
+        assert_eq!(VectorQuery::new("Résumé").relevance("resume"), 1000);
+        assert_eq!(VectorQuery::new("the and").relevance("the and"), 0);
     }
 
     #[test]

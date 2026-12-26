@@ -7,7 +7,8 @@ type Id = (String, String, i64, i64);
 pub(super) struct Passage {
     start: i64,
     end: i64,
-    embedding: Embedding,
+    content: [u8; 32],
+    embedding: Arc<Embedding>,
 }
 pub(super) struct Embedding {
     values: Vec<(u64, f32)>,
@@ -58,7 +59,7 @@ impl Embedding {
             concepts: concepts::vector(&text.to_ascii_lowercase()),
         }
     }
-    fn similarity(&self, other: &Self) -> f32 {
+    pub(super) fn similarity(&self, other: &Self) -> f32 {
         let mut score = 0.;
         for &(k, w) in &self.values {
             if let Ok(i) = other.values.binary_search_by_key(&k, |v| v.0) {
@@ -82,14 +83,28 @@ pub(super) fn build(
     c: &KnowledgeCollection,
     stop: &AtomicBool,
     text: &str,
+    previous: Option<&[Passage]>,
 ) -> Result<Vec<Passage>, KnowledgeError> {
+    // Scope reuse to the current in-memory grant and file. Neither offsets
+    // nor hit IDs survive a revision. Deleted embeddings lose their final
+    // reference when the refreshed source replaces its predecessor.
+    let mut known = BTreeMap::new();
+    for prior in previous.unwrap_or_default() {
+        check_live(c, stop)?;
+        known.insert(prior.content, Arc::clone(&prior.embedding));
+    }
     chunks(text)
         .map(|(lo, hi, body)| {
             check_live(c, stop)?;
+            let content: [u8; 32] = Sha256::digest(body.as_bytes()).into();
+            let vector = known
+                .entry(content)
+                .or_insert_with(|| Arc::new(Embedding::new(body)));
             Ok(Passage {
                 start: lo as i64,
                 end: hi as i64,
-                embedding: Embedding::new(body),
+                content,
+                embedding: Arc::clone(vector),
             })
         })
         .collect()
@@ -137,6 +152,68 @@ pub(super) fn merge(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn moved_passages_reuse_vectors_but_never_reuse_authority() {
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path().join("documents");
+        let private = base.path().join("private");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(&private).unwrap();
+        let file = root.join("note.txt");
+        let block = |word: &str| format!("{word}{} ", "x".repeat(CHUNK_BYTES - word.len() - 1));
+        let first = block("cobalt ");
+        let second = block("orange ");
+        std::fs::write(&file, format!("{first}{second}")).unwrap();
+        let grant = WorkspaceGrant::open("owner", "grant", "policy", &root, &[private]).unwrap();
+        let docs =
+            KnowledgeCollection::open(grant.clone(), "notes", vec!["note.txt".into()]).unwrap();
+        let lookup = || {
+            docs.search_hybrid(
+                "owner",
+                grant.environment(),
+                "policy",
+                Search {
+                    collection_id: "notes".into(),
+                    query: "cobalt".into(),
+                    path: None,
+                    limit: Some(2),
+                },
+                |response| match response {
+                    KnowledgeResult::KnowledgeSearch { hits, .. } => hits,
+                    _ => panic!("search expected"),
+                },
+            )
+        };
+        let original = lookup().await.unwrap().remove(0);
+        let cached = |n: usize| {
+            let index = docs.index.lock().unwrap();
+            Arc::downgrade(&index.sources["note.txt"].vectors.as_ref().unwrap()[n].embedding)
+        };
+        let unchanged = cached(0);
+        let removed = cached(1);
+        std::fs::write(&file, format!("{}{first}", block("violet "))).unwrap();
+        let moved = lookup().await.unwrap().remove(0);
+        assert_eq!(moved.start_byte, CHUNK_BYTES.to_string());
+        assert_ne!(original.hit_id, moved.hit_id);
+        assert!(unchanged.ptr_eq(&cached(1)));
+        assert!(removed.upgrade().is_none());
+        let old = KnowledgeRequest::KnowledgeRead(Read {
+            collection_id: "notes".into(),
+            hit_id: original.hit_id,
+            expected_sha256: original.source_sha256,
+            start_byte: None,
+            end_byte: None,
+        });
+        assert!(
+            docs.execute("owner", grant.environment(), "policy", old, |r| r)
+                .await
+                .is_err()
+        );
+        docs.withdraw().await.unwrap();
+        assert!(unchanged.upgrade().is_none());
+        assert!(lookup().await.is_err());
+    }
+
     #[test]
     fn vector_matches_related_terms_and_respects_word_boundaries() {
         assert!(concepts::GROUPS.len() <= 64);
