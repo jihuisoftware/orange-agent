@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'studio_routing.dart';
+import 'daemon_receipts.dart';
 import 'personal_identity.dart' show PersonalExcerpt;
 
 import 'src/rust/api/host.dart';
@@ -25,12 +26,14 @@ class DaemonClient extends StatefulWidget {
     super.key,
     required this.profile,
     this.call = _request,
+    this.receiptDirectory,
     this.standalone = true,
     this.workbench,
   });
   final bool standalone;
   final PersonalExcerpt? Function(bool includeSelection)? workbench;
   final String profile;
+  final Future<String> Function()? receiptDirectory;
   final DaemonCall call;
   @override
   State<DaemonClient> createState() => _Client();
@@ -49,7 +52,9 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
   int attempts = 0;
   String localState = 'absent';
   String? modelInstance;
-  ({String instance, String ticket, String? job})? pending;
+  DaemonReceipts? receipts;
+  bool receiptFailure = false;
+  ({String? instance, String? ticket, String? job, String? marker})? pending;
   bool checking = false;
   String? answerJob;
   bool busy = false,
@@ -179,10 +184,12 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
   @override
   void didUpdateWidget(covariant DaemonClient oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.profile != oldWidget.profile) {
+    if (widget.profile != oldWidget.profile ||
+        widget.receiptDirectory != oldWidget.receiptDirectory) {
       ++epoch;
       reconnect?.cancel();
       pending = null;
+      receipts = null;
       forgetSource();
       draft.clear();
       limit = 256;
@@ -283,17 +290,61 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
     }
     // Across daemon incarnations, only the reserved id is compared locally.
     // Never present the old confirmation token to a replacement process.
-    final reserved = pending?.job;
-    if (!busy && reserved != null && jobs.any((j) => j['id'] == reserved)) {
-      found(reserved);
+    if (!busy) matchReservation();
+  }
+
+  void restoreMarker() {
+    if (pending != null) return;
+    final tag = receipts?.pending();
+    if (tag != null) {
+      pending = (instance: null, ticket: null, job: null, marker: tag);
+    }
+  }
+
+  bool matchReservation() {
+    final record = pending;
+    if (record == null) return false;
+    for (final row in jobs) {
+      final id = row['id'];
+      if (id is! String || id.isEmpty) continue;
+      if (record.job != null
+          ? id == record.job
+          : record.marker != null &&
+                receipts?.matches(record.marker!, id) == true) {
+        found(id);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void settle({required bool clearDraft}) {
+    final tag = pending?.marker;
+    if (tag != null) {
+      try {
+        receipts!.clear(tag);
+      } catch (_) {
+        receiptFailure = true;
+        clearReview();
+        return;
+      }
+    }
+    pending = null;
+    if (clearDraft) {
+      forgetSource();
+      draft.clear();
+    }
+    clearReview();
+    try {
+      restoreMarker();
+    } catch (_) {
+      receiptFailure = true;
     }
   }
 
   void found(String job) {
-    pending = null;
-    forgetSource();
-    draft.clear();
-    clearReview();
+    // A restored marker never owns a new draft in this process.
+    settle(clearDraft: pending?.ticket != null);
     notice = '已找回原任务 $job，没有重复提交。';
   }
 
@@ -302,13 +353,11 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
   Future<void> reconcile(int n) async {
     final record = pending;
     if (record == null || checking || !current(n)) return;
-    if (record.job case final job?) {
-      if (jobs.any((j) => j['id'] == job)) {
-        setState(() => found(job));
-        return;
-      }
+    if (matchReservation()) {
+      setState(() {});
+      return;
     }
-    if (record.instance != instance) return;
+    if (record.ticket == null || record.instance != instance) return;
     setState(() => checking = true);
     try {
       final frame = await request({
@@ -348,8 +397,20 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
       target = null;
       models = [];
       jobs = [];
+      receiptFailure = false;
     });
     try {
+      if (widget.receiptDirectory case final directory?) {
+        try {
+          final root = await directory();
+          if (!current(n)) return;
+          receipts = DaemonReceipts(root, widget.profile);
+          restoreMarker();
+        } catch (_) {
+          if (!current(n)) return;
+          receiptFailure = true;
+        }
+      }
       var reply = await request({'op': 'status'}, n);
       if (!current(n)) return;
       setState(() {
@@ -408,7 +469,7 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
       setState(() => notice = ModelNeed.privateNotice);
       return;
     }
-    if (pending != null &&
+    if ((pending != null || receiptFailure) &&
         const {
           'confirm',
           'preview',
@@ -455,10 +516,23 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
             review!['text'] != draft.text.trim()) {
           return;
         }
+        final job = review!['job'] as String?;
+        String? tag;
+        if (widget.receiptDirectory != null) {
+          try {
+            tag = receipts!.reserve(job!);
+          } catch (_) {
+            clearReview();
+            receiptFailure = true;
+            notice = '无法保存核对标记或已有提交待核对。本次未提交，请重新连接。';
+            return;
+          }
+        }
         pending = (
           instance: instance!,
           ticket: cmd['ticket'] as String,
-          job: review!['job'] as String?,
+          job: job,
+          marker: tag,
         );
       }
       final response = await request(cmd, n);
@@ -481,6 +555,7 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
               v['text'] != draft.text.trim() ||
               v['limit'] != limit ||
               v['codex'] != codex ||
+              (widget.receiptDirectory != null && v['job'] == null) ||
               (v['job'] != null &&
                   (v['job'] is! String || (v['job'] as String).isEmpty)) ||
               v['ticket'] is! String) {
@@ -527,10 +602,7 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
               (pending?.job != null && pending!.job != v['job'])) {
             throw StateError('missing receipt');
           }
-          pending = null;
-          forgetSource();
-          draft.clear();
-          clearReview();
+          settle(clearDraft: true);
           notice = '已加入后台队列。关闭客户端不会取消已提交的请求。';
         case 'answer':
           if (v['job'] != cmd['job'] || v['answer'] is! String) {
@@ -595,7 +667,11 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
         context: context,
         builder: (ctx) => AlertDialog(
           title: const Text('断开独立服务？'),
-          content: const Text('草稿和待核对提示会清除，已接收的任务仍会继续。'),
+          content: Text(
+            pending?.marker == null
+                ? '草稿和本次核对提示会清除，已接收的任务仍会继续。'
+                : '草稿会清除。下次连接同一资料目录时会核对原任务，已接收的任务仍会继续。',
+          ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
@@ -650,12 +726,16 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
                     ),
                     const Text('退出窗口后，已提交任务继续执行。'),
                     if (notice != null) Text(notice!),
+                    if (receiptFailure)
+                      const Text('无法核对客户端资料目录，已暂停新提交。请检查后重新连接。'),
                     if (busy) const LinearProgressIndicator(),
                     if (instance != null) ...[
                       if (pending != null && !busy) ...[
                         const Text('上次提交结果待核对，请先查看原任务。不会自动重发。'),
                         if (pending!.job case final id?)
-                          SelectableText('原任务编号 $id'),
+                          SelectableText('原任务编号 $id')
+                        else if (pending!.marker != null)
+                          const Text('上次关闭前未收到回执。正在用本机标记比对任务列表，暂未找到不代表提交失败。'),
                         Wrap(
                           children: [
                             if (pending!.instance == instance)
@@ -666,13 +746,13 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
                                 child: const Text('核对原提交'),
                               ),
                             TextButton(
-                              onPressed: checking
+                              onPressed: checking || receiptFailure
                                   ? null
                                   : () => setState(() {
-                                      pending = null;
-                                      forgetSource();
-                                      draft.clear();
-                                      notice = '已清除此处草稿，原任务如已接收仍会继续。';
+                                      settle(clearDraft: true);
+                                      if (!receiptFailure) {
+                                        notice = '已清除此处草稿，原任务如已接收仍会继续。';
+                                      }
                                     }),
                               child: const Text('清除草稿并结束核对'),
                             ),
@@ -756,7 +836,8 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
                         ),
                       if (target != null &&
                           review == null &&
-                          pending == null) ...[
+                          pending == null &&
+                          !receiptFailure) ...[
                         if (widget.workbench != null &&
                             draft.text.isEmpty &&
                             !widget.standalone)
@@ -855,6 +936,10 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
                           '${modelName(r["name"] as String)} · ${r["codex"] == true ? "Codex" : "Orange"} · 最多 ${r["limit"]} tokens',
                         ),
                         SelectableText(r['text'] as String),
+                        if (widget.receiptDirectory != null && !renewing)
+                          const Text(
+                            '批准后客户端暂存任务编号的摘要，收到回执即清除。可在重开后核对，不保存正文或授权票据。',
+                          ),
                         if (imported != null && !renewing)
                           const Text('批准后独立后台将保存此副本。原工作台输入保留，不会在工作台重复执行。'),
                         Text(

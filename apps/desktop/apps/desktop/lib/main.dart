@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import 'src/rust/api/host.dart';
 import 'src/rust/api/gateway.dart' show probePackagedCodex;
@@ -10,29 +9,9 @@ import 'src/rust/frb_generated.dart';
 import 'local_agent_shell.dart';
 import 'personal_navigation.dart';
 import 'desktop_connection.dart';
+import 'application_data.dart';
 import 'daemon_client.dart';
 import 'first_run_guide.dart';
-
-Future<String> applicationDataDirectory() async {
-  if (Platform.isMacOS) {
-    final path = await const MethodChannel('orange_agent/platform')
-        .invokeMethod<String>('applicationSupportDirectory');
-    if (path == null || path.isEmpty) {
-      throw StateError('DATA_DIRECTORY_UNAVAILABLE');
-    }
-    return path;
-  }
-  final base = Platform.isWindows
-      ? Platform.environment['LOCALAPPDATA']
-      : Platform.environment['XDG_DATA_HOME'] ??
-            (Platform.environment['HOME'] == null
-                ? null
-                : '${Platform.environment['HOME']}/.local/share');
-  if (base == null || base.isEmpty) {
-    throw StateError('DATA_DIRECTORY_UNAVAILABLE');
-  }
-  return '$base${Platform.pathSeparator}OrangeAgent';
-}
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -86,7 +65,10 @@ Future<void> main() async {
       MaterialApp(
         debugShowCheckedModeBanner: false,
         theme: ThemeData(colorSchemeSeed: Colors.deepOrange),
-        home: DaemonClient(profile: profile),
+        home: DaemonClient(
+          profile: profile,
+          receiptDirectory: applicationDataDirectory,
+        ),
       ),
     );
     return;

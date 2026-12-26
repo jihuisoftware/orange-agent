@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/daemon_client.dart';
+import 'package:orange_desktop/daemon_receipts.dart';
 
 class Service {
   final requests = <String>[];
@@ -79,12 +81,21 @@ class Service {
 }
 
 void main() {
-  Future<void> show(WidgetTester t, Service s) async {
+  Future<void> show(
+    WidgetTester t,
+    Service s, {
+    Directory? root,
+    String profile = 'test-profile',
+  }) async {
     await t.binding.setSurfaceSize(const Size(900, 920));
     addTearDown(() => t.binding.setSurfaceSize(null));
     await t.pumpWidget(
       MaterialApp(
-        home: DaemonClient(profile: 'test-profile', call: s.call),
+        home: DaemonClient(
+          profile: profile,
+          call: s.call,
+          receiptDirectory: root == null ? null : () async => root.path,
+        ),
       ),
     );
     await t.pumpAndSettle();
@@ -104,6 +115,63 @@ void main() {
     await t.tap(find.text('仅批准这次后台执行'));
     await t.pumpAndSettle();
   }
+
+  testWidgets(
+    'lost confirmation survives a closed client without retaining an approval or switching profiles',
+    (t) async {
+      final base = Directory.systemTemp.createTempSync('oa-receipt-');
+      addTearDown(() => base.deleteSync(recursive: true));
+      final service = Service()
+        ..hasReceipt = false
+        ..carryJob = true;
+      await show(t, service, root: base);
+      await submit(t);
+      expect(service.requests.where((op) => op == 'confirm'), hasLength(1));
+      await t.pumpWidget(const SizedBox());
+      final marker = base.listSync(recursive: true).whereType<File>().single;
+      expect(marker.lengthSync(), 0);
+      expect(
+        marker.uri.pathSegments.last,
+        matches(RegExp(r'^[0-9a-f]{64}\.[0-9a-f]{64}$')),
+      );
+      expect(DaemonReceipts(base.path, 'different').pending(), isNull);
+      service.instance = 'service-two';
+      await show(t, service, root: base, profile: 'different');
+      expect(find.textContaining('已找回原任务'), findsNothing);
+      expect(marker.existsSync(), isTrue);
+      await t.pumpWidget(const SizedBox());
+      service.instance = 'service-three';
+      await show(t, service, root: base);
+      expect(find.textContaining('上次关闭前未收到回执'), findsOneWidget);
+      expect(find.text('核对原提交'), findsNothing);
+      expect(find.text('hello'), findsNothing);
+      await t.pumpWidget(const SizedBox());
+      service.instance = 'service-two';
+      await show(t, service, root: base);
+      expect(find.textContaining('已找回原任务 job-one'), findsOneWidget);
+      expect(marker.existsSync(), isFalse);
+      expect(service.requests.where((op) => op == 'confirm'), hasLength(1));
+      expect(service.requests.where((op) => op == 'receipt'), hasLength(1));
+      await t.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'a conflicting marker appearing after connect stops confirmation',
+    (t) async {
+      final base = Directory.systemTemp.createTempSync('oa-collision-');
+      addTearDown(() => base.deleteSync(recursive: true));
+      final service = Service()..carryJob = true;
+      final records = DaemonReceipts(base.path, 'test-profile');
+      await show(t, service, root: base);
+      final existing = records.reserve('different-job');
+      await submit(t);
+      expect(service.requests, isNot(contains('confirm')));
+      expect(records.pending(), existing);
+      expect(find.textContaining('已暂停新提交'), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+    },
+  );
 
   testWidgets('read-only reconnect uses backoff and stops when disposed', (
     t,

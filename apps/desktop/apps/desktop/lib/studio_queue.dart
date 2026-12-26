@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'daemon_client.dart';
+import 'application_data.dart';
 import 'personal_identity.dart' show PersonalExcerpt;
 
 import 'owned_model.dart';
@@ -253,6 +254,7 @@ class _StudioQueueDialogState extends State<StudioQueueDialog> {
       final route = MaterialPageRoute<void>(
         builder: (_) => DaemonClient(
           profile: profile,
+          receiptDirectory: applicationDataDirectory,
           standalone: false,
           workbench: widget.workbench,
         ),
