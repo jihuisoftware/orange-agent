@@ -85,12 +85,36 @@ void main() {
       expect(view.state, 'offered');
       expect(view.relay, startsWith('http://127.0.0.1:'));
       final direct = Platform.environment['ORANGE_LINK_DIRECT'] == '1';
+      final adaptive = Platform.environment['ORANGE_LINK_ADAPTIVE'] == '1';
+      expect(view.adaptiveNode != null, adaptive);
+      expect(view.adaptiveCaller != null, adaptive);
+      expect(view.observedPath, isNull);
       expect(view.directNode != null, direct);
       expect(view.directCaller != null, direct);
       expect(view.directActive, isFalse);
+      Future<void> denied(Future<node.NetworkLink> call, String code) =>
+          expectLater(
+            call,
+            throwsA(
+              isA<host.BridgeError>().having((e) => e.code, 'code', code),
+            ),
+          );
       signal('reviewed', true);
       await wait('cut');
-      final activated = await node.activateReviewedLink(
+      await denied(
+        node.activateReviewedLinkV2(
+          handle: h,
+          peer: peer,
+          requestId: view.requestId,
+          bindingId: view.bindingId!,
+          reviewDigest: view.reviewDigest!,
+          allowCandidateExchange: !adaptive,
+          confirmed: true,
+        ),
+        'OWNED_CHANGED',
+      );
+      final activated = await node.activateReviewedLinkV2(
+        allowCandidateExchange: adaptive,
         handle: h,
         peer: peer,
         requestId: view.requestId,
@@ -100,6 +124,13 @@ void main() {
       );
       expect(activated.state, 'active');
       expect(activated.directActive, isFalse);
+      if (adaptive) {
+        final snapshot = await node.readOwnedLink(handle: h, peer: peer);
+        expect(snapshot?.observedPath, anyOf('direct', 'relay'));
+        debugPrint(
+          'NETWORK_ADAPTIVE selected=${snapshot?.observedPath} paired=true',
+        );
+      }
       Future<node.NetworkLink> choose(
         node.NetworkLink snapshot,
         bool value, {
@@ -112,13 +143,6 @@ void main() {
         direct: value,
         confirmed: confirmed,
       );
-      Future<void> denied(Future<node.NetworkLink> call, String code) =>
-          expectLater(
-            call,
-            throwsA(
-              isA<host.BridgeError>().having((e) => e.code, 'code', code),
-            ),
-          );
       if (direct) {
         await denied(
           choose(activated, true, confirmed: false),

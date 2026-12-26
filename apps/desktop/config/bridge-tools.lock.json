@@ -508,7 +508,7 @@
         "readOwnedLink",
         "requestOwnedLink",
         "refreshOwnedLink",
-        "activateReviewedLink",
+        "activateReviewedLinkV2",
         "selectOwnedPath",
         "withdrawOwnedLink",
         "confirmOwnedWithdrawal",

@@ -169,6 +169,13 @@ impl Record {
                 .and_then(|r| r.direct.as_ref())
                 .map(|d| d.node.to_string()),
             direct_active: self.choice.is_some_and(|p| p.direct),
+            adaptive_caller: route
+                .and_then(|r| r.adaptive.as_ref())
+                .map(|a| a.caller.to_string()),
+            adaptive_node: route
+                .and_then(|r| r.adaptive.as_ref())
+                .map(|a| a.node.to_string()),
+            observed_path: None,
             relay: route.map(|r| r.relay.clone()),
             coordinator: route.map(|r| r.coordinator.clone()),
             binding_id: route.map(|r| r.binding.id.clone()),
@@ -306,18 +313,33 @@ impl PathKey {
         })
         .await?;
         if let Some(entry) = idle {
-            // The cached network is always the relay-only control endpoint.
+            // An adaptive data socket is not needed to withdraw an approval.
             // Submit the revocation on the same authenticated connection while
             // it is fresh. Re-dialing with the same caller identity can race
             // the prior relay registration as its transport shuts down.
-            if matches!(usage, Use::Call(_) | Use::Withdraw) && entry.matches(self) {
+            if entry.matches(self)
+                && (matches!(usage, Use::Call(_))
+                    || (matches!(usage, Use::Withdraw) && self.route.adaptive.is_none()))
+            {
                 return Ok(entry.net);
             }
             entry.net.close().await;
         }
-        let ep = Network::relay_only(self.key.clone(), Role::Caller, &self.route.relay)
-            .await
-            .map_err(transport_error)?;
+        let ep = match (&self.route.adaptive, usage) {
+            (Some(pair), Use::Call(_)) => {
+                Network::adaptive(
+                    self.key.clone(),
+                    Role::Caller,
+                    &self.route.relay,
+                    pair.caller,
+                    &self.route.coordinator,
+                    &self.route.binding.node,
+                )
+                .await
+            }
+            _ => Network::relay_only(self.key.clone(), Role::Caller, &self.route.relay).await,
+        }
+        .map_err(transport_error)?;
         // The handshake can take seconds. Re-check before sending any request.
         let requested = self.clone();
         if let Err(e) = local(handle, move |h| requested.check(h, usage)).await {
@@ -468,7 +490,20 @@ pub(crate) async fn current(handle: String, peer: String) -> Result<Option<Netwo
     local(&handle, move |h| {
         let c = db(h)?;
         check_peer(&c, &peer)?;
-        Ok(record(&c, &peer)?.map(|r| r.view()))
+        let Some(row) = record(&c, &peer)? else {
+            return Ok(None);
+        };
+        let mut view = row.view();
+        if view.state == "active" && view.adaptive_node.is_some() {
+            let path = row.path()?;
+            view.observed_path = h
+                .owned_endpoint
+                .as_ref()
+                .filter(|cached| cached.matches(&path))
+                .and_then(|cache| cache.net.selected_data_path())
+                .map(str::to_owned);
+        }
+        Ok(Some(view))
     })
     .await
 }
@@ -597,6 +632,7 @@ pub(crate) async fn activate(
     request: String,
     binding: String,
     digest: String,
+    allow_candidate_exchange: bool,
     confirmed: bool,
 ) -> Result<NetworkLink> {
     if !confirmed {
@@ -613,7 +649,9 @@ pub(crate) async fn activate(
             return Err(changed());
         }
         let path = r.path()?;
-        if path.route.binding.id != binding {
+        if path.route.binding.id != binding
+            || path.route.adaptive.is_some() != allow_candidate_exchange
+        {
             return Err(changed());
         }
         c.execute(

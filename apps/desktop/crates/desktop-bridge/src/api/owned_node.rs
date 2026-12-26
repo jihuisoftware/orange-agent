@@ -517,6 +517,9 @@ pub struct NetworkLink {
     pub direct_caller: Option<String>,
     pub direct_node: Option<String>,
     pub direct_active: bool,
+    pub adaptive_caller: Option<String>,
+    pub adaptive_node: Option<String>,
+    pub observed_path: Option<String>,
     pub binding_id: Option<String>,
     pub review_digest: Option<String>,
 }
@@ -536,12 +539,13 @@ pub async fn request_owned_link(
 pub async fn refresh_owned_link(handle: String, peer: String) -> Result<NetworkLink, BridgeError> {
     node::network::refresh(handle, peer).await
 }
-pub async fn activate_reviewed_link(
+pub async fn activate_reviewed_link_v2(
     handle: String,
     peer: String,
     request_id: String,
     binding_id: String,
     review_digest: String,
+    allow_candidate_exchange: bool,
     confirmed: bool,
 ) -> Result<NetworkLink, BridgeError> {
     node::network::activate(
@@ -550,6 +554,7 @@ pub async fn activate_reviewed_link(
         request_id,
         binding_id,
         review_digest,
+        allow_candidate_exchange,
         confirmed,
     )
     .await

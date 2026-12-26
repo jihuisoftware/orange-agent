@@ -49,6 +49,10 @@ pub const DIRECT_PORT: &str = "private-direct-port-v1";
 pub struct Route {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direct: Option<DirectPair>,
+    /// Explicit mutual consent to peer candidate exchange. These are local
+    /// interface bindings, not remote destinations or a relay-only fallback.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adaptive: Option<DirectPair>,
     pub relay: String,
     pub coordinator: String,
     pub binding: Binding,
@@ -57,6 +61,14 @@ impl Route {
     pub fn valid(&self, request: &Registration, node: &str) -> bool {
         request.valid()
             && self.direct.as_ref().is_none_or(DirectPair::valid)
+            && self.adaptive.as_ref().is_none_or(|pair| {
+                self.direct.is_none()
+                    && (pair.valid()
+                        || (pair.caller == pair.node
+                            && pair.caller.is_private()
+                            && !matches!(pair.caller.octets()[3], 0 | 255)))
+                    && (pair.caller.is_loopback() || self.relay.starts_with("https://"))
+            })
             && self.binding.valid()
             && self.binding.node == node
             && self.binding.caller == request.caller

@@ -217,7 +217,9 @@ impl State {
                 .map_err(code)?;
                 let (path, pin) = match link {
                     Some(l) if l.state == "active" => {
-                        let label = if l.direct_active {
+                        let label = if l.adaptive_node.is_some() {
+                            "自动直连或指定中继"
+                        } else if l.direct_active {
                             "私网直连"
                         } else {
                             "指定中继"
@@ -232,6 +234,8 @@ impl State {
                                 &id,
                                 &relay,
                                 l.direct_node.as_deref().unwrap_or(""),
+                                l.adaptive_node.as_deref().unwrap_or(""),
+                                l.adaptive_caller.as_deref().unwrap_or(""),
                             ]),
                         )
                     }

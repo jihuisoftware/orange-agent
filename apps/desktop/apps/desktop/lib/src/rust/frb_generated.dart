@@ -95,7 +95,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 946537431;
+  int get rustContentHash => 810305799;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -129,12 +129,13 @@ abstract class RustLibApi extends BaseApi {
     required String activationId,
   });
 
-  Future<NetworkLink> crateApiOwnedNodeActivateReviewedLink({
+  Future<NetworkLink> crateApiOwnedNodeActivateReviewedLinkV2({
     required String handle,
     required String peer,
     required String requestId,
     required String bindingId,
     required String reviewDigest,
+    required bool allowCandidateExchange,
     required bool confirmed,
   });
 
@@ -2925,12 +2926,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<NetworkLink> crateApiOwnedNodeActivateReviewedLink({
+  Future<NetworkLink> crateApiOwnedNodeActivateReviewedLinkV2({
     required String handle,
     required String peer,
     required String requestId,
     required String bindingId,
     required String reviewDigest,
+    required bool allowCandidateExchange,
     required bool confirmed,
   }) {
     return handler.executeNormal(
@@ -2942,6 +2944,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(requestId, serializer);
           sse_encode_String(bindingId, serializer);
           sse_encode_String(reviewDigest, serializer);
+          sse_encode_bool(allowCandidateExchange, serializer);
           sse_encode_bool(confirmed, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
@@ -2954,13 +2957,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_network_link,
           decodeErrorData: sse_decode_bridge_error,
         ),
-        constMeta: kCrateApiOwnedNodeActivateReviewedLinkConstMeta,
+        constMeta: kCrateApiOwnedNodeActivateReviewedLinkV2ConstMeta,
         argValues: [
           handle,
           peer,
           requestId,
           bindingId,
           reviewDigest,
+          allowCandidateExchange,
           confirmed,
         ],
         apiImpl: this,
@@ -2968,15 +2972,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     );
   }
 
-  TaskConstMeta get kCrateApiOwnedNodeActivateReviewedLinkConstMeta =>
+  TaskConstMeta get kCrateApiOwnedNodeActivateReviewedLinkV2ConstMeta =>
       const TaskConstMeta(
-        debugName: "activate_reviewed_link",
+        debugName: "activate_reviewed_link_v2",
         argNames: [
           "handle",
           "peer",
           "requestId",
           "bindingId",
           "reviewDigest",
+          "allowCandidateExchange",
           "confirmed",
         ],
       );
@@ -22244,8 +22249,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   NetworkLink dco_decode_network_link(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 12)
-      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
+    if (arr.length != 15)
+      throw Exception('unexpected arr length: expect 15 but see ${arr.length}');
     return NetworkLink(
       peer: dco_decode_String(arr[0]),
       requestId: dco_decode_String(arr[1]),
@@ -22257,8 +22262,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       directCaller: dco_decode_opt_String(arr[7]),
       directNode: dco_decode_opt_String(arr[8]),
       directActive: dco_decode_bool(arr[9]),
-      bindingId: dco_decode_opt_String(arr[10]),
-      reviewDigest: dco_decode_opt_String(arr[11]),
+      adaptiveCaller: dco_decode_opt_String(arr[10]),
+      adaptiveNode: dco_decode_opt_String(arr[11]),
+      observedPath: dco_decode_opt_String(arr[12]),
+      bindingId: dco_decode_opt_String(arr[13]),
+      reviewDigest: dco_decode_opt_String(arr[14]),
     );
   }
 
@@ -28893,6 +28901,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_directCaller = sse_decode_opt_String(deserializer);
     var var_directNode = sse_decode_opt_String(deserializer);
     var var_directActive = sse_decode_bool(deserializer);
+    var var_adaptiveCaller = sse_decode_opt_String(deserializer);
+    var var_adaptiveNode = sse_decode_opt_String(deserializer);
+    var var_observedPath = sse_decode_opt_String(deserializer);
     var var_bindingId = sse_decode_opt_String(deserializer);
     var var_reviewDigest = sse_decode_opt_String(deserializer);
     return NetworkLink(
@@ -28906,6 +28917,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       directCaller: var_directCaller,
       directNode: var_directNode,
       directActive: var_directActive,
+      adaptiveCaller: var_adaptiveCaller,
+      adaptiveNode: var_adaptiveNode,
+      observedPath: var_observedPath,
       bindingId: var_bindingId,
       reviewDigest: var_reviewDigest,
     );
@@ -35598,6 +35612,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.directCaller, serializer);
     sse_encode_opt_String(self.directNode, serializer);
     sse_encode_bool(self.directActive, serializer);
+    sse_encode_opt_String(self.adaptiveCaller, serializer);
+    sse_encode_opt_String(self.adaptiveNode, serializer);
+    sse_encode_opt_String(self.observedPath, serializer);
     sse_encode_opt_String(self.bindingId, serializer);
     sse_encode_opt_String(self.reviewDigest, serializer);
   }

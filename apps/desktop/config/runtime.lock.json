@@ -334,7 +334,7 @@
     "core/protocol/tests/pricing_units.rs": "c17270067ebeb44747ef2c484eef159421ab6268e330328c6535ee0ceee2e7de",
     "core/protocol/tests/worker_wire_vectors.rs": "65f77ea48443b9f86933afae7c75618b9b79746394739ec892d929be5afda0c5"
   },
-  "origin_commit": "bca2d7202ed5d4e9f7be130ec072adcee3f20f1f",
+  "origin_commit": "281ae404756a25c571bcc1a9558b208b91b4db1e",
   "schema": "orange-workspace-runtime-v1",
   "version": "0.1.0"
 }

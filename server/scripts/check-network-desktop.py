@@ -56,7 +56,7 @@ def bootstrap(endpoint):
         assert probe.connect_ex(server.server_address)!=0
 
 
-def exercise(base,runtime,bins,desktop,bridge,direct,outage,receipt):
+def exercise(base,runtime,bins,desktop,bridge,direct,outage,receipt,adaptive=False):
     worker=bins/'orange-personal-node'
     ctl=bins/'network-coordinator'
     owner,authority=base/'provider',base/'control'
@@ -81,6 +81,7 @@ def exercise(base,runtime,bins,desktop,bridge,direct,outage,receipt):
         return json.loads(path.read_bytes())
     env=dict(os.environ,ORANGE_LINK_TRIAL=str(base),ORANGE_LINK_LIB=str(bridge),ORANGE_LINK_OUTAGE="1" if outage else "0")
     env["ORANGE_LINK_DIRECT"]="1" if direct else "0"
+    env["ORANGE_LINK_ADAPTIVE"]="1" if adaptive else "0"
     env["ORANGE_LINK_RECEIPT"]="1" if receipt else "0"
     sdk=json.loads((desktop/'config/flutter.lock.json').read_bytes())
     flutter=desktop/'.local/toolchains'/('flutter-'+sdk['version'])/'flutter/bin/flutter'
@@ -103,8 +104,8 @@ def exercise(base,runtime,bins,desktop,bridge,direct,outage,receipt):
                     managed=stack.enter_context(serving(ctl,'managed',authority,binding,'360',with_process=True))
                     url,process=managed
                     route=dict(coordinator=coordinator,relay=url,binding=json.loads(binding.read_bytes()))
-                    if direct:
-                        route["direct"]=dict(caller="127.0.0.1",node="127.0.0.1")
+                    if direct or adaptive:
+                        route["adaptive" if adaptive else "direct"]=dict(caller="127.0.0.1",node="127.0.0.1")
                     pending=base/'pending.json'
                     exported=admin('network-export',request['id'])
                     assert exported==record and exported['state']=='pending'
@@ -126,12 +127,19 @@ def exercise(base,runtime,bins,desktop,bridge,direct,outage,receipt):
                     pending.write_bytes(wire(dict(exported,node=request['caller'])))
                     rejected(url)
                     pending.write_bytes(wire(exported))
-                    ips=['127.0.0.1','127.0.0.1'] if direct else []
+                    ips=['127.0.0.1','127.0.0.1'] if direct or adaptive else []
+                    if adaptive:
+                        ips.insert(0,'--adaptive')
+                        rejected(url,'--adaptive','0.0.0.0','127.0.0.1')
+                        rejected(url,'--adaptive','10.0.0.2','10.0.0.3')
                     approval=json.loads(subprocess.check_output([*offer_args,url,*ips],timeout=8))
                     assert approval==dict(registration=registration,route=route)
                     print('NETWORK_OFFER pending=true tls_rendered=true expired=denied wrong_node=denied invalid_route=denied',flush=True)
                     (owner/f"network-{request['id']}.json").write_bytes(wire(approval))
-                    assert admin('network-approve',request['id'])['approved']==request['id']
+                    if adaptive:
+                        denied=subprocess.run([worker,'--control',owner,'network-approve',request['id']],capture_output=True,timeout=10)
+                        assert denied.returncode!=0 and not denied.stdout
+                    assert admin('network-approve-adaptive' if adaptive else 'network-approve',request['id'])['approved']==request['id']
                     signal_ui('approved',True)
                     read('reviewed')
                 signal_ui('cut',True)
@@ -197,13 +205,14 @@ def exercise(base,runtime,bins,desktop,bridge,direct,outage,receipt):
                       'revoked=true live=false permits=0',flush=True)
                 assert admin('status')['peers']==[request['peer']]
                 totals=admin('network-status')['path_totals']
-                assert totals['direct_submit']==int(direct) and totals['relay_submit']==int(not direct),totals
-                assert totals['relay_get']>=1 and (totals['direct_get']>0)==direct,totals
+                assert totals['direct_submit']==int(direct) and totals['relay_submit']==int(not direct and not adaptive),totals
+                assert totals['adaptive_submit']==int(adaptive) and (totals['adaptive_get']>0)==adaptive,totals
+                assert (totals['relay_get']>0)==(not adaptive) and (totals['direct_get']>0)==direct,totals
                 print('NETWORK_NATIVE_PATHS',json.dumps(totals,sort_keys=True),flush=True)
                 admin('revoke',request['peer'])
             with sqlite3.connect((owner/'node.sqlite').as_uri()+'?mode=ro',uri=True) as db:
                 assert db.execute('SELECT id,state,answer FROM tasks').fetchall()==[(job,'deleted',None)]
-            print(f'NETWORK_DESKTOP native=true bootstrap_removed=true relay_only={str(not direct).lower()} restart=true jobs=1 revoked=true lost_route_retry={str(outage).lower()} retained=0',flush=True)
+            print(f'NETWORK_DESKTOP native=true bootstrap_removed=true relay_only={str(not direct and not adaptive).lower()} adaptive={str(adaptive).lower()} restart=true jobs=1 revoked=true lost_route_retry={str(outage).lower()} retained=0',flush=True)
         finally:
             if ui.poll() is None:
                 os.killpg(ui.pid,signal.SIGTERM)
@@ -221,7 +230,9 @@ if __name__=='__main__':
     mode.add_argument('--offline-receipt',action='store_true',help='Verify durable withdrawal without a live relay')
     mode.add_argument('--online-withdrawal',action='store_true',
                         help='Require a first-attempt withdrawal while the relay stays healthy')
-    parser.add_argument('--direct',action='store_true',help='Private localhost UDP submit, relay recovery, direct read')
+    transport=parser.add_mutually_exclusive_group()
+    transport.add_argument('--adaptive',action='store_true',help='Jointly approved automatic QUIC route on loopback')
+    transport.add_argument('--direct',action='store_true',help='Private localhost UDP submit, relay recovery, direct read')
     parser.add_argument('--bin',type=Path,default=ROOT/'target/debug')
     opts=parser.parse_args()
     runtime=opts.runtime.resolve(strict=True)
@@ -231,4 +242,4 @@ if __name__=='__main__':
     os.umask(0o077)
     with weight_slot(runtime/(owned['MODEL']+'.gguf'),lock),tempfile.TemporaryDirectory(
             dir='/private/tmp' if Path('/private/tmp').is_dir() else '/tmp',prefix='oa-link-ui-') as temp:
-        exercise(Path(temp),runtime,opts.bin.resolve(strict=True),opts.desktop.resolve(strict=True),opts.bridge.resolve(strict=True),opts.direct,not opts.online_withdrawal,opts.offline_receipt)
+        exercise(Path(temp),runtime,opts.bin.resolve(strict=True),opts.desktop.resolve(strict=True),opts.bridge.resolve(strict=True),opts.direct,not opts.online_withdrawal,opts.offline_receipt,opts.adaptive)

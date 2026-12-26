@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 946537431;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 810305799;
 
 // Section: executor
 
@@ -182,7 +182,7 @@ fn wire__crate__api__schedules__activate_local_summary_impl(
         },
     )
 }
-fn wire__crate__api__owned_node__activate_reviewed_link_impl(
+fn wire__crate__api__owned_node__activate_reviewed_link_v2_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -190,7 +190,7 @@ fn wire__crate__api__owned_node__activate_reviewed_link_impl(
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "activate_reviewed_link",
+            debug_name: "activate_reviewed_link_v2",
             port: Some(port_),
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
@@ -209,17 +209,19 @@ fn wire__crate__api__owned_node__activate_reviewed_link_impl(
             let api_request_id = <String>::sse_decode(&mut deserializer);
             let api_binding_id = <String>::sse_decode(&mut deserializer);
             let api_review_digest = <String>::sse_decode(&mut deserializer);
+            let api_allow_candidate_exchange = <bool>::sse_decode(&mut deserializer);
             let api_confirmed = <bool>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, crate::api::host::BridgeError>(
                     (move || async move {
-                        let output_ok = crate::api::owned_node::activate_reviewed_link(
+                        let output_ok = crate::api::owned_node::activate_reviewed_link_v2(
                             api_handle,
                             api_peer,
                             api_request_id,
                             api_binding_id,
                             api_review_digest,
+                            api_allow_candidate_exchange,
                             api_confirmed,
                         )
                         .await?;
@@ -21913,6 +21915,9 @@ impl SseDecode for crate::api::owned_node::NetworkLink {
         let mut var_directCaller = <Option<String>>::sse_decode(deserializer);
         let mut var_directNode = <Option<String>>::sse_decode(deserializer);
         let mut var_directActive = <bool>::sse_decode(deserializer);
+        let mut var_adaptiveCaller = <Option<String>>::sse_decode(deserializer);
+        let mut var_adaptiveNode = <Option<String>>::sse_decode(deserializer);
+        let mut var_observedPath = <Option<String>>::sse_decode(deserializer);
         let mut var_bindingId = <Option<String>>::sse_decode(deserializer);
         let mut var_reviewDigest = <Option<String>>::sse_decode(deserializer);
         return crate::api::owned_node::NetworkLink {
@@ -21926,6 +21931,9 @@ impl SseDecode for crate::api::owned_node::NetworkLink {
             direct_caller: var_directCaller,
             direct_node: var_directNode,
             direct_active: var_directActive,
+            adaptive_caller: var_adaptiveCaller,
+            adaptive_node: var_adaptiveNode,
+            observed_path: var_observedPath,
             binding_id: var_bindingId,
             review_digest: var_reviewDigest,
         };
@@ -25510,7 +25518,7 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        4 => wire__crate__api__owned_node__activate_reviewed_link_impl(
+        4 => wire__crate__api__owned_node__activate_reviewed_link_v2_impl(
             port,
             ptr,
             rust_vec_len,
@@ -29889,6 +29897,9 @@ impl flutter_rust_bridge::IntoDart for crate::api::owned_node::NetworkLink {
             self.direct_caller.into_into_dart().into_dart(),
             self.direct_node.into_into_dart().into_dart(),
             self.direct_active.into_into_dart().into_dart(),
+            self.adaptive_caller.into_into_dart().into_dart(),
+            self.adaptive_node.into_into_dart().into_dart(),
+            self.observed_path.into_into_dart().into_dart(),
             self.binding_id.into_into_dart().into_dart(),
             self.review_digest.into_into_dart().into_dart(),
         ]
@@ -35766,6 +35777,9 @@ impl SseEncode for crate::api::owned_node::NetworkLink {
         <Option<String>>::sse_encode(self.direct_caller, serializer);
         <Option<String>>::sse_encode(self.direct_node, serializer);
         <bool>::sse_encode(self.direct_active, serializer);
+        <Option<String>>::sse_encode(self.adaptive_caller, serializer);
+        <Option<String>>::sse_encode(self.adaptive_node, serializer);
+        <Option<String>>::sse_encode(self.observed_path, serializer);
         <Option<String>>::sse_encode(self.binding_id, serializer);
         <Option<String>>::sse_encode(self.review_digest, serializer);
     }

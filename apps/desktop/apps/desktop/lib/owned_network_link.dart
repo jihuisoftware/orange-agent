@@ -144,7 +144,8 @@ class _Link extends State<OwnedNetworkLink> {
             message = '已通过原配对核对。';
           case 'activate':
             final b = before!;
-            await activateReviewedLink(
+            await activateReviewedLinkV2(
+              allowCandidateExchange: b.adaptiveNode != null,
               handle: handle,
               peer: peer,
               requestId: b.requestId,
@@ -152,7 +153,7 @@ class _Link extends State<OwnedNetworkLink> {
               reviewDigest: b.reviewDigest!,
               confirmed: true,
             );
-            message = '已通过中继核对原设备身份。可在项目与会话中选择模型。';
+            message = '已核对原设备身份。可在项目与会话中选择模型。';
           case 'direct':
           case 'relay':
             final b = before!;
@@ -209,6 +210,12 @@ class _Link extends State<OwnedNetworkLink> {
       key: const ValueKey('owned-network'),
       title: const Text('Orange Network · 跨网实验'),
       subtitle: Text(switch (link?.state) {
+        'active' when link?.adaptiveNode != null =>
+          switch (link?.observedPath) {
+            'direct' => '自动选路 · 最近连接为直连',
+            'relay' => '自动选路 · 最近连接为中继',
+            _ => '自动选路 · 直连或指定中继',
+          },
         'active' => link!.directActive ? '单条推理使用私网直连' : '单条推理使用指定中继',
         'revoking' => '已阻断，撤销待核对',
         'requesting' || 'pending' => '等待机主确认',
@@ -235,12 +242,25 @@ class _Link extends State<OwnedNetworkLink> {
           if (link.node != null) SelectableText('节点公钥 ${link.node}'),
           if (link.relay != null)
             SelectableText('中继 ${link.relay}\n协调器 ${link.coordinator}'),
+          if (link.adaptiveNode != null) ...[
+            SelectableText(
+              '本机接口 ${link.adaptiveCaller} · 设备接口 ${link.adaptiveNode}',
+            ),
+            const Text('自动选路会向已配对设备提供网络候选地址，双方可能看到对方的公网 IP。只在本次授权的直连与指定中继间切换。'),
+            if (link.state == 'active')
+              TextButton(
+                onPressed: widget.busy ? null : _read,
+                child: const Text('查看最近连接'),
+              ),
+          ],
           if (link.directNode != null)
             SelectableText('可选私网直连　${link.directCaller} → ${link.directNode}'),
         ],
         if (_confirm != null) ...[
           Text(switch (_confirm) {
             'register' => '确认向这台已配对设备登记本机？',
+            'activate' when link?.adaptiveNode != null =>
+              '请核对设备公钥、协调器、中继和本地接口。确认允许双方交换地址并自动选择传输路径？切换连接不会重新提交任务。',
             'activate' => '请从可信渠道逐项核对中继和公钥。启用后单条任务只使用该中继，连接失败不自动改走局域网。',
             'direct' => '请核对两端私网地址。单条推理内容将直接发送给此节点，授权仍经指定中继。连接失败不会自动改用中继。切换会清除待确认操作，不会重发已有任务。',
             'relay' => '后续单条推理和结果查询改经指定中继。切换会清除待确认操作，不会重发已有任务。',
@@ -254,7 +274,8 @@ class _Link extends State<OwnedNetworkLink> {
                 child: const Text('取消'),
               ),
               button(_confirm!, switch (_confirm) {
-                'activate' => '核对无误，启用中继',
+                'activate' =>
+                  link?.adaptiveNode != null ? '同意交换地址并启用自动选路' : '核对无误，启用中继',
                 'register' => '确认登记',
                 'direct' => '核对无误，切换直连',
                 'relay' => '切换到指定中继',
@@ -279,7 +300,10 @@ class _Link extends State<OwnedNetworkLink> {
                 if ((link.state == 'offered' || link.state == 'activating') &&
                     link.bindingId != null &&
                     link.reviewDigest != null)
-                  button('activate', '使用指定中继'),
+                  button(
+                    'activate',
+                    link.adaptiveNode != null ? '核对自动选路' : '使用指定中继',
+                  ),
                 if (link.state == 'revoking' && link.relay != null)
                   TextButton(
                     key: const ValueKey('link-receipt'),

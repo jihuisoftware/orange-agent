@@ -494,19 +494,21 @@ Future<NetworkLink> refreshOwnedLink({
   peer: peer,
 );
 
-Future<NetworkLink> activateReviewedLink({
+Future<NetworkLink> activateReviewedLinkV2({
   required String handle,
   required String peer,
   required String requestId,
   required String bindingId,
   required String reviewDigest,
+  required bool allowCandidateExchange,
   required bool confirmed,
-}) => RustLib.instance.api.crateApiOwnedNodeActivateReviewedLink(
+}) => RustLib.instance.api.crateApiOwnedNodeActivateReviewedLinkV2(
   handle: handle,
   peer: peer,
   requestId: requestId,
   bindingId: bindingId,
   reviewDigest: reviewDigest,
+  allowCandidateExchange: allowCandidateExchange,
   confirmed: confirmed,
 );
 
@@ -561,6 +563,9 @@ class NetworkLink {
   final String? directCaller;
   final String? directNode;
   final bool directActive;
+  final String? adaptiveCaller;
+  final String? adaptiveNode;
+  final String? observedPath;
   final String? bindingId;
   final String? reviewDigest;
 
@@ -575,6 +580,9 @@ class NetworkLink {
     this.directCaller,
     this.directNode,
     required this.directActive,
+    this.adaptiveCaller,
+    this.adaptiveNode,
+    this.observedPath,
     this.bindingId,
     this.reviewDigest,
   });
@@ -591,6 +599,9 @@ class NetworkLink {
       directCaller.hashCode ^
       directNode.hashCode ^
       directActive.hashCode ^
+      adaptiveCaller.hashCode ^
+      adaptiveNode.hashCode ^
+      observedPath.hashCode ^
       bindingId.hashCode ^
       reviewDigest.hashCode;
 
@@ -609,6 +620,9 @@ class NetworkLink {
           directCaller == other.directCaller &&
           directNode == other.directNode &&
           directActive == other.directActive &&
+          adaptiveCaller == other.adaptiveCaller &&
+          adaptiveNode == other.adaptiveNode &&
+          observedPath == other.observedPath &&
           bindingId == other.bindingId &&
           reviewDigest == other.reviewDigest;
 }
