@@ -136,6 +136,55 @@ class StudioPanelState extends State<StudioPanel> {
     }
   }
 
+  Future<void> recoverSession(SessionRecovery item) async {
+    final project = c.project;
+    bool current() =>
+        mounted &&
+        !c.hidden &&
+        !_dispatching &&
+        !c.busy &&
+        project != null &&
+        !project.locked &&
+        c.project == project &&
+        project.id == item.head.projectId &&
+        !item.head.archived;
+    if (!current()) return;
+    switch (item.state) {
+      case 'review':
+        final generation = c.generation;
+        await queue.refresh();
+        if (!mounted || !current() || !c.live(generation)) return;
+        final job = queue.jobs
+            .where(
+              (j) =>
+                  j.id == item.jobId &&
+                  j.session == item.head.id &&
+                  j.project == item.head.projectId &&
+                  j.device == item.device &&
+                  needsQueueReview(j),
+            )
+            .firstOrNull;
+        if (job == null) {
+          ScaffoldMessenger.maybeOf(context)
+              ?.showSnackBar(const SnackBar(content: Text('队列状态已变化，请重新核对。')));
+          return;
+        }
+        await reviewPausedJob(context, queue, job);
+      case 'queued' || 'running' || 'paused' || 'stopping':
+        await openQueue();
+      case 'device_pending' || 'unknown' || 'draft':
+        if (!await leave() || !current()) return;
+        cleanEditor();
+        clearSearch();
+        setState(() {
+          showList = false;
+          activity = false;
+          choosing = false;
+        });
+        await c.open(item.head.id, expected: item.head);
+    }
+  }
+
   Future<void> openQueue() async {
     if (!mounted || c.hidden || c.busy || _dispatching) return;
     unawaited(queue.refresh());
@@ -1664,6 +1713,7 @@ class StudioPanelState extends State<StudioPanel> {
               ? null
               : projectInputFor(c.projectId, c.room, draft.text);
           Widget details() => StudioActivity(
+            onRecoverSession: (item) => unawaited(recoverSession(item)),
             workspace: scopes
                 .where((w) => w.workspaceId == c.project?.workspaceId)
                 .firstOrNull,

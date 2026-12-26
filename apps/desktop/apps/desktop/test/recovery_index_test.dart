@@ -20,6 +20,7 @@ class Journal implements RustLibApi {
     expect(revision, 'r');
     if (locked) throw StateError('revoked');
     return StudioRecovery(
+      sessions: const [],
       goals: const [],
       missions: const [],
       runs: const [

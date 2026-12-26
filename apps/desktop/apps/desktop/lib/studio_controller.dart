@@ -371,9 +371,15 @@ class StudioController extends ChangeNotifier {
     archived = value;
     sessions = const [];
   });
-  Future<void> open(String id) => _run((n) async {
+  Future<void> open(String id, {SessionHead? expected}) => _run((n) async {
     final value = await openStudioSession(handle: handle, id: id);
-    if (live(n) && value.head.projectId == projectId) room = value;
+    if (!live(n) || value.head.projectId != projectId) return;
+    if (expected != null && value.head != expected) {
+      notice = '会话已变化，请重新核对。';
+      return;
+    }
+    if (expected != null) archived = false;
+    room = value;
   });
   Future<void> newSession() => _run((n) async {
     final value = await createStudioSession(

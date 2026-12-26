@@ -17,6 +17,7 @@ class RecoveryIndex extends StatefulWidget {
     required this.handle,
     required this.project,
     required this.current,
+    this.session,
     this.goal,
     this.mission,
     this.run,
@@ -26,6 +27,7 @@ class RecoveryIndex extends StatefulWidget {
   final String handle;
   final StudioProject project;
   final bool Function() current;
+  final ValueChanged<SessionRecovery>? session;
   final ValueChanged<GoalSummary>? goal;
   final ValueChanged<MissionSummary>? mission;
   final ValueChanged<RunSummary>? run;
@@ -40,6 +42,7 @@ class _IndexState extends State<RecoveryIndex> with WidgetsBindingObserver {
   bool loading = false;
   Timer? expiry;
   int epoch = 0;
+  bool showAllSessions = false;
   @override
   void initState() {
     super.initState();
@@ -58,6 +61,7 @@ class _IndexState extends State<RecoveryIndex> with WidgetsBindingObserver {
     expiry?.cancel();
     ++epoch;
     rows = null;
+    showAllSessions = false;
     loading = false;
     notice = null;
   }
@@ -123,6 +127,21 @@ class _IndexState extends State<RecoveryIndex> with WidgetsBindingObserver {
     }
   }
 
+  String sessionStatus(SessionRecovery entry) {
+    final state = switch (entry.state) {
+      'review' => '排队授权已过期，核对后可重新批准',
+      'device_pending' => '设备结果未确认，可回到原会话查询',
+      'unknown' => '结果未确认，回到原会话核对',
+      'queued' => '等待调度，查看队列',
+      'running' => '执行中，查看进度',
+      'stopping' => '正在停止，等待结果',
+      'paused' => '已暂停，查看队列',
+      'draft' => '继续编辑草稿',
+      _ => '请核对原记录',
+    };
+    return '第 ${entry.head.turnCount + 1} 轮 · ${entry.device ? "自有设备 · " : ""}$state';
+  }
+
   Widget row(
     String title,
     String status,
@@ -160,6 +179,24 @@ class _IndexState extends State<RecoveryIndex> with WidgetsBindingObserver {
         if (notice != null) Text(notice!),
         if (data != null) ...[
           const Text('只核对进度。打开后仍需确认权限与下一步，不会重发请求。'),
+          for (final item in data.sessions.take(
+            showAllSessions ? data.sessions.length : 5,
+          ))
+            row(
+              '会话 · ${item.head.title}',
+              sessionStatus(item),
+              (r) => r.sessions.contains(item),
+              widget.session == null ? null : () => widget.session!(item),
+            ),
+          if (data.sessions.length > 5)
+            TextButton(
+              onPressed: loading
+                  ? null
+                  : () => setState(() => showAllSessions = !showAllSessions),
+              child: Text(
+                showAllSessions ? '收起会话' : '显示全部 ${data.sessions.length} 个会话',
+              ),
+            ),
           if (data.batch case final b?)
             row(
               '项目修复 · ${b.completed}/${b.total} 步',
@@ -195,11 +232,12 @@ class _IndexState extends State<RecoveryIndex> with WidgetsBindingObserver {
               (r) => r.missions.contains(m),
               widget.mission == null ? null : () => widget.mission!(m),
             ),
-          if (data.goals.isEmpty &&
+          if (data.sessions.isEmpty &&
+              data.goals.isEmpty &&
               data.batch == null &&
               data.missions.isEmpty &&
               data.runs.isEmpty)
-            const Text('暂无已绑定目标、待继续的协作或关联工作区任务。'),
+            const Text('暂无待继续的草稿、任务或协作。'),
         ],
       ],
     );

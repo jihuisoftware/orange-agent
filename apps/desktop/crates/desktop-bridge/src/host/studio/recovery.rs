@@ -13,6 +13,41 @@ fn exists(c: &Connection, table: &str) -> Result<bool> {
     .map_err(storage)
 }
 
+// Read metadata without calling the mutable queue recovery or retrieving a
+// prompt. Active jobs have one unique row per session, including unknowns.
+fn sessions(host: &Host, c: &Connection, project: &str) -> Result<Vec<SessionRecovery>> {
+    let sql=format!("WITH visible AS ({HEAD} WHERE project=?1 AND archived=0)
+        SELECT v.*,j.id,j.lane,d.task,
+          CASE
+            WHEN j.phase IN ('running','stopping') AND j.owner=?2 THEN j.phase
+            WHEN d.task IS NOT NULL THEN 'device_pending'
+            WHEN j.request IS NOT NULL OR s.pending IS NOT NULL OR j.phase='unknown' THEN 'unknown'
+            WHEN j.phase IN ('queued','paused') AND (j.owner<>?2 OR j.expires<=?3) THEN 'review'
+            WHEN j.phase IN ('queued','paused') THEN j.phase
+            ELSE 'draft'
+          END AS state
+        FROM visible v JOIN studio_sessions_v1 s ON s.id=v.id
+        LEFT JOIN studio_jobs_v1 j ON j.session=s.id AND j.phase IN ('queued','paused','running','stopping','unknown')
+        LEFT JOIN studio_device_pending_v1 d ON d.session=s.id AND d.task=s.pending
+        WHERE j.id IS NOT NULL OR s.pending IS NOT NULL OR trim(s.draft)<>''
+        ORDER BY s.pending IS NOT NULL DESC,j.id IS NOT NULL DESC,s.pinned DESC,s.updated DESC,s.rowid DESC");
+    let mut q = c.prepare(&sql).map_err(storage)?;
+    let rows = q
+        .query_map(params![project, queue::owner(host), runs::now()?], |r| {
+            Ok(SessionRecovery {
+                head: head(r)?,
+                job_id: r.get(10)?,
+                device: r
+                    .get::<_, Option<String>>(11)?
+                    .is_some_and(|lane| lane != "local")
+                    || r.get::<_, Option<String>>(12)?.is_some(),
+                state: r.get(13)?,
+            })
+        })
+        .map_err(storage)?;
+    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(storage)
+}
+
 pub(crate) async fn inspect(handle: String, id: String, rev: String) -> Result<StudioRecovery> {
     crate::actor::call(handle.clone(),move|registry,_|{
         let host=registry.current(&handle)?;
@@ -46,7 +81,7 @@ pub(crate) async fn inspect(handle: String, id: String, rev: String) -> Result<S
                 }
             }
         }
-        let mut result=StudioRecovery{goals:targets,missions,runs:vec![],batch:None};
+        let mut result=StudioRecovery{sessions:sessions(host,&c,&id)?,goals:targets,missions,runs:vec![],batch:None};
         if let Some(ws)=workspace{
             let grant=guard.as_ref().ok_or_else(changed)?;
             #[cfg(target_os="macos")]

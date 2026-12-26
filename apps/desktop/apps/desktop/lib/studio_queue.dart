@@ -7,10 +7,43 @@ import 'package:flutter/services.dart';
 import 'daemon_client.dart';
 
 import 'owned_model.dart';
+import 'queue_renewal.dart';
 import 'src/rust/api/studio.dart';
-import 'src/rust/api/host.dart' show watchHostActivity, controlHostDispatch;
+import 'src/rust/api/host.dart'
+    show BridgeError, watchHostActivity, controlHostDispatch;
 
 const workingPhases = {'queued', 'running', 'stopping', 'paused'};
+bool needsQueueReview(StudioJob job) =>
+    job.phase == 'paused' && job.issue == 'APPROVAL_EXPIRED';
+
+Future<void> reviewPausedJob(
+  BuildContext context,
+  StudioQueue queue,
+  StudioJob job,
+) async {
+  bool current() =>
+      queue._live && queue.jobs.contains(job) && needsQueueReview(job);
+  if (!current()) return;
+  final approved = await showDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => QueueRenewalDialog(
+      handle: queue.handle,
+      job: job,
+      current: current,
+      refresh: queue.refresh,
+    ),
+  );
+  await queue.refresh();
+  if (approved == true && context.mounted && queue._live) {
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text(queue.dispatchPaused ? '原任务已重新排队，全局调度仍暂停。' : '原任务已重新排队。'),
+      ),
+    );
+  }
+}
+
 String jobPhase(StudioJob job) => switch (job.phase) {
   'queued' => job.after == null ? '排队中' : '等待调度',
   'running' => '执行中',
@@ -128,6 +161,11 @@ class StudioQueue extends ChangeNotifier {
         if (frame.reset ||
             rendering ||
             frame.activeJobs > 0 ||
+            jobs.any(
+              (j) =>
+                  j.phase == 'queued' ||
+                  (j.phase == 'paused' && !needsQueueReview(j)),
+            ) ||
             frame.events.any(
               (e) => e.kind.startsWith('job_') || e.kind == 'queue_changed',
             )) {
@@ -153,7 +191,11 @@ class StudioQueue extends ChangeNotifier {
     try {
       await controlStudioJob(handle: handle, id: job.id, action: action);
       await refresh();
-    } catch (_) {
+    } catch (error) {
+      if (error is BridgeError && error.code == 'STUDIO_QUEUE_REVIEW') {
+        await refresh();
+        return;
+      }
       if (_live) {
         issue = '无法执行该操作。请刷新，或打开原会话核对。';
         notifyListeners();
@@ -299,8 +341,7 @@ class _StudioQueueDialogState extends State<StudioQueueDialog> {
                       final j = visible[index];
                       final waiting =
                           j.phase == 'queued' || j.phase == 'paused';
-                      final expired =
-                          j.phase == 'paused' && j.issue == 'APPROVAL_EXPIRED';
+                      final expired = needsQueueReview(j);
                       final closeable = const {
                         'done',
                         'failed',
@@ -309,6 +350,7 @@ class _StudioQueueDialogState extends State<StudioQueueDialog> {
                       final actions = <String, String>{
                         if (j.phase == 'queued') 'pause': '暂停排队',
                         if (j.phase == 'paused' && !expired) 'resume': '继续排队',
+                        if (expired) 'review': '核对并重新批准',
                         if (waiting && !expired)
                           (j.priority ? 'normal' : 'prioritize'): j.priority
                               ? '取消优先'
@@ -346,7 +388,7 @@ class _StudioQueueDialogState extends State<StudioQueueDialog> {
                             '${jobPhase(j)} · ${j.codex ? "Codex · " : ""}$source · 上限 ${j.outputLimit} tokens',
                             if (j.after case final parent?)
                               '前置任务 · ${queue.jobs.where((v) => v.id == parent).firstOrNull?.title ?? "已移除"}',
-                            if (expired) '请先移出队列，再回原会话核对后提交。',
+                            if (expired) '授权已过期，点此核对原内容后可重新批准。',
                             if (j.phase == 'unknown') '打开原会话核对，未自动重发。',
                             if (j.phase == 'failed' && j.issue != null)
                               j.issue!,
@@ -359,7 +401,9 @@ class _StudioQueueDialogState extends State<StudioQueueDialog> {
                             ? null
                             : PopupMenuButton<String>(
                                 tooltip: '管理后台任务',
-                                onSelected: (v) => queue.control(j, v),
+                                onSelected: (v) => v == 'review'
+                                    ? reviewPausedJob(context, queue, j)
+                                    : queue.control(j, v),
                                 itemBuilder: (_) => [
                                   for (final a in actions.entries)
                                     PopupMenuItem(
@@ -368,13 +412,15 @@ class _StudioQueueDialogState extends State<StudioQueueDialog> {
                                     ),
                                 ],
                               ),
-                        onTap: () => Navigator.pop(context, j),
+                        onTap: expired
+                            ? () => reviewPausedJob(context, queue, j)
+                            : () => Navigator.pop(context, j),
                       );
                     },
                   ),
                 ),
               const Text(
-                '点任务查看原会话。退出应用会中断执行，重开后不会自动重发。',
+                '点已过期任务可重新核对，其他任务打开原会话。退出后不会自动重发。',
                 style: TextStyle(fontSize: 12),
               ),
             ],

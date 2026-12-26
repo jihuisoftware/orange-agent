@@ -11,7 +11,7 @@ import 'owned_node.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<StudioSession> checkpointStudioEditor({
   required String handle,
@@ -430,6 +430,30 @@ Future<String> searchStudioReferences({
   term: term,
 );
 
+Future<QueueRenewal> reviewQueueRenewal({
+  required String handle,
+  required String id,
+}) => RustLib.instance.api.crateApiStudioReviewQueueRenewal(
+  handle: handle,
+  id: id,
+);
+
+Future<void> discardQueueRenewal({
+  required String handle,
+  required String ticket,
+}) => RustLib.instance.api.crateApiStudioDiscardQueueRenewal(
+  handle: handle,
+  ticket: ticket,
+);
+
+Future<void> approveQueueRenewal({
+  required String handle,
+  required String ticket,
+}) => RustLib.instance.api.crateApiStudioApproveQueueRenewal(
+  handle: handle,
+  ticket: ticket,
+);
+
 Future<String> enqueueStudioJobV2({
   required String handle,
   required String id,
@@ -468,6 +492,98 @@ Future<void> controlStudioJob({
 /// Run at most one ready job. The native journal arbitrates concurrent callers.
 Future<bool> advanceStudioQueue({required String handle}) =>
     RustLib.instance.api.crateApiStudioAdvanceStudioQueue(handle: handle);
+
+/// Volatile preview of an expired, never-dispatched queue entry.
+class QueueRenewal {
+  final String ticket;
+  final String expiresUnix;
+  final String id;
+  final String project;
+  final String session;
+  final String revision;
+  final String title;
+  final int ordinal;
+  final String input;
+  final String model;
+  final String destination;
+  final bool device;
+  final bool codex;
+  final String protocol;
+  final int outputLimit;
+  final Uint32List history;
+  final bool priority;
+  final String? after;
+  final String? parentTitle;
+
+  const QueueRenewal({
+    required this.ticket,
+    required this.expiresUnix,
+    required this.id,
+    required this.project,
+    required this.session,
+    required this.revision,
+    required this.title,
+    required this.ordinal,
+    required this.input,
+    required this.model,
+    required this.destination,
+    required this.device,
+    required this.codex,
+    required this.protocol,
+    required this.outputLimit,
+    required this.history,
+    required this.priority,
+    this.after,
+    this.parentTitle,
+  });
+
+  @override
+  int get hashCode =>
+      ticket.hashCode ^
+      expiresUnix.hashCode ^
+      id.hashCode ^
+      project.hashCode ^
+      session.hashCode ^
+      revision.hashCode ^
+      title.hashCode ^
+      ordinal.hashCode ^
+      input.hashCode ^
+      model.hashCode ^
+      destination.hashCode ^
+      device.hashCode ^
+      codex.hashCode ^
+      protocol.hashCode ^
+      outputLimit.hashCode ^
+      history.hashCode ^
+      priority.hashCode ^
+      after.hashCode ^
+      parentTitle.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is QueueRenewal &&
+          runtimeType == other.runtimeType &&
+          ticket == other.ticket &&
+          expiresUnix == other.expiresUnix &&
+          id == other.id &&
+          project == other.project &&
+          session == other.session &&
+          revision == other.revision &&
+          title == other.title &&
+          ordinal == other.ordinal &&
+          input == other.input &&
+          model == other.model &&
+          destination == other.destination &&
+          device == other.device &&
+          codex == other.codex &&
+          protocol == other.protocol &&
+          outputLimit == other.outputLimit &&
+          history == other.history &&
+          priority == other.priority &&
+          after == other.after &&
+          parentTitle == other.parentTitle;
+}
 
 class RepairProgress {
   final String revision;
@@ -561,6 +677,34 @@ class SessionHead {
           turnCount == other.turnCount &&
           hasDraft == other.hasDraft &&
           unconfirmed == other.unconfirmed;
+}
+
+class SessionRecovery {
+  final SessionHead head;
+  final String state;
+  final String? jobId;
+  final bool device;
+
+  const SessionRecovery({
+    required this.head,
+    required this.state,
+    this.jobId,
+    required this.device,
+  });
+
+  @override
+  int get hashCode =>
+      head.hashCode ^ state.hashCode ^ jobId.hashCode ^ device.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SessionRecovery &&
+          runtimeType == other.runtimeType &&
+          head == other.head &&
+          state == other.state &&
+          jobId == other.jobId &&
+          device == other.device;
 }
 
 class StudioAttachment {
@@ -947,12 +1091,14 @@ class StudioProject {
 /// Derived on demand from the original journals. Contains no prompt,
 /// generated answer, approval or grant. Never claims or dispatches work.
 class StudioRecovery {
+  final List<SessionRecovery> sessions;
   final List<GoalSummary> goals;
   final List<MissionSummary> missions;
   final List<RunSummary> runs;
   final RepairProgress? batch;
 
   const StudioRecovery({
+    required this.sessions,
     required this.goals,
     required this.missions,
     required this.runs,
@@ -961,13 +1107,18 @@ class StudioRecovery {
 
   @override
   int get hashCode =>
-      goals.hashCode ^ missions.hashCode ^ runs.hashCode ^ batch.hashCode;
+      sessions.hashCode ^
+      goals.hashCode ^
+      missions.hashCode ^
+      runs.hashCode ^
+      batch.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is StudioRecovery &&
           runtimeType == other.runtimeType &&
+          sessions == other.sessions &&
           goals == other.goals &&
           missions == other.missions &&
           runs == other.runs &&

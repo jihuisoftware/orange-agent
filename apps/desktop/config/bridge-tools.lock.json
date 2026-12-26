@@ -721,6 +721,7 @@
       "classes": [
         "StudioProject",
         "StudioRecovery",
+        "SessionRecovery",
         "RepairProgress",
         "StudioSession",
         "StudioTurn",
@@ -737,11 +738,15 @@
         "StudioLookupResult",
         "StudioDeviceProgress",
         "StudioJob",
+        "QueueRenewal",
         "StudioModelOption",
         "StudioPreferences"
       ],
       "functions": [
         "studioJobs",
+        "reviewQueueRenewal",
+        "discardQueueRenewal",
+        "approveQueueRenewal",
         "enqueueStudioJobV2",
         "advanceStudioQueue",
         "controlStudioJob",

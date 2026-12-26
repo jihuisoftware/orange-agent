@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
 
 type Shared = Arc<Mutex<Signals>>;
+pub(crate) mod renewal;
 #[cfg(test)]
 use journal::LIFETIME;
 
@@ -28,7 +29,7 @@ async fn tx<T: Send + 'static>(
     })
     .await
 }
-fn owner(h: &Host) -> String {
+pub(super) fn owner(h: &Host) -> String {
     hash(&[&h.view.handle])
 }
 fn device_route(d: &OwnedDevice) -> String {
@@ -244,7 +245,16 @@ pub(crate) async fn enqueue(
 // Recovering an interrupted worker never sends its input again. A saved
 // reservation remains visible until the original session reconciles it.
 fn recover(c: &Connection, current: &str, now: i64) -> Result<()> {
-    journal::recover(c, current, now).map_err(storage)
+    journal::recover(c, current, now).map_err(storage)?;
+    // A job paused by the user can also outlive its original host or TTL.
+    c.execute(
+        "UPDATE studio_jobs_v1 SET issue='APPROVAL_EXPIRED'
+        WHERE phase='paused' AND request IS NULL AND issue IS NULL
+        AND (owner<>? OR expires<=?)",
+        params![current, now],
+    )
+    .map_err(storage)?;
+    Ok(())
 }
 #[cfg(test)]
 fn claim(c: &Connection, current: &str, now: i64) -> Result<Option<Job>> {

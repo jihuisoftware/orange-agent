@@ -217,10 +217,18 @@ pub async fn sync_studio_device(
 /// Derived on demand from the original journals. Contains no prompt,
 /// generated answer, approval or grant. Never claims or dispatches work.
 pub struct StudioRecovery {
+    pub sessions: Vec<SessionRecovery>,
     pub goals: Vec<super::goals::GoalSummary>,
     pub missions: Vec<super::collaboration::MissionSummary>,
     pub runs: Vec<super::host::RunSummary>,
     pub batch: Option<RepairProgress>,
+}
+#[derive(Debug, Clone)]
+pub struct SessionRecovery {
+    pub head: SessionHead,
+    pub state: String,
+    pub job_id: Option<String>,
+    pub device: bool,
 }
 #[derive(Debug, Clone)]
 pub struct RepairProgress {
@@ -541,6 +549,43 @@ pub struct StudioJob {
     pub output_limit: u32,
     pub issue: Option<String>,
     pub preview: Option<String>,
+}
+
+/// Volatile preview of an expired, never-dispatched queue entry.
+#[derive(serde::Serialize)]
+pub struct QueueRenewal {
+    pub ticket: String,
+    pub expires_unix: String,
+    pub id: String,
+    pub project: String,
+    pub session: String,
+    pub revision: String,
+    pub title: String,
+    pub ordinal: u32,
+    pub input: String,
+    pub model: String,
+    pub destination: String,
+    pub device: bool,
+    pub codex: bool,
+    pub protocol: String,
+    pub output_limit: u32,
+    pub history: Vec<u32>,
+    pub priority: bool,
+    pub after: Option<String>,
+    pub parent_title: Option<String>,
+}
+
+pub async fn review_queue_renewal(handle: String, id: String) -> Result<QueueRenewal, BridgeError> {
+    studio::queue::renewal::review(handle, id).await
+}
+pub async fn discard_queue_renewal(handle: String, ticket: String) -> Result<(), BridgeError> {
+    studio::queue::renewal::discard(handle, ticket).await
+}
+pub async fn approve_queue_renewal(handle: String, ticket: String) -> Result<(), BridgeError> {
+    let dispatch = crate::actor::dispatch::control(&handle)?;
+    studio::queue::renewal::approve(handle, ticket).await?;
+    dispatch.wake_queue();
+    Ok(())
 }
 
 pub async fn enqueue_studio_job_v2(

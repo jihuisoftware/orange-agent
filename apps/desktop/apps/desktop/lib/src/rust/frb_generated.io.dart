@@ -740,6 +740,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<SessionHead> dco_decode_list_session_head(dynamic raw);
 
   @protected
+  List<SessionRecovery> dco_decode_list_session_recovery(dynamic raw);
+
+  @protected
   List<SharedSource> dco_decode_list_shared_source(dynamic raw);
 
   @protected
@@ -1220,6 +1223,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ProjectTrialView dco_decode_project_trial_view(dynamic raw);
 
   @protected
+  QueueRenewal dco_decode_queue_renewal(dynamic raw);
+
+  @protected
   RecoveryDecisionView dco_decode_recovery_decision_view(dynamic raw);
 
   @protected
@@ -1322,6 +1328,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SessionHead dco_decode_session_head(dynamic raw);
+
+  @protected
+  SessionRecovery dco_decode_session_recovery(dynamic raw);
 
   @protected
   SharedSource dco_decode_shared_source(dynamic raw);
@@ -2433,6 +2442,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<SessionHead> sse_decode_list_session_head(SseDeserializer deserializer);
 
   @protected
+  List<SessionRecovery> sse_decode_list_session_recovery(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<SharedSource> sse_decode_list_shared_source(
     SseDeserializer deserializer,
   );
@@ -3037,6 +3051,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ProjectTrialView sse_decode_project_trial_view(SseDeserializer deserializer);
 
   @protected
+  QueueRenewal sse_decode_queue_renewal(SseDeserializer deserializer);
+
+  @protected
   RecoveryDecisionView sse_decode_recovery_decision_view(
     SseDeserializer deserializer,
   );
@@ -3169,6 +3186,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SessionHead sse_decode_session_head(SseDeserializer deserializer);
+
+  @protected
+  SessionRecovery sse_decode_session_recovery(SseDeserializer deserializer);
 
   @protected
   SharedSource sse_decode_shared_source(SseDeserializer deserializer);
@@ -4612,6 +4632,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_session_recovery(
+    List<SessionRecovery> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_shared_source(
     List<SharedSource> self,
     SseSerializer serializer,
@@ -5392,6 +5418,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_queue_renewal(QueueRenewal self, SseSerializer serializer);
+
+  @protected
   void sse_encode_recovery_decision_view(
     RecoveryDecisionView self,
     SseSerializer serializer,
@@ -5564,6 +5593,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_session_head(SessionHead self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_session_recovery(
+    SessionRecovery self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_shared_source(SharedSource self, SseSerializer serializer);

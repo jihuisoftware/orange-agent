@@ -11,6 +11,7 @@ import 'run_phase.dart';
 import 'recovery_index.dart';
 import 'src/rust/api/goals.dart';
 import 'src/rust/api/host.dart';
+import 'src/rust/api/studio.dart' show SessionRecovery;
 import 'studio_controller.dart';
 import 'text_goal_session.dart';
 import 'mission_driver.dart';
@@ -26,6 +27,7 @@ class StudioActivity extends StatefulWidget {
     this.coder = false,
     this.deviceLabel,
     this.onSources,
+    this.onRecoverSession,
     this.onTools,
     required this.close,
     this.goalSession,
@@ -49,6 +51,7 @@ class StudioActivity extends StatefulWidget {
   final bool coder;
   final String? deviceLabel;
   final VoidCallback? onSources, onTools;
+  final ValueChanged<SessionRecovery>? onRecoverSession;
   final VoidCallback close;
   @override
   State<StudioActivity> createState() => _StudioActivityState();
@@ -92,6 +95,7 @@ class _StudioActivityState extends State<StudioActivity> {
                 c.project == project &&
                 c.live(c.generation),
             sources: widget.onSources,
+            session: widget.onRecoverSession,
             goal: widget.goalSession == null
                 ? null
                 : (row) {
