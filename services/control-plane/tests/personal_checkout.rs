@@ -1060,6 +1060,18 @@ async fn personal_usd_voucher_is_atomic_and_owner_bound() {
     other
         .request(&combined, "orders", usd_intent("create"), 201, true)
         .await;
+    // Changing or deactivating a Price after the operator check must stop
+    // the request before the only permitted Checkout POST.
+    let open = format!("orders/{id}/session");
+    for mode in [24, 25] {
+        remote.mode.store(mode, Ordering::SeqCst);
+        other
+            .request(&combined, &open, usd_intent("open"), 409, true)
+            .await;
+        assert_eq!(remote.posts.load(Ordering::SeqCst), 0);
+        assert_eq!(other.credits(&db).await, 0);
+    }
+    remote.mode.store(0, Ordering::SeqCst);
     other
         .request(
             &combined,
@@ -1128,6 +1140,29 @@ async fn personal_usd_voucher_is_atomic_and_owner_bound() {
         "open"
     );
     println!("USD_RETURN official=true independent=true forged_credit=0 guarded_routes=true");
+    assert_eq!(remote.fixed_usd_posts.load(Ordering::SeqCst), 1);
+    // All ordinary USD fields remain correct. A different customer-facing
+    // amount or currency still disqualifies the entire receipt.
+    for mode in [31, 32, 33, 34, 35] {
+        remote.mode.store(mode, Ordering::SeqCst);
+        other
+            .request(
+                &combined,
+                &format!("orders/{id}/reconcile"),
+                usd_intent("reconcile"),
+                409,
+                true,
+            )
+            .await;
+        assert_eq!(other.credits(&db).await, original);
+        let held = other
+            .request(&combined, &open, usd_intent("open"), 200, true)
+            .await;
+        assert_eq!(held["state"], "review_required");
+        assert!(held["checkout_url"].is_null());
+        assert_eq!(remote.posts.load(Ordering::SeqCst), 1);
+    }
+    remote.mode.store(0, Ordering::SeqCst);
     for _ in 0..2 {
         other
             .request(
@@ -1142,7 +1177,78 @@ async fn personal_usd_voucher_is_atomic_and_owner_bound() {
     assert_eq!(remote.posts.load(Ordering::SeqCst), 1);
     assert_eq!(other.credits(&db).await, 5_000_000);
     assert_eq!(buyer.credits(&db).await, 5_500_000);
+    println!("USD_CHECKOUT merchant=loopback posts=1 replay=verified credited=5000000");
+    // A contradictory creation response is ambiguous: no URL, no redispatch.
+    let second = uid();
+    let second_intent = |action| {
+        let mut v = usd_intent(action);
+        v["order_id"] = json!(second);
+        v
+    };
+    remote.mode.store(30, Ordering::SeqCst);
+    other
+        .request(&combined, "orders", second_intent("create"), 201, true)
+        .await;
+    let second_open = format!("orders/{second}/session");
+    other
+        .request(&combined, &second_open, second_intent("open"), 409, true)
+        .await;
+    let unknown = other
+        .request(&combined, &second_open, second_intent("open"), 200, true)
+        .await;
+    assert_eq!(unknown["state"], "unknown");
+    assert!(unknown["checkout_url"].is_null());
+    assert_eq!(other.credits(&db).await, 5_000_000);
+    assert_eq!(remote.posts.load(Ordering::SeqCst), 2);
+    assert_eq!(remote.fixed_usd_posts.load(Ordering::SeqCst), 2);
+    println!(
+        "USD_PRESENTMENT blocked_before_send=2 rejected_receipts=5 invalid_creation=unknown replay_posts=0"
+    );
+    // A signed notification only initiates retrieval. An inconsistent
+    // presentment still prevents credit even when the event says "paid".
+    let clock: i64 =
+        sqlx::query_scalar("SELECT floor(extract(epoch FROM clock_timestamp()))::bigint")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    let mut notice = json!({"id":"evt_wrong_presentment","object":"event","livemode":false,
+        "type":"checkout.session.completed","data":{"object":{"id":format!("cs_test_{}",second.replace('-', "")),
+        "object":"checkout.session","metadata":{"orange_order_id":second},"payment_status":"paid"}}});
+    use payment_webhook::webhook;
+    for (event, mode, expected, credits) in [
+        ("evt_wrong_presentment", 32, "review_required", 5_000_000),
+        ("evt_consistent_receipt", 0, "credited", 10_000_000),
+        ("evt_late_currency_change", 33, "credited", 10_000_000),
+    ] {
+        notice["id"] = json!(event);
+        remote.mode.store(mode, Ordering::SeqCst);
+        let before = other.credits(&db).await;
+        for _ in 0..2 {
+            assert_eq!(
+                webhook(&combined, &notice, merchant::SIGNING, clock, false).await,
+                204
+            );
+        }
+        assert_eq!(other.credits(&db).await, before);
+        assert!(merchant_api.process_one().await.unwrap());
+        assert!(!merchant_api.process_one().await.unwrap());
+        let order = other
+            .request(
+                &combined,
+                &format!("orders/{second}"),
+                Value::Null,
+                200,
+                true,
+            )
+            .await;
+        assert_eq!(order["state"], expected);
+        assert!(order["checkout_url"].is_null());
+        assert_eq!(other.credits(&db).await, credits);
+    }
+    assert_eq!(remote.posts.load(Ordering::SeqCst), 2);
+    println!(
+        "USD_WEBHOOK deliveries=6 processed=3 wrong_currency_credits=0 recovered=5000000 late_delta=0"
+    );
     stop.send(()).unwrap();
     server.await.unwrap();
-    println!("USD_CHECKOUT merchant=loopback posts=1 replay=verified credited=5000000");
 }

@@ -70,6 +70,8 @@ python3.12 -B server/scripts/check-personal-voucher-recovery.py \
 
 用个人测试账户选择套餐并确认打开托管页。成功和取消均回到同一个静态提示页。仅这个 GET 地址允许浏览器省略账本标识，任何查询参数都不能改变订单。回到桌面查原单。测试事件的接收路径为 `/api/v1/payment-events/stripe-test`，只接到隔离测试服务，不能将整个个人 API 对外开放。按 [Checkout 交付说明](https://docs.stripe.com/checkout/fulfillment) 分别验证取消不入账、付款经回查只入账一次、重复或延迟通知不重记、退款和对账。包外测试商户及托管页的实际验收单独记录。
 
+个人美元市场在首次创建会话前再次核对商户和测试价格。创建请求指定 `currency=usd` 并关闭该次会话的 [Adaptive Pricing](https://docs.stripe.com/payments/currencies/localize-prices/adaptive-pricing?payment-ui=stripe-hosted)，避免多币种价格或商户默认设置改变用户看到的金额。托管页验收需逐笔核对实际展示的币种和金额。会话或支付意图返回的 `presentment_details` 如与原订单美元分值矛盾，停止入账并核对原单。创建结果未知时不补发请求。
+
 - User API 仅当存在 `ORANGE_STRIPE_TEST_CONFIG` 时挂载测试商户接口。此变量指向包外的私有 JSON 文件，目录和文件权限分别为 0700 和 0600。字段为 `merchant_id`、`api_key`、`webhook_secret`。只接受测试模式凭证。不得将这些凭据放入桌面应用、仓库、日志或 URL。
 - 商户测试账户和已启用报价由部署方另行配置。没有商户时，目录不可用，桌面不会模拟入账。开发端口只监听回环地址。系统浏览器只允许打开 Stripe 托管的测试会话，不提供自定义跳转地址。
 - 本地自动验证使用真实 PostgreSQL、OIDC、个人桌面桥接和本机商户协议替身。脚本不连接 Stripe，也不提交付款资料。真实商户测试账户和真实浏览器支付过程需单独认证。

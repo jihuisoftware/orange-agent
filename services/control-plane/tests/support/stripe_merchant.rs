@@ -37,6 +37,7 @@ pub(crate) struct Provider {
     balance: Mutex<HashMap<String, Value>>,
     orders: Mutex<HashMap<String, (String, String)>>,
     pub(crate) posts: AtomicUsize,
+    pub(crate) fixed_usd_posts: AtomicUsize,
     pub(crate) mode: AtomicUsize,
 }
 fn headers_ok(h: &HeaderMap) -> bool {
@@ -117,6 +118,11 @@ async fn create_session(
     );
     assert_eq!(f["line_items[0][quantity]"], "1");
     assert_eq!(f["payment_method_types[0]"], "card");
+    if f.get("adaptive_pricing[enabled]").map(String::as_str) == Some("false")
+        && f.get("currency").map(String::as_str) == Some("usd")
+    {
+        p.fixed_usd_posts.fetch_add(1, Ordering::SeqCst);
+    }
     let sid = format!("cs_test_{}", order.replace('-', ""));
     let binding = &f["metadata[orange_binding]"];
     assert_eq!(binding.len(), 32);
@@ -129,7 +135,11 @@ async fn create_session(
     if p.mode.load(Ordering::SeqCst) == 1 {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
-    Json(session(order, &sid, binding, false, false, yen)).into_response()
+    let mut result = session(order, &sid, binding, false, false, yen);
+    if f.contains_key("adaptive_pricing[enabled]") {
+        result["adaptive_pricing"] = json!({"enabled":p.mode.load(Ordering::SeqCst)==30});
+    }
+    Json(result).into_response()
 }
 async fn retrieve(
     State(p): State<Arc<Provider>>,
@@ -151,6 +161,17 @@ async fn retrieve(
         4 => result["metadata"]["orange_binding"] = json!("0".repeat(32)),
         5 => result["livemode"] = json!(true),
         6 => result["payment_intent"]["amount_received"] = json!(499),
+        31 => result["adaptive_pricing"] = json!({"enabled":true}),
+        32 => {
+            result["presentment_details"] =
+                json!({"presentment_currency":"eur","presentment_amount":500})
+        }
+        33 => {
+            result["payment_intent"]["presentment_details"] =
+                json!({"presentment_currency":"usd","presentment_amount":501})
+        }
+        34 => result["presentment_details"] = json!({"presentment_currency":"usd"}),
+        35 => result["adaptive_pricing"] = json!({"enabled":"false"}),
         _ => {}
     }
     if mode == 0 || mode == 8 {
@@ -336,6 +357,7 @@ pub(crate) async fn start() -> (
         balance: Mutex::new(HashMap::new()),
         orders: Mutex::new(HashMap::new()),
         posts: AtomicUsize::new(0),
+        fixed_usd_posts: AtomicUsize::new(0),
         mode: AtomicUsize::new(0),
     });
     let provider = Router::new()

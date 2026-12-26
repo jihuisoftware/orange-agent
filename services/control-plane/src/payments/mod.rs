@@ -483,8 +483,17 @@ async fn launch(
         return Err(Error::Conflict);
     }
     g.finish().await?;
-    // The account lookup is read-only. Failures at this point leave the order safe to retry.
-    api.provider.account().await?;
+    // Do read-only checks before claiming the dispatch. Never hold a
+    // database transaction across these requests. The offer is immutable
+    // and the caller's original terms are checked again below.
+    let fixed_usd = intent.is_some() && vouchers::market(&api.identity.pool).await?.is_some();
+    if fixed_usd {
+        api.provider
+            .check_usd_offer(&api.identity.pool, row.try_get("offer_id")?)
+            .await?;
+    } else {
+        api.provider.account().await?;
+    }
     let mut g = if let Some(i) = intent {
         desktop::checked(api, &h, &order, i).await?
     } else {
@@ -528,6 +537,7 @@ async fn launch(
                 &binding,
                 &api.identity.config.user_origin,
                 intent.is_some(),
+                fixed_usd,
             )
             .await;
         match response {
@@ -636,9 +646,23 @@ async fn record(
     s: &stripe::Session,
 ) -> Result<(), Error> {
     let mut tx = pool.begin().await?;
-    let row=sqlx::query("SELECT o.state,o.session_id,o.dispatch_binding,f.currency,f.amount_minor FROM test_checkout_orders o JOIN test_credit_offers f USING(merchant_id,offer_id)
+    let row=sqlx::query("SELECT o.state,o.session_id,o.dispatch_binding,f.currency,f.amount_minor,
+        EXISTS(SELECT FROM personal_usd_sandbox) AND EXISTS(SELECT FROM personal_test_checkouts p WHERE p.order_id=o.order_id) AS fixed_usd
+        FROM test_checkout_orders o JOIN test_credit_offers f USING(merchant_id,offer_id)
         WHERE o.order_id=$1 AND o.merchant_id=$2 FOR UPDATE OF o").bind(order).bind(merchant).fetch_optional(&mut *tx).await?.ok_or(Error::NotFound)?;
     let old: &str = row.try_get("state")?;
+    if row.try_get::<bool, _>("fixed_usd")?
+        && let Err(error) = s.verify_usd(row.try_get("amount_minor")?)
+    {
+        // Do not keep redisplaying a link after a contradictory recheck.
+        // A different session cannot demote this order or undo any credit.
+        if old == "open" && row.try_get::<Option<&str>, _>("session_id")? == Some(&s.id) {
+            sqlx::query("UPDATE test_checkout_orders SET state='review_required',checkout_url=NULL WHERE order_id=$1")
+                .bind(order).execute(&mut *tx).await?;
+            tx.commit().await?;
+        }
+        return Err(error);
+    }
     let (new, url) = s.validate(
         order,
         row.try_get("dispatch_binding")?,

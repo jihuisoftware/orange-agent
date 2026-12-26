@@ -182,13 +182,14 @@ impl Sandbox {
         binding: &str,
         origin: &str,
         desktop: bool,
+        fixed_usd: bool,
     ) -> Result<Session, Error> {
         let done = if desktop {
             format!("{origin}{}", super::desktop::RETURN_PATH)
         } else {
             format!("{origin}/account?checkout_order={order}")
         };
-        let form = [
+        let mut form = vec![
             ("mode", "payment"),
             ("payment_method_types[0]", "card"),
             ("line_items[0][price]", price),
@@ -201,6 +202,11 @@ impl Sandbox {
             ("payment_intent_data[metadata][orange_binding]", binding),
             ("payment_intent_data[metadata][orange_order_id]", order),
         ];
+        if fixed_usd {
+            // Pin both multi-currency Prices and the account's Adaptive
+            // Pricing setting. The approved amount is in USD cents.
+            form.extend([("currency", "usd"), ("adaptive_pricing[enabled]", "false")]);
+        }
         receive(
             self.request(reqwest::Method::POST, "checkout/sessions")?
                 .header("Idempotency-Key", format!("orange-checkout-{order}"))
@@ -264,10 +270,32 @@ pub(super) struct Session {
     status: String,
     url: Option<String>,
     payment_method_types: Vec<String>,
+    adaptive_pricing: Option<serde_json::Value>,
+    presentment_details: Option<serde_json::Value>,
 }
 impl Session {
     pub(super) fn is_complete(&self) -> bool {
         self.status == "complete"
+    }
+    /// Checkout and PaymentIntent totals can still be reported in the
+    /// integration currency when the customer was shown a different price.
+    pub(super) fn verify_usd(&self, cents: i64) -> Result<(), Error> {
+        let mismatched = |value: &serde_json::Value| {
+            value.get("presentment_currency").and_then(|v| v.as_str()) != Some("usd")
+                || value.get("presentment_amount").and_then(|v| v.as_i64()) != Some(cents)
+        };
+        if self.currency != "usd"
+            || self.amount_total != cents
+            || self.adaptive_pricing.as_ref().is_some_and(|pricing| {
+                pricing.get("enabled").and_then(|v| v.as_bool()) != Some(false)
+            })
+            || self.presentment_details.as_ref().is_some_and(mismatched)
+            || matches!(&self.payment_intent, Some(IntentRef::Expanded(pi))
+                if pi.presentment_details.as_ref().is_some_and(mismatched))
+        {
+            return Err(Error::Mismatch);
+        }
+        Ok(())
     }
     pub(super) fn validate(
         &self,
@@ -352,6 +380,7 @@ struct Intent {
     status: String,
     metadata: Metadata,
     latest_charge: Charge,
+    presentment_details: Option<serde_json::Value>,
 }
 #[derive(Deserialize)]
 struct Charge {

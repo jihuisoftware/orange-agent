@@ -275,10 +275,15 @@ pub(super) async fn fulfill(
     session: &stripe::Session,
 ) -> Result<(), Error> {
     let mut tx = pool.begin().await?;
-    let row=sqlx::query("SELECT o.*,f.stripe_price,f.currency,f.amount_minor,f.microcredits FROM test_checkout_orders o JOIN test_credit_offers f USING(merchant_id,offer_id)
+    let row=sqlx::query("SELECT o.*,f.stripe_price,f.currency,f.amount_minor,f.microcredits,
+        EXISTS(SELECT FROM personal_usd_sandbox) AND EXISTS(SELECT FROM personal_test_checkouts p WHERE p.order_id=o.order_id) AS fixed_usd
+        FROM test_checkout_orders o JOIN test_credit_offers f USING(merchant_id,offer_id)
         WHERE o.order_id=$1 AND o.merchant_id=$2 FOR UPDATE OF o").bind(order).bind(merchant).fetch_one(&mut *tx).await?;
     if row.try_get::<Option<&str>, _>("session_id")? != Some(&session.id) {
         return Err(Error::Mismatch);
+    }
+    if row.try_get::<bool, _>("fixed_usd")? {
+        session.verify_usd(row.try_get("amount_minor")?)?;
     }
     let (state, _) = session.validate(
         order,
