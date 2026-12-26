@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'src/rust/api/studio.dart';
+import 'studio_routing.dart';
 
 /// A proposed excerpt, not an assertion that the model's answer was correct.
 /// An authorized personal memory editor must still review and confirm a copy.
@@ -26,24 +27,10 @@ class SessionLesson {
       return null;
     }
     final turn = room.turns[index];
-    // No export from a paired-device turn or a mixed history chain.
-    final inspect = <int>[index];
-    final seen = <int>{};
-    while (inspect.isNotEmpty) {
-      final i = inspect.removeLast();
-      if (!seen.add(i)) continue;
-      final selection = room.turns[i].usage?.selection;
-      if (selection == null ||
-          !const {
-            'chat_completions',
-            'responses',
-          }.contains(selection.protocol)) {
-        return null;
-      }
-      for (final ref in selection.ordinals) {
-        if (ref < 1 || ref > i) return null;
-        inspect.add(ref - 1);
-      }
+    if (ModelNeed.restrictedHistory(room.turns, [
+      index + 1,
+    ], requireLocalOrigin: true)) {
+      return null;
     }
     final question = turn.question.trim().replaceAll(RegExp(r'\s+'), ' ');
     if (question.isEmpty ||

@@ -16,11 +16,42 @@ pub(crate) struct Link {
     lookup: Option<StudioLookupScope>,
 }
 
-pub(super) fn check_selected(question: &str, history: &[String]) -> Result<()> {
+/// Follow the recorded inputs of the selected answers, without adding
+/// ancestors to the outgoing payload. A summary may no longer contain the
+/// local-only marker or credentials that were in its original context.
+pub(super) fn check_selected(
+    question: &str,
+    turns: &[StudioTurn],
+    selection: &StudioContext,
+) -> Result<()> {
     use crate::host::gateway::allow_outbound;
     allow_outbound(question)?;
-    for message in history {
-        allow_outbound(message)?;
+    let restricted = || failure("TEXT_LOCAL_ONLY");
+    let mut pending = selection.ordinals.clone();
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(n) = pending.pop() {
+        if !seen.insert(n) {
+            continue;
+        }
+        let index = n.checked_sub(1).ok_or_else(restricted)? as usize;
+        let turn = turns.get(index).ok_or_else(restricted)?;
+        allow_outbound(&turn.question)?;
+        allow_outbound(&turn.answer)?;
+        let Some(usage) = &turn.usage else {
+            // Only the first turn provably has no earlier history.
+            if index != 0 {
+                return Err(restricted());
+            }
+            continue;
+        };
+        let refs = &usage.selection.ordinals;
+        if refs.len() > 8
+            || refs.iter().any(|&p| p == 0 || p >= n)
+            || refs.windows(2).any(|pair| pair[0] >= pair[1])
+        {
+            return Err(restricted());
+        }
+        pending.extend_from_slice(refs);
     }
     Ok(())
 }
@@ -34,7 +65,7 @@ fn payload(room: &StudioSession, link: &Link) -> Result<String> {
         return Err(invalid());
     }
     let history = selected_history(&room.turns, &link.question, &link.selection)?;
-    check_selected(&link.question, &history)?;
+    check_selected(&link.question, &room.turns, &link.selection)?;
     if let Some(roots) = &link.lookup {
         if !history.is_empty() || roots.project != room.head.project_id {
             return Err(changed());

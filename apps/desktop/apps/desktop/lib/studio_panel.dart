@@ -810,11 +810,10 @@ class StudioPanelState extends State<StudioPanel> {
     final input = SessionInput(room, base.text, plan.selection);
     final refs = input.selection.ordinals;
     // Remote replies use their original result grant, never a studio copy.
-    if (refs.any(
-      (i) => !const {
-        'chat_completions',
-        'responses',
-      }.contains(room.turns[i - 1].usage?.selection.protocol),
+    if (ModelNeed.restrictedHistory(
+      room.turns,
+      refs,
+      requireLocalOrigin: true,
     )) {
       return null;
     }
@@ -828,6 +827,11 @@ class StudioPanelState extends State<StudioPanel> {
       final fresh = await openStudioSession(handle: c.handle, id: room.head.id);
       return current() &&
           fresh.head == room.head &&
+          !ModelNeed.restrictedHistory(
+            fresh.turns,
+            refs,
+            requireLocalOrigin: true,
+          ) &&
           SessionInput(fresh, base.text, input.selection).payload ==
               input.payload;
     }

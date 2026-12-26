@@ -918,23 +918,67 @@ mod tests {
             },
         ];
         let selected = |indices| {
-            selected_history(&turns, "question", &context(indices)).expect("local selection")
+            let request = context(indices);
+            selected_history(&turns, "question", &request).expect("local selection");
+            request
         };
-        device::check_selected("question", &selected(vec![1])).expect("no private reference");
+        device::check_selected("question", &turns, &selected(vec![1]))
+            .expect("no private reference");
         for indices in [vec![2], vec![1, 3]] {
             let history = selected(indices);
             assert_eq!(
-                device::check_selected("question", &history)
+                device::check_selected("question", &turns, &history)
                     .unwrap_err()
                     .code,
                 "TEXT_LOCAL_ONLY"
             );
         }
         assert_eq!(
-            device::check_selected("[LOCAL-ONLY] sample", &[])
+            device::check_selected("[LOCAL-ONLY] sample", &[], &context(vec![]))
                 .unwrap_err()
                 .code,
             "TEXT_LOCAL_ONLY"
+        );
+    }
+    #[test]
+    fn outbound_guard_checks_referenced_ancestors_without_copying_them() {
+        let turn = |q: &str, refs| StudioTurn {
+            question: q.into(),
+            answer: "summary".into(),
+            usage: Some(StudioUsage {
+                selection: context(refs),
+                input_tokens: None,
+                output_tokens: None,
+                elapsed_ms: 1,
+            }),
+        };
+        let turns = vec![
+            turn("[仅本机] private", vec![]),
+            turn("independent", vec![]),
+            turn("mixed", vec![1, 2]),
+            turn("summarize", vec![3]),
+            turn("separate", vec![2]),
+            turn("self", vec![6]),
+            turn("invalid", vec![2, 2]),
+        ];
+        for ordinal in [3, 4, 6, 7] {
+            let pick = context(vec![ordinal]);
+            assert_eq!(
+                selected_history(&turns, "continue", &pick).unwrap().len(),
+                2
+            );
+            assert_eq!(
+                device::check_selected("continue", &turns, &pick)
+                    .unwrap_err()
+                    .code,
+                "TEXT_LOCAL_ONLY"
+            );
+        }
+        let independent = context(vec![5]);
+        device::check_selected("continue", &turns, &independent).unwrap();
+        assert_eq!(
+            selected_history(&turns, "continue", &independent).unwrap(),
+            ["separate", "summary"]
         );
     }
     #[test]

@@ -48,6 +48,43 @@ class ModelNeed {
   static bool requiresLocal(String text) => _private.hasMatch(text);
   static const privateNotice = '仅本机标记或疑似凭据，请使用内置本机模型或移除敏感内容。';
 
+  /// Inspect only the dependency chain. Ancestors are never copied into the
+  /// outgoing prompt. Independent turns in the same session stay selectable.
+  static bool restrictedHistory(
+    List<StudioTurn> turns,
+    Iterable<int> ordinals, {
+    bool requireLocalOrigin = false,
+  }) {
+    final pending = ordinals.toList();
+    final seen = <int>{};
+    while (pending.isNotEmpty) {
+      final n = pending.removeLast();
+      if (!seen.add(n)) continue;
+      if (n < 1 || n > turns.length) return true;
+      final turn = turns[n - 1];
+      if (requiresLocal(turn.question) || requiresLocal(turn.answer)) {
+        return true;
+      }
+      final inputs = turn.usage?.selection;
+      if (inputs == null) {
+        if (n != 1 || requireLocalOrigin) return true;
+        continue;
+      }
+      if (requireLocalOrigin &&
+          !const {'chat_completions', 'responses'}.contains(inputs.protocol)) {
+        return true;
+      }
+      if (inputs.ordinals.length > 8) return true;
+      var previous = 0;
+      for (final ref in inputs.ordinals) {
+        if (ref <= previous || ref >= n) return true;
+        previous = ref;
+        pending.add(ref);
+      }
+    }
+    return false;
+  }
+
   static final _code = RegExp(
     r'```|编程|代码|单元测试|调试|编译|修复.*错误|\b(?:rust|python|typescript|flutter|debug|cargo|refactor|stacktrace)\b',
     caseSensitive: false,
@@ -65,14 +102,7 @@ class ModelNeed {
     bool valid,
   ) {
     final localOnly =
-        requiresLocal(text) ||
-        selection.ordinals.any(
-          (n) =>
-              n < 1 ||
-              n > turns.length ||
-              requiresLocal(turns[n - 1].question) ||
-              requiresLocal(turns[n - 1].answer),
-        );
+        requiresLocal(text) || restrictedHistory(turns, selection.ordinals);
     return ModelNeed(
       task: _code.hasMatch(text)
           ? TextTask.coding

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/session_lesson.dart';
+import 'package:orange_desktop/studio_routing.dart';
 import 'package:orange_desktop/src/rust/api/studio.dart';
 
 StudioTurn turn(
@@ -40,6 +41,23 @@ StudioSession session(List<StudioTurn> turns, {bool pending = false}) =>
     );
 
 void main() {
+  test('an indirect summary retains privacy without restricting an unrelated branch', () {
+    final history = [
+      turn('【仅本机】草稿'),
+      turn('建议先查看原文。'),
+      turn('建议先总结。', refs: [1, 2]),
+      turn('建议先执行复测。', refs: [3]),
+      turn('建议先查看清单。', refs: [2]),
+      turn('建议先核对。', refs: [6]),
+      turn('建议检查重复项。', refs: [2, 2]),
+    ];
+    for (final n in [3, 4, 6, 7]) {
+      expect(ModelNeed.restrictedHistory(history, [n]), isTrue);
+      expect(SessionLesson.from(session(history), n - 1), isNull);
+    }
+    expect(ModelNeed.restrictedHistory(history, [5]), isFalse);
+    expect(SessionLesson.from(session(history), 4)?.excerpt, '建议先查看清单。');
+  });
   test(
     'keeps full actionable sentences once, byte-bounded and in original order',
     () {
