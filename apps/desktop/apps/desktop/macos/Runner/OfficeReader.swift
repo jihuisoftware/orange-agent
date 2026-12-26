@@ -110,9 +110,23 @@ enum OfficeReader {
     var result = ""
     var stack = [String]()
     var row = [String](), cell = "", cellType = "", address = ""
+    var hiddenColumns = IndexSet()
+    var startedRows = false
     var suppressed: Int?, formula = false
     var nodes = 0, textBytes = 0
     var blocked = false
+
+    private func columnIndex(_ reference: String) -> Int? {
+      // Excel A1 references run from A1 through XFD1048576.
+      let bytes = reference.uppercased().utf8
+      let letters = bytes.prefix { (65...90).contains($0) }
+      guard (1...3).contains(letters.count) else { return nil }
+      let digits = bytes.dropFirst(letters.count)
+      guard (1...7).contains(digits.count), digits.allSatisfy({ (48...57).contains($0) }),
+            let row = Int(String(decoding: digits, as: UTF8.self)), (1...1048576).contains(row) else { return nil }
+      let column = letters.reduce(0) { $0 * 26 + Int($1) - 64 }
+      return column <= 16384 ? column : nil
+    }
 
     init(_ data: Data, mode: Mode, shared:[String] = []) throws {
       self.mode = mode
@@ -133,6 +147,12 @@ enum OfficeReader {
       guard nodes<=150000, stack.count<96 else { blocked=true; parser.abortParsing(); return }
       stack.append(name)
       if suppressed != nil { return }
+      if mode == .slide && name == "p:cNvPr" && ["1","true"].contains(attr["hidden"] ?? "") {
+        guard let index = stack.lastIndex(where: { ["p:sp","p:grpSp","p:cxnSp","p:pic","p:graphicFrame","p:spTree"].contains($0) })
+        else { blocked=true; parser.abortParsing(); return }
+        suppressed = index + 1
+        return
+      }
       if mode == .word && ["w:del","w:moveFrom","w:instrText","w:delText"].contains(name)
           || mode == .slide && name=="p:sld" && ["0","false"].contains(attr["show"] ?? "")
           || mode == .cells && name=="row" && ["1","true"].contains(attr["hidden"] ?? "")
@@ -159,11 +179,22 @@ enum OfficeReader {
       case .strings:
         if name=="si" { cell="" }
       case .cells:
+        if name=="col" && ["1","true"].contains(attr["hidden"] ?? "") {
+          // Reject ambiguous/late ranges instead of indexing potentially private text.
+          guard !startedRows, let first=Int(attr["min"] ?? ""), let last=Int(attr["max"] ?? ""),
+                first>=1, first<=last, last<=16384 else { blocked=true; parser.abortParsing(); return }
+          hiddenColumns.insert(integersIn: first...last)
+        }
         if name=="row" { row=[] }
         if name=="c" {
+          startedRows=true
           cell=""
           cellType=attr["t"] ?? "n"
           address=attr["r"] ?? ""
+          if !hiddenColumns.isEmpty {
+            guard let column=columnIndex(address) else { blocked=true; parser.abortParsing(); return }
+            if hiddenColumns.contains(column) { suppressed=stack.count; return }
+          }
           formula=false
         }
         if name=="f" { formula=true }

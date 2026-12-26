@@ -64,8 +64,13 @@ for ext,expected in [('docx','word/document.xml'),('xlsx','xl/worksheets/sheet1.
         names=z.namelist()
         assert not z.testzip() and expected in names and len(names)==len(set(names))
         parts={name:ET.fromstring(z.read(name)) for name in names}
-        types={e.attrib['PartName'][1:] for e in parts['[Content_Types].xml'] if 'PartName' in e.attrib}
-        assert types=={n for n in names if n.endswith('.xml') and n!='[Content_Types].xml'}
+        types={e.attrib['PartName'][1:]:e.attrib['ContentType'] for e in parts['[Content_Types].xml'] if 'PartName' in e.attrib}
+        assert set(types)=={n for n in names if n.endswith('.xml') and n!='[Content_Types].xml'}
+        root,kind={'docx':('word/document.xml','wordprocessingml.document'),
+                   'xlsx':('xl/workbook.xml','spreadsheetml.sheet'),
+                   'pptx':('ppt/presentation.xml','presentationml.presentation')}[ext]
+        assert types[root]=='application/vnd.openxmlformats-officedocument.'+kind+'.main+xml'
+        assert all(value.endswith('+xml') for value in types.values())
         assert 'Orange & <demo>' in ''.join(parts[expected].itertext())
         for path,root in parts.items():
             assert not any(e.tag.split('}')[-1] in ['f','hyperlink','instrText','fldSimple','oleObj'] for e in root.iter())
@@ -86,7 +91,17 @@ with zipfile.ZipFile('example.xlsx','w',zipfile.ZIP_DEFLATED) as f:
     f.writestr('xl/workbook.xml','<workbook xmlns:r="urn:rel"><sheets><sheet r:id="a" name="works"/><sheet r:id="b" name="Private" state="hidden"/></sheets></workbook>')
     f.writestr('xl/_rels/workbook.xml.rels','<Relationships><Relationship Id="a" Type="urn:x/worksheet" Target="/xl/worksheets/sheet1.xml"/></Relationships>')
     f.writestr('xl/sharedStrings.xml','<sst><si><t>Confidential</t></si><si><r><t>Orange</t></r><r><t>中文</t></r></si></sst>')
-    f.writestr('xl/worksheets/sheet1.xml','<worksheet><sheetData><row><c r="B2" t="s"><v>1</v></c><c r="C2"><f>private_formula()</f><v>777</v></c></row><row hidden="1"><c r="A3" t="s"><v>0</v></c></row></sheetData></worksheet>')
+    f.writestr('xl/worksheets/sheet1.xml','''<worksheet><cols><col min="26" max="28" hidden="true"/></cols>
+      <sheetData><row><c r="B2" t="s"><v>1</v></c><c r="C2"><f>private_formula()</f><v>777</v></c>
+      <c r="Z2" t="s"><v>0</v></c><c r="AA2" t="inlineStr"><is><t>Private</t></is></c>
+      <c r="AB2"><v>999</v></c><c r="AC2"><v>888</v></c></row>
+      <row hidden="1"><c r="A3" t="s"><v>0</v></c></row></sheetData></worksheet>''')
+with zipfile.ZipFile('research.pptx') as deck, zipfile.ZipFile('hidden.pptx','w') as out:
+    for n in deck.namelist():
+        part=deck.read(n)
+        if n.startswith('ppt/slides/slide'):
+            part=part.replace(b'<p:cNvPr id="3"',b'<p:cNvPr hidden="1" id="3"')
+        out.writestr(n,part)
 for name,text in [('doctype','<!DOCTYPE w:document><w:document/>'),('empty','<invalid/>'),('limit','a'*4200000)]:
     with zipfile.ZipFile(name+'.docx','w',zipfile.ZIP_DEFLATED) as f:
         f.writestr('word/document.xml',text)
@@ -112,10 +127,13 @@ print('PASS Word, Excel and PowerPoint ZIP integrity, XML, internal relationship
     let (cells,_) = try PersonalAttachment.documentText(folder.appendingPathComponent("example.xlsx"))
     precondition(cells.contains("B2 Orange中文") && cells.contains("[公式已省略]"))
     precondition(!cells.contains("Confidential") && !cells.contains("private_formula") && !cells.contains("777"))
+    precondition(cells.contains("AC2 888") && !cells.contains("Private") && !cells.contains("999"))
+    let (slides,_) = try PersonalAttachment.documentText(folder.appendingPathComponent("hidden.pptx"))
+    precondition(slides.contains("Orange & <demo>") && !slides.contains("report evidence"))
     for label in ["doctype","empty","limit"] {
       precondition((try? PersonalAttachment.documentText(folder.appendingPathComponent(label+".docx"))) == nil)
     }
-    print("PASS stored + deflated Office round trips, batch, shared strings, hidden rows, formula exclusion and malformed input")
+    print("PASS stored + deflated Office round trips, batch, shared strings, hidden rows/columns/shapes, formula exclusion and malformed input")
     print("PASS paginated report PDF, digest and no overwrite")
     let link = folder.appendingPathComponent("link.txt")
     try fm.createSymbolicLink(at: link, withDestinationURL: file)

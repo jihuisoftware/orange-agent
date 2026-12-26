@@ -102,7 +102,7 @@ enum ResearchOffice {
     var files = parts
     files["_rels/.rels"] = links([("officeDocument", root)])
     let overrides = types.keys.sorted().map {
-      #"<Override PartName="/\#($0)" ContentType="\#(mime)\#(types[$0]!).xml"/>"#
+      #"<Override PartName="/\#($0)" ContentType="\#(mime)\#(types[$0]!)+xml"/>"#
     }.joined()
     files["[Content_Types].xml"] = #"<Types xmlns="\#(ns)/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>\#(overrides)</Types>"#
     return try archive(files)
