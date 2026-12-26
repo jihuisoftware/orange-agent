@@ -9,6 +9,8 @@ import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show ExternalLibrary;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:orange_desktop/chat_gateway.dart';
+import 'package:orange_desktop/codex_repair_loop.dart';
 import 'package:orange_desktop/desktop_connection.dart';
 import 'package:orange_desktop/owned_model.dart';
 import 'package:orange_desktop/src/rust/api/owned_node.dart' as node;
@@ -259,13 +261,19 @@ void main() {
           await dispatch(1);
           await collect(1);
           Future<void> check() async {
-            final draft = (await call('draft')).draft!;
-            expect((jsonDecode(draft) as List).length, 2);
-            report = await operation(
-              'patch_set',
-              reviewed: report.fingerprint,
-              draft: draft,
+            final loop = CodexRepairLoop(
+              gateway: ChatGateway(handle),
+              task: cmd('draft').context,
+              plan: plan!,
+              status: (_) {},
+              checkDraft: (_, draft) async {
+                expect((jsonDecode(draft) as List).length, 2);
+              },
             );
+            report = await loop.run();
+            expect(loop.runs, 1);
+            expect(loop.plan.used, plan!.used);
+            expect(loop.plan.revision, plan!.revision);
             expect(files.map((f) => f.readAsStringSync()), original);
           }
 

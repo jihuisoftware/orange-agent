@@ -29,6 +29,7 @@ class ProjectBatch extends StatefulWidget {
     required this.rejected,
     required this.onDraft,
     this.onAgent,
+    this.checkedDeviceBatch,
   });
   final ChatGateway gateway;
   final ProjectRepairRequest task;
@@ -36,6 +37,7 @@ class ProjectBatch extends StatefulWidget {
   final bool rejected;
   final ValueChanged<RepairDraft> onDraft;
   final ValueChanged<CodexRepairPlan>? onAgent;
+  final CheckedDeviceBatch? checkedDeviceBatch;
   @override
   State<ProjectBatch> createState() => _BatchState();
 }
@@ -64,6 +66,17 @@ class _BatchState extends State<ProjectBatch> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    final prior = widget.checkedDeviceBatch;
+    if (prior != null &&
+        widget.rejected &&
+        prior.report == widget.task.reviewed) {
+      final initial = epoch;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (live(initial) && widget.checkedDeviceBatch == prior) {
+          unawaited(run((n) => inspect(n, resume: prior)));
+        }
+      });
+    }
   }
 
   void clear(ChatGateway gateway) {
@@ -196,9 +209,22 @@ class _BatchState extends State<ProjectBatch> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> inspect(int n, {bool analyze = false}) async {
+  Future<void> inspect(
+    int n, {
+    bool analyze = false,
+    CheckedDeviceBatch? resume,
+  }) async {
     var saved = await command('load');
     if (!live(n)) return;
+    if (resume != null &&
+        (saved == null ||
+            !canCheckDeviceBatch(saved) ||
+            saved.devicePeer != resume.peer ||
+            saved.revision != resume.revision ||
+            widget.task.reviewed != resume.report)) {
+      message = '复测后的计划已变化，请手动核对最新进度。';
+      return;
+    }
     final preview = saved == null && analyze;
     if (preview) {
       saved = await command('plan', goal: objective.trim());
@@ -262,6 +288,11 @@ class _BatchState extends State<ProjectBatch> with WidgetsBindingObserver {
     }
     correction = null;
     if (saved != null) message = '已核对文件和原任务。仅恢复进度，未调用模型或恢复写入批准。';
+    if (resume != null) {
+      message = saved!.used < saved.budget
+          ? '已恢复刚才复测的候选。可按失败断言预览修订，确认后才发送。'
+          : '已恢复复测结果，调用预算已用完。可手动编辑补丁。';
+    }
   }
 
   Future<void> chooseDevice(int n) async {
@@ -530,15 +561,17 @@ class _BatchState extends State<ProjectBatch> with WidgetsBindingObserver {
   Future<void> merge(int n, {MissionSummary? compare}) async {
     final result = await command('draft');
     if (!live(n)) return;
-    final rows = jsonDecode(result!.draft!) as List;
+    if (result == null ||
+        result.revision != plan!.revision ||
+        result.devicePeer != plan!.devicePeer ||
+        result.used != plan!.used ||
+        result.steps.length != plan!.steps.length) {
+      throw StateError('changed plan');
+    }
+    checkedRepairDraft(result);
     final draft = <String, ({String before, String after})>{};
-    for (final (i, row) in rows.indexed) {
-      final step = plan!.steps[i];
-      if (row['key'] != step.choice.path ||
-          row['before'] != step.choice.before ||
-          row['after'] != step.candidate) {
-        throw StateError('unexpected draft');
-      }
+    for (final (i, step) in result.steps.indexed) {
+      if (step != plan!.steps[i]) throw StateError('unexpected draft');
       draft[step.choice.path] = (
         before: step.choice.before,
         after: step.candidate!,
@@ -816,6 +849,17 @@ class _BatchState extends State<ProjectBatch> with WidgetsBindingObserver {
                 child: const Text('查询设备原任务'),
               ),
             ] else if (index < 0) ...[
+              if (widget.onAgent != null &&
+                  canCheckDeviceBatch(saved) &&
+                  widget.checkedDeviceBatch?.revision != saved.revision) ...[
+                const Text('用本机隔离副本复测这些候选。不会再调用模型、外发内容或写入原件。'),
+                FilledButton.icon(
+                  key: const ValueKey('batch-device-check'),
+                  icon: const Icon(Icons.fact_check_outlined),
+                  onPressed: () => widget.onAgent!(saved),
+                  label: const Text('在本机隔离复测'),
+                ),
+              ],
               if (saved.devicePeer != null &&
                   widget.rejected &&
                   saved.used < saved.budget)

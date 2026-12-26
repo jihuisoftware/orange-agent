@@ -23,6 +23,7 @@ class _ScopeEditor extends StatefulWidget {
     required this.scope,
     required this.onPreview,
     required this.onAgent,
+    required this.checkedDeviceBatch,
     super.key,
   });
   final ProjectReportView report;
@@ -31,6 +32,7 @@ class _ScopeEditor extends StatefulWidget {
   final HostWorkspaceRef scope;
   final ValueChanged<String> onPreview;
   final ValueChanged<CodexRepairPlan>? onAgent;
+  final CheckedDeviceBatch? checkedDeviceBatch;
 
   @override
   State<_ScopeEditor> createState() => _ScopeEditorState();
@@ -63,6 +65,7 @@ class _ScopeEditorState extends State<_ScopeEditor> {
         utf8.encode(encoded).length <= 16000;
     return ExpansionTile(
       key: const ValueKey('scope-editor'),
+      initiallyExpanded: widget.checkedDeviceBatch != null,
       title: const Text('准备局部补丁'),
       subtitle: Text('可修改 ${candidates.length} 个依赖文件 · 已选 ${edits.length}/8'),
       expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
@@ -83,6 +86,7 @@ class _ScopeEditorState extends State<_ScopeEditor> {
             paths: edits.keys.toList(),
             rejected: widget.report.phase == 'unresolved',
             onAgent: widget.onAgent,
+            checkedDeviceBatch: widget.checkedDeviceBatch,
             onDraft: (patch) {
               if (!patch.keys.every(candidates.contains)) return;
               setState(() {

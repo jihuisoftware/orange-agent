@@ -96,6 +96,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
   bool remoteOpen = false;
   bool pauseRepair = false;
   CodexRepairLoop? agentLoop;
+  CheckedDeviceBatch? checkedDeviceBatch;
   final List<String> agentTrace = [];
   String? repairTask;
   bool autoRoles = false, pauseAfterRole = false;
@@ -120,6 +121,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
   int advanceEpoch() {
     forgetGit();
     agentTrace.clear();
+    checkedDeviceBatch = null;
     return ++epoch;
   }
 
@@ -1101,9 +1103,13 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
 
   Future<void> runAgent(CodexRepairPlan approved) async {
     final initial = result, project = linkedProject, link = session;
+    final peer = approved.devicePeer;
     if (project == null ||
         link == null ||
         initial == null ||
+        (peer != null &&
+            (!canCheckDeviceBatch(approved) ||
+                checkedDeviceBatch?.revision == approved.revision)) ||
         !_scoped(initial) ||
         busy != null ||
         confirming ||
@@ -1146,19 +1152,30 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     );
     setState(() {
       if (git != null) agentTrace.add('Git · 每步核对 HEAD 与当前文件差异');
-      agentTrace.add('本机工具 · 读取获准片段、MCP 搜索、隔离编译与测试。没有写入权限。');
+      agentTrace.add(
+        peer == null
+            ? '本机工具 · 读取获准片段、MCP 搜索、隔离编译与测试。没有写入权限。'
+            : '本机工具 · 核对已确认的设备候选并隔离复测。无新增模型请求或原件写入。',
+      );
       reviewed.clear();
       confirming = false;
       agentLoop = loop;
       result = null;
       note = null;
-      busy = '正在核对授权、模型和剩余预算';
+      busy = peer == null ? '正在核对授权、模型和剩余预算' : '正在核对配对记录、候选和文件版本';
     });
     try {
       final verified = await loop.run();
       if (!live(ticket)) return;
       setState(() {
         result = verified;
+        if (peer != null && verified.phase == 'unresolved') {
+          checkedDeviceBatch = (
+            peer: peer,
+            revision: approved.revision,
+            report: verified.fingerprint,
+          );
+        }
         note = verified.phase == 'proposed'
             ? '已隔离复测 ${loop.runs} 次，调用 ${loop.plan.used}/${loop.plan.budget} 次。请审阅差异，原件尚未写入。'
             : '复测仍有失败。请核对测试与本机草稿，未写入原件。';
@@ -2232,6 +2249,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
                 scope: scope,
                 onPreview: (payload) => run('patch_set', patch: payload),
                 onAgent: plan == null ? runAgent : null,
+                checkedDeviceBatch: checkedDeviceBatch,
               ),
             ],
             if (link.coder &&

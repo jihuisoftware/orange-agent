@@ -49,6 +49,7 @@ class Api implements RustLibApi {
   bool saved = true;
   int revision = 0;
   int tickets = 0;
+  int modelLookups = 0;
   String? peer;
   @override
   Future<List<OwnedDevice>> crateApiOwnedNodeListOwnedDevices({
@@ -113,12 +114,41 @@ class Api implements RustLibApi {
   @override
   Future<ModelConnectionView> crateApiHostCurrentModelConnection({
     required String handle,
-  }) async => const ModelConnectionView(
-    modelId: 'local',
-    displayName: 'model',
-    contextTokens: 4096,
-    verification: 'fixture',
-  );
+  }) async {
+    modelLookups++;
+    return const ModelConnectionView(
+      modelId: 'local',
+      displayName: 'model',
+      contextTokens: 4096,
+      verification: 'fixture',
+    );
+  }
+
+  @override
+  Future<ProjectReportView> crateApiChecksRunProjectDesk({
+    required String handle,
+    required ProjectDeskRequest request,
+  }) async {
+    log.add(request.operation);
+    expect(request.scope, task.scope);
+    expect(request.session, task.session);
+    expect(request.reviewed, task.reviewed);
+    expect(request.editingToken, isNull);
+    expect(request.creationToken, isNull);
+    expect((jsonDecode(request.declarations) as List).length, 2);
+    return const ProjectReportView(
+      language: 'dart',
+      phase: 'unresolved',
+      paths: paths,
+      fingerprint: 'after',
+      passed: 1,
+      failed: 3,
+      attempts: 1,
+      diagnostics: 'failed',
+      diff: '',
+    );
+  }
+
   @override
   Future<String> crateApiChatPrepareLocalChat({required String handle}) async =>
       'ticket-${++tickets}';
@@ -188,7 +218,7 @@ class Api implements RustLibApi {
                 {
                   'key': s.choice.path,
                   'before': s.choice.before,
-                  'after': s.candidate,
+                  'after': tamper ? 'changed' : s.candidate,
                 },
             ])
           : null,
@@ -209,23 +239,30 @@ void main() {
     RustLib.initMock(api: api);
   });
   tearDown(RustLib.dispose);
-  Future<void> open(WidgetTester t) async {
+  Future<void> open(
+    WidgetTester t, {
+    ValueChanged<CodexRepairPlan>? onAgent,
+    CheckedDeviceBatch? resume,
+  }) async {
     await t.pumpWidget(
       MaterialApp(
         home: Scaffold(
           body: SingleChildScrollView(
             child: ProjectBatch(
+              key: ValueKey(resume),
               gateway: const ChatGateway('handle'),
               task: task,
               paths: paths,
-              rejected: false,
+              rejected: resume != null,
+              onAgent: onAgent,
+              checkedDeviceBatch: resume,
               onDraft: drafts.add,
             ),
           ),
         ),
       ),
     );
-    await t.tap(find.byKey(const ValueKey('batch-open')));
+    if (resume == null) await t.tap(find.byKey(const ValueKey('batch-open')));
     await t.pumpAndSettle();
     expect(api.tickets, 0);
   }
@@ -244,12 +281,60 @@ void main() {
     git: git,
     status: (_) {},
     plan: CodexRepairPlan(
+      devicePeer: api.peer,
       revision: 'r0',
       used: api.steps.fold<int>(0, (v, s) => v + s.attempts),
       budget: 4,
       steps: List.of(api.steps),
       stale: false,
     ),
+  );
+
+  testWidgets(
+    'device candidates run one isolated check and reopen for review without another submission',
+    (t) async {
+      api.peer = 'test-peer';
+      api.steps[0] = step(0, 'proposed');
+      api.steps[1] = step(1, 'proposed');
+      CodexRepairPlan? selected;
+      await open(t, onAgent: (plan) => selected = plan);
+      expect(find.byKey(const ValueKey('agent-auto')), findsNothing);
+      await tap(t, '在本机隔离复测');
+      final loop = CodexRepairLoop(
+        gateway: const ChatGateway('handle'),
+        task: task,
+        plan: selected!,
+        status: (_) {},
+      );
+      final report = await loop.run();
+      expect(report.phase, 'unresolved');
+      expect(loop.runs, 1);
+      await expectLater(loop.run(), throwsStateError);
+      await open(
+        t,
+        onAgent: (_) => fail('stale repeat'),
+        resume: (peer: api.peer!, revision: 'r0', report: task.reviewed),
+      );
+      expect(find.text('在本机隔离复测'), findsNothing);
+      expect(find.text('按失败断言定位并预览修订'), findsOneWidget);
+      expect(api.log, ['load', 'draft', 'patch_set', 'load']);
+      expect((api.tickets, api.modelLookups), (0, 0));
+    },
+  );
+
+  test(
+    'pending or changed device suggestions cannot reach the compiler',
+    () async {
+      api.peer = 'test-peer';
+      api.steps[0] = step(0, 'proposed');
+      api.steps[1] = step(1, 'unconfirmed');
+      await expectLater(driver().run(), throwsStateError);
+      api.steps[1] = step(1, 'proposed');
+      api.tamper = true;
+      await expectLater(driver().run(), throwsStateError);
+      expect(api.log, ['draft']);
+      expect((api.tickets, api.modelLookups), (0, 0));
+    },
   );
 
   test(
