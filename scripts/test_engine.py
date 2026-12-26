@@ -60,6 +60,17 @@ class EngineTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             e.stage_engine(folder, "cache")
 
+    def test_release_guard_rejects_private_paths_even_when_the_receipt_matches(self):
+        folder=e.CACHE/"path-fixture"
+        folder.mkdir()
+        for name in ("codex","LICENSE","NOTICE"):
+            (folder/name).write_text("build path: "+str(e.CACHE/"target/test"))
+        (folder/"codex").chmod(0o700)
+        record=dict(build_id="fixture",files={p.name:e.digest(p) for p in folder.iterdir()})
+        e.atomic(folder/"build.json",record)
+        with self.assertRaisesRegex(ValueError,"private path"):
+            e.verified(folder,"fixture")
+
     def test_migration_moves_cache_once_and_repairs_local_git_paths(self):
         e.CACHE.rmdir()
         (e.OLD_CACHE/"upstream.git").mkdir(parents=True)

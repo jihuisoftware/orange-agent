@@ -4,10 +4,12 @@ import argparse
 import fcntl
 import hashlib
 import json
+import mmap
 import os
 from pathlib import Path
 import platform
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -34,6 +36,15 @@ def require(ok, message):
 def digest(file):
     with file.open("rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def check_private_paths(binary):
+    # Keep the check streaming over mapped pages. A dev-small CLI can be
+    # larger than a gigabyte and both sandboxed and standalone copies ship.
+    with binary.open("rb") as source, mmap.mmap(source.fileno(),0,access=mmap.ACCESS_READ) as data:
+        for prefix in (Path.home(),CACHE,OLD_CACHE,ROOT):
+            require(data.find(os.fsencode(prefix)+b"/")==-1,
+                    "Codex embeds a private path; rebuild from pinned sources")
 
 
 def key(value):
@@ -335,6 +346,7 @@ def verified(folder, build_id, checked=False):
         require(not f.is_symlink() and f.is_file() and digest(f) == receipt["files"][name],
                 "Corrupt build artifact: "+name)
     require(os.access(folder/"codex", os.X_OK), "CLI is not executable")
+    check_private_paths(folder/"codex")
     if checked:
         require(receipt.get("tested_adapter") == adapter_id(), "Run ./dev engine check codex first")
     return receipt
@@ -360,7 +372,27 @@ def compile_engine(repo, pin, config, tool, build_id, folder, args, patches):
                    DYLD_FALLBACK_LIBRARY_PATH=str(tool.parent/"lib"),
                    DEVELOPER_DIR=output("xcode-select", "-p"), CARGO_INCREMENTAL="0", CARGO_NET_RETRY="1", CARGO_HTTP_TIMEOUT="45",
                    CARGO_NET_GIT_FETCH_WITH_CLI="true")
-        cmd = [tool/"cargo", "--config", override, "build", "--locked", "--profile", config["profile"],
+        # Cargo, the toolchain and V8 are private to this independent build.
+        # Preserve the pinned source, flags and features; normalize compiler
+        # paths before producing the binary and before calculating its pin.
+        mappings=[(Path.home(),"/orange-home"),(CACHE,"/orange-codex"),(work,"/orange-engine-build")]
+        require(all("\x1f" not in str(path) for path,_ in mappings),"Unsupported compiler path")
+        flags=shlex.join([f"-ffile-prefix-map={k}={v}" for k,v in mappings])
+        env.update(CARGO_ENCODED_RUSTFLAGS="\x1f".join(
+            f"--remap-path-prefix={k}={v}" for k,v in mappings), CFLAGS=flags, CXXFLAGS=flags,
+            TZ="UTC", ZERO_AR_DATE="1")
+        # age 0.12.1 uses RustEmbed for its translations. Its debug build
+        # reads the developer's absolute registry/i18n path at runtime. Use
+        # the packaged asset mode for both the derive site and the crate
+        # defining Filenames. They must agree on the Embedded variant.
+        # The upstream lock, CLI profile and Orange test assertions stay intact.
+        resources = []
+        if config["profile"] == "dev-small":
+            for package in ("age", "rust-embed"):
+                prefix = "profile.dev-small.package." + package
+                resources.extend(["--config", prefix+".debug-assertions=false",
+                                  "--config", prefix+".overflow-checks=true"])
+        cmd = [tool/"cargo", "--config", override, *resources, "build", "--locked", "--profile", config["profile"],
                "--jobs", str(config["jobs"]), "-p", config["package"], "--bin", config["binary"],
                "--target", TARGET]
         if args.offline:
@@ -371,6 +403,7 @@ def compile_engine(repo, pin, config, tool, build_id, folder, args, patches):
         stage = work/"output"
         stage.mkdir()
         shutil.copy2(cli, stage/"codex")
+        check_private_paths(stage/"codex")
         for name in ("LICENSE", "NOTICE"):
             shutil.copyfile(src/name, stage/name)
         require(output(stage/"codex", "--version", cwd=work, env={"HOME": tmp, "PATH": "/usr/bin:/bin"},
@@ -462,7 +495,6 @@ def execute(args):
         print(stage_engine(folder, build_id))
         return
     if args.action == "env":
-        import shlex
         receipt = verified(folder, build_id, checked=True)
         print("export ORANGE_CODEX_BIN=" + shlex.quote(str(folder/"codex")))
         print("export ORANGE_CODEX_BUILD_SHA256=" + receipt["files"]["codex"])

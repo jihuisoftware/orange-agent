@@ -23,7 +23,7 @@ sys.path.insert(0,str(DESK/"scripts"))
 from model_bundle import binary_info, check_signature, verify_bundle, STAGED
 from rust_release_paths import bind_sources, reject_private_paths
 from export_shared_workspace import export
-from engine import digest, require, output, atomic
+from engine import digest, require, output, atomic, check_private_paths
 import personal_platform as platform_kit
 
 
@@ -51,6 +51,7 @@ def signed_helper(folder):
     run("codesign","--force","--sign","-","--timestamp=none","--identifier","dev.orangeagent.embedded-codex",
         "--entitlements",DESK/"config/model-helper.entitlements",helper)
     check_signature(helper)
+    check_private_paths(helper)
     info=binary_info(helper)
     return helper,notices,dict(version=pin["version"],commit=pin["commit"],build_id=receipt["build_id"],
         unsigned_development_build=receipt["files"]["codex"],sha256=digest(helper),binary=info)
@@ -98,6 +99,7 @@ def service_programs(dest,desk):
     codex=helpers/"codex"
     evidence=json.loads((contents/"Resources/Licenses/Codex/build.json").read_bytes())
     require(digest(codex)==evidence["files"]["codex"],"Standalone engine changed")
+    check_private_paths(codex)
     binary_info(codex)
     for file in ("codex","llama-server","orange-model-host"):
         run("codesign","--verify","--strict",helpers/file)
@@ -142,6 +144,7 @@ def verify_service(folder,service):
     daemon=folder/"orange-agentd"
     require(digest(daemon)==service["sha256"],"Image changed the service")
     run("codesign","--verify","--strict",daemon)
+    check_private_paths(folder/"Contents/Helpers/codex")
     for key,relative in (("model_manifest","Resources/OrangeModelService/manifest.json"),
                          ("codex","Helpers/codex"),("supervisor","Helpers/orange-model-host"),
                          ("backend","Helpers/llama-server")):
@@ -230,7 +233,7 @@ def probe(app, helper_digest, project_pins, dev):
 def make():
     require(sys.platform=="darwin" and os.uname().machine=="arm64" and __debug__,"Requires Apple Silicon and Python assertions")
     commit=output("git","rev-parse","HEAD",cwd=ROOT)
-    require(not output("git","status","--porcelain","--","apps/desktop","core","engines","dev","services/orange-agentd","scripts/package_personal_mac.py","scripts/personal_platform.py",cwd=ROOT),"Commit and review inputs first")
+    require(not output("git","status","--porcelain","--","apps/desktop","core","engines","dev","services/orange-agentd","scripts/engine.py","scripts/package_personal_mac.py","scripts/personal_platform.py",cwd=ROOT),"Commit and review inputs first")
     platform_archive,platform=platform_kit.paired()
     verify_bundle(STAGED)
     require(not any(STAGED.glob("*.gguf")),"Model weights must remain separate")
