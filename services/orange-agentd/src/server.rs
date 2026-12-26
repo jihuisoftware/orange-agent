@@ -78,10 +78,17 @@ impl Drop for Listener {
 }
 
 struct Offer {
+    job: Uuid,
     target: String,
     text: String,
     limit: u32,
     codex: bool,
+    expires: Instant,
+}
+struct Renewal {
+    job: String,
+    nonce: String,
+    target: String,
     expires: Instant,
 }
 struct Grant {
@@ -127,6 +134,7 @@ struct State {
     owned: bool,
     delegation: bool,
     offers: Mutex<HashMap<String, Offer>>,
+    renewal: Mutex<Option<Renewal>>,
     grants: Mutex<HashMap<String, Grant>>,
     shutdown: watch::Sender<bool>,
 }
@@ -156,10 +164,15 @@ impl State {
             return Err("MODEL_CHANGED".into());
         }
         let mut offers = self.offers.lock().await;
+        let mut renewal = self.renewal.lock().await;
+        let local_review = renewal
+            .as_ref()
+            .is_some_and(|pin| pin.target.starts_with("local-") && pin.expires > Instant::now());
         if expected.is_none()
-            && offers
-                .values()
-                .any(|offer| offer.target.starts_with("local-") && offer.expires > Instant::now())
+            && (local_review
+                || offers.values().any(|offer| {
+                    offer.target.starts_with("local-") && offer.expires > Instant::now()
+                }))
         {
             return Err("REVIEW_PENDING".into());
         }
@@ -168,6 +181,9 @@ impl State {
                 slot.instance = None;
                 slot.model = None;
                 offers.retain(|_, o| !o.target.starts_with("local-"));
+                if local_review {
+                    renewal.take();
+                }
                 Ok(slot.info())
             }
             Ok(false) => Err("MODEL_BUSY".into()),
@@ -294,6 +310,132 @@ impl State {
             .find(|j| j.id == id)
             .ok_or_else(|| "JOB_UNAVAILABLE".into())
     }
+    async fn renewal_target(&self, job: &studio::StudioJob) -> Result<Target> {
+        if job.phase != "paused"
+            || job.issue.as_deref() != Some("APPROVAL_EXPIRED")
+            || job.ordinal != 1
+            || job.after.is_some()
+            || (job.device && !self.owned)
+        {
+            return Err(reject());
+        }
+        let room = studio::open_studio_session(self.handle.clone(), job.session.clone())
+            .await
+            .map_err(code)?;
+        if room.head.project_id != "personal"
+            || room.head.archived
+            || room.head.unconfirmed
+            || !room.turns.is_empty()
+        {
+            return Err(reject());
+        }
+        let prefs = room.preferences.ok_or_else(reject)?;
+        self.targets(job.device)
+            .await?
+            .into_iter()
+            .find(|target| {
+                target.available
+                    && match (&prefs.device, &target.peer) {
+                        (None, None) => {
+                            !job.device && target.local.as_deref() == Some(job.model.as_str())
+                        }
+                        (Some(saved), Some(now)) => {
+                            job.device
+                                && saved.peer == now.peer
+                                && saved.device == now.device
+                                && saved.backend == now.backend
+                                && saved.endpoint == now.endpoint
+                                && saved.model_sha256 == now.model_sha256
+                                && now.model_sha256 == job.model
+                        }
+                        _ => false,
+                    }
+            })
+            .ok_or_else(|| "MODEL_CHANGED".into())
+    }
+
+    async fn preview_renewal(&self, job: String) -> Result<Value> {
+        let _gate = self.admission.lock().await;
+        let entry = self.job(&job).await?;
+        let route = self.renewal_target(&entry).await?;
+        let expires = Instant::now() + Duration::from_secs(90);
+        let view = studio::review_queue_renewal(self.handle.clone(), job.clone())
+            .await
+            .map_err(code)?;
+        if view.id != job
+            || view.session != entry.session
+            || view.project != "personal"
+            || view.device != entry.device
+            || view.model != entry.model
+            || view.ordinal != 1
+            || !view.history.is_empty()
+            || view.protocol != "chat_completions"
+            || view.after.is_some()
+        {
+            studio::discard_queue_renewal(self.handle.clone(), view.ticket)
+                .await
+                .map_err(code)?;
+            return Err(reject());
+        }
+        let output = json!({"job":job,"ticket":view.ticket,"target":route.key,"name":route.name,
+            "text":view.input,"limit":view.output_limit,"codex":view.codex,"priority":view.priority,
+            "expires_unix":view.expires_unix});
+        *self.renewal.lock().await = Some(Renewal {
+            job,
+            nonce: view.ticket,
+            target: route.key,
+            expires,
+        });
+        Ok(output)
+    }
+
+    async fn approve_renewal(&self, job: String, ticket: String) -> Result<Value> {
+        let _gate = self.admission.lock().await;
+        let pin = self
+            .renewal
+            .lock()
+            .await
+            .take_if(|r| r.nonce == ticket && r.job == job)
+            .ok_or_else(reject)?;
+        let route = self.renewal_target(&self.job(&job).await?).await?;
+        if pin.target != route.key || pin.expires <= Instant::now() {
+            return Err(reject());
+        }
+        studio::approve_queue_renewal(self.handle.clone(), ticket)
+            .await
+            .map_err(code)?;
+        Ok(json!({"job":job}))
+    }
+
+    async fn check_device(&self, job: String) -> Result<Value> {
+        if !self.owned {
+            return Err("OWNED_DISABLED".into());
+        }
+        let entry = self.job(&job).await?;
+        if !entry.device || entry.phase != "unknown" {
+            return Err(reject());
+        }
+        let h = self.handle.clone();
+        let room = studio::open_studio_session(h.clone(), entry.session.clone())
+            .await
+            .map_err(code)?;
+        if room.head.project_id != "personal"
+            || !room.head.unconfirmed
+            || room.head.archived
+            || room.pending_peer.is_none()
+            || room.head.turn_count + 1 != entry.ordinal
+        {
+            return Err(reject());
+        }
+        // Only the original remote task can resolve the reserved turn. Never
+        // call preview, confirm, cancel or enqueue on this path.
+        studio::sync_studio_device(h, entry.session, room.head.revision, false)
+            .await
+            .map_err(code)?;
+        let current = self.job(&job).await?;
+        Ok(json!({"job":job,"phase":current.phase}))
+    }
+
     async fn handle(&self, instance: Option<&str>, cmd: Command) -> Result<Value> {
         if !matches!(cmd, Command::Status | Command::Redeem { .. })
             && instance != Some(self.instance.as_str())
@@ -319,6 +461,9 @@ impl State {
             }
             Command::WakeModel {} => self.wake().await,
             Command::ReleaseModel { instance_id } => self.release(Some(&instance_id)).await,
+            Command::PreviewRenewal { job } => self.preview_renewal(job).await,
+            Command::ApproveRenewal { job, ticket } => self.approve_renewal(job, ticket).await,
+            Command::CheckDevice { job } => self.check_device(job).await,
             Command::Receipt { ticket } => {
                 let job = self
                     .receipts
@@ -364,10 +509,12 @@ impl State {
                     return Err("REVIEW_LIMIT".into());
                 }
                 let key = ticket();
-                let preview = json!({"ticket":key,"name":route.name,"target":target,"text":text,"limit":limit,"codex":codex,"valid_seconds":90});
+                let job = Uuid::new_v4();
+                let preview = json!({"ticket":key,"job":job.to_string(),"name":route.name,"target":target,"text":text,"limit":limit,"codex":codex,"valid_seconds":90});
                 pending.insert(
                     key,
                     Offer {
+                        job,
                         target,
                         text,
                         limit,
@@ -379,6 +526,13 @@ impl State {
             }
             Command::Discard { ticket } => {
                 self.offers.lock().await.remove(&ticket);
+                let mut renewal = self.renewal.lock().await;
+                if renewal.as_ref().is_some_and(|pin| pin.nonce == ticket) {
+                    renewal.take();
+                    studio::discard_queue_renewal(h, ticket)
+                        .await
+                        .map_err(code)?;
+                }
                 Ok(Value::Null)
             }
             Command::Confirm { ticket } => {
@@ -396,40 +550,16 @@ impl State {
                 if offer.expires <= Instant::now() {
                     return Err(reject());
                 }
-                let room = studio::checkpoint_studio_editor(
-                    h.clone(),
-                    "personal".into(),
-                    None,
-                    None,
-                    offer.text,
-                    studio::StudioPreferences {
-                        device: route.peer.clone(),
-                        local_profile: "current".into(),
-                        protocol: "chat_completions".into(),
-                        output_limit: offer.limit,
-                        recent_device: false,
-                    },
-                )
-                .await
-                .map_err(code)?;
-                if offer.expires <= Instant::now() {
-                    return Err(reject());
+                let job = orange_desktop_bridge::DaemonTurn {
+                    job: offer.job,
+                    expires: offer.expires,
+                    text: offer.text,
+                    model: route.local,
+                    peer: route.peer,
+                    limit: offer.limit,
+                    codex: offer.codex,
                 }
-                let job = studio::enqueue_studio_job_v2(
-                    h,
-                    room.head.id,
-                    room.head.revision,
-                    route.local,
-                    route.peer,
-                    studio::StudioContext {
-                        ordinals: vec![],
-                        protocol: "chat_completions".into(),
-                        output_limit: offer.limit,
-                    },
-                    false,
-                    None,
-                    offer.codex,
-                )
+                .enqueue(h)
                 .await
                 .map_err(code)?;
                 let mut receipts = self.receipts.lock().await;
@@ -712,6 +842,7 @@ async fn listen(profile: &Path, handle: &str, options: &[String]) -> Result<()> 
         delegation: flag("--delegation"),
         shutdown,
         offers: Mutex::default(),
+        renewal: Mutex::default(),
         grants: Mutex::default(),
     });
     let capacity = Arc::new(Semaphore::new(16));

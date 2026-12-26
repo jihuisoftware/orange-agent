@@ -193,6 +193,127 @@ fn add(
     })
 }
 
+fn enqueue_in(
+    h: &Host,
+    c: &Connection,
+    room: &StudioSession,
+    job_id: String,
+    model: Option<String>,
+    device: Option<OwnedDevice>,
+    selection: StudioContext,
+    priority: bool,
+    after: Option<String>,
+    codex: bool,
+) -> Result<String> {
+    let (lane, model, route) = match (device, model) {
+        (Some(d), None) if d.state == "ready" => {
+            (d.device.clone(), d.model_sha256.clone(), device_route(&d))
+        }
+        (None, Some(m)) => ("local".into(), m.clone(), hash(&[&m])),
+        _ => return Err(invalid()),
+    };
+    let j = Job {
+        engine: if codex { Engine::Codex } else { Engine::Orange }.text_profile(),
+        id: job_id,
+        session: room.head.id.clone(),
+        revision: room.head.revision.clone(),
+        lane,
+        model,
+        route,
+        selection,
+        phase: "queued".into(),
+        owner: owner(h),
+        request: None,
+    };
+    validate(h, &j, room)?;
+    add(
+        c,
+        &j,
+        after.as_deref(),
+        priority,
+        &room.head.project_id,
+        room.head.turn_count + 1,
+        runs::now()?,
+    )?;
+    Ok(j.id)
+}
+
+// Direct native service API, intentionally outside the desktop's FRB surface.
+// The service generates the UUID at preview time. No client chooses the id,
+// account, project, workspace, or session attached to this job.
+#[cfg(unix)]
+pub struct DaemonTurn {
+    pub job: Uuid,
+    pub expires: std::time::Instant,
+    pub text: String,
+    pub model: Option<String>,
+    pub peer: Option<OwnedDevice>,
+    pub limit: u32,
+    pub codex: bool,
+}
+
+#[cfg(unix)]
+impl DaemonTurn {
+    pub async fn enqueue(self, handle: String) -> Result<String> {
+        let dispatch = crate::actor::dispatch::control(&handle)?;
+        let result = local(handle, move |h, c| {
+            if self.job.get_version_num() != 4
+                || self.expires <= std::time::Instant::now()
+                || self.text.trim().is_empty()
+                || self.text.len() > 3000
+                || self.text.contains('\0')
+            {
+                return Err(invalid());
+            }
+            access(h, c, "personal")?;
+            super::super::resources::before_dispatch(c)?;
+            if self.peer.is_some() {
+                gateway::allow_outbound(&self.text)?;
+            }
+            let prefs = StudioPreferences {
+                device: self.peer.clone(),
+                local_profile: "current".into(),
+                protocol: gateway::CHAT.into(),
+                output_limit: self.limit,
+                recent_device: false,
+            };
+            let id = insert(c, "personal", "新会话")?;
+            editor::store(
+                c,
+                &read(c, &id)?,
+                &self.text,
+                &prefs,
+                h.model.as_ref().map(|m| m.view.model_id.as_str()),
+            )?;
+            let room = read(c, &id)?;
+            let job = enqueue_in(
+                h,
+                c,
+                &room,
+                self.job.to_string(),
+                self.model,
+                self.peer,
+                StudioContext {
+                    ordinals: vec![],
+                    protocol: prefs.protocol,
+                    output_limit: self.limit,
+                },
+                false,
+                None,
+                self.codex,
+            )?;
+            // Both the saved draft and job roll back on expiry or rejection.
+            if self.expires <= std::time::Instant::now() {
+                return Err(changed());
+            }
+            Ok(job)
+        })
+        .await?;
+        dispatch.wake_queue();
+        Ok(result)
+    }
+}
+
 pub(crate) async fn enqueue(
     handle: String,
     id: String,
@@ -207,37 +328,21 @@ pub(crate) async fn enqueue(
     local(handle, move |h, c| {
         let room = load(h, c, &id)?;
         super::super::resources::before_dispatch(c)?;
-        let (lane, model, route) = match (device, model) {
-            (Some(d), None) if d.state == "ready" => {
-                (d.device.clone(), d.model_sha256.clone(), device_route(&d))
-            }
-            (None, Some(m)) => ("local".into(), m.clone(), hash(&[&m])),
-            _ => return Err(invalid()),
-        };
-        let j = Job {
-            engine: if codex { Engine::Codex } else { Engine::Orange }.text_profile(),
-            id: key(),
-            session: id,
-            revision,
-            lane,
-            model,
-            route,
-            selection,
-            phase: "queued".into(),
-            owner: owner(h),
-            request: None,
-        };
-        validate(h, &j, &room)?;
-        add(
+        if revision != room.head.revision {
+            return Err(changed());
+        }
+        enqueue_in(
+            h,
             c,
-            &j,
-            after.as_deref(),
+            &room,
+            key(),
+            model,
+            device,
+            selection,
             priority,
-            &room.head.project_id,
-            room.head.turn_count + 1,
-            runs::now()?,
-        )?;
-        Ok(j.id)
+            after,
+            codex,
+        )
     })
     .await
 }

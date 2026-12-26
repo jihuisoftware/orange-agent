@@ -54,6 +54,18 @@ pub enum Command {
         limit: u32,
         codex: bool,
     },
+    /// Inspect one expired personal job. No replacement job is created.
+    PreviewRenewal {
+        job: String,
+    },
+    ApproveRenewal {
+        job: String,
+        ticket: String,
+    },
+    /// Read the previously dispatched task at its original device.
+    CheckDevice {
+        job: String,
+    },
     Confirm {
         ticket: String,
     },

@@ -165,7 +165,7 @@ fn validate(prefs: &StudioPreferences) -> Result<()> {
     Ok(())
 }
 
-fn store(
+pub(super) fn store(
     c: &Connection,
     room: &StudioSession,
     draft: &str,
