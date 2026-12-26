@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 
 import 'chat_reference.dart';
+import 'knowledge_sources.dart';
 import 'src/rust/api/host.dart' show BridgeError, WorkspaceView;
 import 'src/rust/api/knowledge.dart' as api;
 
@@ -24,7 +25,7 @@ class KnowledgePanelState extends State<KnowledgePanel>
     with WidgetsBindingObserver {
   /// Only expose the collection the user explicitly opened, while its
   /// original workspace grant is still live. Never reopen a saved name here.
-  api.KnowledgeSelection? activeCollection() {
+  KnowledgeScope? activeCollection() {
     final s = _selection;
     if (!mounted || _busy || _confirmRetirement || s == null) return null;
     return _available.any(
@@ -32,13 +33,29 @@ class KnowledgePanelState extends State<KnowledgePanel>
               w.workspaceId == s.workspaceId &&
               w.sessionToken == s.sessionToken,
         )
-        ? s
+        ? (selection: s, path: _onlyPath)
         : null;
   }
 
   final _files = TextEditingController();
   final _query = TextEditingController();
   final _name = TextEditingController();
+  final _pattern = TextEditingController();
+  bool _choosing = false;
+  api.KnowledgeCandidates? _candidates;
+  List<api.KnowledgeSourceStatus>? _sources;
+  String? _onlyPath;
+  List<String> get _paths => _files.text
+      .split('\n')
+      .map((s) => s.endsWith('\r') ? s.substring(0, s.length - 1) : s)
+      .where((s) => s.isNotEmpty)
+      .toList();
+  void _hideFiles() {
+    _choosing = false;
+    _pattern.clear();
+    _candidates = null;
+  }
+
   bool _save = false;
   bool _hybrid = false;
   bool _confirmRetirement = false;
@@ -137,6 +154,9 @@ class KnowledgePanelState extends State<KnowledgePanel>
   void _forget(String handle) {
     final old = _selection;
     _selection = null;
+    _hideFiles();
+    _onlyPath = null;
+    _sources = null;
     _clearResults();
     _hybrid = false;
     _query.clear();
@@ -168,11 +188,16 @@ class KnowledgePanelState extends State<KnowledgePanel>
       unawaited(_reconcileCleanup());
     }
     final current = _selection;
+    final previous = oldWidget.workspaces
+        .where((w) => w.workspaceId == _workspace)
+        .firstOrNull;
     if (oldWidget.handle != widget.handle ||
         _workspace != null &&
             !_available.any(
               (w) =>
                   w.workspaceId == _workspace &&
+                  previous?.permissionVersion == w.permissionVersion &&
+                  previous?.sessionToken == w.sessionToken &&
                   (current == null || current.sessionToken == w.sessionToken),
             )) {
       _forget(oldWidget.handle);
@@ -201,6 +226,7 @@ class KnowledgePanelState extends State<KnowledgePanel>
     _files.dispose();
     _query.dispose();
     _name.dispose();
+    _pattern.dispose();
     super.dispose();
   }
 
@@ -220,6 +246,7 @@ class KnowledgePanelState extends State<KnowledgePanel>
   }
 
   void _failed(Object error) {
+    _sources = null;
     if (error is BridgeError &&
         [
           'KNOWLEDGE_ACCESS_DENIED',
@@ -239,17 +266,104 @@ class KnowledgePanelState extends State<KnowledgePanel>
     _error = _message(error);
   }
 
+  Future<void> _browse() async {
+    final scope = _available
+        .where((w) => w.workspaceId == _workspace)
+        .firstOrNull;
+    if (scope == null || _busy || !_choosing || _selection != null) return;
+    final pattern = _pattern.text.trim();
+    setState(() {
+      _clearResults();
+      _busy = true;
+      _candidates = null;
+    });
+    final ticket = _generation;
+    try {
+      final result = await api.listKnowledgeCandidates(
+        handle: widget.handle,
+        workspaceId: scope.workspaceId,
+        sessionToken: scope.sessionToken!,
+        pattern: pattern.isEmpty ? '**' : pattern,
+      );
+      if (mounted &&
+          ticket == _generation &&
+          _choosing &&
+          _workspace == scope.workspaceId &&
+          _available.any(
+            (w) =>
+                w.workspaceId == scope.workspaceId &&
+                w.sessionToken == scope.sessionToken &&
+                w.permissionVersion == scope.permissionVersion,
+          )) {
+        setState(() => _candidates = result);
+      }
+    } catch (e) {
+      if (mounted && ticket == _generation) setState(() => _failed(e));
+    } finally {
+      if (mounted && ticket == _generation) setState(() => _busy = false);
+    }
+  }
+
+  void _toggleFile(String path) {
+    if (_busy ||
+        _selection != null ||
+        !(_candidates?.paths.contains(path) ?? false)) {
+      return;
+    }
+    final files = _paths;
+    if (files.contains(path)) {
+      files.removeWhere((v) => v == path);
+    } else {
+      files.add(path);
+    }
+    final text = files.join('\n');
+    if (files.length > 32 || text.length > 8192) {
+      setState(() => _error = '清单最多可包含 32 个路径、8192 个字符。');
+      return;
+    }
+    setState(() {
+      _clearResults();
+      _files.text = text;
+    });
+  }
+
+  Future<void> _inspect() async {
+    final selection = activeCollection()?.selection;
+    if (selection == null) return;
+    setState(() {
+      _clearResults();
+      _sources = null;
+      _busy = true;
+    });
+    final ticket = _generation;
+    try {
+      final rows = await api.refreshKnowledgeSources(
+        handle: widget.handle,
+        selection: selection,
+        hybrid: _hybrid,
+      );
+      if (!mounted || ticket != _generation || _selection != selection) return;
+      final paths = _paths.toSet();
+      if (rows.length != paths.length ||
+          !rows.every((r) => paths.remove(r.path)) ||
+          paths.isNotEmpty) {
+        throw const FormatException();
+      }
+      setState(() => _sources = rows);
+    } catch (e) {
+      if (mounted && ticket == _generation) setState(() => _failed(e));
+    } finally {
+      if (mounted && ticket == _generation) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _open() async {
     if (_busy || _selection != null) return;
     final row = _available
         .where((w) => w.workspaceId == _workspace)
         .firstOrNull;
     if (row == null) return;
-    final files = _files.text
-        .split('\n')
-        .map((s) => s.endsWith('\r') ? s.substring(0, s.length - 1) : s)
-        .where((s) => s.isNotEmpty)
-        .toList();
+    final files = _paths;
     if (files.isEmpty ||
         files.length > 32 ||
         files.toSet().length != files.length) {
@@ -274,6 +388,9 @@ class KnowledgePanelState extends State<KnowledgePanel>
     final host = widget.handle;
     final ticket = ++_generation;
     setState(() {
+      _hideFiles();
+      _onlyPath = null;
+      _sources = null;
       _selection = selection;
       _error = null;
       _busy = true;
@@ -322,10 +439,16 @@ class KnowledgePanelState extends State<KnowledgePanel>
       final rows = await search(
         handle: widget.handle,
         selection: s,
+        path: _onlyPath,
         query: _query.text,
         limit: 12,
       );
-      if (mounted && ticket == _generation) setState(() => _page = rows);
+      if (mounted && ticket == _generation) {
+        setState(() {
+          _page = rows;
+          _sources = null;
+        });
+      }
     } catch (e) {
       if (mounted && ticket == _generation) setState(() => _failed(e));
     } finally {
@@ -528,7 +651,8 @@ class KnowledgePanelState extends State<KnowledgePanel>
             TextField(
               key: const ValueKey('knowledge-files'),
               controller: _files,
-              readOnly: _selection != null,
+              readOnly: _selection != null || _busy,
+              onChanged: (_) => setState(_clearResults),
               minLines: 1,
               maxLines: 4,
               maxLength: 8192,
@@ -538,6 +662,28 @@ class KnowledgePanelState extends State<KnowledgePanel>
               ),
             ),
             if (_workspace != null) ...[
+              if (_selection == null && !_choosing)
+                TextButton.icon(
+                  onPressed: _busy
+                      ? null
+                      : () => setState(() {
+                          _clearResults();
+                          _choosing = true;
+                        }),
+                  icon: const Icon(Icons.folder_open_outlined),
+                  label: const Text('从工作区勾选文档'),
+                ),
+              if (_selection == null && _choosing)
+                KnowledgeFilePicker(
+                  options: _candidates,
+                  selected: _paths,
+                  pattern: _pattern,
+                  busy: _busy,
+                  pick: _toggleFile,
+                  list: () => unawaited(_browse()),
+                  reset: () => setState(() => _candidates = null),
+                  close: () => setState(_hideFiles),
+                ),
               CheckboxListTile(
                 title: const Text('在本机保存索引'),
                 value: _save,
@@ -639,8 +785,40 @@ class KnowledgePanelState extends State<KnowledgePanel>
                     : (v) => setState(() {
                         _clearResults();
                         _hybrid = v;
+                        _sources = null;
                       }),
               ),
+              TextButton.icon(
+                key: const ValueKey('knowledge-inspect'),
+                onPressed: _busy || _confirmRetirement ? null : _inspect,
+                icon: const Icon(Icons.refresh),
+                label: Text(_hybrid ? '检查文件并更新片段向量' : '检查文件并更新索引'),
+              ),
+              if (_sources case final sources?)
+                KnowledgeSourceSummary(rows: sources),
+              if (_paths.length > 1)
+                DropdownButton<String>(
+                  key: const ValueKey('knowledge-path-filter'),
+                  value: _onlyPath ?? '',
+                  isExpanded: true,
+                  items: [
+                    const DropdownMenuItem(value: '', child: Text('检索全部已选文档')),
+                    for (final path in _paths)
+                      DropdownMenuItem(
+                        value: path,
+                        child: Text(
+                          '仅检索 $path',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  onChanged: _busy
+                      ? null
+                      : (path) => setState(() {
+                          _clearResults();
+                          _onlyPath = path == '' ? null : path;
+                        }),
+                ),
               TextField(
                 key: const ValueKey('knowledge-query'),
                 controller: _query,

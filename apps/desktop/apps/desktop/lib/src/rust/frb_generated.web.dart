@@ -544,6 +544,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   JobLogin dco_decode_job_login(dynamic raw);
 
   @protected
+  KnowledgeCandidates dco_decode_knowledge_candidates(dynamic raw);
+
+  @protected
   KnowledgeHit dco_decode_knowledge_hit(dynamic raw);
 
   @protected
@@ -554,6 +557,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   KnowledgeSelection dco_decode_knowledge_selection(dynamic raw);
+
+  @protected
+  KnowledgeSourceStatus dco_decode_knowledge_source_status(dynamic raw);
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
@@ -634,6 +640,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<KnowledgeHit> dco_decode_list_knowledge_hit(dynamic raw);
+
+  @protected
+  List<KnowledgeSourceStatus> dco_decode_list_knowledge_source_status(
+    dynamic raw,
+  );
 
   @protected
   List<LocalSkillChoice> dco_decode_list_local_skill_choice(dynamic raw);
@@ -2206,6 +2217,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   JobLogin sse_decode_job_login(SseDeserializer deserializer);
 
   @protected
+  KnowledgeCandidates sse_decode_knowledge_candidates(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   KnowledgeHit sse_decode_knowledge_hit(SseDeserializer deserializer);
 
   @protected
@@ -2216,6 +2232,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   KnowledgeSelection sse_decode_knowledge_selection(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  KnowledgeSourceStatus sse_decode_knowledge_source_status(
     SseDeserializer deserializer,
   );
 
@@ -2334,6 +2355,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<KnowledgeHit> sse_decode_list_knowledge_hit(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<KnowledgeSourceStatus> sse_decode_list_knowledge_source_status(
     SseDeserializer deserializer,
   );
 
@@ -4352,6 +4378,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_job_login(JobLogin self, SseSerializer serializer);
 
   @protected
+  void sse_encode_knowledge_candidates(
+    KnowledgeCandidates self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_knowledge_hit(KnowledgeHit self, SseSerializer serializer);
 
   @protected
@@ -4366,6 +4398,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_knowledge_selection(
     KnowledgeSelection self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_knowledge_source_status(
+    KnowledgeSourceStatus self,
     SseSerializer serializer,
   );
 
@@ -4516,6 +4554,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_knowledge_hit(
     List<KnowledgeHit> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_knowledge_source_status(
+    List<KnowledgeSourceStatus> self,
     SseSerializer serializer,
   );
 

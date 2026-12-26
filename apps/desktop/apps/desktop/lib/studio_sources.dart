@@ -8,7 +8,6 @@ import 'chat_reference.dart';
 import 'goal_memory_panel.dart';
 import 'project_finder.dart';
 import 'project_recall.dart';
-import 'src/rust/api/knowledge.dart' show KnowledgeSelection;
 import 'src/rust/api/memory.dart' show MemorySelection;
 import 'src/rust/api/studio.dart';
 import 'studio_markdown.dart';
@@ -86,7 +85,7 @@ class StudioSources extends StatefulWidget {
   final String protocol;
   final ChatReference? Function()? memory, knowledge;
   final MemorySelection? Function()? memoryAccess;
-  final KnowledgeSelection? Function()? knowledgeAccess;
+  final KnowledgeScope? Function()? knowledgeAccess;
   final ChatReference? tool;
 
   @override

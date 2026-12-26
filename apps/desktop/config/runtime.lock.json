@@ -189,7 +189,7 @@
     "core/agent-runtime/src/workspace/creation/intents.rs": "3bf240181920a66d580048899b0aa9d8663a77e52c0d8a412dad55a28653b75c",
     "core/agent-runtime/src/workspace/creation/tests.rs": "ca2300a8e1ccdecb89a2921d30c6c62a905d1629b4d8431e2f723527d4d7535a",
     "core/agent-runtime/src/workspace/historical.rs": "e297d2d90725401589ab90d059e24ba30dd0e8c873351f790f6214275ad77ca5",
-    "core/agent-runtime/src/workspace/knowledge.rs": "4405527e07941f0353e0f17844bc3047dd98829a1f6d70e8dbdb2997023bdf47",
+    "core/agent-runtime/src/workspace/knowledge.rs": "709d8e9c52c583e7f6d78906254bf19b0c5afb46ae009d223b1a28b72aa3ea8f",
     "core/agent-runtime/src/workspace/knowledge/concepts.rs": "9de4b3cf34d5aaeaeeb6a2e06e7dac20c4687d1fab55bd5bb9d821a6f7aa9ed6",
     "core/agent-runtime/src/workspace/knowledge/persistence.rs": "9838dd6458341f1569d7199f21d6a12820a712676ddee4ee3e1e12fa2d0fc025",
     "core/agent-runtime/src/workspace/knowledge/private_directory.ps1": "b873fcd719be60b701f6df7b2a689deaa24a079b9ca0f08c3e41bd1fe9d4bb56",
@@ -334,7 +334,7 @@
     "core/protocol/tests/pricing_units.rs": "c17270067ebeb44747ef2c484eef159421ab6268e330328c6535ee0ceee2e7de",
     "core/protocol/tests/worker_wire_vectors.rs": "65f77ea48443b9f86933afae7c75618b9b79746394739ec892d929be5afda0c5"
   },
-  "origin_commit": "c53a2db8381a823c3e3855049eccc516349fdaa8",
+  "origin_commit": "59be3820868275558395908b244493d1e949e250",
   "schema": "orange-workspace-runtime-v1",
   "version": "0.1.0"
 }

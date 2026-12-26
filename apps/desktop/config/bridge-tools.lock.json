@@ -248,6 +248,8 @@
     },
     "knowledge": {
       "classes": [
+        "KnowledgeCandidates",
+        "KnowledgeSourceStatus",
         "KnowledgeHit",
         "KnowledgePage",
         "KnowledgePassage",
@@ -255,6 +257,8 @@
       ],
       "functions": [
         "closeKnowledgeCollection",
+        "listKnowledgeCandidates",
+        "refreshKnowledgeSources",
         "listSavedKnowledgeCollections",
         "openKnowledgeCollection",
         "openSavedKnowledgeCollection",

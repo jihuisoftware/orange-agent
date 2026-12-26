@@ -1,15 +1,19 @@
 use super::{Host, failure};
 use crate::api::{
     host::BridgeError,
-    knowledge::{KnowledgeHit, KnowledgePage, KnowledgePassage, KnowledgeSelection},
-};
-use orange_agent_runtime::workspace::{
-    WorkspaceError, WorkspaceGrant,
     knowledge::{
-        Hit, KnowledgeCollection, KnowledgeError, KnowledgeRequest, KnowledgeResult, Read,
-        SavedKnowledgeError, Search,
+        KnowledgeCandidates, KnowledgeHit, KnowledgePage, KnowledgePassage, KnowledgeSelection,
+        KnowledgeSourceStatus,
     },
 };
+use orange_agent_runtime::workspace::{
+    WorkspaceError, WorkspaceGrant, WorkspaceRequest, WorkspaceResult,
+    knowledge::{
+        Hit, KnowledgeCollection, KnowledgeError, KnowledgeRequest, KnowledgeResult, Read,
+        SavedKnowledgeError, Search, SourceStatus,
+    },
+};
+use orange_protocol::tools::SearchFilesArgs;
 use orange_protocol::valid_id;
 
 pub(super) struct Session {
@@ -92,6 +96,80 @@ pub(super) fn forget_workspace(host: &mut Host, id: &str) {
             true
         }
     });
+}
+pub(crate) async fn candidates(
+    handle: String,
+    workspace: String,
+    token: String,
+    pattern: String,
+) -> Result<KnowledgeCandidates, BridgeError> {
+    crate::actor::call(handle.clone(), move |r, rt| {
+        let grant = active_workspace(r.current(&handle)?, &workspace, &token)?;
+        let request = WorkspaceRequest::SearchFiles(SearchFilesArgs {
+            path: ".".into(),
+            glob: pattern,
+            limit: Some(160),
+        });
+        let response = rt
+            .block_on(grant.execute(grant.owner(), grant.environment(), grant.policy(), request))
+            .map_err(|e| mapped(KnowledgeError::Workspace(e)))?;
+        let WorkspaceResult::SearchFiles(found) = response.result() else {
+            return Err(failure("KNOWLEDGE_UNAVAILABLE"));
+        };
+        let paths = found
+            .paths
+            .iter()
+            .filter(|p| super::studio::allowed_file(p))
+            .cloned()
+            .collect();
+        if grant.is_revoked() {
+            return Err(failure("KNOWLEDGE_ACCESS_DENIED"));
+        }
+        Ok(KnowledgeCandidates {
+            paths,
+            truncated: found.truncated || found.omitted_unsupported,
+        })
+    })
+    .await
+}
+
+pub(crate) async fn refresh_sources(
+    handle: String,
+    selection: KnowledgeSelection,
+    hybrid: bool,
+) -> Result<Vec<KnowledgeSourceStatus>, BridgeError> {
+    crate::actor::call(handle.clone(), move |r, rt| {
+        let (g, collection) = bound(r.current(&handle)?, &selection)?;
+        rt.block_on(collection.refresh_sources(
+            g.owner(),
+            g.environment(),
+            g.policy(),
+            hybrid,
+            |rows| {
+                rows.into_iter()
+                    .map(|row| KnowledgeSourceStatus {
+                        path: row.path,
+                        state: match row.status {
+                            SourceStatus::Added => "added",
+                            SourceStatus::Updated => "updated",
+                            SourceStatus::Replaced => "replaced",
+                            SourceStatus::Unchanged => "unchanged",
+                            SourceStatus::Missing => "missing",
+                            SourceStatus::Denied => "denied",
+                            SourceStatus::TooLarge => "too_large",
+                            SourceStatus::NotText => "not_text",
+                        }
+                        .into(),
+                        sha256: row.sha256,
+                        bytes: row.bytes.map(|n| n as u32),
+                        vector_chunks: row.vector_chunks.map(|n| n as u32),
+                    })
+                    .collect()
+            },
+        ))
+        .map_err(mapped)
+    })
+    .await
 }
 pub(crate) async fn open(
     handle: String,

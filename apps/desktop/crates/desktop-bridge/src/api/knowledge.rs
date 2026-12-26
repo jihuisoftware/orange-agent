@@ -7,6 +7,34 @@ pub struct KnowledgeSelection {
     pub session_token: String,
     pub collection_id: String,
 }
+/// Discovery is name-only. The set is not opened or saved by listing it.
+pub struct KnowledgeCandidates {
+    pub paths: Vec<String>,
+    pub truncated: bool,
+}
+pub struct KnowledgeSourceStatus {
+    pub path: String,
+    pub state: String,
+    pub sha256: Option<String>,
+    pub bytes: Option<u32>,
+    pub vector_chunks: Option<u32>,
+}
+
+pub async fn list_knowledge_candidates(
+    handle: String,
+    workspace_id: String,
+    session_token: String,
+    pattern: String,
+) -> Result<KnowledgeCandidates, BridgeError> {
+    crate::host::knowledge::candidates(handle, workspace_id, session_token, pattern).await
+}
+pub async fn refresh_knowledge_sources(
+    handle: String,
+    selection: KnowledgeSelection,
+    hybrid: bool,
+) -> Result<Vec<KnowledgeSourceStatus>, BridgeError> {
+    crate::host::knowledge::refresh_sources(handle, selection, hybrid).await
+}
 #[derive(Debug, Clone)]
 pub struct KnowledgeHit {
     pub hit_id: String,

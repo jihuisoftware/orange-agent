@@ -10,6 +10,28 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`
 
+Future<KnowledgeCandidates> listKnowledgeCandidates({
+  required String handle,
+  required String workspaceId,
+  required String sessionToken,
+  required String pattern,
+}) => RustLib.instance.api.crateApiKnowledgeListKnowledgeCandidates(
+  handle: handle,
+  workspaceId: workspaceId,
+  sessionToken: sessionToken,
+  pattern: pattern,
+);
+
+Future<List<KnowledgeSourceStatus>> refreshKnowledgeSources({
+  required String handle,
+  required KnowledgeSelection selection,
+  required bool hybrid,
+}) => RustLib.instance.api.crateApiKnowledgeRefreshKnowledgeSources(
+  handle: handle,
+  selection: selection,
+  hybrid: hybrid,
+);
+
 Future<void> openKnowledgeCollection({
   required String handle,
   required KnowledgeSelection selection,
@@ -117,6 +139,25 @@ Future<KnowledgePage> searchHybridKnowledge({
   path: path,
   limit: limit,
 );
+
+/// Discovery is name-only. The set is not opened or saved by listing it.
+class KnowledgeCandidates {
+  final List<String> paths;
+  final bool truncated;
+
+  const KnowledgeCandidates({required this.paths, required this.truncated});
+
+  @override
+  int get hashCode => paths.hashCode ^ truncated.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is KnowledgeCandidates &&
+          runtimeType == other.runtimeType &&
+          paths == other.paths &&
+          truncated == other.truncated;
+}
 
 class KnowledgeHit {
   final String hitId;
@@ -230,4 +271,39 @@ class KnowledgeSelection {
           workspaceId == other.workspaceId &&
           sessionToken == other.sessionToken &&
           collectionId == other.collectionId;
+}
+
+class KnowledgeSourceStatus {
+  final String path;
+  final String state;
+  final String? sha256;
+  final int? bytes;
+  final int? vectorChunks;
+
+  const KnowledgeSourceStatus({
+    required this.path,
+    required this.state,
+    this.sha256,
+    this.bytes,
+    this.vectorChunks,
+  });
+
+  @override
+  int get hashCode =>
+      path.hashCode ^
+      state.hashCode ^
+      sha256.hashCode ^
+      bytes.hashCode ^
+      vectorChunks.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is KnowledgeSourceStatus &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          state == other.state &&
+          sha256 == other.sha256 &&
+          bytes == other.bytes &&
+          vectorChunks == other.vectorChunks;
 }

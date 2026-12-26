@@ -73,7 +73,7 @@ class _Search {
   final String text;
   final bool history;
   final MemorySelection? memory;
-  final KnowledgeSelection? collection;
+  final KnowledgeScope? collection;
   String get handle => owner.handle;
   StudioProject get project => owner.project;
   bool get scopeCurrent =>
@@ -184,11 +184,15 @@ class _Search {
     final selected = collection!;
     final page = await searchHybridKnowledge(
       handle: handle,
-      selection: selected,
+      selection: selected.selection,
       query: text,
+      path: selected.path,
       limit: 5,
     );
-    if (!scopeCurrent || page.hits.length > 5) {
+    if (!scopeCurrent ||
+        page.hits.length > 5 ||
+        (selected.path != null &&
+            page.hits.any((hit) => hit.path != selected.path))) {
       throw StateError('collection changed');
     }
     final items = <SourceItem>[];
@@ -196,7 +200,7 @@ class _Search {
       bool valid() => owner.current() && selected == owner.collection;
       Future<KnowledgePassage> read() => readKnowledgeCitation(
         handle: handle,
-        selection: selected,
+        selection: selected.selection,
         hitId: hit.hitId,
         expectedSha256: hit.sourceSha256,
       );
@@ -249,16 +253,16 @@ class ProjectFinder extends StatefulWidget {
   final HostWorkspaceRef? scope;
   final bool Function() current;
   final MemorySelection? Function()? memoryAccess;
-  final KnowledgeSelection? Function()? knowledgeAccess;
+  final KnowledgeScope? Function()? knowledgeAccess;
 
-  KnowledgeSelection? get collection {
+  KnowledgeScope? get collection {
     final selection = knowledgeAccess?.call();
     final grant = scope;
     if (grant == null ||
         grant.workspaceId != project.workspaceId ||
         selection == null ||
-        selection.workspaceId != grant.workspaceId ||
-        selection.sessionToken != grant.sessionToken) {
+        selection.selection.workspaceId != grant.workspaceId ||
+        selection.selection.sessionToken != grant.sessionToken) {
       return null;
     }
     return selection;
@@ -498,6 +502,7 @@ class _FinderState extends State<ProjectFinder> with WidgetsBindingObserver {
               const Text('只查本项目已完成的问答，最多显示 8 处匹配。可另选任务记忆和当前知识库，在本机按相关性检索。'),
               if (!memory) const Text('如需查任务记忆，请先授权个人记忆空间。'),
               if (!knowledge) const Text('如需查知识库，请先打开与本项目目录相同的集合。'),
+              if (widget.collection?.path case final file?) Text('知识库只查 $file'),
               if (busy) const LinearProgressIndicator(),
               if (note != null) Text(note!),
               for (final group in groups.entries) ...[

@@ -1,4 +1,8 @@
 import 'src/rust/api/memory.dart' show MemoryExcerpt;
+import 'src/rust/api/knowledge.dart' show KnowledgeSelection;
+
+/// A single-file search remains narrowed when used by the project finder.
+typedef KnowledgeScope = ({KnowledgeSelection selection, String? path});
 
 /// Bound to a source the user opened explicitly. Never part of a remote request.
 class ChatReference {
