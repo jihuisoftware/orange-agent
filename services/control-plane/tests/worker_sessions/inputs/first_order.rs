@@ -592,7 +592,7 @@ pub(super) async fn redeem_and_budget(c: &mut Case, kind: &str, cost: &str) -> (
     let card = issue_card(c, kind, cost).await;
     let id = card["voucher_id"].as_str().unwrap();
     let (_, token) = grant(c, "checkout:test", "op1", &c.f.user, false).await;
-    let market = vouchers::market(db.pool()).await.unwrap().unwrap();
+    let market = vouchers::market(c.f.d.store.pool()).await.unwrap().unwrap();
     let req = Request::post("/api/v1/automation/test-checkout/redeem")
         .header("authorization", format!("Bearer {token}"))
         .header("content-type", "application/json")

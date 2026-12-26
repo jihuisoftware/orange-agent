@@ -107,10 +107,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
         assert_eq!(item.state, "idle");
         assert_eq!(item.minimum_mib, availability.minimum_mib);
         assert!(item.expires_unix.is_some());
-        review_pool_task(
+        assert_eq!(item.model_sha256, info.model_sha256);
+        review_pool_profile(
             handle.clone(),
             peer.clone(),
             item.observation,
+            item.model_sha256,
             question.clone(),
             256,
             None,
