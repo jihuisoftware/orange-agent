@@ -215,7 +215,7 @@ class _WorkbenchHeader extends StatelessWidget {
               if (width > 1020 * scale) ...[
                 const SizedBox(width: 10),
                 Text(
-                  '0.5  PREVIEW',
+                  '0.6  PREVIEW',
                   style: TextStyle(
                     fontSize: 10,
                     letterSpacing: 1.1,

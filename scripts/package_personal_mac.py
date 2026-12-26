@@ -1,5 +1,6 @@
 #!/usr/bin/env python3.12
 """Private development DMG: one sandboxed app plus a separately authorized project runner."""
+import argparse
 import fcntl
 import json
 import os
@@ -22,6 +23,7 @@ sys.path.insert(0,str(DESK/"scripts"))
 from model_bundle import binary_info, check_signature, verify_bundle, STAGED
 from export_shared_workspace import export
 from engine import digest, require, output, atomic
+import personal_platform as platform_kit
 
 
 def run(*args, **kwargs):
@@ -217,17 +219,18 @@ def probe(app, helper_digest, project_pins, dev):
 def make():
     require(sys.platform=="darwin" and os.uname().machine=="arm64" and __debug__,"Requires Apple Silicon and Python assertions")
     commit=output("git","rev-parse","HEAD",cwd=ROOT)
-    require(not output("git","status","--porcelain","--","apps/desktop","core","engines","dev","services/orange-agentd","scripts/package_personal_mac.py",cwd=ROOT),"Commit and review inputs first")
+    require(not output("git","status","--porcelain","--","apps/desktop","core","engines","dev","services/orange-agentd","scripts/package_personal_mac.py","scripts/personal_platform.py",cwd=ROOT),"Commit and review inputs first")
+    platform_archive,platform=platform_kit.paired()
     verify_bundle(STAGED)
     require(not any(STAGED.glob("*.gguf")),"Model weights must remain separate")
     require(shutil.disk_usage(WORK).free>20*1024**3,"Not enough build space")
-    version,=re.findall(r"^version: (0\.5\.0\+\d+)$",(DESK/"apps/desktop/pubspec.yaml").read_text(),re.M)
+    version,=re.findall(r"^version: (0\.6\.0\+\d+)$",(DESK/"apps/desktop/pubspec.yaml").read_text(),re.M)
     label=f"Orange-Agent-{version.replace('+','-')}-macOS-arm64-{commit[:8]}"
     receipt=OUT/(label+".json")
     target=OUT/(label+".dmg")
     if target.exists() or receipt.exists():
         saved=json.loads(receipt.read_bytes())
-        require(saved["commit"]==commit and saved["sha256"]==digest(target),"Existing output not verified")
+        require(saved["commit"]==commit and saved["sha256"]==digest(target) and saved["platform"]==platform,"Existing output not verified")
         print(target)
         return
     scratch=Path(tempfile.mkdtemp(dir=WORK,prefix="mac-"))
@@ -244,6 +247,10 @@ def make():
             copy(DESK/".local"/name,desk/".local"/name)
         volume=scratch/"volume"
         volume.mkdir()
+        platform_dir=volume/"Orange-Platform"
+        platform_dir.mkdir()
+        copy(platform_archive,platform_dir/platform_archive.name)
+        (platform_dir/"SHA256SUMS").write_text(platform["sha256"]+"  "+platform_archive.name+"\n")
         helper,notices,engine=signed_helper(scratch)
         (desk/".local/embedded-codex.sha256").write_text(engine["sha256"]+"\n")
         project_pins=project_kit(volume/"Orange-Project",desk,tree)
@@ -290,6 +297,8 @@ def make():
             run("codesign","--verify","--deep","--strict",mounted)
             require(digest(mounted/"Contents/Helpers/codex")==engine["sha256"],"Image changed engine")
             verify_service(mount/"Orange-Service",service)
+            require(digest(mount/"Orange-Platform"/platform_archive.name)==platform["sha256"],"Image changed service archive")
+            require(report["worker_pin"]["archive_sha256"]==platform["sha256"],"Application and platform differ")
             kit=mount/"Orange-Project"
             require(digest(kit/"Orange-Project.command")==project_pins["OrangeProjectLauncher"] and
                     digest(kit/"PROGRAMS.sha256")==project_pins["OrangeProjectManifest"],"Image changed runner")
@@ -299,7 +308,7 @@ def make():
         require(output("git","rev-parse","HEAD",cwd=ROOT)==commit,"Source moved during packaging")
         image.rename(target)
         atomic(receipt,dict(commit=commit,version=version,sha256=digest(target),bytes=target.stat().st_size,
-               engine=engine,project=project_pins,service=service,verification=report,development_only=True,
+               engine=engine,project=project_pins,service=service,platform=platform,verification=report,development_only=True,
                independent_clean_install=False,weights_included=False))
         print(target)
     except BaseException:
@@ -310,10 +319,15 @@ def make():
 
 
 if __name__=="__main__":
-    require(len(sys.argv)==1,"Usage: ./dev package macos")
+    cli=argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--bind-platform",type=Path,help="Verify a local package-personal-service.py receipt and update the Worker pin before committing")
+    args=cli.parse_args()
     os.umask(0o077)
     WORK.mkdir(exist_ok=True,parents=True)
     OUT.mkdir(exist_ok=True,parents=True)
     with (WORK/"package.lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        make()
+        if args.bind_platform:
+            platform_kit.bind(args.bind_platform)
+        else:
+            make()

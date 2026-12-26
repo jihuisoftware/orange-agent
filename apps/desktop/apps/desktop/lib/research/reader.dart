@@ -219,7 +219,7 @@ class ResearchClient {
       ..connectionTimeout = const Duration(seconds: 8)
       ..findProxy = ((_) => 'DIRECT')
       ..userAgent =
-          'OrangeAgent/0.5 (https://github.com/jihuisoftware/orange-agent)';
+          'OrangeAgent/0.6 (https://github.com/jihuisoftware/orange-agent)';
     _active = http;
     Future<List<int>> load() async {
       final request = await http.getUrl(url);
