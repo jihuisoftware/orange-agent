@@ -22,7 +22,7 @@ from pathlib import Path
 os.umask(0o077)
 size,digest,model=sys.argv[1:4]
 count=int(sys.argv[4]) if len(sys.argv)==5 else 1
-assert count in (1,3)
+assert count in (1,3,6)
 assert 0<int(size)<=268435456
 home=Path.home()/'.local/share/orange-personal'
 def idle():
