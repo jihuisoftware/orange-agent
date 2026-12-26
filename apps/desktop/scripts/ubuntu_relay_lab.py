@@ -133,7 +133,9 @@ async def exercise(port, delay_ms, approval):
         transport.close()
 
 
-def run(state, size, digest, delay_ms):
+def run(state, size, digest, delay_ms, mode):
+    if mode not in ('relay', 'adaptive'):
+        raise ValueError('Unsupported lab transport')
     if not 0 < size <= 128*1024*1024 or not re.fullmatch('[0-9a-f]{64}', digest):
         raise ValueError('Expected pinned Linux coordinator')
     emit('ready-for-coordinator')
@@ -166,7 +168,10 @@ def run(state, size, digest, delay_ms):
             addr = urlsplit(url)
             if addr.scheme != 'http' or addr.hostname != '127.0.0.1' or not addr.port:
                 raise ValueError('Expected private relay')
-            approval = json.loads(cli('offer', binding, pending, url))
+            # Both devices can exchange QUIC candidates, but their isolated
+            # loopback interfaces cannot deliver peer UDP to the other host.
+            candidates = ['--adaptive','127.0.0.1','127.0.0.1'] if mode=='adaptive' else []
+            approval = json.loads(cli('offer', binding, pending, url, *candidates))
             result = asyncio.run(exercise(addr.port, delay_ms, approval))
             if child.wait(timeout=15) != 0:
                 raise RuntimeError('Unexpected relay shutdown')
@@ -184,10 +189,10 @@ def run(state, size, digest, delay_ms):
         count = db.execute('SELECT count(*) FROM permits').fetchone()[0]
     if row != (pair['epoch']+1,1,None,0) or count:
         raise RuntimeError('Withdrawal not durable')
-    emit(dict(result, revoked=True, permits=count, coordinator=digest))
+    emit(dict(result, revoked=True, permits=count, coordinator=digest, mode=mode))
 
 
 if __name__ == '__main__':
     os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix='oa-lab-', dir='/tmp') as folder:
-        run(Path(folder), int(sys.argv[1]), sys.argv[2], int(sys.argv[3]))
+        run(Path(folder), int(sys.argv[1]), sys.argv[2], int(sys.argv[3]), sys.argv[4])

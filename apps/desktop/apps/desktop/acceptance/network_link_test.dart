@@ -86,6 +86,11 @@ void main() {
       expect(view.relay, startsWith('http://127.0.0.1:'));
       final direct = Platform.environment['ORANGE_LINK_DIRECT'] == '1';
       final adaptive = Platform.environment['ORANGE_LINK_ADAPTIVE'] == '1';
+      final wanLab = Platform.environment['ORANGE_WAN_LAB'] == '1';
+      if (adaptive && wanLab) {
+        expect(view.adaptiveCaller, '127.0.0.1');
+        expect(view.adaptiveNode, '127.0.0.1');
+      }
       expect(view.adaptiveNode != null, adaptive);
       expect(view.adaptiveCaller != null, adaptive);
       expect(view.observedPath, isNull);
@@ -127,6 +132,7 @@ void main() {
       if (adaptive) {
         final snapshot = await node.readOwnedLink(handle: h, peer: peer);
         expect(snapshot?.observedPath, anyOf('direct', 'relay'));
+        if (wanLab) expect(snapshot?.observedPath, 'relay');
         debugPrint(
           'NETWORK_ADAPTIVE selected=${snapshot?.observedPath} paired=true',
         );
@@ -179,7 +185,6 @@ void main() {
         );
         expect(readiness.state, 'owner_wait');
       }
-      final wanLab = Platform.environment['ORANGE_WAN_LAB'] == '1';
       const question =
           'Repeat this exact verification token without commentary: ORANGE_DESK_518';
       final room = wanLab
@@ -311,6 +316,13 @@ void main() {
         );
         if (DateTime.now().isAfter(deadline)) fail('Inference deadline');
         await Future<void>.delayed(const Duration(milliseconds: 280));
+      }
+      if (adaptive && wanLab) {
+        final path = await node.readOwnedLink(handle: h, peer: peer);
+        expect(path?.requestId, view.requestId);
+        expect(path?.bindingId, view.bindingId);
+        expect(path?.observedPath, 'relay');
+        debugPrint('NETWORK_ADAPTIVE restored=relay original_binding=true');
       }
       if (relay != null) {
         expect((await choose(relay, true)).directActive, isTrue);
