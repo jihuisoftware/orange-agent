@@ -128,7 +128,7 @@
     "crates/desktop-bridge/src/host/project_desk/goals/schedule/sync.rs": "940b2cbfcb6ad74897be049a607aafb4cc90c5363a61a8b62f50c082f18c3bfa",
     "crates/desktop-bridge/src/host/project_desk/goals/schedule.rs": "c7af18ace104f7e8a6020fa352253f4787253d455df0c446bb9ec4ba291f18a9",
     "crates/desktop-bridge/src/host/project_desk/goals.rs": "c2b592c60e8ede2ef7256879f9f8a8c40e565dc4aaab455bd6acdfe0d0d5c965",
-    "crates/desktop-bridge/src/host/project_desk/repair/batch/agent.rs": "694ea16825ede498382a2c6284d3474db1e4715150e137ab506ee7b272ae359c",
+    "crates/desktop-bridge/src/host/project_desk/repair/batch/agent.rs": "4e23a646fcdcb42fb7d98ccc2933338ae46d578a40c8572ecdc7256087ba8a50",
     "crates/desktop-bridge/src/host/project_desk/repair/batch.rs": "4a4a9a3b8b95f409e90a2796466d55b434ad618c0635be768921605cd4739997",
     "crates/desktop-bridge/src/host/project_desk/repair.rs": "9e4138e5329ce652d9c861bef1b3f1006e5a8074f1e078a03b56d89e2845c64a",
     "crates/desktop-bridge/src/host/project_desk.rs": "d02d6a10e7471a5b01c6db738758be59291ae1ee49bbf4fb184df76f34279940",

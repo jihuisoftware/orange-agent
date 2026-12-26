@@ -210,9 +210,10 @@ fn hint(before: &str, title: &str, assertion: &str) -> Option<String> {
         ("-", "difference", x.checked_sub(y)),
         ("*", "product", x.checked_mul(y)),
     ];
+    let label = title.split_once(": ").map_or(title, |(prefix, _)| prefix);
     let (_, term, _) = operations
         .iter()
-        .find(|(_, term, value)| title.eq_ignore_ascii_case(term) && *value == Some(expected))?;
+        .find(|(_, term, value)| label.eq_ignore_ascii_case(term) && *value == Some(expected))?;
     let (_, prior, _) = operations
         .iter()
         .find(|(op, _, _)| old.trim() == format!("=> {left} {op} {right};"))?;
@@ -239,49 +240,116 @@ pub(super) fn feedback(view: &View, report: &Report, files: &Files) -> Result<(u
     if report.phase != "unresolved" {
         return Err(stale());
     }
-    let case = report
+    let cases = report
         .baseline
         .diagnostics
         .strip_prefix(&format!("candidate rejected\norange-test {proof} "))
         .and_then(|s| s.lines().next())
         .ok_or_else(|| failure("AGENT_AMBIGUOUS"))?;
-    let mut found = None;
+    resolve_failures(view, files, cases)
+}
+
+// Resolve the full set before reserving a single model call. Re-test the
+// entire candidate after each change instead of applying a stale second fix.
+fn resolve_failures(view: &View, files: &Files, cases: &str) -> Result<(usize, String)> {
+    let ambiguous = || failure("AGENT_AMBIGUOUS");
+    let ordered: Vec<_> = cases.split(',').collect();
+    let ids: BTreeSet<_> = ordered.iter().copied().collect();
+    if ids.len() != ordered.len()
+        || ids.len() > scope::MAX_TESTS
+        || ids.iter().any(|id| !orange_protocol::valid_digest(id))
+    {
+        return Err(ambiguous());
+    }
+    let mut found = BTreeMap::new();
     for (path, text) in files.iter().filter(|(p, _)| scope::test(p)) {
         for (title, body) in test_rows(text) {
-            if digest(format!("{path}::{title}")) != case {
+            let id = digest(format!("{path}::{title}"));
+            if !ids.contains(id.as_str()) {
                 continue;
             }
-            for (i, step) in view.steps.iter().enumerate() {
-                let symbol = name(&step.choice.before).ok_or_else(stale)?;
-                if calls(body, symbol) {
-                    if found.is_some() || body.matches("expect(").count() != 1 {
-                        return Err(failure("AGENT_AMBIGUOUS"));
-                    }
-                    let assertion = body
-                        .split_once("expect(")
-                        .and_then(|(_, s)| s.split_once(");"))
-                        .map(|p| p.0)
-                        .filter(|s| {
-                            s.len() <= 140 && safe_text(s) && !sensitive(s) && calls(s, symbol)
-                        })
-                        .ok_or_else(|| failure("AGENT_AMBIGUOUS"))?;
-                    // Test data is transient. Do not write assertion text into the batch journal.
-                    found = Some((
-                        i,
-                        hint(&step.choice.before,title,assertion).unwrap_or_else(||format!(
-                            "Repair the function for this failed assertion: expect({assertion});"
-                        )),
-                    ));
-                }
+            if found.contains_key(&id) || body.matches("expect(").count() != 1 {
+                return Err(ambiguous());
             }
+            let mut matching =
+                view.steps.iter().enumerate().filter(|(_, s)| {
+                    name(&s.choice.before).is_some_and(|symbol| calls(body, symbol))
+                });
+            let (i, step) = matching.next().ok_or_else(ambiguous)?;
+            if matching.next().is_some() {
+                return Err(ambiguous());
+            }
+            let symbol = name(&step.choice.before).ok_or_else(stale)?;
+            let assertion = body
+                .split_once("expect(")
+                .and_then(|(_, s)| s.split_once(");"))
+                .map(|pair| pair.0)
+                .filter(|s| s.len() <= 140 && safe_text(s) && !sensitive(s) && calls(s, symbol))
+                .ok_or_else(ambiguous)?;
+            let goal = hint(&step.choice.before, title, assertion).unwrap_or_else(|| {
+                format!("Repair the function for this failed assertion: expect({assertion});")
+            });
+            found.insert(id, (i, goal));
         }
     }
-    found.ok_or_else(|| failure("AGENT_AMBIGUOUS"))
+    let mut repairs = BTreeMap::new();
+    let mut first = None;
+    for id in ordered {
+        let (i, goal) = found.remove(id).ok_or_else(ambiguous)?;
+        if view.steps[i].attempts >= 2 {
+            return Err(failure("PROJECT_GOAL_BUDGET"));
+        }
+        if repairs.get(&i).is_some_and(|old| old != &goal) {
+            return Err(ambiguous());
+        }
+        first.get_or_insert(i);
+        repairs.insert(i, goal);
+    }
+    if repairs.len() as u32 > view.budget.saturating_sub(view.used) {
+        return Err(failure("PROJECT_GOAL_BUDGET"));
+    }
+    let i = first.ok_or_else(ambiguous)?;
+    Ok((i, repairs.remove(&i).ok_or_else(ambiguous)?))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn independent_failures_require_complete_evidence_and_remaining_budget() {
+        let files=BTreeMap::from([
+            ("lib/add.dart".into(),"int add(int x, int y) => x - y;".into()),
+            ("lib/mul.dart".into(),"int mul(int x, int y) => x + y;".into()),
+            ("test/both_test.dart".into(),"test('sum', () { expect(add(4, 2), 6); });\ntest('product', () { expect(mul(4, 2), 8); });".into())
+        ]);
+        let mut view = plan(&files, "repair").unwrap();
+        let first = digest("test/both_test.dart::sum");
+        let second = digest("test/both_test.dart::product");
+        let both = format!("{second},{first}");
+        view.used = 2;
+        for step in &mut view.steps {
+            step.attempts = 1;
+        }
+        assert_eq!(resolve_failures(&view, &files, &both).unwrap().0, 1);
+        assert_eq!(resolve_failures(&view, &files, &first).unwrap().0, 0);
+        for bad in [
+            format!("{first},{first}"),
+            format!("{first},{}", digest("wrong")),
+            "multiple".into(),
+        ] {
+            assert_eq!(
+                resolve_failures(&view, &files, &bad).unwrap_err().code,
+                "AGENT_AMBIGUOUS"
+            );
+        }
+        view.used = 3;
+        assert_eq!(
+            resolve_failures(&view, &files, &both).unwrap_err().code,
+            "PROJECT_GOAL_BUDGET"
+        );
+        view.steps[1].attempts = 2;
+        assert!(resolve_failures(&view, &files, &second).is_err());
+    }
     #[test]
     fn unsupported_or_conflicting_hints_do_not_override_the_test() {
         let function = "int compute(int x, int y) => x + y;";
@@ -290,6 +358,8 @@ mod tests {
             Some("Return the difference of x and y, not the sum.")
         );
         assert_eq!(hint(function, "sum", "compute(8, 3), 5"), None);
+        assert!(hint(function, "product: signed inputs", "compute(-2, 4), -8").is_some());
+        assert!(hint(function, "product: signed inputs", "compute(-2, 4), 2").is_none());
         assert_eq!(hint(function, "difference", "compute(a, b), 5"), None);
     }
     #[test]

@@ -1,7 +1,10 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 
 import 'src/rust/api/collaboration.dart';
 import 'mission_planner.dart';
+import 'mission_review.dart';
 import 'chat_gateway.dart';
 
 const roles = {'planner': '规划', 'writer': '起草', 'critic': '复核', 'editor': '定稿'};
@@ -23,6 +26,10 @@ class _Task {
   final Set<int> parents;
   int limit;
   bool repair;
+  bool dartDeclaration = false;
+  String get effectiveInstruction => role == "writer" && dartDeclaration
+      ? dartWriterInstruction(instruction)
+      : instruction;
   int? quote;
 }
 
@@ -311,6 +318,16 @@ class _Editor extends State<MissionEditor> {
       setState(() => error = '请填写目标和每步指令，最后一步选择定稿，并填写必须包含的文字。');
       return;
     }
+    if (steps.any(
+      (s) =>
+          utf8
+              .encode((codex ? s.effectiveInstruction : s.instruction).trim())
+              .length >
+          600,
+    )) {
+      setState(() => error = '每步指令含格式要求最多 600 字节，请精简。');
+      return;
+    }
     final problem = dependencyIssue();
     if (problem != null) {
       setState(() => error = problem);
@@ -330,8 +347,8 @@ class _Editor extends State<MissionEditor> {
             slot: slot(i),
             role: t.role,
             instruction: widget.editExisting
-                ? t.instruction
-                : t.instruction.trim(),
+                ? (codex ? t.effectiveInstruction : t.instruction)
+                : (codex ? t.effectiveInstruction : t.instruction).trim(),
             quoteInput: t.quote == null ? null : slot(t.quote!),
             inputs: t.parents.map(slot).toList(),
             requiredText: t.requiredText.trim(),
@@ -459,6 +476,18 @@ class _Editor extends State<MissionEditor> {
           (s) => t.instruction = s,
           multi: true,
         ),
+        if (t.role == 'writer' && codex)
+          CheckboxListTile(
+            key: ValueKey('writer-dart-$i'),
+            title: const Text('附加 Dart 表达式格式要求'),
+            subtitle: t.dartDeclaration
+                ? const Text(dartDeclarationFormat)
+                : null,
+            value: t.dartDeclaration,
+            onChanged: saving
+                ? null
+                : (v) => setState(() => t.dartDeclaration = v == true),
+          ),
         if (i > 0) ...[
           const Text('允许读取的上游产出 · 不选则独立执行，最多四项'),
           Wrap(

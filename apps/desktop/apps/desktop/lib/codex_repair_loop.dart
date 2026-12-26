@@ -114,8 +114,29 @@ class CodexRepairLoop {
           (model == null) != (response.revision == plan.revision)) {
         throw StateError('unmatched repair receipt');
       }
+      int? changed;
       for (final (i, s) in response.steps.indexed) {
-        if (s.choice != plan.steps[i].choice) throw StateError('plan changed');
+        final prior = plan.steps[i];
+        if (s.choice != prior.choice) throw StateError('plan changed');
+        if (s == prior) continue;
+        if (changed != null ||
+            model == null ||
+            (action != 'feedback' && i != index) ||
+            s.attempts != prior.attempts + 1 ||
+            s.attempts > 2 ||
+            !const {'invalid', 'proposed'}.contains(s.phase) ||
+            (s.phase == 'proposed') != (s.candidate != null)) {
+          throw StateError('unexpected step change');
+        }
+        changed = i;
+      }
+      if (model != null && changed == null) {
+        throw StateError('missing step receipt');
+      }
+      if (action == 'feedback' && changed != null) {
+        status(
+          '已修订第 ${changed + 1} 步 · 其他步骤保持不变 · 调用 ${response.used}/${response.budget}',
+        );
       }
       return response;
     } finally {

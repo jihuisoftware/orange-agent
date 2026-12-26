@@ -1,5 +1,17 @@
 import 'src/rust/api/collaboration.dart';
 
+/// Optional user-visible output constraint. Do not repair a writer's
+/// returned code, even for a missing semicolon.
+const dartDeclarationFormat =
+    'Use spaces around the operator. End the statement with a semicolon (;). Return code only.';
+
+String dartWriterInstruction(String value) {
+  final text = value.trim();
+  return text.endsWith(dartDeclarationFormat)
+      ? text
+      : '$text $dartDeclarationFormat';
+}
+
 /// Compare two explicitly selected, independent writer outputs with the
 /// already validated native batch. Never copy model text into an edit.
 bool agreesWithWriters(Mission mission, List<String> candidates) {

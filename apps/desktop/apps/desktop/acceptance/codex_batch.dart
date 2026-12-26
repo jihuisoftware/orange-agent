@@ -90,7 +90,7 @@ void registerCodexBatch(
         ),
       );
       var report = await operation('check_set');
-      expect([report.phase, report.passed, report.failed], ['checked', 1, 2]);
+      expect([report.phase, report.passed, report.failed], ['checked', 1, 3]);
       final model = await gateway().localModel();
       const sum = 'Return the sum of a and b, not the difference.';
       const paths = ['lib/add.dart', 'lib/combine.dart'];
@@ -268,7 +268,7 @@ void registerCodexBatch(
       );
       expect(
         [report.phase, report.recheckedPassed, report.recheckedFailed],
-        ['proposed', 3, 0],
+        ['proposed', 4, 0],
       );
       await roles.finish(report);
       await expectLater(
@@ -309,7 +309,7 @@ void registerCodexBatch(
       expect(report.phase, 'reverted');
       expect(files.map((f) => f.readAsStringSync()), original);
       debugPrint(
-        'BATCH_RESUMED steps=2 model_calls=3 recovered=1 changed_file=denied failed_candidate=1 revised=1 over_budget=denied passed=3 failed=0 unapproved=denied replay=denied',
+        'BATCH_RESUMED steps=2 model_calls=3 recovered=1 changed_file=denied failed_candidate=1 revised=1 over_budget=denied failed_cases=2 passed=4 failed=0 unapproved=denied replay=denied',
       );
       await revokeWorkspace(
         handle: handle,

@@ -43,6 +43,7 @@ class Api implements RustLibApi {
   final steps = [step(0, 'ready'), step(1, 'ready')];
   Completer<void>? hold;
   bool invalidFirst = false;
+  bool tamper = false;
   bool saved = true;
   int revision = 0;
   int tickets = 0;
@@ -114,7 +115,7 @@ class Api implements RustLibApi {
     if ({'step', 'retry'}.contains(command.action)) {
       expect(command.requestId, 'ticket-$tickets');
       if (hold != null) await hold!.future;
-      final i = command.index;
+      final i = tamper ? 1 : command.index;
       steps[i] = step(
         i,
         invalidFirst && i == 0 && command.action == 'step'
@@ -198,6 +199,16 @@ void main() {
       steps: List.of(api.steps),
       stale: false,
     ),
+  );
+
+  test(
+    'a changed neighboring step is rejected before any second call',
+    () async {
+      api.tamper = true;
+      await expectLater(driver().run(), throwsStateError);
+      expect(api.log, ['step']);
+      expect(api.tickets, 1);
+    },
   );
 
   test('Codex cannot continue after Git HEAD changes', () async {

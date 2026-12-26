@@ -59,14 +59,18 @@ MissionPlan _plan({
       role(
         'sum',
         'writer',
-        'Write a one-line Dart function int add(int a, int b) using => to return the sum of a and b. Return code only.',
+        dartWriterInstruction(
+          'Write a one-line Dart function int add(int a, int b) using => to return the sum of a and b.',
+        ),
         ['plan'],
         'int add',
       ),
       role(
         'product',
         'writer',
-        'Write a one-line Dart function int combine(int a, int b) using => to return the product of a and b. Return code only.',
+        dartWriterInstruction(
+          'Write a one-line Dart function int combine(int a, int b) using => to return the product of a and b.',
+        ),
         ['plan'],
         'int combine',
       ),
@@ -245,7 +249,12 @@ class RoleFixture {
   String verifyWriters(String draft) {
     final rows = jsonDecode(draft) as List;
     final candidates = rows.map((r) => r['after'] as String).toList();
-    expect(agreesWithWriters(mission, candidates), isTrue);
+    expect(
+      agreesWithWriters(mission, candidates),
+      isTrue,
+      reason:
+          'Synthetic arithmetic outputs: ${mission.progress.skip(1).take(2).map((s) => s.output).toList()}',
+    );
     expect(agreesWithWriters(mission, candidates.reversed.toList()), isFalse);
     expect(agreesWithWriters(mission, [candidates.first, 'changed']), isFalse);
     return draft;
@@ -313,7 +322,7 @@ class RoleFixture {
 
   Future<void> finish(ProjectReportView report) async {
     expect(report.phase, 'proposed');
-    expect([report.recheckedPassed, report.recheckedFailed], [3, 0]);
+    expect([report.recheckedPassed, report.recheckedFailed], [4, 0]);
     await run(3);
     await run(4);
     expect(mission.state, 'review');
@@ -325,7 +334,7 @@ class RoleFixture {
     expect(summary.completed, 5);
     expect(summary.spent, mission.spent);
     debugPrint(
-      'ROLES_VERIFIED recovered=2 total=5 tokens=${summary.spent}/${summary.budget} isolation=3/3',
+      'ROLES_VERIFIED recovered=2 total=5 tokens=${summary.spent}/${summary.budget} isolation=4/4',
     );
     final draft = await createMission(handle: handle, plan: _plan());
     final active = await approveMission(

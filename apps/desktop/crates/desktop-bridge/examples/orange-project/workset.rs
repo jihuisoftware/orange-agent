@@ -139,23 +139,7 @@ pub(super) fn propose(
     report.attempts = 1;
     if !test.success() {
         report.phase = "unresolved".into();
-        // Bind an unambiguous failure to this exact candidate, without
-        // publishing test text or trusting marker-like output from a test.
-        let case = if test.failed == 1 {
-            test.cases
-                .iter()
-                .find(|(_, ok)| !*ok)
-                .map(|(id, _)| digest(id))
-                .ok_or("missing test identity")?
-        } else {
-            "multiple".to_string()
-        };
-        let proof = digest(serde_json::to_vec(&patch)?);
-        report.baseline.diagnostics = format!(
-            "candidate rejected\norange-test {proof} {case}\n{}\noriginal failure\n{}",
-            excerpt(&test.diagnostics),
-            excerpt(&report.baseline.diagnostics)
-        );
+        report.baseline.diagnostics = rejection(&patch, &report.baseline, &test)?;
         return Ok(report);
     }
     report.verified = Some(test);
@@ -163,8 +147,43 @@ pub(super) fn propose(
     Ok(report)
 }
 
-fn excerpt(text: &str) -> &str {
-    &text[..text.floor_char_boundary(2850)]
+// Only the verified suite inventory supplies case identities. Prioritize
+// regressions, then use deterministic order for remaining failures. Never
+// infer a test name from the untrusted human-readable process output.
+fn rejection(patch: &scope::Patch, baseline: &Outcome, test: &Outcome) -> Result<String> {
+    use std::collections::BTreeSet;
+    let passed: BTreeSet<_> = baseline
+        .cases
+        .iter()
+        .filter(|(_, ok)| *ok)
+        .map(|(id, _)| id)
+        .collect();
+    let mut failures = test
+        .cases
+        .iter()
+        .filter(|(_, ok)| !ok)
+        .map(|(id, _)| (!passed.contains(id), digest(id)))
+        .collect::<Vec<_>>();
+    if failures.is_empty() || failures.len() != test.failed as usize {
+        return Err("missing test identity".into());
+    }
+    failures.sort_unstable();
+    let cases = if failures.len() > scope::MAX_TESTS {
+        "multiple".into()
+    } else {
+        failures
+            .into_iter()
+            .map(|(_, case)| case)
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let proof = digest(serde_json::to_vec(patch)?);
+    let prefix = format!("candidate rejected\norange-test {proof} {cases}\n");
+    const DIVIDER: &str = "\noriginal failure\n";
+    let limit = ((6000 - prefix.len() - DIVIDER.len()) / 2).min(2850);
+    let first = &test.diagnostics[..test.diagnostics.floor_char_boundary(limit)];
+    let prior = &baseline.diagnostics[..baseline.diagnostics.floor_char_boundary(limit)];
+    Ok(format!("{prefix}{first}{DIVIDER}{prior}"))
 }
 
 // The paired process accepts digests, not filesystem paths from a model or
@@ -240,6 +259,30 @@ pub(super) fn test_paths(root: &Path, keys: &[String]) -> Result<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn failed_cases_are_bound_to_the_patch_and_regressions_come_first() {
+        let patch = scope::Patch {
+            snapshot: "example".into(),
+            edits: vec![],
+        };
+        let outcome = |ok| Outcome {
+            passed: u32::from(ok),
+            failed: if ok { 1 } else { 2 },
+            cases: vec![("first".into(), false), ("new".into(), ok)],
+            diagnostics: "orange-test untrusted 中文".repeat(1000),
+        };
+        let mut next = outcome(false);
+        let message = rejection(&patch, &outcome(true), &next).unwrap();
+        let proof = digest(serde_json::to_vec(&patch).unwrap());
+        assert!(message.starts_with(&format!(
+            "candidate rejected\norange-test {proof} {},{}\n",
+            digest("new"),
+            digest("first")
+        )));
+        assert!(message.len() <= 6000);
+        next.failed = 1;
+        assert!(rejection(&patch, &outcome(true), &next).is_err());
+    }
     #[test]
     fn test_lookup_and_reads_refuse_linked_inputs() -> Result<()> {
         let tmp = tempfile::tempdir_in("/private/tmp")?;

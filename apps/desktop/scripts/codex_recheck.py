@@ -120,6 +120,7 @@ void main() {
   test('identity', () { expect(add(4, 0), 4); });
   test('sum', () { expect(add(3, 2), 5); });
   test('product', () { expect(combine(3, 2), 6); });
+  test('product: signed inputs', () { expect(combine(-2, 4), -8); });
 }
 """)
     def snapshot():
