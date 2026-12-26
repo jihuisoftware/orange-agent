@@ -20,13 +20,20 @@ class DaemonReceipts {
   static String _hash(List<String> fields) =>
       sha256.convert(utf8.encode(jsonEncode(fields))).toString();
   static final _digest = RegExp(r'^[0-9a-f]{64}$');
-  static FileSystemEntityType _type(FileSystemEntity entry) =>
-      FileSystemEntity.typeSync(entry.path, followLinks: false);
+  static FileSystemEntityType _type(FileSystemEntity entry) {
+    // On Unix, even lstat follows a final directory symlink if the path
+    // ends in '/'. Directory URIs and caller-supplied roots may both do so.
+    var path = entry.path;
+    while (path.length > 1 && path.endsWith(Platform.pathSeparator)) {
+      path = path.substring(0, path.length - 1);
+    }
+    return FileSystemEntity.typeSync(path, followLinks: false);
+  }
 
   // Only accessed when a user explicitly connects. The short synchronous
   // section before confirm leaves no await between the final review and IPC.
   Directory? _directory({bool create = false}) {
-    final entries = Directory.fromUri(_root.uri.resolve('daemon-pending-v1/'));
+    final entries = Directory.fromUri(_root.uri.resolve('daemon-pending-v1'));
     for (final dir in [_root, entries]) {
       if (_type(dir) == FileSystemEntityType.notFound) {
         if (!create) return null;

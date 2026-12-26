@@ -81,6 +81,30 @@ class Service {
 }
 
 void main() {
+  test(
+    'a directory link cannot redirect a receipt read, reservation or clearing',
+    () {
+      final tmp = Directory.systemTemp.createTempSync('oa-receipt-link-');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final owner = Directory('${tmp.path}/client')..createSync();
+      final other = Directory('${tmp.path}/other')..createSync();
+      final book = DaemonReceipts('${owner.path}/', 'profile');
+      final tag = book.reserve('task');
+      final entries = Directory('${owner.path}/daemon-pending-v1');
+      entries.renameSync('${other.path}/markers');
+      Link(entries.path).createSync('${other.path}/markers');
+      final denies = throwsA(isA<FileSystemException>());
+      expect(book.pending, denies);
+      expect(() => book.reserve('new'), denies);
+      expect(() => book.clear(tag), denies);
+      expect(Directory('${other.path}/markers').listSync(), hasLength(1));
+      final rootLink = Link('${tmp.path}/linked')..createSync(other.path);
+      final redirected = DaemonReceipts('${rootLink.path}///', 'profile');
+      expect(() => redirected.reserve('new'), denies);
+      expect(other.listSync(), hasLength(1));
+    },
+  );
+
   Future<void> show(
     WidgetTester t,
     Service s, {
