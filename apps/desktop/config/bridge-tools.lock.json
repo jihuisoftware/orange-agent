@@ -514,6 +514,7 @@
         "confirmOwnedWithdrawal",
         "reviewOwnedModelPair",
         "reviewOwnedText",
+        "reviewOwnedReading",
         "confirmOwnedAction",
         "discardOwnedReview",
         "inspectOwnedDevice",

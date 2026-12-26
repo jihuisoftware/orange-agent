@@ -8,7 +8,7 @@ import zlib
 /// interpret caller-provided bytes as Office parts, filenames, URLs or PDF.
 enum ResearchOffice {
   static let formats = ["docx", "xlsx", "pptx", "pdf"]
-  static let labels = ["资料", "来源", "SHA-256", "问题", "本机分析（待核实）", "原文依据"]
+  static let labels = ["资料", "来源", "SHA-256", "问题", "分析结果（待核实）", "原文依据"]
   typealias Invalid = PersonalAttachment.Failure
 
   static func save(_ payload: Data, to url: URL, ext: String, digest: String) throws {

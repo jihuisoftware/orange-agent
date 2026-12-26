@@ -12,11 +12,14 @@ class ResearchAnswer {
     this.sources,
     this.search, {
     this.steps = const [],
+    this.deviceExpiry,
   });
   final List<String> steps;
   final String answer;
   final List<int> sources;
   final String? search;
+  final String? deviceExpiry;
+  String get origin => deviceExpiry == null ? '本机分析' : '自有设备 · Qwen3.5 9B';
 }
 
 class ReadingSession {

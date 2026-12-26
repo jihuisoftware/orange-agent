@@ -8,8 +8,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../chat_gateway.dart';
+import '../owned_model.dart';
+import '../src/rust/api/host.dart' show BridgeError;
+import '../src/rust/api/owned_node.dart' show OwnedDevice;
+import '../studio_routing.dart' show ModelNeed;
 import '../studio_markdown.dart';
 import 'analysis.dart';
+import 'device.dart';
 import 'reader.dart';
 import 'report.dart';
 import 'sheet_view.dart';
@@ -19,12 +24,14 @@ class ResearchDesk extends StatefulWidget {
     super.key,
     required this.gateway,
     required this.model,
+    this.device,
     required this.current,
     this.client,
     this.now = DateTime.now,
   });
   final ChatGateway gateway;
   final String? model;
+  final OwnedDevice? device;
   final bool Function() current;
   final ResearchClient? client;
   final DateTime Function() now;
@@ -59,6 +66,11 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
   bool busy = false, allowFind = false, explore = false, codex = false;
   ReadingSession? session;
   ResearchAnswer? result;
+  DeviceReading? pendingReading;
+  int deviceTextRevision = 0;
+  bool checkingDevice = false;
+  bool get hasDeviceText =>
+      result?.deviceExpiry != null || brief.hasDeviceAnswers;
   Timer? poll, scheduled;
   ReadingDelta? delta;
   bool changesOnly = false;
@@ -73,11 +85,75 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
     poll = Timer.periodic(const Duration(seconds: 2), (_) {
       if (mounted && !widget.current()) {
         setState(clear);
+      } else if (mounted && hasDeviceText && !checkingDevice) {
+        unawaited(refreshPairing());
       }
     });
   }
 
   bool live(int n) => mounted && epoch == n && widget.current();
+  // The pairing registry is local. Refreshing it never sends a question,
+  // retrieves a task from the peer, or grants a new transfer.
+  Future<bool> paired() async {
+    final target = widget.device;
+    if (target == null || !DeviceReading.eligible(target)) return false;
+    try {
+      final peers = await widget.gateway.devices();
+      return peers.any(
+        (p) =>
+            p.peer == target.peer &&
+            p.device == target.device &&
+            p.endpoint == target.endpoint &&
+            p.backend == target.backend &&
+            p.state == 'ready' &&
+            (p.modelSha256 == target.modelSha256 ||
+                p.modelSha256 == LocalWeights.small),
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> refreshPairing() async {
+    checkingDevice = true;
+    final n = epoch;
+    final ok = await paired();
+    checkingDevice = false;
+    if (!live(n)) return;
+    final expired =
+        result?.deviceExpiry != null &&
+        (!ok || !ChatGateway.validUntil(result!.deviceExpiry));
+    final removed = brief.removeExpired(
+      paired: ok,
+      nowSeconds: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+    );
+    if (expired || removed) {
+      deviceTextRevision++;
+      setState(() {
+        if (expired) result = null;
+        message = '设备配对或结果已失效，已清除相应回答和报告摘录。';
+      });
+    }
+  }
+
+  Future<bool> canExport(int n) async {
+    if (!live(n)) return false;
+    if (!hasDeviceText) return true;
+    final ok = await paired();
+    if (!live(n)) return false;
+    if (!ok ||
+        (result?.deviceExpiry != null &&
+            !ChatGateway.validUntil(result!.deviceExpiry)) ||
+        brief.items.any(
+          (v) =>
+              v.deviceExpiry != null && !ChatGateway.validUntil(v.deviceExpiry),
+        )) {
+      setState(clear);
+      return false;
+    }
+    return true;
+  }
+
   void cancelCheck() {
     scheduled?.cancel();
     scheduled = null;
@@ -90,6 +166,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
     changesOnly = false;
     session?.cancel();
     session = null;
+    pendingReading = null;
     selected.clear();
     filter.clear();
     question.clear();
@@ -165,6 +242,12 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
     } catch (e) {
       if (live(n)) {
         message = switch (e) {
+          BridgeError(code: 'TEXT_LOCAL_ONLY') => ModelNeed.privateNotice,
+          BridgeError(code: 'CHAT_LIMIT') => '选段与问题过长，请减少选段。',
+          BridgeError(
+            code: 'STUDIO_MODEL_MISSING' || 'OWNED_DENIED' || 'OWNED_CHANGED',
+          ) =>
+            '设备或配对已变化，请重新选择。不会自动更换模型。',
           FormatException() => e.message,
           PlatformException(code: 'MEDIA_TOO_LARGE') => '文件超过大小限制。',
           PlatformException() => '无法提取文字。请检查文件格式、权限或加密状态。',
@@ -178,6 +261,9 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
   }
 
   Future<bool> allow(Uri url, String title) async {
+    if (ModelNeed.requiresLocal(Uri.decodeComponent(url.toString()))) {
+      throw const FormatException('网址或关键词包含仅本机标记或疑似凭据，未访问网站。');
+    }
     final route = DialogRoute<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -294,6 +380,9 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
   Future<void> search() => perform((n) async {
     final text = address.text.trim();
     final language = lang;
+    if (language != 'python' && ModelNeed.requiresLocal(text)) {
+      throw const FormatException('关键词包含仅本机标记或疑似凭据，未发送搜索请求。');
+    }
     final uri = ResearchClient.searchUri(language, text);
     if (!await allow(
           uri,
@@ -350,6 +439,121 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> analyzeDevice(int n) async {
+    final doc = page!;
+    final device = widget.device!;
+    final prompt = question.text.trim();
+    final indexes = Set<int>.of(selected);
+    bool current() =>
+        live(n) &&
+        identical(page, doc) &&
+        question.text.trim() == prompt &&
+        widget.device == device &&
+        selected.length == indexes.length &&
+        selected.containsAll(indexes);
+    if (pendingReading != null || !current()) return;
+    final job = await DeviceReading.prepare(
+      api: widget.gateway,
+      device: device,
+      page: doc,
+      question: prompt,
+      selected: indexes,
+      current: current,
+    );
+    try {
+      if (!mounted || !current()) return;
+      final review = job.review;
+      final route = DialogRoute<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('发送所选段落到自有设备？'),
+          scrollable: true,
+          content: SizedBox(
+            width: 550,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Qwen3.5 9B · ${review.endpoint}'),
+                const Text(
+                  '仅发送下面这条文本，最多 256 输出 tokens，不收费。设备会保留任务记录。不会追加查找、读取其他段落或附带文件。',
+                ),
+                const Divider(),
+                SelectableText(
+                  review.question!,
+                  key: const ValueKey('reading-device-text'),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              key: const ValueKey('reading-device-confirm'),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('仅发送本次'),
+            ),
+          ],
+        ),
+      );
+      approval = route;
+      final allowed = await Navigator.of(context).push(route);
+      if (identical(approval, route)) approval = null;
+      if (allowed != true || !current()) return;
+      if (!await paired()) throw const FormatException('原配对不可用，未发送。');
+      if (!current() || !job.valid) {
+        throw const FormatException('预览已变化或过期，请重新核对。');
+      }
+      setState(() {
+        pendingReading = job;
+        result = null;
+        message = '正在提交到自有设备…';
+      });
+      try {
+        await job.confirm(current);
+      } catch (_) {
+        if (current()) {
+          if (!job.submitted) pendingReading = null;
+          message = job.submitted ? '提交结果未确认，请只查询原任务。' : '预览已失效，未发送。';
+        }
+        return;
+      }
+      if (current()) await syncDevice(n);
+    } finally {
+      if (!job.submitted) await job.discard();
+    }
+  }
+
+  Future<void> syncDevice(int n) async {
+    final job = pendingReading;
+    if (job == null) return;
+    bool current() => live(n) && identical(job, pendingReading);
+    setState(() => message = '正在查询自有设备原任务…');
+    try {
+      final answer = await job.read(current);
+      if (!current()) return;
+      if (answer == null) {
+        message = '尚未取得完整回答，请稍后查询原任务。';
+        return;
+      }
+      final authorized = await paired();
+      if (!current()) return;
+      pendingReading = null;
+      if (!authorized || !ChatGateway.validUntil(answer.deviceExpiry)) {
+        message = '原配对或结果已失效，未显示回答。';
+        return;
+      }
+      result = answer;
+      message = null;
+    } catch (e) {
+      if (!current()) return;
+      if (job.terminal) pendingReading = null;
+      message = e is FormatException ? e.message : '设备结果未确认，请只查询原任务。';
+    }
+  }
+
   Future<void> indexFiles(int n) async {
     final records = await native.invokeListMethod<Map>('selectResearchFiles', [
       'pdf',
@@ -367,6 +571,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
 
   Future<void> collect(int n) async {
     final doc = page!;
+    if (!await canExport(n)) return;
     final analysis = result;
     if (!live(n)) return;
     brief.add(
@@ -374,6 +579,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
         doc,
         analysis?.sources ?? selected.toList(),
         answer: analysis?.answer,
+        deviceExpiry: analysis?.deviceExpiry,
         question: analysis == null ? null : question.text,
       ),
     );
@@ -384,7 +590,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
     final value = page!;
     final body = result == null
         ? value.extract(selected)
-        : '${value.extract(result!.sources)}\n\n本机分析（请核实）\n${result!.answer}';
+        : '${value.extract(result!.sources)}\n\n${result!.origin}（请核实）\n${result!.answer}';
     final bytes = Uint8List.fromList(
       utf8.encode(
         '${value.name}\n${value.url ?? "本机文件"}\nSHA-256 ${value.digest}\n\n$body',
@@ -396,7 +602,9 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
   Future<void> export(int n, String text, String ext) =>
       saveBytes(n, Uint8List.fromList(utf8.encode(text)), ext);
   Future<void> saveBytes(int n, Uint8List bytes, String ext) async {
-    if (!live(n)) return;
+    final includesDevice = hasDeviceText;
+    final reviewed = deviceTextRevision;
+    if (!await canExport(n)) return;
     final bound = const {'docx', 'xlsx', 'pptx', 'pdf'}.contains(ext)
         ? 192 * 1024
         : 65536;
@@ -408,7 +616,11 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
       {'extension': ext, 'sha256': sha256.convert(bytes).toString()},
     );
     if (token == null) return;
-    if (!live(n)) {
+    if (!live(n) ||
+        (includesDevice &&
+            (!hasDeviceText ||
+                !await canExport(n) ||
+                reviewed != deviceTextRevision))) {
       await native.invokeMethod<void>('discardPersonalAttachmentDestination', {
         'token': token,
       });
@@ -452,6 +664,8 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final deviceMode = DeviceReading.eligible(widget.device);
+    final locked = busy || pendingReading != null;
     final doc = page;
     final found = doc?.find(filter.text) ?? const <int>[];
     final matches = changesOnly && delta != null
@@ -689,7 +903,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
                       FilterChip(
                         label: const Text('仅看新增段落'),
                         selected: changesOnly,
-                        onSelected: busy
+                        onSelected: locked
                             ? null
                             : (v) => setState(() {
                                 changesOnly = v;
@@ -757,7 +971,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
                   ),
                 if (filter.text.trim().isNotEmpty && matches.isNotEmpty)
                   TextButton(
-                    onPressed: busy
+                    onPressed: locked
                         ? null
                         : () => setState(() {
                             selected.clear();
@@ -780,7 +994,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
                     contentPadding: EdgeInsets.zero,
                     title: Text('[段 ${i + 1}] ${doc.blocks[i]}'),
                     value: selected.contains(i),
-                    onChanged: busy
+                    onChanged: locked
                         ? null
                         : (on) => setState(() {
                             if (on == true) {
@@ -806,70 +1020,115 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
                   TextField(
                     key: const ValueKey('reader-question'),
                     controller: question,
-                    enabled: !busy,
+                    enabled: !locked,
                     maxLines: 3,
                     minLines: 1,
                     decoration: const InputDecoration(labelText: '根据所选资料提问'),
                     onChanged: (_) => setState(() => result = null),
                   ),
-                  if (widget.gateway.codexPreview)
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('使用本机 Codex'),
-                      value: codex,
-                      onChanged: busy
-                          ? null
-                          : (v) => setState(() {
-                              codex = v;
-                              result = null;
-                            }),
-                    ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(explore ? '允许在当前快照内查找' : '允许模型在当前快照中再查找一次'),
-                    subtitle: Text(
-                      explore
-                          ? '仅在本机读取本次快照，不访问其他文件或网页。'
-                          : '可追加一个匹配段落。最多两次本机推理，每次上限 256 tokens。不访问其他文件或网页。',
-                    ),
-                    value: allowFind,
-                    onChanged: busy
-                        ? null
-                        : (v) => setState(() {
-                            allowFind = v;
-                            if (!v) explore = false;
-                            result = null;
+                  if (deviceMode) ...[
+                    Text('自有设备 · Qwen3.5 9B · ${widget.device!.endpoint}'),
+                    if (size > 1700) const Text('所选段落超过 1,700 字节，请减少选择。'),
+                    if (pendingReading case final pending?) ...[
+                      SelectableText('设备任务 · ${pending.review.reviewId}'),
+                      if (busy)
+                        TextButton(
+                          onPressed: () => setState(() {
+                            ++epoch;
+                            busy = false;
+                            message = '已停止等待。设备任务可能仍在运行，可查询原任务。';
                           }),
-                  ),
-                  if (allowFind)
+                          child: const Text('停止等待'),
+                        )
+                      else
+                        Wrap(
+                          children: [
+                            FilledButton(
+                              onPressed: () => perform(syncDevice),
+                              child: const Text('查询设备原任务'),
+                            ),
+                            TextButton(
+                              onPressed: () => setState(() {
+                                pendingReading = null;
+                                message = '已离开本次提问。设备上的任务可在自有设备中查看或清除。';
+                              }),
+                              child: const Text('离开本次提问'),
+                            ),
+                          ],
+                        ),
+                    ] else ...[
+                      const Text('只分析当前勾选的段落和问题。预览不发送，确认后调用一次。'),
+                      FilledButton(
+                        key: const ValueKey('reading-device-preview'),
+                        onPressed:
+                            busy || size > 1700 || question.text.trim().isEmpty
+                            ? null
+                            : () => perform(analyzeDevice),
+                        child: const Text('预览发给 9B 的选段'),
+                      ),
+                    ],
+                  ] else ...[
+                    if (widget.gateway.codexPreview)
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('使用本机 Codex'),
+                        value: codex,
+                        onChanged: busy
+                            ? null
+                            : (v) => setState(() {
+                                codex = v;
+                                result = null;
+                              }),
+                      ),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
-                      key: const ValueKey('research-explore'),
-                      title: const Text('多步查证'),
-                      subtitle: const Text(
-                        '允许模型查词、统计匹配段数、阅读相邻段落。最多三次操作、四次本机推理，每次上限 256 tokens。',
+                      title: Text(explore ? '允许在当前快照内查找' : '允许模型在当前快照中再查找一次'),
+                      subtitle: Text(
+                        explore
+                            ? '仅在本机读取本次快照，不访问其他文件或网页。'
+                            : '可追加一个匹配段落。最多两次本机推理，每次上限 256 tokens。不访问其他文件或网页。',
                       ),
-                      value: explore,
+                      value: allowFind,
                       onChanged: busy
                           ? null
                           : (v) => setState(() {
-                              explore = v;
+                              allowFind = v;
+                              if (!v) explore = false;
                               result = null;
                             }),
                     ),
-                  if (widget.model == null) const Text('如需提问，请先选择本机模型。'),
-                  if (size > 1700) const Text('提问的选段上限为 1700 字节。'),
-                  FilledButton(
-                    onPressed:
-                        busy ||
-                            size > 1700 ||
-                            question.text.trim().isEmpty ||
-                            widget.model == null
-                        ? null
-                        : () => perform(analyze),
-                    child: const Text('在本机分析'),
-                  ),
+                    if (allowFind)
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        key: const ValueKey('research-explore'),
+                        title: const Text('多步查证'),
+                        subtitle: const Text(
+                          '允许模型查词、统计匹配段数、阅读相邻段落。最多三次操作、四次本机推理，每次上限 256 tokens。',
+                        ),
+                        value: explore,
+                        onChanged: busy
+                            ? null
+                            : (v) => setState(() {
+                                explore = v;
+                                result = null;
+                              }),
+                      ),
+                    if (widget.model == null)
+                      const Text('如需提问，请在会话中选择本机通用模型或自有 9B 设备。'),
+                    if (size > 1700) const Text('提问的选段上限为 1700 字节。'),
+                    FilledButton(
+                      onPressed:
+                          busy ||
+                              size > 1700 ||
+                              question.text.trim().isEmpty ||
+                              widget.model == null
+                          ? null
+                          : () => perform(analyze),
+                      child: const Text('在本机分析'),
+                    ),
+                  ],
                   if (result case final report?) ...[
+                    Text('${report.origin} · 待核实'),
                     if (report.steps.isNotEmpty) Text(report.steps.join(' → ')),
                     if (report.search != null) Text('追加查找：${report.search}'),
                     Text(

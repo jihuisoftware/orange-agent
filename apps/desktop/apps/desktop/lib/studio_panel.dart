@@ -2675,6 +2675,7 @@ class StudioPanelState extends State<StudioPanel> {
       case 'research':
         final project = c.project;
         if (project == null || project.locked) return;
+        final readingDevice = remote;
         final model = remote == null && !widget.coder
             ? connection?.modelId
             : null;
@@ -2685,10 +2686,12 @@ class StudioPanelState extends State<StudioPanel> {
           builder: (_) => ResearchDesk(
             gateway: widget.gateway,
             model: model,
+            device: readingDevice,
             current: () =>
                 mounted &&
                 !c.hidden &&
                 c.project == project &&
+                remote == readingDevice &&
                 widget.gateway.handle == handle &&
                 (model == null ||
                     (remote == null && connection?.modelId == model)),

@@ -8,12 +8,15 @@ class ResearchNote {
     List<int> indexes, {
     this.answer,
     this.question,
+    this.deviceExpiry,
   }) : name = page.name,
        source = page.url?.toString() ?? '本机文件',
        digest = page.digest,
        evidence = page.extract(indexes);
   final String name, source, digest, evidence;
   final String? answer, question;
+  final String? deviceExpiry;
+  String get origin => deviceExpiry == null ? '本机分析' : '自有设备 · Qwen3.5 9B';
 }
 
 class ResearchReport {
@@ -39,6 +42,17 @@ class ResearchReport {
   }
 
   void remove(int index) => _items.removeAt(index);
+  bool get hasDeviceAnswers => _items.any((item) => item.deviceExpiry != null);
+  bool removeExpired({required bool paired, required int nowSeconds}) {
+    final count = _items.length;
+    _items.removeWhere(
+      (item) =>
+          item.deviceExpiry != null &&
+          (!paired || (int.tryParse(item.deviceExpiry!) ?? 0) <= nowSeconds),
+    );
+    return count != _items.length;
+  }
+
   void clear() => _items.clear();
   String office() {
     if (_items.isEmpty) throw const FormatException('没有可导出的摘录。');
@@ -49,7 +63,7 @@ class ResearchReport {
               note.source,
               note.digest,
               note.question ?? '',
-              note.answer ?? '',
+              note.answer == null ? '' : '${note.origin}\n${note.answer}',
               note.evidence,
             ]
             .map(
@@ -87,7 +101,7 @@ class ResearchReport {
         out.writeln('\n### 问题\n\n${_literal(n.question!)}');
       }
       if (n.answer != null) {
-        out.writeln('\n### 本机分析（待核实）\n\n${_literal(n.answer!)}');
+        out.writeln('\n### ${n.origin}（待核实）\n\n${_literal(n.answer!)}');
       }
       out.writeln('\n### 原文依据\n\n${_literal(n.evidence)}');
     }

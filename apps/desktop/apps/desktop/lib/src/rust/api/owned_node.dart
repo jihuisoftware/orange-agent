@@ -31,6 +31,20 @@ Future<OwnedReview> reviewOwnedText({
   text: text,
 );
 
+/// Preview a single user-selected excerpt on the chosen paired 9B.
+/// No path, document handle, tool permission, or conversation is accepted.
+Future<OwnedReview> reviewOwnedReading({
+  required String handle,
+  required String peer,
+  required String question,
+  required String excerpt,
+}) => RustLib.instance.api.crateApiOwnedNodeReviewOwnedReading(
+  handle: handle,
+  peer: peer,
+  question: question,
+  excerpt: excerpt,
+);
+
 Future<void> discardOwnedReview({
   required String handle,
   required String reviewId,

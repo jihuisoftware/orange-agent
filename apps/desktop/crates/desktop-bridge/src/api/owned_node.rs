@@ -50,6 +50,16 @@ pub async fn review_owned_text(
 ) -> Result<OwnedReview, BridgeError> {
     node::review_text(handle, peer, text).await
 }
+/// Preview a single user-selected excerpt on the chosen paired 9B.
+/// No path, document handle, tool permission, or conversation is accepted.
+pub async fn review_owned_reading(
+    handle: String,
+    peer: String,
+    question: String,
+    excerpt: String,
+) -> Result<OwnedReview, BridgeError> {
+    node::review_reading(handle, peer, question, excerpt).await
+}
 pub async fn discard_owned_review(handle: String, review_id: String) -> Result<(), BridgeError> {
     node::discard(handle, review_id).await
 }
