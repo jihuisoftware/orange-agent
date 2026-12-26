@@ -111,9 +111,22 @@ impl Buyer {
             "offer":{"offer_id":"dev-pack","currency":"usd","amount_minor":"500","microcredits":"9000"},"action":action})
     }
     async fn call(&self, app: &Router, path: &str, body: Value, expected: u16) -> Value {
+        self.request(app, path, body, expected, false).await
+    }
+    async fn request(
+        &self,
+        app: &Router,
+        path: &str,
+        body: Value,
+        expected: u16,
+        usd: bool,
+    ) -> Value {
         let mut req = Request::builder()
             .uri(format!("{BASE}/{path}"))
             .header("authorization", format!("Bearer {}", self.token));
+        if usd {
+            req = req.header("x-orange-ledger", "usd-micro-v1");
+        }
         if !body.is_null() {
             req = req
                 .method("POST")
@@ -1011,11 +1024,33 @@ async fn personal_usd_voucher_is_atomic_and_owner_bound() {
     sqlx::query("INSERT INTO test_credit_offers VALUES($1,'dev-pack','price_devUnits','usd',500,5000000,true)")
         .bind(merchant::MERCHANT).execute(db.pool()).await.unwrap();
     let (remote, addr, stop, server) = merchant::start().await;
-    let merchant_api = Payments::new(
-        identity,
-        Sandbox::loopback_fixture(merchant::config(), addr).unwrap(),
-    );
-    let combined = merchant_api.router();
+    let sandbox = Sandbox::loopback_fixture(merchant::config(), addr).unwrap();
+    for mode in [7, 21, 22, 23, 24, 25, 26] {
+        remote.mode.store(mode, Ordering::SeqCst);
+        assert!(matches!(
+            sandbox.check_usd_offer(db.pool(), "dev-pack").await,
+            Err(orange_control_plane::payments::Error::Mismatch)
+        ));
+    }
+    remote.mode.store(0, Ordering::SeqCst);
+    let check = sandbox
+        .check_usd_offer(db.pool(), "dev-pack")
+        .await
+        .unwrap();
+    assert_eq!(check["usd_micros"], "5000000");
+    assert_eq!(check["webhook_verified"], false);
+    assert_eq!(check["checkout_created"], false);
+    assert_eq!(remote.posts.load(Ordering::SeqCst), 0);
+    println!("USD_PREFLIGHT merchant=loopback invalid_rejected=7 session_posts=0");
+    let merchant_api = Payments::new(identity, sandbox);
+    let with_ledger = |market| {
+        merchant_api
+            .router()
+            .layer(axum::middleware::from_fn(move |req, next| {
+                vouchers::check_unit(Some(market), req, next)
+            }))
+    };
+    let combined = with_ledger(vouchers::Market::Official);
     let id = uid();
     let usd_intent = |action: &str| {
         let mut v = other.intent(&id, action);
@@ -1023,23 +1058,84 @@ async fn personal_usd_voucher_is_atomic_and_owner_bound() {
         v
     };
     other
-        .call(&combined, "orders", usd_intent("create"), 201)
+        .request(&combined, "orders", usd_intent("create"), 201, true)
         .await;
     other
-        .call(
+        .request(
             &combined,
             &format!("orders/{id}/session"),
             usd_intent("open"),
             200,
+            true,
         )
         .await;
+    let original = other.credits(&db).await;
+    for market in [vouchers::Market::Official, vouchers::Market::Independent] {
+        let router = with_ledger(market);
+        for path in [
+            "return",
+            "return?status=paid&order=forged",
+            "return?cancel=true",
+        ] {
+            let reply = router
+                .clone()
+                .oneshot(
+                    Request::get(format!("{BASE}/{path}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(reply.status(), 200);
+            assert_eq!(reply.headers()["cache-control"], "private, no-store");
+            assert_eq!(reply.headers()["referrer-policy"], "no-referrer");
+            assert_eq!(reply.headers()["x-orange-ledger"], market.ledger_header());
+            let body = to_bytes(reply.into_body(), 1024).await.unwrap();
+            assert_eq!(
+                body.as_ref(),
+                "请返回 Orange Agent 桌面端查询原测试订单。此页面不代表支付成功。".as_bytes()
+            );
+        }
+        for req in [
+            Request::post(format!("{BASE}/return")),
+            Request::get(format!("{BASE}/return/")),
+            Request::get(format!("{BASE}/return")).header("x-orange-ledger", "wrong"),
+            Request::get(format!("{BASE}/return"))
+                .header("x-orange-ledger", market.ledger_header())
+                .header("x-orange-ledger", market.ledger_header()),
+            Request::get(format!("{BASE}/orders/{id}")),
+            Request::get(format!("{BASE}/catalog")),
+            Request::post(format!("{BASE}/orders/{id}/reconcile")),
+        ] {
+            let res = router
+                .clone()
+                .oneshot(req.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(res.status(), 409);
+            assert_eq!(
+                serde_json::from_slice::<Value>(&to_bytes(res.into_body(), 1024).await.unwrap())
+                    .unwrap()["code"],
+                "LEDGER_UNIT_MISMATCH"
+            );
+        }
+    }
+    assert_eq!(other.credits(&db).await, original);
+    assert_eq!(
+        other
+            .request(&combined, &format!("orders/{id}"), Value::Null, 200, true)
+            .await["state"],
+        "open"
+    );
+    println!("USD_RETURN official=true independent=true forged_credit=0 guarded_routes=true");
     for _ in 0..2 {
         other
-            .call(
+            .request(
                 &combined,
                 &format!("orders/{id}/reconcile"),
                 usd_intent("reconcile"),
                 200,
+                true,
             )
             .await;
     }

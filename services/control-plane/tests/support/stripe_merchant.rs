@@ -75,6 +75,21 @@ async fn account(State(p): State<Arc<Provider>>, h: HeaderMap) -> impl IntoRespo
         json!({"id":if p.mode.load(Ordering::SeqCst)==7{"acct_wrong"}else{MERCHANT},"object":"account"}),
     )
 }
+async fn get_price(State(p): State<Arc<Provider>>, h: HeaderMap) -> impl IntoResponse {
+    assert!(headers_ok(&h));
+    let mut price = json!({"object":"price","id":"price_devUnits","livemode":false,"active":true,
+        "type":"one_time","billing_scheme":"per_unit","unit_amount":500,"unit_amount_decimal":"500","currency":"usd"});
+    match p.mode.load(Ordering::SeqCst) {
+        21 => price["livemode"] = json!(true),
+        22 => price["unit_amount_decimal"] = json!("500.1"),
+        23 => price["type"] = json!("recurring"),
+        24 => price["currency"] = json!("eur"),
+        25 => price["active"] = json!(false),
+        26 => price["transform_quantity"] = json!({"divide_by":2}),
+        _ => {}
+    }
+    Json(price)
+}
 async fn create_session(
     State(p): State<Arc<Provider>>,
     h: HeaderMap,
@@ -325,6 +340,7 @@ pub(crate) async fn start() -> (
     });
     let provider = Router::new()
         .route("/v1/account", get(account))
+        .route("/v1/prices/price_devUnits", get(get_price))
         .route("/v1/balance_transactions", get(balance_page))
         .route("/v1/checkout/sessions", post(create_session))
         .route("/v1/checkout/sessions/{id}", get(retrieve))

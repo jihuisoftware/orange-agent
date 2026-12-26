@@ -103,6 +103,78 @@ impl Sandbox {
         }
         Ok(())
     }
+    /// Explicit developer check only. No order, Checkout session or payment is created.
+    pub async fn check_usd_offer(
+        &self,
+        pool: &sqlx::PgPool,
+        offer: &str,
+    ) -> Result<serde_json::Value, Error> {
+        use super::vouchers;
+        #[derive(Deserialize)]
+        struct TestPrice {
+            #[serde(flatten)]
+            price: Price,
+            object: String,
+            active: bool,
+            #[serde(rename = "type")]
+            kind: String,
+            billing_scheme: String,
+            unit_amount_decimal: String,
+            transform_quantity: Option<serde_json::Value>,
+            custom_unit_amount: Option<serde_json::Value>,
+            recurring: Option<serde_json::Value>,
+        }
+        if !orange_protocol::valid_id(offer) {
+            return Err(Error::Invalid);
+        }
+        let market = vouchers::market(pool).await?.ok_or(Error::Invalid)?;
+        let read = || async {
+            sqlx::query_as::<_, (String, i64, i64)>(
+                "SELECT stripe_price,amount_minor,microcredits FROM test_credit_offers
+                 WHERE merchant_id=$1 AND offer_id=$2 AND currency='usd' AND enabled",
+            )
+            .bind(&self.merchant)
+            .bind(offer)
+            .fetch_optional(pool)
+            .await?
+            .ok_or(Error::NotFound)
+        };
+        let before = read().await?;
+        let (price, minor, micros) = &before;
+        if !identifier(price, "price_") || *minor <= 0 || minor.checked_mul(10_000) != Some(*micros)
+        {
+            return Err(Error::Mismatch);
+        }
+        self.account().await?;
+        let probe: TestPrice = receive(
+            self.request(reqwest::Method::GET, &format!("prices/{price}"))?
+                .send()
+                .await
+                .map_err(|_| Error::Unavailable)?,
+        )
+        .await?;
+        if !probe.active
+            || probe.price.livemode
+            || probe.object != "price"
+            || probe.price.id != *price
+            || probe.price.currency != "usd"
+            || probe.kind != "one_time"
+            || probe.billing_scheme != "per_unit"
+            || probe.price.unit_amount != *minor
+            || probe.unit_amount_decimal != minor.to_string()
+            || probe.transform_quantity.is_some()
+            || probe.custom_unit_amount.is_some()
+            || probe.recurring.is_some()
+            || read().await? != before
+        {
+            return Err(Error::Mismatch);
+        }
+        Ok(
+            serde_json::json!({"test_mode":true,"ledger":market.ledger_header(),"stripe_version":VERSION,
+            "usd_micros":micros.to_string(),"price_verified":true,"checkout_created":false,"webhook_verified":false}),
+        )
+    }
+
     pub(super) async fn create(
         &self,
         order: &str,
@@ -112,7 +184,7 @@ impl Sandbox {
         desktop: bool,
     ) -> Result<Session, Error> {
         let done = if desktop {
-            format!("{origin}/api/v1/automation/test-checkout/return")
+            format!("{origin}{}", super::desktop::RETURN_PATH)
         } else {
             format!("{origin}/account?checkout_order={order}")
         };

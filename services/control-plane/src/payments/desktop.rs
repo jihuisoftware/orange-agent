@@ -8,6 +8,10 @@ use axum::extract::{
 };
 use serde_json::json;
 
+// The only browser navigation in the personal Checkout API. Keep this
+// endpoint static and independent of the order, session and query string.
+pub(super) const RETURN_PATH: &str = "/api/v1/automation/test-checkout/return";
+
 pub(super) fn routes() -> Router<Arc<Payments>> {
     Router::new()
         .route("/api/v1/automation/test-checkout/catalog", get(catalog))
@@ -25,7 +29,7 @@ pub(super) fn routes() -> Router<Arc<Payments>> {
             "/api/v1/automation/test-checkout/orders/{order}/reconcile",
             post(refresh),
         )
-        .route("/api/v1/automation/test-checkout/return", get(returned))
+        .route(RETURN_PATH, get(returned))
 }
 
 async fn returned() -> Response {

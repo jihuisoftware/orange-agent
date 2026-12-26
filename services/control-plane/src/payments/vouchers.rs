@@ -40,7 +40,13 @@ pub async fn market(pool: &PgPool) -> Result<Option<Market>, Error> {
 pub async fn check_unit(market: Option<Market>, req: Request, next: Next) -> Response {
     let expected = market.map(Market::ledger_header);
     let path = req.uri().path();
-    if path.starts_with("/api/v1/automation/") || path.starts_with("/network/") {
+    // Hosted Checkout navigates a browser, which has no desktop ledger
+    // header. An explicitly supplied header must still match, even here.
+    let browser_return = req.method() == axum::http::Method::GET
+        && path == super::desktop::RETURN_PATH
+        && !req.headers().contains_key(HEADER);
+    if !browser_return && (path.starts_with("/api/v1/automation/") || path.starts_with("/network/"))
+    {
         let supplied = req.headers().get_all(HEADER);
         let matches = if let Some(version) = expected {
             supplied.iter().count() == 1 && supplied.iter().next().is_some_and(|v| v == version)

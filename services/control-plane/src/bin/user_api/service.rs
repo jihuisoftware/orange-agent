@@ -35,6 +35,17 @@ pub(crate) async fn run(#[cfg(unix)] loaders: ConnectorLoaders) -> Result<(), Bo
         }
         let store = Store::connect_development(&env::var("DATABASE_URL")?).await?;
         let args: Vec<_> = env::args().skip(2).collect();
+        #[cfg(unix)]
+        if let [cmd, offer] = args.as_slice()
+            && cmd == "check-stripe"
+        {
+            let path = env::var_os("ORANGE_STRIPE_TEST_CONFIG")
+                .ok_or("Stripe test configuration required")?;
+            let provider =
+                orange_control_plane::payments::Sandbox::load(std::path::Path::new(&path))?;
+            println!("{}", provider.check_usd_offer(store.pool(), offer).await?);
+            return Ok(());
+        }
         if args == ["init"] || args == ["init-independent"] {
             let empty: bool = sqlx::query_scalar(
                 "SELECT NOT EXISTS (SELECT FROM pg_catalog.pg_tables WHERE schemaname='public')",
