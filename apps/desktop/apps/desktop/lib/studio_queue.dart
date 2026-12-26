@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'daemon_client.dart';
+import 'personal_identity.dart' show PersonalExcerpt;
 
 import 'owned_model.dart';
 import 'queue_renewal.dart';
@@ -216,9 +217,11 @@ class StudioQueueDialog extends StatefulWidget {
     super.key,
     required this.queue,
     required this.project,
+    this.workbench,
   });
   final StudioQueue queue;
   final String project;
+  final PersonalExcerpt? Function(bool includeSelection)? workbench;
   @override
   State<StudioQueueDialog> createState() => _StudioQueueDialogState();
 }
@@ -247,7 +250,11 @@ class _StudioQueueDialogState extends State<StudioQueueDialog> {
         throw const FormatException();
       }
       final route = MaterialPageRoute<void>(
-        builder: (_) => DaemonClient(profile: profile, standalone: false),
+        builder: (_) => DaemonClient(
+          profile: profile,
+          standalone: false,
+          workbench: widget.workbench,
+        ),
       );
       await Navigator.push(context, route);
       await route.completed;

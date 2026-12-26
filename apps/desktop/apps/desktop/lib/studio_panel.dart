@@ -190,7 +190,11 @@ class StudioPanelState extends State<StudioPanel> {
     unawaited(queue.refresh());
     final target = await showDialog<StudioJob>(
       context: context,
-      builder: (_) => StudioQueueDialog(queue: queue, project: c.projectId),
+      builder: (_) => StudioQueueDialog(
+        queue: queue,
+        project: c.projectId,
+        workbench: daemonInput,
+      ),
     );
     if (target == null ||
         !mounted ||
@@ -695,6 +699,42 @@ class StudioPanelState extends State<StudioPanel> {
     return text.trim().isNotEmpty && current()
         ? (text: text, current: current)
         : null;
+  }
+
+  // The independent service has its own profile. Never forward a workspace
+  // reference, session token, file or an implicitly chosen history window.
+  PersonalExcerpt? daemonInput(bool includeSelection) {
+    if (!mounted || queue.concealed) return null;
+    final base = shareableDraft();
+    final project = c.project;
+    final head = c.room?.head;
+    if (base == null || project == null) return null;
+    final excerpt = includeSelection ? shareableExcerpt() : null;
+    if (includeSelection && excerpt == null) return null;
+    final generation = c.generation;
+    bool current() =>
+        base.current() &&
+        !queue.concealed &&
+        c.live(generation) &&
+        c.project == project &&
+        c.room?.head == head &&
+        (excerpt?.current() ?? true);
+    Future<bool> verify() async {
+      if (!current()) return false;
+      final projects = await studioProjects(handle: c.handle);
+      if (!current() || !projects.contains(project)) return false;
+      if (excerpt != null) return await excerpt.verify() && current();
+      if (head == null) return current();
+      final room = await openStudioSession(handle: c.handle, id: head.id);
+      return current() && room.head == head;
+    }
+
+    return (
+      text: excerpt?.text ?? base.text,
+      count: excerpt?.count ?? 0,
+      current: current,
+      verify: verify,
+    );
   }
 
   PersonalExcerpt? shareableExcerpt() {

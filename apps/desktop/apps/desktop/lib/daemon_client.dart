@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'studio_routing.dart';
+import 'personal_identity.dart' show PersonalExcerpt;
 
 import 'src/rust/api/host.dart';
 import 'owned_model.dart';
@@ -25,8 +26,10 @@ class DaemonClient extends StatefulWidget {
     required this.profile,
     this.call = _request,
     this.standalone = true,
+    this.workbench,
   });
   final bool standalone;
+  final PersonalExcerpt? Function(bool includeSelection)? workbench;
   final String profile;
   final DaemonCall call;
   @override
@@ -36,13 +39,17 @@ class DaemonClient extends StatefulWidget {
 class _Client extends State<DaemonClient> with WidgetsBindingObserver {
   static const menu = MethodChannel('orange_agent/background');
   final draft = TextEditingController();
+  final scroll = ScrollController();
   int epoch = 0;
-  Timer? reconnect;
+  Timer? reconnect, expiry;
+  Timer? sourceTimer;
+  PersonalExcerpt? imported;
+  int limit = 256;
   static const delays = [1, 2, 4, 8, 15, 30];
   int attempts = 0;
   String localState = 'absent';
   String? modelInstance;
-  ({String instance, String ticket})? pending;
+  ({String instance, String ticket, String? job})? pending;
   bool checking = false;
   String? answerJob;
   bool busy = false,
@@ -52,15 +59,116 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
       codex = false;
   String? instance, notice, answer, target;
   Map? review;
+  bool get renewing => review?['renewal'] == true;
+  bool expired(Map job) =>
+      job['phase'] == 'paused' && job['issue'] == 'APPROVAL_EXPIRED';
+  void clearReview() {
+    expiry?.cancel();
+    review = null;
+  }
+
+  void present(Map row, {required bool renewal}) {
+    clearReview();
+    final seconds = renewal
+        ? (int.tryParse(row['expires_unix'] as String) ?? 0) -
+              DateTime.now().millisecondsSinceEpoch ~/ 1000
+        : row['valid_seconds'] as int? ?? 90;
+    if (seconds <= 0 || seconds > 90) throw StateError('expired');
+    final value = {...row, 'renewal': renewal};
+    review = value;
+    expiry = Timer(Duration(seconds: seconds), () {
+      if (!mounted || !identical(review, value)) return;
+      setState(() {
+        clearReview();
+        if (!busy) notice = '预览已过期。请重新核对，未自动提交。';
+      });
+    });
+  }
+
   List<Map> jobs = [], models = [];
   bool current(int n) => mounted && n == epoch;
+
+  void forgetSource() {
+    sourceTimer?.cancel();
+    if (imported == null) return;
+    imported = null;
+    draft.clear();
+    if (!renewing) clearReview();
+  }
+
+  Future<bool> verifySource(PersonalExcerpt source, int n) async {
+    try {
+      return current(n) &&
+          source.current() &&
+          await source.verify() &&
+          current(n) &&
+          source.current() &&
+          !ModelNeed.requiresLocal(source.text);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> importSource(bool history) async {
+    if (!mounted ||
+        busy ||
+        !visible ||
+        instance == null ||
+        review != null ||
+        pending != null ||
+        draft.text.isNotEmpty ||
+        imported != null ||
+        widget.standalone) {
+      return;
+    }
+    final source = widget.workbench?.call(history);
+    if (source == null ||
+        source.text.trim().isEmpty ||
+        (history ? source.count < 1 : source.count != 0)) {
+      setState(
+        () => notice = history ? '请先在工作台手动勾选可引用的本机会话轮次。' : '工作台中没有可用的草稿。',
+      );
+      return;
+    }
+    if (utf8.encode(source.text.trim()).length > 3000 ||
+        ModelNeed.requiresLocal(source.text)) {
+      setState(() => notice = '内容超过 3000 字节，或含仅本机标记或疑似凭据。请在原工作台处理。');
+      return;
+    }
+    final n = epoch;
+    setState(() {
+      busy = true;
+      notice = null;
+    });
+    final ok = await verifySource(source, n);
+    if (!current(n)) return;
+    setState(() {
+      busy = false;
+      if (!ok || !source.current() || draft.text.isNotEmpty) {
+        notice = '来源或授权已变化，请回到工作台核对。';
+        return;
+      }
+      imported = source;
+      draft.text = source.text;
+      sourceTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+        if (!mounted || busy || imported == null || source.current()) return;
+        setState(() {
+          forgetSource();
+          notice = '工作台来源已变化，已清除带入的文本。';
+        });
+      });
+    });
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     if (widget.standalone) {
       menu.setMethodCallHandler((call) async {
-        if (call.method == 'prepareQuit') return draft.text.isEmpty;
+        if (call.method == 'prepareQuit') {
+          return draft.text.isEmpty && pending == null && !busy;
+        }
         if (call.method == 'hidden' || call.method == 'visible') return true;
         return false;
       });
@@ -75,9 +183,11 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
       ++epoch;
       reconnect?.cancel();
       pending = null;
+      forgetSource();
       draft.clear();
+      limit = 256;
       codex = false;
-      review = null;
+      clearReview();
       models = [];
       jobs = [];
       answer = null;
@@ -89,9 +199,12 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
   @override
   void dispose() {
     reconnect?.cancel();
+    expiry?.cancel();
+    sourceTimer?.cancel();
     ++epoch;
     WidgetsBinding.instance.removeObserver(this);
     if (widget.standalone) menu.setMethodCallHandler(null);
+    scroll.dispose();
     draft.dispose();
     super.dispose();
   }
@@ -99,7 +212,6 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (!mounted) return;
-    if (state == AppLifecycleState.inactive) return;
     if (state == AppLifecycleState.resumed) {
       if (visible) return;
       visible = true;
@@ -109,7 +221,8 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
       ++epoch;
       setState(() {
         visible = false;
-        review = null;
+        forgetSource();
+        clearReview();
         answer = null;
         instance = null;
         target = null;
@@ -147,7 +260,12 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
         target?.startsWith('local-') == true) {
       target = null;
       models = [];
-      review = null;
+      if (!renewing) clearReview();
+    }
+    if (renewing &&
+        previous != modelInstance &&
+        (review?['target'] as String?)?.startsWith('local-') == true) {
+      clearReview();
     }
   }
 
@@ -160,18 +278,37 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
     }
     paused = s['suspended'] == true;
     owned = s['owned'] == true;
+    if (renewing && !jobs.any((j) => j['id'] == review?['job'] && expired(j))) {
+      clearReview();
+    }
+    // Across daemon incarnations, only the reserved id is compared locally.
+    // Never present the old confirmation token to a replacement process.
+    final reserved = pending?.job;
+    if (!busy && reserved != null && jobs.any((j) => j['id'] == reserved)) {
+      found(reserved);
+    }
+  }
+
+  void found(String job) {
+    pending = null;
+    forgetSource();
+    draft.clear();
+    clearReview();
+    notice = '已找回原任务 $job，没有重复提交。';
   }
 
   // Only read back a receipt after a lost acknowledgement. A ticket is
   // scoped to the original service incarnation and is never submitted twice.
   Future<void> reconcile(int n) async {
     final record = pending;
-    if (record == null ||
-        checking ||
-        !current(n) ||
-        record.instance != instance) {
-      return;
+    if (record == null || checking || !current(n)) return;
+    if (record.job case final job?) {
+      if (jobs.any((j) => j['id'] == job)) {
+        setState(() => found(job));
+        return;
+      }
     }
+    if (record.instance != instance) return;
     setState(() => checking = true);
     try {
       final frame = await request({
@@ -180,13 +317,10 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
       }, n);
       if (!current(n) || record != pending) return;
       final job = frame['value']['job'];
-      if (job is String && job.isNotEmpty) {
-        setState(() {
-          pending = null;
-          draft.clear();
-          review = null;
-          notice = '已找回原任务 $job，没有重复提交。';
-        });
+      if (job is String &&
+          job.isNotEmpty &&
+          (record.job == null || record.job == job)) {
+        setState(() => found(job));
       }
     } catch (_) {
       // The approval remains locked if lookup is inconclusive.
@@ -202,7 +336,8 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
     final n = ++epoch;
     setState(() {
       instance = null;
-      review = null;
+      forgetSource();
+      clearReview();
       localState = 'absent';
       modelInstance = null;
       answerJob = null;
@@ -219,8 +354,8 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
       if (!current(n)) return;
       setState(() {
         instance = reply['instance'] as String;
-        snapshot(reply['value'] as Map);
         notice = null;
+        snapshot(reply['value'] as Map);
       });
       if (pending != null) await reconcile(n);
       while (current(n)) {
@@ -239,8 +374,9 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
       if (current(n)) {
         setState(() {
           ++epoch;
+          forgetSource();
           instance = null;
-          review = null;
+          clearReview();
           answer = null;
           models = [];
           jobs = [];
@@ -272,19 +408,59 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
       setState(() => notice = ModelNeed.privateNotice);
       return;
     }
-    if (pending != null && const {'confirm', 'preview'}.contains(cmd['op'])) {
+    if (pending != null &&
+        const {
+          'confirm',
+          'preview',
+          'preview_renewal',
+          'approve_renewal',
+        }.contains(cmd['op'])) {
       return;
     }
-    final n = epoch;
-    if (cmd['op'] == 'confirm') {
-      pending = (instance: instance!, ticket: cmd['ticket'] as String);
+    if (cmd['op'] == 'confirm' || cmd['op'] == 'approve_renewal') {
+      if (review == null ||
+          cmd['ticket'] != review!['ticket'] ||
+          renewing != (cmd['op'] == 'approve_renewal') ||
+          (renewing && cmd['job'] != review!['job'])) {
+        return;
+      }
     }
+    final n = epoch;
     setState(() {
       busy = true;
       notice = null;
       answer = null;
     });
     try {
+      final source = imported;
+      if (source != null &&
+          (cmd['op'] == 'preview' || cmd['op'] == 'confirm')) {
+        final valid = await verifySource(source, n);
+        if (!current(n)) return;
+        if (!valid ||
+            imported != source ||
+            !source.current() ||
+            source.text != draft.text ||
+            (cmd['op'] == 'preview' ? cmd['text'] : review?['text']) !=
+                source.text.trim()) {
+          forgetSource();
+          notice = '来源或权限已变化，已清除带入的文本。本次未提交。';
+          return;
+        }
+      }
+      if (cmd['op'] == 'confirm') {
+        if (review == null ||
+            cmd['ticket'] != review!['ticket'] ||
+            review!['target'] != target ||
+            review!['text'] != draft.text.trim()) {
+          return;
+        }
+        pending = (
+          instance: instance!,
+          ticket: cmd['ticket'] as String,
+          job: review!['job'] as String?,
+        );
+      }
       final response = await request(cmd, n);
       if (!current(n)) return;
       final v = response['value'];
@@ -294,7 +470,7 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
           modelSnapshot(v as Map);
           models = [];
           target = null;
-          review = null;
+          clearReview();
           notice = localState == 'ready' ? '本机模型已启动。' : '空闲模型已释放。';
         case 'models':
           models = (v as List).cast<Map>();
@@ -303,19 +479,58 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
         case 'preview':
           if (v['target'] != target ||
               v['text'] != draft.text.trim() ||
-              v['limit'] != 256 ||
+              v['limit'] != limit ||
               v['codex'] != codex ||
+              (v['job'] != null &&
+                  (v['job'] is! String || (v['job'] as String).isEmpty)) ||
               v['ticket'] is! String) {
             throw StateError('stale preview');
           }
-          review = v as Map;
+          present(v as Map, renewal: false);
+        case 'preview_renewal':
+          final original = jobs
+              .where((j) => j['id'] == cmd['job'] && expired(j))
+              .firstOrNull;
+          if (original == null ||
+              v['job'] != original['id'] ||
+              v['codex'] != original['codex'] ||
+              v['priority'] != original['priority'] ||
+              v['text'] is! String ||
+              (v['text'] as String).trim().isEmpty ||
+              v['name'] is! String ||
+              v['ticket'] is! String ||
+              v['target'] is! String ||
+              !const {64, 128, 256, 512}.contains(v['limit']) ||
+              (original['device'] == true
+                  ? !owned ||
+                        !v['target'].startsWith('peer-') ||
+                        ModelNeed.requiresLocal(v['text'])
+                  : !v['target'].startsWith('local-'))) {
+            throw StateError('stale renewal');
+          }
+          present(v as Map, renewal: true);
+        case 'approve_renewal':
+          if (v['job'] != cmd['job']) throw StateError('wrong receipt');
+          clearReview();
+          notice = paused ? '原任务已重新排队，全局调度仍暂停。' : '原任务已重新排队。';
+        case 'check_device':
+          if (v['job'] != cmd['job']) throw StateError('wrong job');
+          notice = switch (v['phase']) {
+            'done' => '已核对原设备回执，可查看回答。',
+            'failed' || 'cancelled' => '原任务已结束，未重新提交。',
+            _ => '原设备尚未确认结果。稍后可再次查询。',
+          };
         case 'discard':
-          review = null;
+          clearReview();
         case 'confirm':
-          if (v['job'] is! String) throw StateError('missing receipt');
+          if (v['job'] is! String ||
+              (pending?.job != null && pending!.job != v['job'])) {
+            throw StateError('missing receipt');
+          }
           pending = null;
+          forgetSource();
           draft.clear();
-          review = null;
+          clearReview();
           notice = '已加入后台队列。关闭客户端不会取消已提交的请求。';
         case 'answer':
           if (v['job'] != cmd['job'] || v['answer'] is! String) {
@@ -326,9 +541,15 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
       }
     } catch (_) {
       if (current(n)) {
-        review = null;
+        clearReview();
         if (cmd['op'] == 'confirm') {
           await reconcile(n);
+        } else if (cmd['op'] == 'approve_renewal') {
+          notice = '无法确认重新排队结果。请核对原编号，未重发。';
+        } else if (cmd['op'] == 'check_device') {
+          notice = '未能从原设备确认结果。请检查连接和授权，不会重发任务。';
+        } else if (cmd['op'] == 'preview_renewal') {
+          notice = '请确认原模型、配对和引擎仍可用，且任务尚未派发。';
         } else if (cmd['op'] == 'release_model') {
           notice = '模型正在使用或状态已变更，未确认释放。';
         } else {
@@ -336,7 +557,13 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
         }
       }
     } finally {
-      if (current(n)) setState(() => busy = false);
+      if (current(n)) {
+        setState(() => busy = false);
+        if (scroll.hasClients &&
+            (review != null || answer != null || notice != null)) {
+          scroll.jumpTo(0);
+        }
+      }
     }
   }
 
@@ -413,6 +640,7 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 820),
                 child: ListView(
+                  controller: scroll,
                   padding: const EdgeInsets.all(22),
                   children: [
                     Text(
@@ -426,6 +654,8 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
                     if (instance != null) ...[
                       if (pending != null && !busy) ...[
                         const Text('上次提交结果待核对，请先查看原任务。不会自动重发。'),
+                        if (pending!.job case final id?)
+                          SelectableText('原任务编号 $id'),
                         Wrap(
                           children: [
                             if (pending!.instance == instance)
@@ -440,6 +670,7 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
                                   ? null
                                   : () => setState(() {
                                       pending = null;
+                                      forgetSource();
                                       draft.clear();
                                       notice = '已清除此处草稿，原任务如已接收仍会继续。';
                                     }),
@@ -526,15 +757,71 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
                       if (target != null &&
                           review == null &&
                           pending == null) ...[
+                        if (widget.workbench != null &&
+                            draft.text.isEmpty &&
+                            !widget.standalone)
+                          Wrap(
+                            spacing: 8,
+                            children: [
+                              TextButton.icon(
+                                key: const ValueKey('daemon-workbench-draft'),
+                                icon: const Icon(Icons.input),
+                                onPressed: busy
+                                    ? null
+                                    : () => importSource(false),
+                                label: const Text('带入工作台草稿'),
+                              ),
+                              TextButton(
+                                key: const ValueKey('daemon-workbench-excerpt'),
+                                onPressed: busy
+                                    ? null
+                                    : () => importSource(true),
+                                child: const Text('带入草稿和手动勾选的问答'),
+                              ),
+                            ],
+                          ),
+                        if (imported case final source?) ...[
+                          Text(
+                            source.count == 0
+                                ? '仅带入草稿，未附加历史。'
+                                : '附加了手动勾选的 ${source.count} 轮本机问答。',
+                          ),
+                          const Text('核对时会把下方全文交给所选本机后台。批准后会单独保存，不随工作台草稿删除。'),
+                          TextButton(
+                            onPressed: busy
+                                ? null
+                                : () => setState(forgetSource),
+                            child: const Text('移除带入内容'),
+                          ),
+                        ],
                         TextField(
                           controller: draft,
                           enabled: !busy,
+                          readOnly: imported != null,
                           minLines: 2,
                           maxLines: 5,
-                          decoration: const InputDecoration(
-                            labelText: '单次文本任务，不附带历史或项目文件',
+                          decoration: InputDecoration(
+                            labelText: imported == null
+                                ? '单次文本任务，不附带历史或项目文件'
+                                : '已选工作台文本 · 只读',
                           ),
                           onChanged: (_) => setState(() {}),
+                        ),
+                        DropdownButton<int>(
+                          key: const ValueKey('daemon-output-limit'),
+                          value: limit,
+                          items: [
+                            for (final count in [64, 128, 256, 512])
+                              DropdownMenuItem(
+                                value: count,
+                                child: Text('最多输出 $count tokens'),
+                              ),
+                          ],
+                          onChanged: busy
+                              ? null
+                              : (v) {
+                                  if (v != null) setState(() => limit = v);
+                                },
                         ),
                         if (const bool.fromEnvironment('ORANGE_CODEX_PREVIEW'))
                           SwitchListTile(
@@ -552,16 +839,29 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
                                   'text': draft.text.trim(),
                                   'target': target,
                                   'codex': codex,
-                                  'limit': 256,
+                                  'limit': limit,
                                 }),
                           child: const Text('核对目标与正文'),
                         ),
                       ],
                       if (review case final r?) ...[
+                        if (renewing) ...[
+                          SelectableText('重新核对原任务 ${r["job"]}'),
+                          Text(
+                            '仅批准未派发的原任务。保留${r["priority"] == true ? "优先" : "普通"}顺序，调度暂停状态不变。',
+                          ),
+                        ],
                         Text(
-                          '${modelName(r["name"] as String)} · ${r["codex"] == true ? "Codex" : "Orange"} · 最多 256 tokens',
+                          '${modelName(r["name"] as String)} · ${r["codex"] == true ? "Codex" : "Orange"} · 最多 ${r["limit"]} tokens',
                         ),
                         SelectableText(r['text'] as String),
+                        if (imported != null && !renewing)
+                          const Text('批准后独立后台将保存此副本。原工作台输入保留，不会在工作台重复执行。'),
+                        Text(
+                          (r['target'] as String).startsWith('peer-')
+                              ? '批准后 15 分钟内，最多向这台自有设备发送一次上方文本。'
+                              : '批准后 15 分钟内，最多在本机启动一次推理。',
+                        ),
                         Wrap(
                           children: [
                             TextButton(
@@ -577,10 +877,13 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
                               onPressed: busy
                                   ? null
                                   : () => act({
-                                      'op': 'confirm',
+                                      'op': r['renewal'] == true
+                                          ? 'approve_renewal'
+                                          : 'confirm',
+                                      if (r['renewal'] == true) 'job': r['job'],
                                       'ticket': r['ticket'],
                                     }),
-                              child: const Text('仅批准这次后台执行'),
+                              child: Text(renewing ? '批准原任务重新排队' : '仅批准这次后台执行'),
                             ),
                           ],
                         ),
@@ -600,7 +903,23 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
                                 '${j["codex"] == true ? "Codex" : "Orange"} · ${j["id"]}',
                                 overflow: TextOverflow.ellipsis,
                               ),
-                              if (const {
+                              if (expired(j)) ...[
+                                const Text('授权已过期，未派发。请重新核对原内容。'),
+                                TextButton(
+                                  key: ValueKey('daemon-renew-${j["id"]}'),
+                                  onPressed:
+                                      busy ||
+                                          pending != null ||
+                                          review != null ||
+                                          (!owned && j['device'] == true)
+                                      ? null
+                                      : () => act({
+                                          'op': 'preview_renewal',
+                                          'job': j['id'],
+                                        }),
+                                  child: const Text('核对原任务'),
+                                ),
+                              ] else if (const {
                                 'paused',
                                 'queued',
                               }.contains(j['phase']))
@@ -628,8 +947,22 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
                                       ),
                                   ],
                                 ),
-                              if (j['phase'] == 'unknown')
+                              if (j['phase'] == 'unknown') ...[
                                 const Text('未确认结果，不能自动重试。'),
+                                if (j['device'] == true && owned)
+                                  TextButton(
+                                    key: ValueKey('daemon-query-${j["id"]}'),
+                                    onPressed: busy || review != null
+                                        ? null
+                                        : () => act({
+                                            'op': 'check_device',
+                                            'job': j['id'],
+                                          }),
+                                    child: const Text('向原设备查询回执'),
+                                  )
+                                else if (j['device'] == true)
+                                  const Text('后台未启用自有设备连接。'),
+                              ],
                             ],
                           ),
                           trailing: j['phase'] == 'done'
