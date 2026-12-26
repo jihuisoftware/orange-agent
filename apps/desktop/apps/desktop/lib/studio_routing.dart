@@ -31,11 +31,20 @@ class ModelNeed {
 
   // The marker survives labels, quoted history and JSON excerpts. This is
   // a guard against accidental sharing, not a general secret detector.
+  static const localMarker = '[仅本机] ';
+  static const _markerPattern = r'[\[【［]\s*(?:仅本机|local[- ]only)\s*[\]】］]';
+  static final _marker = RegExp(_markerPattern, caseSensitive: false);
+  static final _header = RegExp(r'^\s*' + _markerPattern, caseSensitive: false);
   static final _private = RegExp(
-    r'\[(?:仅本机|local-only)\]|-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----|(?:api[_-]?key|password|access[_-]?token|密码|密钥)\s*[:=：]\s*\S+|authorization\s*:\s*bearer\s+\S+',
+    '$_markerPattern'
+    r'''|-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----'''
+    r'''|(?:api[ _-]?key|password|passphrase|(?:access|refresh|id|x-auth)[ _-]?token|client[ _-]?secret|secret[ _-]?access[ _-]?key|private[ _-]?key|密码|密钥|口令|私钥)(?:\\?["'])?\s*[:=：]\s*\S'''
+    r'''|authorization(?:\\?["'])?\s*[:=：]\s*(?:\\?["'])?(?:bearer|basic|token)\s+\S'''
+    r'''|(?:https?|postgres(?:ql)?|mysql|redis|mongodb(?:\+srv)?)://[^/\s<>:@]+:[^/\s<>@]+@''',
     caseSensitive: false,
-    multiLine: true,
   );
+  static bool marked(String text) => _marker.hasMatch(text);
+  static bool localHeader(String text) => _header.hasMatch(text);
   static bool requiresLocal(String text) => _private.hasMatch(text);
   static const privateNotice = '仅本机标记或疑似凭据，请使用内置本机模型或移除敏感内容。';
 

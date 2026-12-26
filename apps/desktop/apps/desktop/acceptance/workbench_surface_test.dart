@@ -167,6 +167,24 @@ void main() {
       );
       Navigator.of(t.element(key('studio-local-model'))).pop();
       await t.pumpAndSettle();
+      await tap('studio-add');
+      await tap('studio-extra-local-only');
+      await t.pump(const Duration(milliseconds: 750));
+      await wait(
+        () => !studio.c.busy && studio.c.room?.draft == '[仅本机] 这个草稿不要发出去',
+        'local marker saved with original draft',
+      );
+      expect(studio.c.room?.turns, isEmpty);
+      await tap('studio-model');
+      await wait(
+        () => find.textContaining('只显示本机模型').evaluate().isNotEmpty,
+        'local model selection only',
+      );
+      expect(key('studio-owned-scope'), findsNothing);
+      expect(key('studio-public-models'), findsNothing);
+      expect(find.text('外部 HTTPS 模型'), findsNothing);
+      Navigator.of(t.element(find.textContaining('只显示本机模型'))).pop();
+      await t.pumpAndSettle();
       for (final size in [
         const Size(850, 620),
         const Size(540, 540),

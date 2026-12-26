@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:orange_desktop/owned_model.dart';
@@ -96,6 +98,28 @@ Future<void> open(
 }
 
 void main() {
+  test('same outbound policy as Rust on raw and quoted selections', () {
+    final samples = jsonDecode(
+      File('../../config/personal-text-privacy.json').readAsStringSync(),
+    ) as Map;
+    for (final category in ['local', 'ordinary']) {
+      for (final input in (samples[category] as List).cast<String>()) {
+        for (final value in [
+          input,
+          jsonEncode([input]),
+        ]) {
+          expect(
+            ModelNeed.requiresLocal(value),
+            category == 'local',
+            reason: value,
+          );
+        }
+      }
+    }
+    expect(ModelNeed.marked('提示 ${ModelNeed.localMarker}临时笔记'), isTrue);
+    expect(ModelNeed.localHeader('  【仅本机】原文'), isTrue);
+    expect(ModelNeed.localHeader('引用 [仅本机]'), isFalse);
+  });
   test(
     'a composer binds the reviewed route, not the last adaptive transport',
     () {

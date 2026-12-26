@@ -1,0 +1,36 @@
+{
+  "local": [
+    "用户：[仅本机] 草稿",
+    "( [ local-only ] )",
+    "【仅本机】备忘",
+    "［LOCAL ONLY］",
+    "API_KEY = demo",
+    "api-key: <example>",
+    "password=sample",
+    "口令：仅作示例",
+    "{\"apiKey\":\"demo\"}",
+    "{'client_secret': 'sample'}",
+    "{\"password\" : \"fixture\"}",
+    "export DEMO_ACCESS_TOKEN=sample",
+    "refreshToken=sample",
+    "x-auth-token: fixture",
+    "{\"Authorization\":\"Bearer example\"}",
+    "Authorization: Basic example",
+    "-----BEGIN ENCRYPTED PRIVATE KEY-----",
+    "-----BEGIN PRIVATE KEY-----",
+    "https://user:sample@example.invalid/",
+    "postgresql://user:sample@localhost/db"
+  ],
+  "ordinary": [
+    "如何配置 API Key？",
+    "请帮我填写密码提示",
+    "refresh token 字段是做什么的？",
+    "{\"max_tokens\": 100}",
+    "https://docs.example.invalid/user:tasks",
+    "https://example.invalid:8080/path",
+    "正文中引用 [段 2]。",
+    "What does the Authorization header do?",
+    "Please compare local and cloud latency.",
+    "普通任务"
+  ]
+}

@@ -83,7 +83,7 @@
     "crates/desktop-bridge/src/host/extensions.rs": "5aa97dae3a987ade71d53a267aa564d527b2a0c7f1fd5382b96c1c796800703f",
     "crates/desktop-bridge/src/host/gateway/external.rs": "e588c57715ec6edf8a740965b0ea316cd9dfd428f3d7daac1416eaf6e67dd8f2",
     "crates/desktop-bridge/src/host/gateway/loopback.rs": "e54ad007aa112d32ce241466c8681b559d8c611c5901a068c32327e963d0cf22",
-    "crates/desktop-bridge/src/host/gateway.rs": "a6e2aa2810c04f727754730c65254413612e2bdacad9ef44b1d9ba100f2a766e",
+    "crates/desktop-bridge/src/host/gateway.rs": "da67983f01c2a614fbd9cfbd982f85fb86d9c64467d2b3ed7519893dc4fee6e2",
     "crates/desktop-bridge/src/host/goals/planning.rs": "130bdf882d209ae61dd07af053dcb529f1ee769d03c747a46587ba7a54dcfbfb",
     "crates/desktop-bridge/src/host/goals.rs": "269c255d872b3a61dc78d680b3897991c0aa61d1ab75b373432804dd26d389e5",
     "crates/desktop-bridge/src/host/kernel.rs": "510c9f6143af3ed9848967317ab05f51a0a65d48dde72ecf1037b22742d85abf",

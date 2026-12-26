@@ -45,12 +45,8 @@ class DeviceReading {
     }
     // A local-only marker at the beginning of the source also covers later
     // paragraphs, including paragraphs split by the snapshot byte limit.
-    final localHeader = RegExp(
-      r'^\s*\[(?:仅本机|local-only)\]',
-      caseSensitive: false,
-    );
-    if (localHeader.hasMatch(page.name) ||
-        localHeader.hasMatch(page.blocks.first) ||
+    if (ModelNeed.localHeader(page.name) ||
+        ModelNeed.localHeader(page.blocks.first) ||
         ModelNeed.requiresLocal(question) ||
         ModelNeed.requiresLocal(excerpt)) {
       throw const FormatException(ModelNeed.privateNotice);

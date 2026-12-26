@@ -18,9 +18,16 @@ const TTL: i64 = 120;
 // final composed prompt. This guard grants no permission to send a request.
 use std::sync::LazyLock;
 static PRIVATE: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(
-    r"(?i)\[(?:仅本机|local-only)\]|-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----|(?:api[_-]?key|password|access[_-]?token|密码|密钥)\s*[:=：]\s*\S+|authorization\s*:\s*bearer\s+\S+"
-).expect("credential and local-only pattern")
+    // Keep the same policy as ModelNeed. The fixtures cover both a raw
+    // selection and the serialized text embedded in another request.
+    regex::Regex::new(concat!(
+        "(?i)",
+        r#"[\[【［]\s*(?:仅本机|local[- ]only)\s*[\]】］]|"#,
+        r#"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----|"#,
+        r#"(?:api[ _-]?key|password|passphrase|(?:access|refresh|id|x-auth)[ _-]?token|client[ _-]?secret|secret[ _-]?access[ _-]?key|private[ _-]?key|密码|密钥|口令|私钥)(?:\\?["'])?\s*[:=：]\s*\S|"#,
+        r#"authorization(?:\\?["'])?\s*[:=：]\s*(?:\\?["'])?(?:bearer|basic|token)\s+\S|"#,
+        r#"(?:https?|postgres(?:ql)?|mysql|redis|mongodb(?:\+srv)?)://[^/\s<>:@]+:[^/\s<>@]+@"#,
+    )).expect("credential and local-only pattern")
 });
 
 pub(super) fn requires_local(text: &str) -> bool {
@@ -494,5 +501,25 @@ mod deferred_tests {
         draft.extension_transfer = None;
         draft.selection_id = Some("prior".into());
         assert!(check_deferred_order(&draft).is_err());
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn shared_outbound_policy_recognizes_selected_text_and_wrapped_data() {
+    let examples: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../config/personal-text-privacy.json"
+    ))
+    .unwrap();
+    for (category, blocked) in [("local", true), ("ordinary", false)] {
+        for example in examples[category].as_array().unwrap() {
+            let value = example.as_str().unwrap();
+            for text in [value.to_owned(), serde_json::to_string(&[value]).unwrap()] {
+                assert_eq!(requires_local(&text), blocked, "{text}");
+                if blocked {
+                    assert_eq!(allow_outbound(&text).unwrap_err().code, "TEXT_LOCAL_ONLY");
+                }
+            }
+        }
     }
 }

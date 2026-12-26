@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -359,7 +360,10 @@ class StudioPanelState extends State<StudioPanel> {
   bool get canSend =>
       !_unavailable &&
       !_wrongProfile &&
-      (remote != null ? _path != null : connection != null && !differentModel);
+      draft.text.trim() != ModelNeed.localMarker.trim() &&
+      (remote != null
+          ? _path != null && !modelNeed(draft.text).localOnly
+          : connection != null && !differentModel);
   String get modelLabel => widget.coder ? '代码 0.5B' : '通用 0.5B';
 
   OwnedDevice? remote;
@@ -726,6 +730,7 @@ class StudioPanelState extends State<StudioPanel> {
         owner = c.handle,
         room = c.room?.head.id,
         project = c.projectId;
+    if (ModelNeed.requiresLocal(text)) return null;
     final folder = c.project?.workspaceId;
     final access = folder == null
         ? null
@@ -2554,7 +2559,14 @@ class StudioPanelState extends State<StudioPanel> {
             child: const Text('移出归档后继续'),
           )
         else if (!locked) ...[
-          if ((_unavailable || _wrongProfile) && !c.sending)
+          if (remote != null && !c.sending && modelNeed(draft.text).localOnly)
+            TextButton.icon(
+              key: const ValueKey('studio-local-only'),
+              icon: const Icon(Icons.lock_outline),
+              onPressed: c.busy || _dispatching ? null : chooseModel,
+              label: const Text('本轮或引用含本机标记或疑似凭据，选择本机模型'),
+            )
+          else if ((_unavailable || _wrongProfile) && !c.sending)
             TextButton.icon(
               icon: const Icon(Icons.link_off),
               onPressed: c.busy ? null : chooseModel,
@@ -2826,9 +2838,33 @@ class StudioPanelState extends State<StudioPanel> {
   }
 
   Future<void> extra(String action) async {
-    if (c.busy || c.hidden || !mounted) return;
+    if (c.busy || c.hidden || !mounted || _dispatching) return;
     final folder = linkedFolder;
     switch (action) {
+      case 'local-only':
+        if (activeJob != null ||
+            c.room?.head.unconfirmed == true ||
+            c.room?.head.archived == true ||
+            c.project?.locked != false ||
+            ModelNeed.marked(draft.text)) {
+          return;
+        }
+        final next = ModelNeed.localMarker + draft.text;
+        if (utf8.encode(next).length > 3000) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('草稿过长，未加标记。请先缩短内容。')));
+          return;
+        }
+        setState(() {
+          draft.value = TextEditingValue(
+            text: next,
+            selection: TextSelection.collapsed(offset: next.length),
+          );
+          if (remote == null) editingModel ??= connection?.modelId;
+          _scheduleSave();
+        });
+        editor.requestFocus();
+        return;
       case 'queue':
         await enqueue();
         return;
@@ -2913,6 +2949,8 @@ class StudioPanelState extends State<StudioPanel> {
         for (final (id, title, icon) in [
           if (canSend && draft.text.trim().isNotEmpty)
             ('queue', '后台执行这一轮', Icons.playlist_add),
+          if (!ModelNeed.marked(draft.text))
+            ('local-only', '添加「仅本机」标记', Icons.lock_outline),
           if (widget.chooseFolder != null)
             ('folder', '打开文件夹', Icons.folder_open_outlined),
           if (remote == null && !widget.coder && linked != null)
