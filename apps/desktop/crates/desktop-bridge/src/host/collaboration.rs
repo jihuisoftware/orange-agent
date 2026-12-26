@@ -4,6 +4,7 @@ use super::{BridgeError, Host, chat, failure, gateway, local_txt, personal_jobs,
 use crate::api::collaboration::*;
 pub(crate) mod device;
 pub(crate) mod graph;
+pub(crate) mod merge;
 pub(crate) mod replan;
 use orange_agent_adapter::Engine;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -260,7 +261,7 @@ pub(super) fn validate(m: &Mission) -> Result<()> {
     {
         return Err(invalid());
     }
-    Ok(())
+    merge::verify(m)
 }
 
 fn refresh(m: &mut Mission) {
@@ -336,6 +337,7 @@ pub(super) fn draft(plan: MissionPlan, model_id: String, model_label: String) ->
         spent: 0,
         progress: initial_progress(&plan),
         merge_conflicts: vec![],
+        resolution: None,
         plan,
         start_unix: "0".into(),
         expires_unix: "0".into(),

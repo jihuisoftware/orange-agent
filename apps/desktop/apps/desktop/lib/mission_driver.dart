@@ -7,6 +7,9 @@ import 'src/rust/api/host.dart'
     show BridgeError, controlHostDispatch, watchHostActivity;
 
 String missionMessage(Object e) => switch (e) {
+  BridgeError(code: 'MISSION_MERGE_RULE') => '合并后不再满足定稿的文字、引用或长度要求。请重新选择。',
+  BridgeError(code: 'MISSION_MERGE_AMBIGUOUS') =>
+    '定稿有重复字段、选值含控制字符或分歧过多。请回到原文核对。',
   BridgeError(code: 'MISSION_PRIVATE') => '本步含仅本机标记或疑似凭据，已阻止发送。请改用本机处理。',
   BridgeError(code: 'MISSION_DEVICE_CHANGED' || 'OWNED_CHANGED') =>
     '原配对或设备模型已变更，请核对设备。不会改用其他模型。',

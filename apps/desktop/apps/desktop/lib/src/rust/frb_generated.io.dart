@@ -168,6 +168,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MissionPlan dco_decode_box_autoadd_mission_plan(dynamic raw);
 
   @protected
+  MissionResolution dco_decode_box_autoadd_mission_resolution(dynamic raw);
+
+  @protected
   NetworkLink dco_decode_box_autoadd_network_link(dynamic raw);
 
   @protected
@@ -654,6 +657,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<MemorySummary> dco_decode_list_memory_summary(dynamic raw);
 
   @protected
+  List<MissionField> dco_decode_list_mission_field(dynamic raw);
+
+  @protected
+  List<MissionOption> dco_decode_list_mission_option(dynamic raw);
+
+  @protected
+  List<MissionPick> dco_decode_list_mission_pick(dynamic raw);
+
+  @protected
   List<MissionSummary> dco_decode_list_mission_summary(dynamic raw);
 
   @protected
@@ -912,7 +924,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Mission dco_decode_mission(dynamic raw);
 
   @protected
+  MissionField dco_decode_mission_field(dynamic raw);
+
+  @protected
+  MissionOption dco_decode_mission_option(dynamic raw);
+
+  @protected
+  MissionPick dco_decode_mission_pick(dynamic raw);
+
+  @protected
   MissionPlan dco_decode_mission_plan(dynamic raw);
+
+  @protected
+  MissionResolution dco_decode_mission_resolution(dynamic raw);
 
   @protected
   MissionSummary dco_decode_mission_summary(dynamic raw);
@@ -980,6 +1004,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MemoryOutcome? dco_decode_opt_box_autoadd_memory_outcome(dynamic raw);
+
+  @protected
+  MissionResolution? dco_decode_opt_box_autoadd_mission_resolution(dynamic raw);
 
   @protected
   NetworkLink? dco_decode_opt_box_autoadd_network_link(dynamic raw);
@@ -1698,6 +1725,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MissionPlan sse_decode_box_autoadd_mission_plan(SseDeserializer deserializer);
 
   @protected
+  MissionResolution sse_decode_box_autoadd_mission_resolution(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   NetworkLink sse_decode_box_autoadd_network_link(SseDeserializer deserializer);
 
   @protected
@@ -2330,6 +2362,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<MissionField> sse_decode_list_mission_field(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<MissionOption> sse_decode_list_mission_option(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<MissionPick> sse_decode_list_mission_pick(SseDeserializer deserializer);
+
+  @protected
   List<MissionSummary> sse_decode_list_mission_summary(
     SseDeserializer deserializer,
   );
@@ -2660,7 +2705,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Mission sse_decode_mission(SseDeserializer deserializer);
 
   @protected
+  MissionField sse_decode_mission_field(SseDeserializer deserializer);
+
+  @protected
+  MissionOption sse_decode_mission_option(SseDeserializer deserializer);
+
+  @protected
+  MissionPick sse_decode_mission_pick(SseDeserializer deserializer);
+
+  @protected
   MissionPlan sse_decode_mission_plan(SseDeserializer deserializer);
+
+  @protected
+  MissionResolution sse_decode_mission_resolution(SseDeserializer deserializer);
 
   @protected
   MissionSummary sse_decode_mission_summary(SseDeserializer deserializer);
@@ -2748,6 +2805,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MemoryOutcome? sse_decode_opt_box_autoadd_memory_outcome(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  MissionResolution? sse_decode_opt_box_autoadd_mission_resolution(
     SseDeserializer deserializer,
   );
 
@@ -3639,6 +3701,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_mission_resolution(
+    MissionResolution self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_network_link(
     NetworkLink self,
     SseSerializer serializer,
@@ -4470,6 +4538,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_mission_field(
+    List<MissionField> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_mission_option(
+    List<MissionOption> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_mission_pick(
+    List<MissionPick> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_mission_summary(
     List<MissionSummary> self,
     SseSerializer serializer,
@@ -4929,7 +5015,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_mission(Mission self, SseSerializer serializer);
 
   @protected
+  void sse_encode_mission_field(MissionField self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_mission_option(MissionOption self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_mission_pick(MissionPick self, SseSerializer serializer);
+
+  @protected
   void sse_encode_mission_plan(MissionPlan self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_mission_resolution(
+    MissionResolution self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_mission_summary(
@@ -5039,6 +5140,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_memory_outcome(
     MemoryOutcome? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_mission_resolution(
+    MissionResolution? self,
     SseSerializer serializer,
   );
 

@@ -44,6 +44,34 @@ pub struct AgentProgress {
     pub estimated: bool,
     pub request: Option<String>,
 }
+/// A reference to an exact writer output. The host never interpolates a
+/// caller-supplied replacement string into the final document.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct MissionPick {
+    pub field: String,
+    pub slot: String,
+    pub line: u32,
+}
+#[derive(Debug, Clone)]
+pub struct MissionOption {
+    pub source: MissionPick,
+    pub value: String,
+}
+#[derive(Debug, Clone)]
+pub struct MissionField {
+    pub name: String,
+    pub current: Option<String>,
+    pub options: Vec<MissionOption>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct MissionResolution {
+    pub review_revision: String,
+    pub picks: Vec<MissionPick>,
+    pub output: String,
+    pub digest: String,
+}
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Mission {
@@ -63,6 +91,8 @@ pub struct Mission {
     /// Computed from original role outputs. Never trusted from persisted JSON.
     #[serde(skip)]
     pub merge_conflicts: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution: Option<MissionResolution>,
     pub spent: u32,
 }
 #[derive(Debug, Clone)]
@@ -86,6 +116,30 @@ pub struct MissionSummary {
 }
 pub async fn create_mission(handle: String, plan: MissionPlan) -> Result<Mission, BridgeError> {
     engine::create(handle, plan).await
+}
+pub async fn mission_merge_fields(
+    handle: String,
+    id: String,
+    revision: String,
+) -> Result<Vec<MissionField>, BridgeError> {
+    engine::merge::fields(handle, id, revision).await
+}
+pub async fn preview_mission_merge(
+    handle: String,
+    id: String,
+    revision: String,
+    picks: Vec<MissionPick>,
+) -> Result<MissionResolution, BridgeError> {
+    engine::merge::preview(handle, id, revision, picks).await
+}
+pub async fn accept_mission_merge(
+    handle: String,
+    id: String,
+    revision: String,
+    picks: Vec<MissionPick>,
+    approval: String,
+) -> Result<Mission, BridgeError> {
+    engine::merge::accept(handle, id, revision, picks, approval).await
 }
 /// Save only. Neither this operation nor plan approval authorizes a device request.
 pub async fn create_device_mission(

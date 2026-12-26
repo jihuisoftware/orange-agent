@@ -1,6 +1,5 @@
 //! Draft-only planning and review. A proposed graph has no dispatch authority.
 use super::*;
-use std::collections::BTreeMap;
 
 fn task(slot: &str, role: &str, instruction: &str, inputs: &[&str]) -> AgentAssignment {
     AgentAssignment {
@@ -125,35 +124,5 @@ pub(crate) fn suggest(objective: String, required: String, codex: bool) -> Resul
 // A conservative structured-field comparison. Free-form disagreements
 // remain the responsibility of the critic and the human reviewing the merge.
 pub(super) fn conflicts(m: &Mission) -> Vec<String> {
-    if m.plan.parallel != Some(true) {
-        return vec![];
-    }
-    let mut seen = BTreeMap::new();
-    let mut differing = BTreeSet::new();
-    for (a, p) in m.plan.assignments.iter().zip(&m.progress) {
-        if a.role != "writer" || p.state != "passed" {
-            continue;
-        }
-        for row in p.output.as_deref().unwrap_or_default().lines().take(128) {
-            let Some((field, value)) = row.trim().split_once(['=', ':', '：']) else {
-                continue;
-            };
-            let name = field.trim().to_lowercase();
-            let value = value.trim();
-            if name.is_empty()
-                || name.len() > 64
-                || !name
-                    .chars()
-                    .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | ' '))
-                || value.is_empty()
-            {
-                continue;
-            }
-            let (prior, slot) = seen.entry(name.clone()).or_insert((value, a.slot.as_str()));
-            if *prior != value && *slot != a.slot {
-                differing.insert(format!("{name} · {slot} / {}", a.slot));
-            }
-        }
-    }
-    differing.into_iter().take(32).collect()
+    merge::summaries(m)
 }

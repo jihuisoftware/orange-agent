@@ -8,6 +8,7 @@ import 'chat_gateway.dart';
 import 'text_goal_session.dart';
 import 'src/rust/api/host.dart' show BridgeError;
 import 'mission_editor.dart';
+import 'mission_merge.dart';
 import 'src/rust/api/collaboration.dart';
 import 'src/rust/api/owned_node.dart' as owned;
 import 'owned_model.dart' show LocalWeights;
@@ -1220,11 +1221,43 @@ class _PanelState extends State<MissionPanel> {
         for (final label in m.mergeConflicts) {
           yield Text(label);
         }
-        yield confirm(
-          'accept_conflicts',
-          '核对分歧并验收',
-          '确认已逐项核对所列分歧，并认可定稿中的处理方式。未解决时请保留原记录。',
-          () => command(m, 'accept_conflicts'),
+        bool sameReview() =>
+            mounted &&
+            driver.visible &&
+            selected?.id == m.id &&
+            selected?.revision == m.revision &&
+            selected?.state == 'review';
+        yield MissionMergePicker(
+          key: ValueKey((handle, m.id, m.revision)),
+          handle: handle,
+          mission: m,
+          current: sameReview,
+          locked: locked,
+          accept: (resolution) {
+            if (!sameReview() ||
+                working ||
+                driver.busy ||
+                resolution.reviewRevision != m.revision) {
+              return;
+            }
+            unawaited(
+              action(
+                () => acceptMissionMerge(
+                  handle: handle,
+                  id: m.id,
+                  revision: m.revision,
+                  picks: resolution.picks,
+                  approval: resolution.digest,
+                ),
+              ),
+            );
+          },
+          keepOriginal: confirm(
+            'accept_conflicts',
+            '保留原定稿并验收',
+            '确认已逐项核对所列分歧，并认可定稿中的处理方式。未解决时请保留原记录。',
+            () => command(m, 'accept_conflicts'),
+          ),
         );
       } else {
         yield FilledButton(
@@ -1232,15 +1265,26 @@ class _PanelState extends State<MissionPanel> {
           child: const Text('验收最终产出'),
         );
       }
-    } else if (m.state == 'accepted' && widget.toWorkspaceDraft != null) {
-      yield OutlinedButton(
-        onPressed: () {
-          if (!widget.toWorkspaceDraft!(m.progress.last.output!)) {
-            setState(() => note = '任务页有未处理内容，未覆盖原有草稿。');
-          }
-        },
-        child: const Text('复制到工作区任务草稿'),
-      );
+    } else if (m.state == 'accepted') {
+      if (m.resolution case final merged?) {
+        yield Text('已验收的合并结果', style: Theme.of(context).textTheme.titleMedium);
+        for (final pick in merged.picks) {
+          yield Text('${pick.field} ← ${pick.slot} 第 ${pick.line} 行');
+        }
+        yield SelectableText(merged.output);
+      }
+      if (widget.toWorkspaceDraft != null) {
+        yield OutlinedButton(
+          onPressed: () {
+            if (!widget.toWorkspaceDraft!(
+              m.resolution?.output ?? m.progress.last.output!,
+            )) {
+              setState(() => note = '任务页有未处理内容，未覆盖原有草稿。');
+            }
+          },
+          child: const Text('复制到工作区任务草稿'),
+        );
+      }
     }
     if (['active', 'paused', 'uncertain', 'failed'].contains(m.state)) {
       yield confirm(

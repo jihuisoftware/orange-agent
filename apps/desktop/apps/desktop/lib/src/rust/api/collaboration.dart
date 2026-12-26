@@ -9,7 +9,7 @@ import 'owned_node.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<Mission> createMission({
   required String handle,
@@ -17,6 +17,42 @@ Future<Mission> createMission({
 }) => RustLib.instance.api.crateApiCollaborationCreateMission(
   handle: handle,
   plan: plan,
+);
+
+Future<List<MissionField>> missionMergeFields({
+  required String handle,
+  required String id,
+  required String revision,
+}) => RustLib.instance.api.crateApiCollaborationMissionMergeFields(
+  handle: handle,
+  id: id,
+  revision: revision,
+);
+
+Future<MissionResolution> previewMissionMerge({
+  required String handle,
+  required String id,
+  required String revision,
+  required List<MissionPick> picks,
+}) => RustLib.instance.api.crateApiCollaborationPreviewMissionMerge(
+  handle: handle,
+  id: id,
+  revision: revision,
+  picks: picks,
+);
+
+Future<Mission> acceptMissionMerge({
+  required String handle,
+  required String id,
+  required String revision,
+  required List<MissionPick> picks,
+  required String approval,
+}) => RustLib.instance.api.crateApiCollaborationAcceptMissionMerge(
+  handle: handle,
+  id: id,
+  revision: revision,
+  picks: picks,
+  approval: approval,
 );
 
 /// Save only. Neither this operation nor plan approval authorizes a device request.
@@ -294,6 +330,7 @@ class Mission {
 
   /// Computed from original role outputs. Never trusted from persisted JSON.
   final List<String> mergeConflicts;
+  final MissionResolution? resolution;
   final int spent;
 
   const Mission({
@@ -309,6 +346,7 @@ class Mission {
     required this.expiresUnix,
     required this.progress,
     required this.mergeConflicts,
+    this.resolution,
     required this.spent,
   });
 
@@ -326,6 +364,7 @@ class Mission {
       expiresUnix.hashCode ^
       progress.hashCode ^
       mergeConflicts.hashCode ^
+      resolution.hashCode ^
       spent.hashCode;
 
   @override
@@ -345,7 +384,72 @@ class Mission {
           expiresUnix == other.expiresUnix &&
           progress == other.progress &&
           mergeConflicts == other.mergeConflicts &&
+          resolution == other.resolution &&
           spent == other.spent;
+}
+
+class MissionField {
+  final String name;
+  final String? current;
+  final List<MissionOption> options;
+
+  const MissionField({required this.name, this.current, required this.options});
+
+  @override
+  int get hashCode => name.hashCode ^ current.hashCode ^ options.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MissionField &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          current == other.current &&
+          options == other.options;
+}
+
+class MissionOption {
+  final MissionPick source;
+  final String value;
+
+  const MissionOption({required this.source, required this.value});
+
+  @override
+  int get hashCode => source.hashCode ^ value.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MissionOption &&
+          runtimeType == other.runtimeType &&
+          source == other.source &&
+          value == other.value;
+}
+
+/// A reference to an exact writer output. The host never interpolates a
+/// caller-supplied replacement string into the final document.
+class MissionPick {
+  final String field;
+  final String slot;
+  final int line;
+
+  const MissionPick({
+    required this.field,
+    required this.slot,
+    required this.line,
+  });
+
+  @override
+  int get hashCode => field.hashCode ^ slot.hashCode ^ line.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MissionPick &&
+          runtimeType == other.runtimeType &&
+          field == other.field &&
+          slot == other.slot &&
+          line == other.line;
 }
 
 class MissionPlan {
@@ -397,6 +501,37 @@ class MissionPlan {
           automatic == other.automatic &&
           delaySeconds == other.delaySeconds &&
           windowSeconds == other.windowSeconds;
+}
+
+class MissionResolution {
+  final String reviewRevision;
+  final List<MissionPick> picks;
+  final String output;
+  final String digest;
+
+  const MissionResolution({
+    required this.reviewRevision,
+    required this.picks,
+    required this.output,
+    required this.digest,
+  });
+
+  @override
+  int get hashCode =>
+      reviewRevision.hashCode ^
+      picks.hashCode ^
+      output.hashCode ^
+      digest.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MissionResolution &&
+          runtimeType == other.runtimeType &&
+          reviewRevision == other.reviewRevision &&
+          picks == other.picks &&
+          output == other.output &&
+          digest == other.digest;
 }
 
 class MissionSummary {
