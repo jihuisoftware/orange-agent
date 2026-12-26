@@ -8,6 +8,7 @@ use crate::api::{
     memory::{ProjectRecallHit as Hit, ProjectRecallQuery as Query},
 };
 use crate::host::chat;
+use orange_agent_runtime::workspace::knowledge::VectorQuery;
 use std::collections::BTreeSet;
 
 const COUNT: usize = 5;
@@ -59,6 +60,35 @@ fn tokens(input: &str) -> BTreeSet<String> {
     terms
 }
 
+// ASCII keywords match complete identifiers, keeping "gpu" out of
+// "notgpu". CJK terms use the original overlapping character pairs.
+fn locate(text: &str, term: &str) -> Option<usize> {
+    if !term.is_ascii() {
+        return text.find(term);
+    }
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    text.match_indices(term)
+        .find(|(start, _)| {
+            !text[..*start].ends_with(word) && !text[*start + term.len()..].starts_with(word)
+        })
+        .map(|(start, _)| start)
+}
+fn relevance(
+    terms: &BTreeSet<String>,
+    concepts: &concepts::Query,
+    query: &VectorQuery,
+    text: &str,
+) -> usize {
+    let exact = terms
+        .iter()
+        .filter(|term| locate(text, term).is_some())
+        .count();
+    let semantic = usize::from(query.relevance(text));
+    // Strong lexical evidence wins. Vector similarity resolves close scores
+    // and contributes normalized matches outside the bilingual dictionary.
+    32 * exact + concepts.score(text) + semantic.div_ceil(80)
+}
+
 // Byte offsets always refer to the original, previously authorized excerpt.
 // Never concatenate disjoint sentences or substitute a generated claim.
 fn window<'a>(text: &'a str, terms: &BTreeSet<String>, max: usize) -> (usize, &'a str) {
@@ -68,7 +98,7 @@ fn window<'a>(text: &'a str, terms: &BTreeSet<String>, max: usize) -> (usize, &'
     let lower = text.to_ascii_lowercase();
     let anchor = terms
         .iter()
-        .filter_map(|t| lower.find(t).map(|at| (t.len(), at)))
+        .filter_map(|t| locate(&lower, t).map(|at| (t.len(), at)))
         .max_by_key(|(n, at)| (*n, std::cmp::Reverse(*at)))
         .map_or(0, |(_, at)| at);
     let start = text.ceil_char_boundary(anchor.saturating_sub(max / 4).min(text.len() - max));
@@ -89,6 +119,7 @@ fn candidates(host: &Host, rt: &Runtime, q: &Query) -> Result<Context> {
     }
     let terms = tokens(text);
     let concepts = concepts::Query::new(text);
+    let vector = VectorQuery::new(text);
     selected(host, &q.selection)?;
     let mut db = database(host)?;
     let c = db.transaction().map_err(storage)?;
@@ -124,11 +155,8 @@ fn candidates(host: &Host, rt: &Runtime, q: &Query) -> Result<Context> {
         };
         let body = value.text.to_ascii_lowercase();
         let title = goal.objective.to_ascii_lowercase();
-        let weight = terms
-            .iter()
-            .map(|word| 2 * usize::from(body.contains(word)) + usize::from(title.contains(word)))
-            .sum::<usize>();
-        let weight = weight * 16 + 2 * concepts.score(&body) + concepts.score(&title);
+        let weight = 2 * relevance(&terms, &concepts, &vector, &body)
+            + relevance(&terms, &concepts, &vector, &title);
         if !link.pinned && weight == 0 {
             continue;
         }
@@ -278,6 +306,22 @@ pub(crate) async fn ask(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn authorized_memory_ranking_uses_normalized_terms_without_substring_matches() {
+        let rank = |q: &str, t: &str| {
+            relevance(
+                &tokens(q),
+                &concepts::Query::new(q),
+                &VectorQuery::new(q),
+                t,
+            )
+        };
+        assert_eq!(rank("gpu", "notgpu"), 0);
+        assert!(rank("显存", "available vram") > 0);
+        assert!(rank("résumé", "resume") > 0);
+        assert!(rank("gpu", "gpu") > rank("gpu", "gpu latency model cpu disk"));
+        assert_eq!(locate("notgpu gpu", "gpu"), Some(7));
+    }
     #[test]
     fn focus_is_contiguous_and_unicode_safe() {
         let input = format!("{}保留函数签名{}", "🍊".repeat(95), "。".repeat(300));

@@ -73,19 +73,22 @@ print('GPU_QUEUE 9B=true tasks=1 slot=idle grant=released peers=unchanged scratc
 
 def main():
     parser=argparse.ArgumentParser()
-    for name in ['node','socket','runtime','model-host']:
+    for name in ['node','socket']:
         parser.add_argument('--'+name,type=Path,required=True)
+    for name in ('runtime','model-host'):
+        parser.add_argument('--'+name,type=Path,help='Only used by the separate dual-model fixture')
     parser.add_argument('--host',required=True)
     parser.add_argument('--repair',action='store_true',help='Use only two synthetic Dart statements in a temporary project')
     parser.add_argument('--node-sha256',required=True)
     args=parser.parse_args()
+    if not args.repair and not (args.runtime and args.model_host):
+        parser.error('Choose --repair for an isolated 9B-only run or explicitly supply both local fixture paths')
     if not (__debug__ and os.getenv('ORANGE_CODEX_BIN') and re.fullmatch('[a-z0-9_-]+@[A-Za-z0-9.-]+',args.host)
             and args.socket.is_socket() and args.socket.stat().st_uid==os.getuid()):
         parser.error('Need a pinned engine and an authorized private SSH socket')
     os.umask(0o077)
     args.references=args.gateway=False
     lab=runpy.run_path(str(ROOT/'scripts/check-ubuntu-relay.py'))
-    local=runpy.run_path(str(ROOT/'scripts/check-chat.py'))['local']
     ssh=['ssh','-F','/dev/null','-S',str(args.socket),'-T','-oBatchMode=yes','-oStrictHostKeyChecking=yes','-oForwardAgent=no']
     subprocess.run([*ssh,'-O','check',args.host],check=True,timeout=6)
     binary=args.node.read_bytes()
@@ -154,7 +157,7 @@ def main():
         if args.repair:
             test(Path(folder),args)
         else:
-            local(Path(folder),args,run_case=test)
+            runpy.run_path(str(ROOT/'scripts/check-chat.py'))['local'](Path(folder),args,run_case=test)
 
 if __name__=='__main__':
     main()

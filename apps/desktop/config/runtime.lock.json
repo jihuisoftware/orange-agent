@@ -189,13 +189,13 @@
     "core/agent-runtime/src/workspace/creation/intents.rs": "3bf240181920a66d580048899b0aa9d8663a77e52c0d8a412dad55a28653b75c",
     "core/agent-runtime/src/workspace/creation/tests.rs": "ca2300a8e1ccdecb89a2921d30c6c62a905d1629b4d8431e2f723527d4d7535a",
     "core/agent-runtime/src/workspace/historical.rs": "e297d2d90725401589ab90d059e24ba30dd0e8c873351f790f6214275ad77ca5",
-    "core/agent-runtime/src/workspace/knowledge.rs": "553e08b5dff5a5ef8f629119313a9d2b78dd1a40673a503f8f96daf5b8da9d96",
+    "core/agent-runtime/src/workspace/knowledge.rs": "4405527e07941f0353e0f17844bc3047dd98829a1f6d70e8dbdb2997023bdf47",
     "core/agent-runtime/src/workspace/knowledge/concepts.rs": "9de4b3cf34d5aaeaeeb6a2e06e7dac20c4687d1fab55bd5bb9d821a6f7aa9ed6",
     "core/agent-runtime/src/workspace/knowledge/persistence.rs": "9838dd6458341f1569d7199f21d6a12820a712676ddee4ee3e1e12fa2d0fc025",
     "core/agent-runtime/src/workspace/knowledge/private_directory.ps1": "b873fcd719be60b701f6df7b2a689deaa24a079b9ca0f08c3e41bd1fe9d4bb56",
     "core/agent-runtime/src/workspace/knowledge/private_directory.rs": "45776b2c1eada6d3ce4a59b433b100bdd69827623214ab5066fbafdb0124e18d",
     "core/agent-runtime/src/workspace/knowledge/saved_collections.rs": "4b252a55c87f5cf861e442530795f1b91d7a9d97f6fb1bce699ee7df7568439e",
-    "core/agent-runtime/src/workspace/knowledge/vectors.rs": "4b98fffe45d8e211f1f62906efd8f0b4a4bdcb03c8ae4fcf4fd9308e9e506ba4",
+    "core/agent-runtime/src/workspace/knowledge/vectors.rs": "06ec190d79aa1cca738c4669f1ce1b513fc53c276a4f74bc4a3607919e063845",
     "core/agent-runtime/src/workspace/patch.rs": "7c20bdc24c503055350662525a5c93dc1f74cbae05fcedfd04ccd20a92b1e939",
     "core/agent-runtime/src/workspace/patch/authority.rs": "832efae85cb4972886facbf8dd1a760f40d032ba8cd278843d3b8e5c507fb4a4",
     "core/agent-runtime/src/workspace/patch/authority/consent.rs": "b0d8542be6b8a33ae08f0c7afc78e4c69354d837ea5ad220104b1301db2ea2f0",
@@ -334,7 +334,7 @@
     "core/protocol/tests/pricing_units.rs": "c17270067ebeb44747ef2c484eef159421ab6268e330328c6535ee0ceee2e7de",
     "core/protocol/tests/worker_wire_vectors.rs": "65f77ea48443b9f86933afae7c75618b9b79746394739ec892d929be5afda0c5"
   },
-  "origin_commit": "281ae404756a25c571bcc1a9558b208b91b4db1e",
+  "origin_commit": "eec9f0f94764df1b1252a48d55a1dbb7334e5430",
   "schema": "orange-workspace-runtime-v1",
   "version": "0.1.0"
 }
