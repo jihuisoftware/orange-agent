@@ -75,9 +75,30 @@ fn check_live(collection: &KnowledgeCollection, stop: &AtomicBool) -> Result<(),
 
 struct Source {
     vectors: Option<Vec<vectors::Passage>>,
+    bytes: usize,
     _file: cap_std::fs::File,
     identity: (u64, u64, i128),
     sha: String,
+}
+/// Metadata for the trusted foreground selection. This is never a model
+/// tool result, a citation, or a way to open a previously saved collection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceStatus {
+    Added,
+    Updated,
+    Replaced,
+    Unchanged,
+    Missing,
+    Denied,
+    TooLarge,
+    NotText,
+}
+pub struct SourceInspection {
+    pub path: String,
+    pub status: SourceStatus,
+    pub sha256: Option<String>,
+    pub bytes: Option<usize>,
+    pub vector_chunks: Option<usize>,
 }
 struct Index {
     db: Connection,
@@ -240,6 +261,61 @@ impl KnowledgeCollection {
         hybrid: bool,
         publish: impl FnOnce(KnowledgeResult) -> T + Send + 'static,
     ) -> Result<T, KnowledgeError> {
+        self.with_index(
+            owner,
+            environment,
+            policy,
+            move |index, this, stop| match request {
+                KnowledgeRequest::KnowledgeSearch(q) => index.search(this, q, stop, hybrid),
+                KnowledgeRequest::KnowledgeRead(q) => index.read(this, q, stop),
+            },
+            publish,
+        )
+        .await
+    }
+
+    /// Rebuild changed sources and invalidate old citations without issuing
+    /// new hits. Only the originally selected relative paths are considered.
+    pub async fn refresh_sources<T: Send + 'static>(
+        &self,
+        owner: &str,
+        environment: &str,
+        policy: &str,
+        hybrid: bool,
+        publish: impl FnOnce(Vec<SourceInspection>) -> T + Send + 'static,
+    ) -> Result<T, KnowledgeError> {
+        self.with_index(
+            owner,
+            environment,
+            policy,
+            move |index, this, stop| {
+                let mut rows = Vec::with_capacity(this.paths.len());
+                for path in this.paths.iter() {
+                    let status = index.refresh(this, path, stop, hybrid)?;
+                    let item = index.sources.get(path);
+                    rows.push(SourceInspection {
+                        path: path.clone(),
+                        status,
+                        sha256: item.map(|v| v.sha.clone()),
+                        bytes: item.map(|v| v.bytes),
+                        vector_chunks: item.and_then(|v| v.vectors.as_ref().map(Vec::len)),
+                    });
+                }
+                Ok(rows)
+            },
+            publish,
+        )
+        .await
+    }
+
+    async fn with_index<R: Send + 'static, T: Send + 'static>(
+        &self,
+        owner: &str,
+        environment: &str,
+        policy: &str,
+        read: impl FnOnce(&mut Index, &Self, &AtomicBool) -> Result<R, KnowledgeError> + Send + 'static,
+        publish: impl FnOnce(R) -> T + Send + 'static,
+    ) -> Result<T, KnowledgeError> {
         if self.revoked.load(Ordering::Acquire) || self.grant.is_revoked() {
             return Err(WorkspaceError::Revoked.into());
         }
@@ -267,10 +343,7 @@ impl KnowledgeCollection {
             let _slot = slot;
             let mut index = this.index.lock().map_err(|_| KnowledgeError::Storage)?;
             check_live(&this, &stop)?;
-            let result = match request {
-                KnowledgeRequest::KnowledgeSearch(q) => index.search(&this, q, &stop, hybrid)?,
-                KnowledgeRequest::KnowledgeRead(q) => index.read(&this, q, &stop)?,
-            };
+            let result = read(&mut index, &this, &stop)?;
             check_live(&this, &stop)?;
             Ok::<_, KnowledgeError>((permit, result))
         });
@@ -321,6 +394,7 @@ fn snapshot(root: &Dir, path: &str) -> Result<(Source, String), KnowledgeError> 
     Ok((
         Source {
             vectors: None,
+            bytes: text.len(),
             _file: file,
             identity: key,
             sha,
@@ -450,18 +524,22 @@ impl Index {
         path: &str,
         stop: &AtomicBool,
         hybrid: bool,
-    ) -> Result<(), KnowledgeError> {
+    ) -> Result<SourceStatus, KnowledgeError> {
         check_live(c, stop)?;
         let (mut source, text) = match snapshot(&c.grant.inner.directory, path) {
             Ok(value) => value,
             Err(err) => {
                 self.forget(path)?;
                 match err {
-                    KnowledgeError::Workspace(
-                        WorkspaceError::NotText
-                        | WorkspaceError::Forbidden
-                        | WorkspaceError::FileTooLarge,
-                    ) => return Ok(()),
+                    KnowledgeError::Workspace(WorkspaceError::NotText) => {
+                        return Ok(SourceStatus::NotText);
+                    }
+                    KnowledgeError::Workspace(WorkspaceError::Forbidden) => {
+                        return Ok(SourceStatus::Denied);
+                    }
+                    KnowledgeError::Workspace(WorkspaceError::FileTooLarge) => {
+                        return Ok(SourceStatus::TooLarge);
+                    }
                     KnowledgeError::Workspace(WorkspaceError::Io(e))
                         if matches!(
                             e.kind(),
@@ -470,7 +548,11 @@ impl Index {
                                 | io::ErrorKind::NotADirectory
                         ) =>
                     {
-                        return Ok(());
+                        return Ok(if e.kind() == io::ErrorKind::PermissionDenied {
+                            SourceStatus::Denied
+                        } else {
+                            SourceStatus::Missing
+                        });
                     }
                     _ => return Err(err),
                 }
@@ -483,7 +565,7 @@ impl Index {
             if hybrid && old.vectors.is_none() {
                 old.vectors = Some(vectors::build(c, stop, &text, None)?);
             }
-            return Ok(());
+            return Ok(SourceStatus::Unchanged);
         }
         if hybrid {
             let prior = self.sources.get(path).and_then(|s| s.vectors.as_deref());
@@ -525,10 +607,13 @@ impl Index {
             [&source.sha],
             |r| r.get(0),
         )?;
-        if prior
-            .as_ref()
-            .is_none_or(|(s, t)| s != &source.sha || t != &stamp)
-        {
+        let status = match &prior {
+            None => SourceStatus::Added,
+            Some((sha, _)) if *sha != source.sha => SourceStatus::Updated,
+            Some((_, old_stamp)) if *old_stamp != stamp => SourceStatus::Replaced,
+            Some(_) => SourceStatus::Unchanged,
+        };
+        if status != SourceStatus::Unchanged {
             tx.execute("DELETE FROM issued WHERE path=?", [&key])?;
             tx.execute("INSERT INTO docs(path,sha,stamp) VALUES(?,?,?) ON CONFLICT(path) DO UPDATE SET sha=excluded.sha,stamp=excluded.stamp",params![key,source.sha,stamp])?;
             if let Some((old, _)) = prior
@@ -556,7 +641,7 @@ impl Index {
         }
         tx.commit()?;
         self.sources.insert(path.into(), source);
-        Ok(())
+        Ok(status)
     }
     fn search(
         &mut self,
@@ -803,6 +888,76 @@ mod tests {
             path: None,
         })
     }
+    #[tokio::test]
+    async fn inspect_selected_versions_and_retire_changed_citations() {
+        let base = tempdir().unwrap();
+        let root = base.path().join("sources");
+        let private = base.path().join("private");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(&private).unwrap();
+        std::fs::write(root.join("a.md"), "cobalt").unwrap();
+        std::fs::write(root.join("b.txt"), [0, 1]).unwrap();
+        std::fs::write(root.join("private.txt"), "hidden").unwrap();
+        let g = WorkspaceGrant::open("owner", "grant", "policy", &root, &[private]).unwrap();
+        let c = KnowledgeCollection::open(
+            g.clone(),
+            "manual",
+            vec!["missing.md".into(), "a.md".into(), "b.txt".into()],
+        )
+        .unwrap();
+        let inspect = || c.refresh_sources("owner", g.environment(), "policy", true, |r| r);
+        let rows = inspect().await.unwrap();
+        assert_eq!(
+            rows.iter().map(|r| r.status).collect::<Vec<_>>(),
+            [
+                SourceStatus::Added,
+                SourceStatus::NotText,
+                SourceStatus::Missing
+            ]
+        );
+        assert_eq!(rows[0].vector_chunks, Some(1));
+        assert_eq!(rows[0].bytes, Some(6));
+        assert!(
+            rows[1..]
+                .iter()
+                .all(|r| r.sha256.is_none() && r.vector_chunks.is_none())
+        );
+        let hit = c
+            .execute("owner", g.environment(), "policy", search(), |r| match r {
+                KnowledgeResult::KnowledgeSearch { mut hits, .. } => hits.remove(0),
+                _ => unreachable!(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(inspect().await.unwrap()[0].status, SourceStatus::Unchanged);
+        std::fs::write(root.join("a.md"), "new text").unwrap();
+        assert_eq!(inspect().await.unwrap()[0].status, SourceStatus::Updated);
+        std::fs::write(root.join("a.md"), "cobalt").unwrap();
+        let rows = inspect().await.unwrap();
+        assert_eq!(rows[0].sha256.as_ref(), Some(&hit.source_sha256));
+        let old = KnowledgeRequest::KnowledgeRead(Read {
+            collection_id: "manual".into(),
+            hit_id: hit.hit_id,
+            expected_sha256: hit.source_sha256,
+            start_byte: None,
+            end_byte: None,
+        });
+        assert!(matches!(
+            c.execute("owner", g.environment(), "policy", old, |v| v)
+                .await,
+            Err(KnowledgeError::Stale)
+        ));
+        assert!(
+            c.refresh_sources("another", g.environment(), "policy", true, |_| panic!(
+                "must not publish"
+            ))
+            .await
+            .is_err()
+        );
+        c.withdraw().await.unwrap();
+        assert!(inspect().await.is_err());
+    }
+
     #[tokio::test]
     async fn hybrid_ranks_only_live_selected_sources_and_preserves_exact_search() {
         let base = tempdir().unwrap();
