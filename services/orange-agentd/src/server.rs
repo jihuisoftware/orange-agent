@@ -89,10 +89,41 @@ struct Grant {
     may_cancel: bool,
     expires: Instant,
 }
+// Receipts live only in this daemon incarnation. Do not retain plaintext
+// tickets, prompts or outputs after the single approved dispatch.
+struct Receipt {
+    job: String,
+    expires: Instant,
+}
+
+#[derive(Default)]
+struct ModelSlot {
+    model: Option<String>,
+    instance: Option<String>,
+    managed: bool,
+    uncertain: bool,
+}
+impl ModelSlot {
+    fn info(&self) -> Value {
+        let state = match (self.managed, self.uncertain, self.model.is_some()) {
+            (_, true, _) => "unconfirmed",
+            (true, false, true) => "ready",
+            (true, false, false) => "idle",
+            (false, false, true) => "attached",
+            (false, false, false) => "absent",
+        };
+        json!({"state":state,"instance_id":self.instance})
+    }
+}
+
 struct State {
     handle: String,
     instance: String,
-    local: Option<String>,
+    local: Mutex<ModelSlot>,
+    // Serialize model transitions with the interval between a final review
+    // check and the durable enqueue, never with a long-poll reader.
+    admission: Mutex<()>,
+    receipts: Mutex<HashMap<String, Receipt>>,
     owned: bool,
     delegation: bool,
     offers: Mutex<HashMap<String, Offer>>,
@@ -107,11 +138,71 @@ struct Target {
     available: bool,
 }
 impl State {
+    fn model_info(&self) -> Value {
+        self.local
+            .try_lock()
+            .map(|slot| slot.info())
+            .unwrap_or_else(|_| json!({"state":"changing"}))
+    }
+    async fn release(&self, expected: Option<&str>) -> Result<Value> {
+        let _gate = self.admission.try_lock().map_err(|_| "MODEL_BUSY")?;
+        let mut slot = self.local.lock().await;
+        let id = slot
+            .instance
+            .clone()
+            .filter(|_| slot.managed && !slot.uncertain)
+            .ok_or_else(reject)?;
+        if expected.is_some_and(|pin| pin != id) {
+            return Err("MODEL_CHANGED".into());
+        }
+        let mut offers = self.offers.lock().await;
+        if expected.is_none()
+            && offers
+                .values()
+                .any(|offer| offer.target.starts_with("local-") && offer.expires > Instant::now())
+        {
+            return Err("REVIEW_PENDING".into());
+        }
+        match host::release_idle_model(self.handle.clone(), id, expected.is_none()).await {
+            Ok(true) => {
+                slot.instance = None;
+                slot.model = None;
+                offers.retain(|_, o| !o.target.starts_with("local-"));
+                Ok(slot.info())
+            }
+            Ok(false) => Err("MODEL_BUSY".into()),
+            Err(err) => {
+                slot.uncertain = true;
+                slot.model = None;
+                Err(code(err))
+            }
+        }
+    }
+
+    async fn wake(&self) -> Result<Value> {
+        let _gate = self.admission.try_lock().map_err(|_| "MODEL_BUSY")?;
+        let mut slot = self.local.lock().await;
+        if !slot.managed || slot.uncertain || slot.instance.is_some() {
+            return Err(reject());
+        }
+        slot.uncertain = true;
+        let (model, instance) = start_managed(&self.handle).await?;
+        slot.instance = Some(instance);
+        slot.model = Some(model);
+        slot.uncertain = false;
+        Ok(slot.info())
+    }
+
     async fn targets(&self, include_owned: bool) -> Result<Vec<Target>> {
         if include_owned && !self.owned {
             return Err("OWNED_DISABLED".into());
         }
-        let model = self.local.clone();
+        let model = self
+            .local
+            .try_lock()
+            .map_err(|_| "MODEL_BUSY")?
+            .model
+            .clone();
         let list = studio::studio_model_directory(self.handle.clone(), model, include_owned)
             .await
             .map_err(code)?;
@@ -216,11 +307,28 @@ impl State {
                 let frame = host::watch_host_activity(h, after.to_string(), ms)
                     .await
                     .map_err(code)?;
-                let rows=self.jobs().await?.into_iter().map(|j|json!({"id":j.id,"phase":j.phase,"model":j.model,"device":j.device,"codex":j.codex,"issue":j.issue})).collect::<Vec<_>>();
+                let rows=self.jobs().await?.into_iter().map(|j|json!({"id":j.id,"priority":j.priority,"phase":j.phase,"model":j.model,"device":j.device,"codex":j.codex,"issue":j.issue})).collect::<Vec<_>>();
                 Ok(
                     json!({"sequence":frame.sequence,"reset":frame.reset,"suspended":frame.suspended,
-                    "active":frame.active_jobs,"jobs":rows,"owned":self.owned,"delegation":self.delegation}),
+                    "active":frame.active_jobs,"jobs":rows,"local":self.model_info(),"owned":self.owned,"delegation":self.delegation}),
                 )
+            }
+            Command::WakeModel {} => self.wake().await,
+            Command::ReleaseModel { instance_id } => self.release(Some(&instance_id)).await,
+            Command::Receipt { ticket } => {
+                let job = self
+                    .receipts
+                    .lock()
+                    .await
+                    .get(&fingerprint(&[&ticket]))
+                    .filter(|r| r.expires > Instant::now())
+                    .map(|r| r.job.clone());
+                if let Some(job) = job {
+                    self.job(&job).await?;
+                    Ok(json!({"job":job}))
+                } else {
+                    Ok(json!({"job":null}))
+                }
             }
             Command::Models { include_owned } => {
                 let targets = self
@@ -244,6 +352,7 @@ impl State {
                 {
                     return Err(reject());
                 }
+                let _gate = self.admission.lock().await;
                 let route = self.target(&target).await?;
                 let mut pending = self.offers.lock().await;
                 pending.retain(|_, o| o.expires > Instant::now());
@@ -269,6 +378,7 @@ impl State {
                 Ok(Value::Null)
             }
             Command::Confirm { ticket } => {
+                let _gate = self.admission.lock().await;
                 let offer = self
                     .offers
                     .lock()
@@ -318,6 +428,22 @@ impl State {
                 )
                 .await
                 .map_err(code)?;
+                let mut receipts = self.receipts.lock().await;
+                if receipts.len() >= 256
+                    && let Some(key) = receipts
+                        .iter()
+                        .min_by_key(|(_, r)| r.expires)
+                        .map(|(k, _)| k.clone())
+                {
+                    receipts.remove(&key);
+                }
+                receipts.insert(
+                    fingerprint(&[&ticket]),
+                    Receipt {
+                        job: job.clone(),
+                        expires: Instant::now() + Duration::from_secs(900),
+                    },
+                );
                 Ok(json!({"job":job}))
             }
             Command::Answer { job } => {
@@ -503,6 +629,9 @@ async fn managed(profile: &Path, handle: &str) -> Result<(String, String)> {
     if !service.installed {
         return Err("MODEL_NOT_INSTALLED".into());
     }
+    start_managed(handle).await
+}
+async fn start_managed(handle: &str) -> Result<(String, String)> {
     let started =
         host::start_model_service(handle.into(), format!("model-{}", Uuid::new_v4().simple()))
             .await
@@ -566,7 +695,14 @@ async fn listen(profile: &Path, handle: &str, options: &[String]) -> Result<()> 
     let (shutdown, mut stopping) = watch::channel(false);
     let state = Arc::new(State {
         handle: handle.to_owned(),
-        local,
+        local: Mutex::new(ModelSlot {
+            model: local,
+            instance: owned_instance,
+            managed: flag("--managed"),
+            uncertain: false,
+        }),
+        admission: Mutex::default(),
+        receipts: Mutex::default(),
         instance: id(),
         owned: flag("--owned"),
         delegation: flag("--delegation"),
@@ -586,8 +722,17 @@ async fn listen(profile: &Path, handle: &str, options: &[String]) -> Result<()> 
             _=term.recv()=>break,
             _=tokio::signal::ctrl_c()=>break,
             _=sweep.tick()=>{
+                state.receipts.lock().await.retain(|_,v|v.expires>Instant::now());
                 state.offers.lock().await.retain(|_,v|v.expires>Instant::now());
                 state.grants.lock().await.retain(|_,v|v.expires>Instant::now());
+                if state.local.try_lock().is_ok_and(|m|m.instance.is_some() && !m.uncertain){
+                    let actor=state.clone();
+                    tokio::spawn(async move {
+                        if let Err(e)=actor.release(None).await && !matches!(e.as_str(),"MODEL_BUSY"|"REVIEW_PENDING"|"APPROVAL_INVALID"){
+                            eprintln!("orange-agentd: model release unconfirmed");
+                        }
+                    });
+                }
             },
             guest=async {
                 match &delegated {
@@ -610,7 +755,8 @@ async fn listen(profile: &Path, handle: &str, options: &[String]) -> Result<()> 
     }
     drop(delegated);
     drop(listener);
-    if let Some(instance) = owned_instance {
+    let _gate = state.admission.lock().await;
+    if let Some(instance) = state.local.lock().await.instance.take() {
         host::stop_model_service(handle.to_owned(), instance)
             .await
             .map_err(code)?;

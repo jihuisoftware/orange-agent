@@ -39,6 +39,15 @@ pub enum Command {
     Models {
         include_owned: bool,
     },
+    /// Model management is restricted to an explicitly managed local service.
+    WakeModel {},
+    ReleaseModel {
+        instance_id: String,
+    },
+    /// A read-only lookup. Never converts an unconfirmed submission into a retry.
+    Receipt {
+        ticket: String,
+    },
     Preview {
         target: String,
         text: String,
@@ -145,13 +154,18 @@ pub async fn exchange(
 ) -> io::Result<Response> {
     let p = socket(profile)?;
     verify_socket(&p)?;
+    let deadline = if matches!(command, Command::WakeModel { .. }) {
+        155
+    } else {
+        35
+    };
     let request = Request {
         version: VERSION,
         id: Uuid::new_v4().to_string(),
         instance,
         command,
     };
-    tokio::time::timeout(Duration::from_secs(35), async {
+    tokio::time::timeout(Duration::from_secs(deadline), async {
         let mut s = UnixStream::connect(&p).await?;
         verify_peer(&s)?;
         write(&mut s, &request, MAX_REQUEST).await?;
@@ -178,6 +192,16 @@ mod tests {
     fn no_implicit_extra_capabilities() {
         assert!(serde_json::from_str::<Command>(r#"{"op":"preview","target":"local","text":"x","limit":64,"codex":false,"approve":true}"#).is_err());
         assert!(serde_json::from_str::<Command>(r#"{"op":"shell","command":"echo"}"#).is_err());
+    }
+    #[test]
+    fn local_controls_do_not_accept_implicit_dispatch() {
+        for raw in [
+            r#"{"op":"wake_model","approve":true}"#,
+            r#"{"op":"release_model"}"#,
+            r#"{"op":"receipt","ticket":"a","retry":true}"#,
+        ] {
+            assert!(serde_json::from_str::<Command>(raw).is_err());
+        }
     }
     #[tokio::test]
     async fn oversized_frame_fails_before_body() {
