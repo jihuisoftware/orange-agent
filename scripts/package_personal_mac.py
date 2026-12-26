@@ -56,6 +56,20 @@ def signed_helper(folder):
         unsigned_development_build=receipt["files"]["codex"],sha256=digest(helper),binary=info)
 
 
+def distribution_backend(desk):
+    pin=json.loads((desk/"config/packaged-backend.lock.json").read_bytes())
+    catalog=json.loads((ROOT/"server/config/local-model.lock.json").read_bytes())
+    require(pin["backend_commit"]==catalog["backend"]["commit"] and
+            pin["gpu_enabled"] is False and pin["target"]=="llama-server","Unexpected distribution backend")
+    folder=DESK/".local/packaged-backend"/pin["backend_commit"]
+    backend=folder/"llama-server"
+    require(folder.resolve()==folder and not backend.is_symlink() and
+            json.loads((folder/"build.json").read_bytes())==pin and
+            digest(backend)==pin["executable_sha256"],"Unverified packaged backend")
+    reject_private_paths(backend.read_bytes(),ROOT)
+    return backend
+
+
 def service_programs(dest,desk):
     # Helpers signed for sandbox inheritance can only run under the app.
     # Select the original tested CLI builds independently, before signing
@@ -72,9 +86,10 @@ def service_programs(dest,desk):
     require(manifest["test_model_included"] is False,"Weights are not shipped")
     copy(staged/"licenses",resources/"licenses")
     for name,source in (("orange-model-host",DESK/"target/debug/orange-model-host"),
-                        ("llama-server",ROOT/"server/.local/model-runtime/build/bin/llama-server")):
+                        ("llama-server",distribution_backend(desk))):
         program=helpers/name
         copy(source,program)
+        reject_private_paths(program.read_bytes(),ROOT)
         program.chmod(0o755)
         sha=digest(program)
         require(sha==manifest["unsigned_sha256"][name],"Unverified standalone "+name)
@@ -137,9 +152,9 @@ def project_kit(dest,desk,tree,epoch):
     # The external runner retains a separate user-granted directory boundary.
     # The UI cannot use its own sandbox access as a runner pairing.
     release=runpy.run_path(str(desk/"scripts/package-project-runner.py"))
-    binary=release["build"](tree,epoch)
-    engine=ROOT/"server/.local/model-runtime/build/bin/llama-server"
-    require(digest(engine)==release["BACKEND"],"Unrecognized project backend")
+    engine=distribution_backend(desk)
+    binary=release["build"](tree,epoch,distribution=True)
+    require(digest(engine).encode() in binary,"Project runner and inference backend pins differ")
     dest.mkdir()
     (dest/"bin").mkdir()
     (dest/"archives").mkdir()

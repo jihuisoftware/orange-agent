@@ -15,6 +15,7 @@ import sys
 import tempfile
 from environment import tool_environment
 from model_bundle import ROOT, STAGED, binary_info, catalog, current_runtime, digest, regular, safe_name, verify_bundle
+from rust_release_paths import bind_sources, reject_private_paths
 
 
 def main():
@@ -23,6 +24,8 @@ def main():
     parser.add_argument('--build-manifest', type=Path, required=True)
     parser.add_argument('--backend-checkout', type=Path, required=True)
     parser.add_argument('--test-model', type=Path)
+    parser.add_argument('--distribution', action='store_true',
+                        help='Require the pinned path-clean backend and a weight-free development bundle')
     args = parser.parse_args()
     if platform.system() != 'Darwin' or platform.machine() != 'arm64':
         raise RuntimeError('This preparer certifies only the available macOS ARM64 target')
@@ -33,12 +36,22 @@ def main():
     build = json.loads(args.build_manifest.read_text())
     if build['backend_commit'] != approved['backend']['commit'] or build['gpu_enabled'] is not False or digest(args.backend) != build['executable_sha256']:
         raise RuntimeError('Fixed CPU backend build evidence does not match artifact')
+    if args.distribution:
+        pin = json.loads((ROOT/'config/packaged-backend.lock.json').read_bytes())
+        if args.test_model or build != pin or build['target'] != 'llama-server':
+            raise RuntimeError('Distribution uses a separate pinned binary with no model')
+        reject_private_paths(args.backend.read_bytes(),ROOT.parents[1])
     commit = approved['backend']['commit']
     subprocess.run(['git', '-C', str(args.backend_checkout), 'cat-file', '-e', commit + '^{commit}'], check=True)
     environment, tools = tool_environment()
     environment['CARGO_TARGET_DIR'] = str(ROOT / 'target')
+    if args.distribution:
+        bind_sources(environment,tools['cargo'],ROOT.parents[1],'/orange-workspace')
+        environment.update(CARGO_PROFILE_DEV_DEBUG='0', CARGO_INCREMENTAL='0', ZERO_AR_DATE='1')
     subprocess.run([str(tools['cargo']), 'build', '--manifest-path', str(ROOT.parents[1] / 'Cargo.toml'), '-p', 'orange-model-runtime', '--bin', 'orange-model-host', '--locked', '--offline'], env=environment, check=True)
     host = ROOT / 'target/debug/orange-model-host'
+    if args.distribution:
+        reject_private_paths(host.read_bytes(), ROOT.parents[1], tools['cargo'].parent.parent)
     STAGED.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='model-bundle-stage-', dir=STAGED.parent) as temporary:
         stage = Path(temporary) / 'payload'

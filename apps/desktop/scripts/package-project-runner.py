@@ -74,7 +74,7 @@ def rust_environment(env, cargo, root, target, epoch):
     return build
 
 
-def build(tree,epoch):
+def build(tree,epoch,*,distribution=False):
     rustup = shutil.which('rustup') or '/opt/homebrew/opt/rustup/bin/rustup'
     cargo = Path(subprocess.check_output(
         [rustup,'which','--toolchain','1.98.1','cargo'],text=True).strip())
@@ -82,6 +82,12 @@ def build(tree,epoch):
         root = Path(folder).resolve()
         stage_runner(tree.resolve(),root)
         env = rust_environment(os.environ,cargo,root,root/'target',epoch)
+        env.pop('ORANGE_PROJECT_DISTRIBUTION',None)
+        if distribution:
+            pin=json.loads((tree/'apps/desktop/config/packaged-backend.lock.json').read_bytes())
+            if not re.fullmatch(r'[0-9a-f]{64}',pin['executable_sha256']):
+                raise ValueError('Invalid distribution backend digest')
+            env['ORANGE_PROJECT_DISTRIBUTION']='1'
         platform = 'aarch64-apple-darwin'
         meta = json.loads(subprocess.check_output(
             [cargo,'metadata','--locked','--offline','--format-version','1','--filter-platform',platform],
@@ -100,6 +106,8 @@ def build(tree,epoch):
         if not libs or not all(s.strip().startswith(('/usr/lib/','/System/Library/')) for s in libs):
             raise ValueError('Unexpected runner dependency')
         binary = exe.read_bytes()
+        if distribution and pin['executable_sha256'].encode() not in binary:
+            raise ValueError('Distribution backend pin differs from the runner')
         paths['reject_private_paths'](binary,root,tree,cargo.parent.parent)
         return binary
 

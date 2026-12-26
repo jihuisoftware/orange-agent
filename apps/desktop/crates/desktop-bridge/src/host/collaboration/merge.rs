@@ -265,3 +265,50 @@ pub(crate) async fn accept(
     })
     .await
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{active, plan, step};
+    use super::*;
+
+    #[test]
+    fn serial_independent_writers_keep_original_receipts_and_checked_merged_text() {
+        let mut m = active(plan());
+        for result in [
+            "ok outline",
+            "ok draft\nCost: 12",
+            "ok critique",
+            "ok other\ncost = 34",
+            "ok report\r\nCost: 12",
+        ] {
+            step(&mut m, result);
+        }
+        let groups = choices(&m).unwrap();
+        assert_eq!(groups.len(), 1);
+        let pick = groups[0].options[1].source.clone();
+        assert_eq!(pick.slot, "other");
+        let mut forged = pick.clone();
+        forged.line = 1;
+        assert!(resolve(&m, &m.revision, &[forged]).is_err());
+        let proposal = resolve(&m, &m.revision, &[pick]).unwrap();
+        assert_eq!(proposal.output, "ok report\r\nCost: 34");
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let mut c = db(&root).unwrap();
+        insert(&c, &m).unwrap();
+        let result = change(&mut c, &m.id, &m.revision, |current| {
+            current.state = "accepted".into();
+            current.resolution = Some(proposal.clone());
+            Ok(())
+        })
+        .unwrap();
+        drop(c);
+        let reloaded = read_at(&db(&root).unwrap(), &result.id, Some(&result.revision)).unwrap();
+        assert_eq!(original(&reloaded).unwrap(), "ok report\r\nCost: 12");
+        assert_eq!(reloaded.resolution.as_ref(), Some(&proposal));
+        assert_eq!(reloaded.spent, m.spent);
+        let mut stale = reloaded;
+        stale.progress[3].output = Some("ok other\ncost = 50".into());
+        assert!(validate(&stale).is_err());
+    }
+}

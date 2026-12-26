@@ -1,0 +1,8 @@
+{
+  "backend_commit": "b74298c109c107494b792c30af4bb8fa0ce1eb2f",
+  "executable_sha256": "477e119b1d4947fef84cc7d853f782ac04270560d24830cc9dc756cba0f12401",
+  "gpu_enabled": false,
+  "model_sha256": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
+  "source_tree_sha256": "5d0abe00d811e1c569b182715b02761cee40edcc599df71042190875ef86c565",
+  "target": "llama-server"
+}

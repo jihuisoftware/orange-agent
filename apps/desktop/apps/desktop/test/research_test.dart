@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/research/analysis.dart';
 import 'package:orange_desktop/research/desk.dart';
+import 'package:orange_desktop/research/page_watch.dart';
 import 'package:orange_desktop/research/reader.dart';
 import 'package:orange_desktop/src/rust/api/gateway.dart';
 
@@ -69,6 +70,40 @@ class _Site extends ResearchClient {
 }
 
 void main() {
+  test('foreground page watches stop on a keyword hit, lateness or the approved bound', () {
+    final start = DateTime.utc(2026, 12, 27);
+    final source = sample();
+    PageWatch plan() => PageWatch(
+      source: source,
+      minutes: 5,
+      maximum: 3,
+      keyword: 'prices',
+      start: start,
+    );
+    DateTime slot(int i) => start.add(Duration(minutes: i * 5));
+    final limited = plan();
+    for (var i = 1; i <= 3; i++) {
+      expect(limited.begin(slot(i)), isTrue);
+      expect(limited.finish(PageComparison(source, sample(), 'prices')), i < 3);
+    }
+    expect(limited.begin(slot(4)), isFalse);
+    final changed = ReadingPage.snapshot(
+      name: 'guide',
+      digest: 'b' * 64,
+      url: base,
+      text: 'Prices start at 24.',
+      markup: false,
+    );
+    final watch = plan();
+    expect(watch.begin(slot(1)), isTrue);
+    final diff = PageComparison(source, changed, 'prices');
+    expect(diff.hit, isTrue);
+    expect(watch.finish(diff), isFalse);
+    expect(watch.begin(slot(2)), isFalse);
+    final late = plan();
+    expect(late.begin(slot(1).add(const Duration(seconds: 31))), isFalse);
+    expect(late.count, 0);
+  });
   test('recheck keeps occurrence counts and refuses other destinations', () {
     ReadingPage snapshot(String text, Uri url) => ReadingPage.snapshot(
       name: 'fixture',

@@ -40,6 +40,37 @@ void main() {
     expect(rank(4000).cost, isNull);
     expect(rank(4000).shortestMs, isNull);
   });
+  test('a lower output cap obeys the signed prices, remaining balance and original limit', () {
+    int lower(OrderOffer o, int budget, {int context = 4096}) =>
+        affordableOutput(
+          o,
+          input: 1,
+          output: 128,
+          contextTokens: context,
+          ceiling: BigInt.from(194),
+          remaining: BigInt.from(budget),
+        );
+    expect(lower(offer('1', '1501'), 194), 128);
+    expect(lower(offer('1', '1501'), 193), 127);
+    expect(lower(offer('1', '1501'), 1), 0);
+    expect(lower(offer('0', '0'), 0, context: 10), 9);
+    expect(lower(offer('0', '0'), 5000), 128);
+    const draft = OrderDraft(
+      userId: 'u',
+      ownerId: 'o',
+      budgetId: 'b',
+      modelVersion: 'v',
+      modelSha256: 'x',
+      region: 'jp',
+      prompt: 'test',
+      outputLimit: 128,
+      ceiling: '1',
+      consentToUpload: false,
+    );
+    expect(fitsMinimumHold(offer('1', '0'), draft, BigInt.zero), isFalse);
+    expect(fitsMinimumHold(offer('1', '0'), draft, BigInt.one), isTrue);
+    expect(fitsMinimumHold(offer('1', '1'), draft, BigInt.one), isFalse);
+  });
   test('input capacity respects directional rounding, budget, free rates and context', () {
     int capacity(String rate, String output, int ceiling, int remaining) =>
         inputAllowance(

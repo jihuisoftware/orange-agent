@@ -1,5 +1,5 @@
 #!/usr/bin/env python3.12
-"""One 9B proposal across two local processes. Never repeat a claimed submission."""
+"""One 9B device request for a personal goal or optional daemon recovery. No replay."""
 import argparse
 import hashlib
 import json
@@ -15,7 +15,6 @@ from environment import APP, ROOT, tool_environment
 
 # This is the reviewed 9B-only Ubuntu test node, not the installed LAN service.
 NODE = '8b0f73b61e5260db80b075a5037c2646d77c88b3906fbe88cf0c6d7b7888837f'
-DRIVER = APP / 'acceptance/device_goal_plan.dart'
 
 
 def digest(path):
@@ -30,6 +29,8 @@ def run(args):
     repo = ROOT.parents[1]
     node = repo / 'server/.local/g7-personal/node9/orange-personal-node'
     bridge = args.bridge.resolve(strict=True)
+    daemon = args.daemon.resolve(strict=True) if args.daemon else None
+    driver = APP / 'acceptance' / ('daemon_recovery.dart' if daemon else 'device_goal_plan.dart')
     ssh_tool = repo / 'server/.local/ubuntu-ssh'
     assert digest(node) == NODE and bridge.is_file()
     trial = runpy.run_path(str(ROOT/'scripts/check-ubuntu-queue.py'))
@@ -39,9 +40,12 @@ def run(args):
     claim = log.with_suffix('.claim')
     if not log.parent.is_dir() or claim.exists() or log.exists():
         raise ValueError('Receipt or claim exists, refusing a new submission')
-    summary = dict(bridge=digest(bridge), driver=digest(DRIVER), node=NODE, model=lab['NINE'],
+    summary = dict(bridge=digest(bridge), driver=digest(driver), node=NODE, model=lab['NINE'],
                    source=sp.check_output(['git','rev-parse','HEAD'],cwd=repo,text=True).strip(),
                    scope='temporary personal profiles, real bridge, loopback SSH, no UI or billing')
+    if daemon:
+        from daemon_recovery import check
+        summary['daemon'] = digest(daemon)
     marks = []
     with tempfile.TemporaryDirectory(dir='/private/tmp', prefix='oa-goal-') as folder:
         tmp=Path(folder)
@@ -49,13 +53,13 @@ def run(args):
                    HOME=folder, DART_SUPPRESS_ANALYTICS='true')
 
         def client(phase):
-            assert digest(bridge)==summary['bridge'] and digest(DRIVER)==summary['driver']
-            result=sp.run([tools['dart'],'--packages=.dart_tool/package_config.json',DRIVER,phase],
+            assert digest(bridge)==summary['bridge'] and digest(driver)==summary['driver']
+            result=sp.run([tools['dart'],'--packages=.dart_tool/package_config.json',driver,phase],
                           env=env,cwd=APP,capture_output=True,text=True,timeout=135)
             if result.returncode:
                 # Never include raw native errors, endpoint credentials or answers.
                 raise RuntimeError('Dart verification failed in phase '+phase)
-            line,=[v for v in result.stdout.splitlines() if v.startswith('GOAL ')]
+            line,=[v for v in result.stdout.splitlines() if v.startswith('DAEMON ' if daemon else 'GOAL ')]
             marks.append(line)
             print(line,flush=True)
 
@@ -78,13 +82,19 @@ def run(args):
                 assert uri.scheme=='https' and uri.hostname=='127.0.0.1' and uri.port
                 assert offer['model_sha256']==lab['NINE'] and len(offer['device'])==64
                 (tmp/'pair.json').write_text(json.dumps(offer))
-                with lab['tunnel'](ssh,host,'-L',uri.port,uri.port):
-                    with claim.open('x') as f:
-                        json.dump(summary,f)
-                        f.flush()
-                        os.fsync(f.fileno())
-                    client('submit')
-                    client('read')
+                def tunnel():
+                    return lab['tunnel'](ssh,host,'-L',uri.port,uri.port)
+                with claim.open('x') as f:
+                    json.dump(summary,f)
+                    f.flush()
+                    os.fsync(f.fileno())
+                if daemon:
+                    assert digest(daemon)==summary['daemon']
+                    summary['recovery']=check(daemon,tmp,lab['NINE'],client,tunnel)
+                else:
+                    with tunnel():
+                        client('submit')
+                        client('read')
                 remote.stdin.write(b'finish\n')
                 remote.stdin.flush()
                 cleanup=lab['receive'](remote,85).decode().strip()
@@ -94,7 +104,7 @@ def run(args):
                 remote.stdin.close()
                 if remote.wait(timeout=80)!=0:
                     raise RuntimeError('Temporary node cleanup not confirmed')
-    assert len(marks)==3
+    assert len(marks)==(4 if daemon else 3)
     with log.open('x') as f:
         json.dump(dict(summary,verified=marks,cleanup=cleanup),f,indent=2)
         f.write('\n')
@@ -103,6 +113,7 @@ def run(args):
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bridge',type=Path,required=True)
+    parser.add_argument('--daemon',type=Path,help='Run the independent background queue recovery scenario instead')
     parser.add_argument('--receipt',type=Path,required=True)
     parser.add_argument('--live-9b',action='store_true',required=True)
     run(parser.parse_args())

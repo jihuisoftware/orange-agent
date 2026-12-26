@@ -724,6 +724,59 @@ mod tests {
         Batch::new("binding".into(), "model".into(), &choices, &files).expect("plan")
     }
     #[test]
+    fn reviewed_blocks_survive_checkpoint_and_only_change_the_return_value() {
+        let declaration = "int total(int a, int b) {\r\n    return a - b;\r\n  }";
+        let source = format!("class Calculator {{\r\n  {declaration}\r\n}}\r\n");
+        let other = "bool rising(int a, int b) { return a > b; }";
+        let files = Files::from([
+            ("lib/total.dart".into(), source.clone()),
+            ("lib/rising.dart".into(), other.into()),
+        ]);
+        let selected = |path: &str, before: &str| Choice {
+            path: path.into(),
+            before: before.into(),
+            sha256: digest(&files[path]),
+            goal: "Correct the condition".into(),
+        };
+        let targets = [
+            selected("lib/total.dart", declaration),
+            selected("lib/rising.dart", other),
+        ];
+        assert_eq!(return_targets(&source), [declaration]);
+        let mut batch = Batch::new("header".into(), "model".into(), &targets, &files).unwrap();
+        for bad in [
+            "a(b)",
+            "a = b",
+            "a++;",
+            "a + 2; return b",
+            "a /*discard*/",
+            "a - b",
+        ] {
+            assert!(suffix(declaration, &format!("int total(int a, int b) => {bad};")).is_none());
+        }
+        let lines = [
+            "int total(int a, int b) => a + b;",
+            "bool rising(int a, int b) => a < b;",
+        ];
+        for (i, line) in lines.iter().enumerate() {
+            batch.reserve(i, "step", None, false).unwrap();
+            batch.steps[i].phase = Phase::Proposed(suffix(&targets[i].before, line).unwrap());
+        }
+        let reopened: Batch = serde_json::from_slice(&serde_json::to_vec(&batch).unwrap()).unwrap();
+        let view = reopened.view("rev".into(), &files, true).unwrap();
+        agent::automated(&view).unwrap();
+        assert_eq!(
+            view.steps[0].candidate.as_ref(),
+            Some(&declaration.replace("a - b", "a + b"))
+        );
+        assert_eq!(
+            view.steps[1].candidate.as_ref(),
+            Some(&other.replace('>', "<"))
+        );
+        assert_eq!(files["lib/total.dart"], source);
+        assert!(return_targets(&format!("{declaration}\n{declaration}")).is_empty());
+    }
+    #[test]
     fn durable_claim_cannot_replay_or_recover_approval() {
         let folder = tempfile::tempdir_in(
             std::env::temp_dir()

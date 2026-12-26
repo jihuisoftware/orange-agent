@@ -11,6 +11,7 @@ class Service {
   final firstWatch = Completer<String>();
   bool lost = false;
   bool hasReceipt = true;
+  bool carryJob = false;
   int unavailable = 0;
 
   Future<String> call(String profile, String? id, String payload) async {
@@ -31,12 +32,40 @@ class Service {
         'sequence': '1',
         'owned': false,
         'local': {'state': 'attached'},
-        'jobs': [],
+        'jobs': [
+          if (carryJob && lost && instance == 'service-two')
+            {
+              'id': 'job-one',
+              'phase': 'paused',
+              'issue': 'APPROVAL_EXPIRED',
+              'device': false,
+              'priority': false,
+              'codex': false,
+            },
+        ],
       },
       'models' => [
         {'target': 'local-model', 'name': 'test', 'available': true},
       ],
-      'preview' => {...command, 'name': 'test', 'ticket': 'secret'},
+      'preview' => {
+        ...command,
+        'name': 'test',
+        'ticket': 'secret',
+        if (carryJob) 'job': 'job-one',
+      },
+      'preview_renewal' => {
+        'job': command['job'],
+        'name': 'test',
+        'target': 'local-model',
+        'text': 'review original',
+        'ticket': 'new-ticket',
+        'priority': false,
+        'codex': false,
+        'expires_unix': (DateTime.now().millisecondsSinceEpoch ~/ 1000 + 70)
+            .toString(),
+        'limit': 256,
+      },
+      'approve_renewal' => {'job': command['job']},
       'receipt' => {'job': hasReceipt && lost ? 'job-one' : null},
       _ => throw StateError('unexpected command $op'),
     };
@@ -103,6 +132,34 @@ void main() {
     expect(find.text('hello'), findsNothing);
     await t.pumpWidget(const SizedBox());
   });
+  testWidgets(
+    'restart reconciles the reserved job id and only a fresh review can resume it',
+    (t) async {
+      final service = Service()
+        ..hasReceipt = false
+        ..carryJob = true;
+      await show(t, service);
+      await submit(t);
+      expect(find.textContaining('原任务编号 job-one'), findsOneWidget);
+      service.instance = 'service-two';
+      service.firstWatch.completeError(StateError('disconnect'));
+      await t.pump();
+      await t.pump(const Duration(seconds: 1));
+      await t.pumpAndSettle();
+      expect(find.textContaining('已找回原任务 job-one'), findsOneWidget);
+      expect(service.requests.where((op) => op == 'receipt'), hasLength(1));
+      expect(service.requests.where((op) => op == 'confirm'), hasLength(1));
+      await t.tap(find.byKey(const ValueKey('daemon-renew-job-one')));
+      await t.pumpAndSettle();
+      expect(find.text('review original'), findsOneWidget);
+      expect(service.requests.last, 'preview_renewal');
+      await t.tap(find.text('批准原任务重新排队'));
+      await t.pumpAndSettle();
+      expect(service.requests.last, 'approve_renewal');
+      expect(service.requests.where((op) => op == 'confirm'), hasLength(1));
+      await t.pumpWidget(const SizedBox());
+    },
+  );
   testWidgets(
     'a changed service never receives an old ticket or restores a review',
     (t) async {
