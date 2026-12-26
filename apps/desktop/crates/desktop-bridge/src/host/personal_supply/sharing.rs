@@ -14,7 +14,7 @@ fn valid_rate(r: &SharingRate) -> bool {
         && orange_protocol::valid_digest(&r.model_sha256)
         && orange_protocol::valid_digest(&r.rate_group)
         && orange_protocol::valid_digest(&r.basis)
-        && r.fee_bps <= 10000
+        && account::market_fee(r.input_price == "0" && r.output_price == "0", r.fee_bps)
         && (1..=4096).contains(&r.output_limit)
         && revision(&r.input_price, 0).is_some()
         && revision(&r.output_price, 0).is_some()
@@ -32,6 +32,7 @@ async fn receive<T: serde::de::DeserializeOwned>(
         409 | 422 => return Err(failure("SUPPLY_CHANGE_REFUSED")),
         _ => return Err(unknown()),
     }
+    account::check_ledger(&response).map_err(|_| unknown())?;
     if response
         .headers()
         .get(header::CONTENT_TYPE)

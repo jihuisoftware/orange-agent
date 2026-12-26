@@ -206,6 +206,7 @@ pub(crate) async fn read(
         404 => return Err(failure("WALLET_CURSOR_UNAVAILABLE")),
         _ => return Err(failure("ACCOUNT_READ_UNCONFIRMED")),
     }
+    account::check_ledger(&r)?;
     const MAX: usize = 65536;
     if r.content_length().is_some_and(|n| n > MAX as u64)
         || r.headers()

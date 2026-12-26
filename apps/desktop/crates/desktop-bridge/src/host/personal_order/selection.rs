@@ -87,7 +87,10 @@ fn valid_offer(offer: &TextCapacityOffer, placement: &TextPlacement, limit: u32)
         || !valid(&price.node_id)
         || !valid(&price.price_version)
         || !valid_digest(&price.meter_profile_digest)
-        || price.fee_bps > 10000
+        || !account::market_fee(
+            price.input_price.0.units() == 0 && price.output_price.0.units() == 0,
+            price.fee_bps,
+        )
         || max < limit
         || max.to_string() != price.output_limit
         || estimated != offer.estimated_max_amount.0

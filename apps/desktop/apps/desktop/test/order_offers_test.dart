@@ -3,8 +3,9 @@ import 'package:orange_desktop/order_offers.dart';
 import 'package:orange_desktop/src/rust/api/personal_order.dart';
 
 void main() {
-  OrderOffer offer(String input, String output) => OrderOffer(
+  OrderOffer offer(String input, String output, {int? ms}) => OrderOffer(
     selectionId: 'selected',
+    estimatedMs: ms,
     nodeId: 'node',
     priceVersion: 'price',
     modelVersion: 'version',
@@ -15,6 +16,30 @@ void main() {
     feeBps: 2000,
     minimumHold: '1',
   );
+  test('price and timing compare the same affordable sample only', () {
+    final offers = [
+      offer('1000', '1000', ms: 51),
+      offer('100', '100', ms: 202),
+      offer('9000', '3000', ms: 1),
+      offer('0', '0'),
+    ];
+    OfferComparison rank(int qty) => OfferComparison.forSample(
+      offers,
+      input: qty,
+      output: 128,
+      contextTokens: 4096,
+      ceiling: BigInt.from(900),
+      remaining: BigInt.from(270),
+    );
+    final result = rank(128);
+    expect(result.eligible, 3);
+    expect(result.observed, 2);
+    expect(result.shortestMs, 51);
+    expect(result.cost, BigInt.zero);
+    expect(rank(4000).eligible, 0);
+    expect(rank(4000).cost, isNull);
+    expect(rank(4000).shortestMs, isNull);
+  });
   test('input capacity respects directional rounding, budget, free rates and context', () {
     int capacity(String rate, String output, int ceiling, int remaining) =>
         inputAllowance(

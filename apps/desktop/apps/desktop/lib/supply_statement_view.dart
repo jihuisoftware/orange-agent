@@ -3,6 +3,72 @@ import 'package:flutter/material.dart';
 import 'ledger_amount.dart';
 import 'src/rust/api/personal_supply.dart';
 
+/// A summary of the current filtered page. A released posting does not
+/// imply the credit is still available. Do not net reversals with missing amounts.
+class SupplyTotals {
+  final BigInt released, awaiting;
+  final int delivered, failed, cancelled, unconfirmed, reversed;
+  const SupplyTotals(
+    this.released,
+    this.awaiting,
+    this.delivered,
+    this.failed,
+    this.cancelled,
+    this.unconfirmed,
+    this.reversed,
+  );
+
+  static SupplyTotals? summarize(List<StatementEntry> rows) {
+    final refs = <String>{};
+    var released = BigInt.zero, awaiting = BigInt.zero;
+    int delivered = 0, failed = 0, cancelled = 0, unknown = 0, reversed = 0;
+    for (final row in rows) {
+      if (!refs.add(row.reference)) return null;
+      final raw = row.units;
+      final value = raw == null ? null : BigInt.tryParse(raw);
+      switch (row.state) {
+        case 'available':
+        case 'pending':
+        case 'review':
+        case 'on_hold':
+          if (value == null || value <= BigInt.zero) return null;
+          delivered++;
+          if (row.state == 'available') {
+            released += value;
+          } else {
+            awaiting += value;
+          }
+        case 'zero':
+          if (value != BigInt.zero) return null;
+          delivered++;
+        case 'failed':
+          if (value != BigInt.zero) return null;
+          failed++;
+        case 'cancelled':
+          if (value != BigInt.zero) return null;
+          cancelled++;
+        case 'unconfirmed':
+          if (raw != null) return null;
+          unknown++;
+        case 'reversed':
+          if (raw != null) return null;
+          reversed++;
+        default:
+          return null;
+      }
+    }
+    return SupplyTotals(
+      released,
+      awaiting,
+      delivered,
+      failed,
+      cancelled,
+      unknown,
+      reversed,
+    );
+  }
+}
+
 /// Balances are always authoritative wallet buckets. An available statement
 /// row is a historic posting and can already have been reserved or spent.
 class SupplyStatementView extends StatelessWidget {
@@ -135,6 +201,25 @@ class SupplyStatementView extends StatelessWidget {
         const SizedBox(height: 12),
         Text('供给任务明细', style: theme.textTheme.titleMedium),
         const Text('按结算或解冻时间倒序排列。筛选只影响明细，余额始终显示整个账户。'),
+        if (page.data.isNotEmpty)
+          if (SupplyTotals.summarize(page.data) case final totals?)
+            ExpansionTile(
+              key: const ValueKey('page-totals'),
+              tilePadding: EdgeInsets.zero,
+              title: Text(
+                '本页 ${page.data.length} 笔 · 已交付 ${totals.delivered} · 失败 ${totals.failed} · 取消 ${totals.cancelled}',
+              ),
+              children: [
+                Text(
+                  '本页已入账合计 ${ledgerAmount(totals.released)}，尚未入账 ${ledgerAmount(totals.awaiting)}。',
+                ),
+                Text(
+                  '冲正 ${totals.reversed} 笔，待核实 ${totals.unconfirmed} 笔，均未计入合计。可用余额以账户为准。',
+                ),
+              ],
+            )
+          else
+            const Text('明细存在重复或状态不完整，本页不计算合计。'),
         if (page.data.isEmpty)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 12),

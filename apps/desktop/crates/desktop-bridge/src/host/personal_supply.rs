@@ -352,6 +352,7 @@ async fn submit(
             _ => unknown(),
         });
     }
+    account::check_ledger(&response).map_err(|_| unknown())?;
     if response
         .headers()
         .get(header::CONTENT_TYPE)

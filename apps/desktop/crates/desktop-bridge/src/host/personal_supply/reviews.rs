@@ -130,6 +130,7 @@ pub(crate) async fn submit(
         404 | 409 | 422 => return Err(failure("SUPPLY_CHANGE_REFUSED")),
         _ => return Err(unknown()),
     }
+    account::check_ledger(&r).map_err(|_| unknown())?;
     if r.headers()
         .get(header::CONTENT_TYPE)
         .and_then(|h| h.to_str().ok())

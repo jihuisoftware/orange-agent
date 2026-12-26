@@ -72,8 +72,16 @@ pub(super) fn authorization(
     Ok(header)
 }
 
-pub(super) fn independent_market() -> bool {
-    std::env::var("ORANGE_USD_SANDBOX").as_deref() == Ok("independent")
+fn allowed_fee(ledger: Option<&str>, free: bool, bps: u16) -> bool {
+    match ledger {
+        Some("usd-micro-v1") => bps == if free { 0 } else { 500 },
+        Some("usd-micro-independent-v1") => bps == 0,
+        None => bps <= 10_000,
+        _ => false,
+    }
+}
+pub(super) fn market_fee(free: bool, bps: u16) -> bool {
+    allowed_fee(ledger_header(), free, bps)
 }
 
 pub(super) fn ledger_header() -> Option<&'static str> {
@@ -89,8 +97,11 @@ pub(super) fn usd_sandbox() -> bool {
 }
 
 pub(super) fn check_ledger(response: &reqwest::Response) -> Result<(), BridgeError> {
-    let supplied = response.headers().get_all("x-orange-ledger");
-    let expected = ledger_header();
+    validate_ledger(response.headers(), ledger_header())
+}
+
+fn validate_ledger(headers: &header::HeaderMap, expected: Option<&str>) -> Result<(), BridgeError> {
+    let supplied = headers.get_all("x-orange-ledger");
     if supplied.iter().count() != usize::from(expected.is_some())
         || supplied.iter().next().and_then(|v| v.to_str().ok()) != expected
     {
@@ -429,6 +440,35 @@ pub(crate) async fn budget_closure(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_the_bound_ledger_and_fixed_fee_are_eligible() {
+        let official = "usd-micro-v1";
+        let independent = "usd-micro-independent-v1";
+        for bps in [0, 1, 499, 500, 501, 10000, 10001] {
+            assert_eq!(allowed_fee(Some(official), false, bps), bps == 500);
+            assert_eq!(allowed_fee(Some(official), true, bps), bps == 0);
+            for free in [true, false] {
+                assert_eq!(allowed_fee(Some(independent), free, bps), bps == 0);
+                assert!(!allowed_fee(Some("other"), free, bps));
+            }
+        }
+        let mut values = header::HeaderMap::new();
+        assert!(validate_ledger(&values, None).is_ok());
+        assert!(validate_ledger(&values, Some(official)).is_err());
+        values.append(
+            "x-orange-ledger",
+            header::HeaderValue::from_static(official),
+        );
+        assert!(validate_ledger(&values, Some(official)).is_ok());
+        assert!(validate_ledger(&values, Some(independent)).is_err());
+        assert!(validate_ledger(&values, None).is_err());
+        values.append(
+            "x-orange-ledger",
+            header::HeaderValue::from_static(official),
+        );
+        assert!(validate_ledger(&values, Some(official)).is_err());
+    }
+
     #[test]
     fn deployment_origin_and_custom_roots_remain_operator_scoped() {
         for origin in [

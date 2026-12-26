@@ -37,6 +37,51 @@ BigInt estimateOrder(OrderOffer offer, int input, int output) =>
     tokenCost(offer.inputPrice, BigInt.from(input)) +
     tokenCost(offer.outputPrice, BigInt.from(output));
 
+/// Compare the same workload only within the already authorized snapshot.
+/// No provider, price or approval is changed when the reference size changes.
+class OfferComparison {
+  const OfferComparison(
+    this.cost,
+    this.shortestMs,
+    this.eligible,
+    this.observed,
+  );
+  final BigInt? cost;
+  final int? shortestMs;
+  final int eligible, observed;
+
+  static OfferComparison forSample(
+    List<OrderOffer> offers, {
+    required int input,
+    required int output,
+    required int contextTokens,
+    required BigInt ceiling,
+    required BigInt remaining,
+  }) {
+    BigInt? min;
+    int? fastest;
+    var count = 0, measured = 0;
+    for (final o in offers) {
+      if (input <= 0 ||
+          output <= 0 ||
+          input + output > contextTokens ||
+          output > (int.tryParse(o.outputLimit) ?? 0)) {
+        continue;
+      }
+      final price = estimateOrder(o, input, output);
+      if (price > ceiling || price > remaining) continue;
+      count++;
+      if (min == null || price < min) min = price;
+      final ms = o.estimatedMs;
+      if (ms != null && ms > 0) {
+        measured++;
+        if (fastest == null || ms < fastest) fastest = ms;
+      }
+    }
+    return OfferComparison(min, fastest, count, measured);
+  }
+}
+
 /// Largest whole input that fits the selected reference budget and context.
 /// This does not tokenize the prompt, reserve capacity or authorize an upload.
 ({int tokens, String limit}) inputAllowance(
@@ -115,6 +160,14 @@ class _Offers extends State<OrderOffers> {
     BigInt cost(OrderOffer o) =>
         estimateOrder(o, sample, widget.draft.outputLimit);
     final ceiling = BigInt.parse(widget.draft.ceiling);
+    final comparison = OfferComparison.forSample(
+      widget.rows,
+      input: sample,
+      output: widget.draft.outputLimit,
+      contextTokens: widget.contextTokens,
+      ceiling: ceiling,
+      remaining: widget.remaining,
+    );
     Widget allowance(OrderOffer offer) {
       final estimate = inputAllowance(
         offer,
@@ -149,13 +202,15 @@ class _Offers extends State<OrderOffers> {
           '可选报价 · ${sorted.length}',
           style: Theme.of(context).textTheme.titleMedium,
         ),
-        const Text('本次比较只查询设备和费率，不上传问题。按相同输入量和所选输出上限比较，不预留设备或积分。'),
+        Text('本次比较只查询设备和费率，不上传问题。按相同输入量和所选输出上限比较，不预留设备或$creditLabel。'),
         Text(
           '费用上限 ${ledgerValue(ceiling)} · 预算可用 ${ledgerAmount(widget.remaining, "开发微积分")} · 预留输出 ${widget.draft.outputLimit} 个 token',
         ),
         const Text('输入上限按费率和模型上下文估算，未对原文分词。实际可用量以服务端询价为准。'),
         if (widget.draft.preference != null)
           const Text('推荐时按 1 个输入 token 和输出上限估算最低预留额。参考输入量仅用于比较，不会改变已选报价。'),
+        if (widget.draft.networkScope != null)
+          const Text('耗时取最近 7 天内最多 32 笔成功交付的中位数，不足 3 笔时不估时。该指标不代表成功率或本次交付承诺。'),
         Wrap(
           spacing: 8,
           crossAxisAlignment: WrapCrossAlignment.center,
@@ -174,6 +229,17 @@ class _Offers extends State<OrderOffers> {
             ),
           ],
         ),
+        if (sorted.length > 1)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              comparison.eligible == 0
+                  ? '参考用量下无符合上下文和预算的报价。'
+                  : '参考用量内可选 ${comparison.eligible} 份 · 最低预留 ${ledgerAmount(comparison.cost!)}'
+                        '${comparison.observed == 0 ? "" : " · ${comparison.observed} 份有近期交付记录"}',
+              key: const ValueKey('offer-comparison'),
+            ),
+          ),
         for (final o in sorted)
           Card(
             color: widget.selected == o
@@ -206,6 +272,26 @@ class _Offers extends State<OrderOffers> {
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                   allowance(o),
+                  if (sorted.length > 1 &&
+                      comparison.cost != null &&
+                      sample + widget.draft.outputLimit <=
+                          widget.contextTokens &&
+                      widget.draft.outputLimit <=
+                          (int.tryParse(o.outputLimit) ?? 0) &&
+                      cost(o) <= ceiling &&
+                      cost(o) <= widget.remaining)
+                    Text(
+                      [
+                        if (cost(o) == comparison.cost)
+                          '参考预留最低'
+                        else
+                          '比最低多 ${ledgerAmount(cost(o) - comparison.cost!)}',
+                        if (comparison.observed >= 2 &&
+                            o.estimatedMs == comparison.shortestMs)
+                          '已观测交付中位数最短',
+                      ].join(' · '),
+                      style: TextStyle(color: colors.primary),
+                    ),
                   Wrap(
                     spacing: 12,
                     crossAxisAlignment: WrapCrossAlignment.center,

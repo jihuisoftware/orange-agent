@@ -650,17 +650,12 @@ pub(crate) async fn prepare(
             Ok((ticket, price, issued, pin, d))
         })
         .await?;
-    if account::usd_sandbox() {
-        let free = price.input_price.0.units() == 0 && price.output_price.0.units() == 0;
-        if price.fee_bps
-            != if free || account::independent_market() {
-                0
-            } else {
-                500
-            }
-        {
-            return Err(invalid());
-        }
+    // Check again at upload even after the reviewed offer list was validated.
+    if !account::market_fee(
+        price.input_price.0.units() == 0 && price.output_price.0.units() == 0,
+        price.fee_bps,
+    ) {
+        return Err(invalid());
     }
     if pin.is_some() {
         selection::current(&pin, &price, &[], issued)?;

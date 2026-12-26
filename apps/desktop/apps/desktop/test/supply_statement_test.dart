@@ -121,6 +121,34 @@ class _Api extends SupplyApi {
 }
 
 void main() {
+  test('page totals exclude reversals and uncertain receipts and never double count', () {
+    StatementEntry row(String id, String state, String? units) =>
+        StatementEntry(
+          reference: id,
+          category: 'delivered',
+          modality: 'text',
+          state: state,
+          recordedUnix: '1700000000',
+          units: units,
+        );
+    final settled = row('1', 'available', _amount);
+    final result = SupplyTotals.summarize([
+      settled,
+      row('2', 'available', '3'),
+      row('3', 'pending', '10'),
+      row('4', 'on_hold', '7'),
+      row('5', 'unconfirmed', null),
+      row('6', 'reversed', null),
+      row('7', 'zero', '0'),
+    ])!;
+    expect(result.released.toString(), '9007199254740996');
+    expect(result.awaiting, BigInt.from(17));
+    expect(result.delivered, 5);
+    expect(result.reversed, 1);
+    expect(result.unconfirmed, 1);
+    expect(SupplyTotals.summarize([settled, settled]), isNull);
+    expect(SupplyTotals.summarize([row('8', 'reversed', '9')]), isNull);
+  });
   Future<void> tap(WidgetTester t, String label) async {
     final f = find.text(label);
     await t.ensureVisible(f);
