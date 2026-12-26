@@ -177,6 +177,8 @@ mod tests {
         assert_eq!(entries[2].free_mib, Some(10499));
         assert_eq!(entries.iter().filter(|x| x.recommended).count(), 1);
         entries.push(Entry {
+            path_label: None,
+            network_review: None,
             free_mib: None,
             local_model_id: Some("local".into()),
             device: None,

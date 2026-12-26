@@ -9,7 +9,7 @@ import 'owned_node.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<Mission> createMission({
   required String handle,
@@ -17,6 +17,46 @@ Future<Mission> createMission({
 }) => RustLib.instance.api.crateApiCollaborationCreateMission(
   handle: handle,
   plan: plan,
+);
+
+/// Without a proof return an in-memory proposal only. A matching approval
+/// saves it paused, retaining the current deadline and original reservations.
+Future<Mission> reviseMissionBranch({
+  required String handle,
+  required String id,
+  required String revision,
+  required String slot,
+  required String instruction,
+  String? approval,
+}) => RustLib.instance.api.crateApiCollaborationReviseMissionBranch(
+  handle: handle,
+  id: id,
+  revision: revision,
+  slot: slot,
+  instruction: instruction,
+  approval: approval,
+);
+
+Future<Mission> readMissionBaseline({
+  required String handle,
+  required String id,
+  required String revision,
+}) => RustLib.instance.api.crateApiCollaborationReadMissionBaseline(
+  handle: handle,
+  id: id,
+  revision: revision,
+);
+
+Future<Mission> restoreMissionReview({
+  required String handle,
+  required String id,
+  required String revision,
+  required String baselineDigest,
+}) => RustLib.instance.api.crateApiCollaborationRestoreMissionReview(
+  handle: handle,
+  id: id,
+  revision: revision,
+  baselineDigest: baselineDigest,
 );
 
 Future<List<MissionField>> missionMergeFields({
@@ -331,6 +371,7 @@ class Mission {
   /// Computed from original role outputs. Never trusted from persisted JSON.
   final List<String> mergeConflicts;
   final MissionResolution? resolution;
+  final MissionBaseline? baseline;
   final int spent;
 
   const Mission({
@@ -347,6 +388,7 @@ class Mission {
     required this.progress,
     required this.mergeConflicts,
     this.resolution,
+    this.baseline,
     required this.spent,
   });
 
@@ -365,6 +407,7 @@ class Mission {
       progress.hashCode ^
       mergeConflicts.hashCode ^
       resolution.hashCode ^
+      baseline.hashCode ^
       spent.hashCode;
 
   @override
@@ -385,7 +428,34 @@ class Mission {
           progress == other.progress &&
           mergeConflicts == other.mergeConflicts &&
           resolution == other.resolution &&
+          baseline == other.baseline &&
           spent == other.spent;
+}
+
+/// Only the host can load this prior review. No instruction or result from it
+/// is implicitly added to another role's model input.
+class MissionBaseline {
+  final String slot;
+  final String revision;
+  final String digest;
+
+  const MissionBaseline({
+    required this.slot,
+    required this.revision,
+    required this.digest,
+  });
+
+  @override
+  int get hashCode => slot.hashCode ^ revision.hashCode ^ digest.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MissionBaseline &&
+          runtimeType == other.runtimeType &&
+          slot == other.slot &&
+          revision == other.revision &&
+          digest == other.digest;
 }
 
 class MissionField {

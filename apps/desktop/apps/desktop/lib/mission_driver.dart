@@ -7,6 +7,8 @@ import 'src/rust/api/host.dart'
     show BridgeError, controlHostDispatch, watchHostActivity;
 
 String missionMessage(Object e) => switch (e) {
+  BridgeError(code: 'MISSION_REVISION_INPUT') => '请修改该步的指令，最多 600 个 UTF-8 字节。',
+  BridgeError(code: 'MISSION_REVISION_GRAPH') => '步骤或用量已变化，不能恢复旧版。请对照原文。',
   BridgeError(code: 'MISSION_MERGE_RULE') => '合并后不再满足定稿的文字、引用或长度要求。请重新选择。',
   BridgeError(code: 'MISSION_MERGE_AMBIGUOUS') =>
     '定稿有重复字段、选值含控制字符或分歧过多。请回到原文核对。',

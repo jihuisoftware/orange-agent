@@ -9,6 +9,7 @@ import 'text_goal_session.dart';
 import 'src/rust/api/host.dart' show BridgeError;
 import 'mission_editor.dart';
 import 'mission_merge.dart';
+import 'mission_revision.dart';
 import 'src/rust/api/collaboration.dart';
 import 'src/rust/api/owned_node.dart' as owned;
 import 'owned_model.dart' show LocalWeights;
@@ -983,6 +984,28 @@ class _PanelState extends State<MissionPanel> {
       yield FilledButton(
         onPressed: locked ? null : () => command(m, 'resume'),
         child: const Text('继续目标'),
+      );
+    }
+    if (m.state == 'review' || m.baseline != null) {
+      bool currentRevision() =>
+          mounted &&
+          driver.visible &&
+          selected?.id == m.id &&
+          selected?.revision == m.revision;
+      yield MissionRevision(
+        key: ValueKey(('revision', handle, m.id, m.revision)),
+        handle: handle,
+        source: m,
+        locked: locked || running,
+        current: currentRevision,
+        commit: (operation) {
+          if (currentRevision() &&
+              !driver.busy &&
+              !working &&
+              driver.running != m.id) {
+            unawaited(action(operation));
+          }
+        },
       );
     }
     final failed = [

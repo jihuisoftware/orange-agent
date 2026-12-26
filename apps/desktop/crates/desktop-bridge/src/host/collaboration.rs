@@ -6,6 +6,7 @@ pub(crate) mod device;
 pub(crate) mod graph;
 pub(crate) mod merge;
 pub(crate) mod replan;
+pub(crate) mod revise;
 use orange_agent_adapter::Engine;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::{collections::BTreeSet, path::Path};
@@ -129,6 +130,30 @@ fn validate_plan(p: &MissionPlan) -> Result<()> {
     Ok(())
 }
 fn digest(m: &Mission) -> Result<String> {
+    if let Some(prior) = &m.baseline {
+        let version = m.approval_revision.as_ref().ok_or_else(invalid)?;
+        if m.state == "draft"
+            || Uuid::parse_str(&prior.revision).is_err()
+            || !orange_protocol::valid_digest(&prior.digest)
+            || !m.plan.assignments.iter().any(|a| a.slot == prior.slot)
+        {
+            return Err(invalid());
+        }
+        return orange_protocol::request_digest(
+            "personal-agent-revision-v1",
+            &(
+                &m.id,
+                version,
+                &m.plan,
+                &m.model_id,
+                &m.model_label,
+                prior,
+                &m.start_unix,
+                &m.expires_unix,
+            ),
+        )
+        .map_err(storage);
+    }
     if let Some(version) = &m.approval_revision {
         return orange_protocol::request_digest(
             "personal-agent-plan-v2",
@@ -338,6 +363,7 @@ pub(super) fn draft(plan: MissionPlan, model_id: String, model_label: String) ->
         progress: initial_progress(&plan),
         merge_conflicts: vec![],
         resolution: None,
+        baseline: None,
         plan,
         start_unix: "0".into(),
         expires_unix: "0".into(),
@@ -350,7 +376,12 @@ fn db(root: &Path) -> Result<Connection> {
     let c = personal_jobs::open(root).map_err(storage)?;
     c.execute_batch("PRAGMA synchronous=FULL;
       CREATE TABLE IF NOT EXISTS missions_v1(id TEXT PRIMARY KEY,revision TEXT NOT NULL,updated INTEGER NOT NULL,
-        body TEXT NOT NULL CHECK(length(CAST(body AS BLOB))<=1200000));").map_err(storage)?;
+        body TEXT NOT NULL CHECK(length(CAST(body AS BLOB))<=1200000));
+      CREATE TABLE IF NOT EXISTS mission_baselines_v1(
+        id TEXT PRIMARY KEY REFERENCES missions_v1(id) ON DELETE CASCADE,
+        body TEXT NOT NULL CHECK(length(CAST(body AS BLOB))<=1200000)) WITHOUT ROWID;
+      CREATE TRIGGER IF NOT EXISTS forget_mission_baseline AFTER DELETE ON missions_v1
+        BEGIN DELETE FROM mission_baselines_v1 WHERE id=OLD.id; END;").map_err(storage)?;
     Ok(c)
 }
 pub(super) fn read(c: &Connection, id: &str) -> Result<Mission> {

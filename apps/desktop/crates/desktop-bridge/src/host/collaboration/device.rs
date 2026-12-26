@@ -65,7 +65,7 @@ pub(crate) struct Link {
 
 // Called first on an in-memory copy and then on the exact reviewed revision
 // in the same SQLite transaction as owned_tasks. No partial reservation.
-fn simulate(m: &mut Mission, now: i64) -> Result<(Work, String)> {
+pub(super) fn simulate(m: &mut Mission, now: i64) -> Result<(Work, String)> {
     peer(m).ok_or_else(conflict)?;
     let work = reserve(m, false, now)?.ok_or_else(|| failure("MISSION_DEVICE_LIMIT"))?;
     let message = format!("{}\n{}", work.system, work.prompt);

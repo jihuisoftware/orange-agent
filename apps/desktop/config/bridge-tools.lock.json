@@ -625,11 +625,15 @@
         "MissionOption",
         "MissionField",
         "MissionResolution",
+        "MissionBaseline",
         "Mission",
         "MissionSummary"
       ],
       "functions": [
         "createMission",
+        "reviseMissionBranch",
+        "readMissionBaseline",
+        "restoreMissionReview",
         "missionMergeFields",
         "previewMissionMerge",
         "acceptMissionMerge",

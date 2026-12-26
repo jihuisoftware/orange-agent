@@ -72,6 +72,15 @@ pub struct MissionResolution {
     pub output: String,
     pub digest: String,
 }
+/// Only the host can load this prior review. No instruction or result from it
+/// is implicitly added to another role's model input.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MissionBaseline {
+    pub slot: String,
+    pub revision: String,
+    pub digest: String,
+}
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Mission {
@@ -93,6 +102,8 @@ pub struct Mission {
     pub merge_conflicts: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolution: Option<MissionResolution>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline: Option<MissionBaseline>,
     pub spent: u32,
 }
 #[derive(Debug, Clone)]
@@ -116,6 +127,33 @@ pub struct MissionSummary {
 }
 pub async fn create_mission(handle: String, plan: MissionPlan) -> Result<Mission, BridgeError> {
     engine::create(handle, plan).await
+}
+/// Without a proof return an in-memory proposal only. A matching approval
+/// saves it paused, retaining the current deadline and original reservations.
+pub async fn revise_mission_branch(
+    handle: String,
+    id: String,
+    revision: String,
+    slot: String,
+    instruction: String,
+    approval: Option<String>,
+) -> Result<Mission, BridgeError> {
+    engine::revise::branch(handle, id, revision, slot, instruction, approval).await
+}
+pub async fn read_mission_baseline(
+    handle: String,
+    id: String,
+    revision: String,
+) -> Result<Mission, BridgeError> {
+    engine::revise::prior(handle, id, revision).await
+}
+pub async fn restore_mission_review(
+    handle: String,
+    id: String,
+    revision: String,
+    baseline_digest: String,
+) -> Result<Mission, BridgeError> {
+    engine::revise::restore(handle, id, revision, baseline_digest).await
 }
 pub async fn mission_merge_fields(
     handle: String,
