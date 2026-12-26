@@ -2,6 +2,7 @@
 """Private development DMG: one sandboxed app plus a separately authorized project runner."""
 import argparse
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -116,10 +117,21 @@ def service_programs(dest,desk):
                 supervisor=digest(helpers/"orange-model-host"),backend=digest(helpers/"llama-server"))
 
 
-def service_kit(dest,desk,tree,clean):
+def service_kit(dest,desk,tree,clean,previous=None):
     # An optional foreground command, never installed or launched by the app.
     dest.mkdir()
     programs=service_programs(dest,desk)
+    binary=dest/"orange-agentd"
+    copy(tree/"services/orange-agentd/README.md",dest/"README.md")
+    if previous:
+        service=previous["service"]
+        require(programs==service["programs"] and service["protocol"]==1 and
+                service["installed"] is False,"Background service inputs changed")
+        binary.write_bytes(previous["daemon"])
+        binary.chmod(0o755)
+        verify_service(dest,service)
+        require(binary_info(binary)==service["binary"],"Unexpected background service binary")
+        return service
     target=WORK/"daemon-target"
     cargo=Path(output("rustup","which","--toolchain","1.98.1","cargo"))
     env=dict(clean,PATH=str(cargo.parent)+":"+clean["PATH"],CARGO_TARGET_DIR=str(target),
@@ -130,10 +142,8 @@ def service_kit(dest,desk,tree,clean):
     bind_sources(env,cargo,tree,"/orange-agent",external_target=target)
     run(cargo,"build","--manifest-path",tree/"Cargo.toml","-p","orange-agentd","--release",
         "--locked","--offline","--target","aarch64-apple-darwin",env=env,cwd=tree,timeout=1800)
-    binary=dest/"orange-agentd"
     copy(target/"aarch64-apple-darwin/release"/binary.name,binary)
     reject_private_paths(binary.read_bytes(),tree,target,cargo.parent.parent)
-    copy(tree/"services/orange-agentd/README.md",dest/"README.md")
     binary.chmod(0o755)
     run("codesign","--force","--sign","-","--timestamp=none","--identifier","dev.orangeagent.agentd",binary)
     run("codesign","--verify","--strict",binary)
@@ -151,12 +161,12 @@ def verify_service(folder,service):
         require(digest(folder/"Contents"/relative)==service["programs"][key],"Image changed "+key)
 
 
-def project_kit(dest,desk,tree,epoch):
+def project_kit(dest,desk,tree,epoch,previous=None):
     # The external runner retains a separate user-granted directory boundary.
     # The UI cannot use its own sandbox access as a runner pairing.
     release=runpy.run_path(str(desk/"scripts/package-project-runner.py"))
     engine=distribution_backend(desk)
-    binary=release["build"](tree,epoch,distribution=True)
+    binary=previous["runner"] if previous else release["build"](tree,epoch,distribution=True)
     require(digest(engine).encode() in binary,"Project runner and inference backend pins differ")
     dest.mkdir()
     (dest/"bin").mkdir()
@@ -209,7 +219,10 @@ def project_kit(dest,desk,tree,epoch):
     atomic(dest/"licenses/inventory.json",dict(packages=inventory,development_only=True))
     names=["orange-project","bin/llama-server"]+["archives/"+p.name for p in (dest/"archives").iterdir()]
     (dest/"PROGRAMS.sha256").write_text("".join(f"{digest(dest/n)}  {n}\n" for n in sorted(names)))
-    return {"OrangeProjectManifest":digest(dest/"PROGRAMS.sha256"),"OrangeProjectLauncher":digest(dest/"Orange-Project.command")}
+    pins={"OrangeProjectManifest":digest(dest/"PROGRAMS.sha256"),"OrangeProjectLauncher":digest(dest/"Orange-Project.command")}
+    if previous:
+        require(pins==previous["project"],"Rebuilt runner manifest differs from the pinned image")
+    return pins
 
 
 def probe(app, helper_digest, project_pins, dev):
@@ -230,7 +243,59 @@ def probe(app, helper_digest, project_pins, dev):
     return dict(report,engine_profile=match[1])
 
 
-def make():
+def check_ui_delta(source,commit):
+    """Only the Mac client, packaging wrapper, docs and checks may have changed."""
+    require(bool(re.fullmatch(r"[0-9a-f]{40}",source)),"Invalid native source")
+    run("git","merge-base","--is-ancestor",source,commit,cwd=ROOT)
+    names=subprocess.check_output(["git","diff","--no-renames","--name-only","-z",source,commit],cwd=ROOT)
+    for raw in names.split(b"\0"):
+        if not raw:
+            continue
+        path=raw.decode("utf-8")
+        require(path=="scripts/package_personal_mac.py" or re.fullmatch(
+            r"apps/desktop/(?:docs/.+\.md|scripts/check-[\w-]+\.(?:py|swift)|apps/desktop/"
+            r"(?:(?:lib|test|acceptance)/.+\.dart|macos/Runner/\w+\.swift|pubspec\.yaml))",
+            path),"Native reuse refused for "+path)
+
+
+def prior_programs(pin,commit,platform,scratch):
+    # A caller pins the trusted local receipt, never a mutable "latest" image.
+    # Read two executables only. Rebuild helpers, licenses and manifests, and
+    # compare all program pins again before allowing the new app to use them.
+    require(bool(re.fullmatch(r"[0-9a-f]{64}",pin)),"Expected the prior receipt SHA-256")
+    candidates=[p for p in OUT.glob("Orange-Agent-0.6.0-*-macOS-arm64-*.json")
+                if not p.is_symlink() and p.is_file() and digest(p)==pin]
+    require(len(candidates)==1,"Expected one pinned development receipt")
+    receipt=candidates[0]
+    payload=receipt.read_bytes()
+    require(hashlib.sha256(payload).hexdigest()==pin,"Prior receipt changed")
+    old=json.loads(payload)
+    require(old["development_only"] is True and old["weights_included"] is False and
+            old["platform"]==platform,"Prior personal kit is incompatible")
+    check_ui_delta(old["commit"],commit)
+    image=receipt.with_suffix(".dmg")
+    require(not image.is_symlink() and digest(image)==old["sha256"],"Prior image digest changed")
+    mount=scratch/"prior"
+    mount.mkdir()
+    run("hdiutil","attach","-quiet","-readonly","-nobrowse","-noautoopen","-mountpoint",mount,image,timeout=90)
+    try:
+        project=mount/"Orange-Project"
+        service=mount/"Orange-Service"
+        runner=project/"orange-project"
+        daemon=service/"orange-agentd"
+        require(all(p.resolve()==p and p.is_file() for p in (runner,daemon)),"Linked prior tool")
+        require(digest(project/"PROGRAMS.sha256")==old["project"]["OrangeProjectManifest"] and
+                digest(daemon)==old["service"]["sha256"],"Prior native programs changed")
+        for p in (runner,daemon):
+            run("codesign","--verify","--strict",p)
+            reject_private_paths(p.read_bytes(),ROOT)
+        return dict(runner=runner.read_bytes(),daemon=daemon.read_bytes(),service=old["service"],
+                    project=old["project"],source=old["commit"])
+    finally:
+        run("hdiutil","detach",mount,timeout=90)
+
+
+def make(reuse=None):
     require(sys.platform=="darwin" and os.uname().machine=="arm64" and __debug__,"Requires Apple Silicon and Python assertions")
     commit=output("git","rev-parse","HEAD",cwd=ROOT)
     require(not output("git","status","--porcelain","--","apps/desktop","core","engines","dev","services/orange-agentd","scripts/engine.py","scripts/package_personal_mac.py","scripts/personal_platform.py",cwd=ROOT),"Commit and review inputs first")
@@ -268,12 +333,13 @@ def make():
         helper,notices,engine=signed_helper(scratch)
         (desk/".local/embedded-codex.sha256").write_text(engine["sha256"]+"\n")
         epoch=output("git","show","-s","--format=%ct",commit,cwd=ROOT)
-        project_pins=project_kit(volume/"Orange-Project",desk,tree,epoch)
+        previous=prior_programs(reuse,commit,platform,scratch) if reuse else None
+        project_pins=project_kit(volume/"Orange-Project",desk,tree,epoch,previous)
         env={k:v for k,v in os.environ.items() if not k.startswith(("ORANGE_","CODEX_"))}
         env.update(ORANGE_CODEX_BUILD_SHA256=engine["sha256"],SOURCE_DATE_EPOCH=epoch,
                    CARGO_BUILD_JOBS="2",CARGO_NET_OFFLINE="true",RUSTUP_TOOLCHAIN="1.98.1",FLUTTER_SUPPRESS_ANALYTICS="true")
         env.pop("CARGO_TARGET_DIR",None)
-        service=service_kit(volume/"Orange-Service",desk,tree,env)
+        service=service_kit(volume/"Orange-Service",desk,tree,env,previous)
         run(sys.executable,"-B",desk/"scripts/package-desktop-release.py","--build-checkout",
             env=env,cwd=desk,timeout=1800)
         product,=(desk/"apps/desktop/build/macos/Build/Products/Release").glob("*.app")
@@ -324,7 +390,8 @@ def make():
         image.rename(target)
         atomic(receipt,dict(commit=commit,version=version,sha256=digest(target),bytes=target.stat().st_size,
                engine=engine,project=project_pins,service=service,platform=platform,verification=report,development_only=True,
-               independent_clean_install=False,weights_included=False))
+               independent_clean_install=False,weights_included=False,
+               reused_native=dict(receipt=reuse,source=previous["source"]) if previous else None))
         print(target)
     except BaseException:
         print("Private build diagnostics retained at",scratch,file=sys.stderr)
@@ -335,7 +402,9 @@ def make():
 
 if __name__=="__main__":
     cli=argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--bind-platform",type=Path,help="Verify a local package-personal-service.py receipt and update the Worker pin before committing")
+    mode=cli.add_mutually_exclusive_group()
+    mode.add_argument("--bind-platform",type=Path,help="Verify a local package-personal-service.py receipt and update the Worker pin before committing")
+    mode.add_argument("--reuse-native-receipt",metavar="SHA256",help="For UI-only changes, pin a previous local receipt to reuse its verified daemon and project runner")
     args=cli.parse_args()
     os.umask(0o077)
     WORK.mkdir(exist_ok=True,parents=True)
@@ -345,4 +414,4 @@ if __name__=="__main__":
         if args.bind_platform:
             platform_kit.bind(args.bind_platform)
         else:
-            make()
+            make(args.reuse_native_receipt)
