@@ -80,14 +80,13 @@
 
 ## 本地验证
 
-在仓库根目录使用锁定的工具链和已有 0.5B CPU 测试模型。先执行 `./dev engine check codex`。下方桌面检查脚本使用已经通过检查的 CLI，不下载权重。切换共享 Runtime 版本后，如已准备的开发模型助手与新锁不匹配，请用原固定后端重新执行 `apps/desktop/scripts/prepare-model-bundle.py`。不要绕过指纹校验。
+在仓库根目录使用锁定的工具链，先按[引擎检查说明](../../../engines/codex/README.md#开发)完成 Ubuntu 9B 适配器检查。下方桌面检查脚本使用已经通过检查的 CLI，不下载权重。切换共享 Runtime 版本后，如已准备的开发模型助手与新锁不匹配，请用原固定后端重新执行 `apps/desktop/scripts/prepare-model-bundle.py`。不要绕过指纹校验。
 
 Apple Silicon 本机已验证 0.180.0 的独立构建、临时项目两进程恢复、运行中取消和隔离复测。当前使用 dev-small，开发程序约 1 GiB。链接器提示异常展开表较大，部分符号未能剥离。发布体积和分发签名仍需另行验证。
 
 ```sh
 engine_env="$(./dev engine env codex --offline)" && eval "$engine_env"
 cargo test --offline --locked -p orange-agent-adapter --lib
-python3.12 -IB scripts/check_agent_adapter.py
 cargo build --offline --locked -p orange-model-runtime --bin orange-model-host
 CARGO_TARGET_DIR="$PWD/apps/desktop/target" rustup run 1.98.1 cargo build --offline --locked -p orange-desktop-bridge
 python3.12 -B apps/desktop/scripts/check-chat.py --codex --runtime server/.local/model-runtime --model-host server/target/debug/orange-model-host
