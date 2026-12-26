@@ -257,7 +257,7 @@ class _BatchState extends State<ProjectBatch> with WidgetsBindingObserver {
       final file = snapshot.files.single;
       final old = saved?.steps[index].choice;
       final options = repairLines(file.text);
-      if (file.text.contains('return ')) {
+      if (RegExp(r'\breturn\s').hasMatch(file.text)) {
         final blocks = await codexReturnTargets(excerpt: file.text);
         if (!live(n)) return;
         options.addAll(blocks);
@@ -662,7 +662,7 @@ class _BatchState extends State<ProjectBatch> with WidgetsBindingObserver {
           ),
           if (!originals[i].contains('=>')) ...[
             SelectableText(originals[i]),
-            const Text('仅用等价的箭头形式提问。候选补丁只替换 return 后的表达式，保留函数体格式。'),
+            const Text('按等价的单行箭头函数提问。候选只替换 return 表达式，多行表达式会合为一行。'),
           ],
           TextFormField(
             key: ValueKey('batch-goal-$i'),

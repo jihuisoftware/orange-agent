@@ -119,69 +119,112 @@ pub(super) fn plan(files: &Files, objective: &str) -> Result<View> {
 // No strings, calls, imports, member access, assignment, comments or new
 // identifiers in automatically tested expressions. Other drafts stay manual.
 pub(super) fn bounded(before: &str, after: &str) -> bool {
-    let Some((_, params)) = before.split_once('(') else {
+    let Some((signature, _)) = before.split_once(')') else {
         return false;
     };
-    let Some((params, _)) = params.split_once(')') else {
+    let Some((_, params)) = signature.split_once('(') else {
         return false;
     };
-    let mut allowed = BTreeSet::from(["true", "false", "null"]);
-    for p in params.split(',') {
-        let mut parts = p.split_whitespace();
-        if !matches!(parts.next(), Some("int" | "num" | "bool" | "double")) {
-            return false;
-        }
-        let Some(param) = parts.next() else {
-            return false;
-        };
-        if parts.next().is_some()
-            || !param
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || c == b'_')
-        {
-            return false;
-        }
-        allowed.insert(param);
-    }
-    let Some((_, expr)) = after.split_once("=>") else {
+    let Some((head, expr)) = after.split_once("=>") else {
         return false;
     };
-    let Some(body) = expr.trim().strip_suffix(';') else {
-        return false;
-    };
-    if body.trim().is_empty()
-        || ["++", "--", "//", "/*", "*/", "=>"]
-            .iter()
-            .any(|s| body.contains(s))
+    if head.trim_end().strip_suffix(')') != Some(signature)
+        || after.len() > 512
+        || !safe_text(after)
     {
         return false;
     }
-    // A parameter name is an allowed operand, never an allowed callee.
-    // Reject postfix calls on parenthesized expressions as well.
-    let mut depth = 0usize;
-    let mut operand = false;
-    for c in body.chars().filter(|c| !c.is_whitespace()) {
-        match c {
-            '(' if operand => return false,
-            '(' => depth += 1,
-            ')' if depth == 0 => return false,
-            ')' => depth -= 1,
-            _ => (),
+    let mut allowed = BTreeSet::from(["true", "false", "null"]);
+    if !params.trim().is_empty() {
+        for p in params.split(',') {
+            let mut parts = p.split_whitespace();
+            if !matches!(parts.next(), Some("int" | "num" | "bool" | "double")) {
+                return false;
+            }
+            let Some(param) = parts.next() else {
+                return false;
+            };
+            if parts.next().is_some() || !block::ident(param) || !allowed.insert(param) {
+                return false;
+            }
         }
-        operand = c.is_ascii_alphanumeric() || matches!(c, '_' | ')') || (c == '!' && operand);
     }
-    if depth != 0 {
+    expr.trim()
+        .strip_suffix(';')
+        .is_some_and(|s| expression(s, &allowed))
+}
+
+// Recognize an operand followed by zero or more operator/operand pairs.
+// Parentheses can begin a group only where a value is expected. A colon
+// must close a conditional in the same group. The compiler checks types.
+fn expression(mut rest: &str, allowed: &BTreeSet<&str>) -> bool {
+    if !rest.is_ascii()
+        || ["++", "--", "//", "/*", "*/", "=>"]
+            .iter()
+            .any(|s| rest.contains(s))
+    {
         return false;
     }
-    let ops = "+-*/%~!?:<>|&^ ";
-    let reduced = body
-        .replace("==", " ")
-        .replace("!=", " ")
-        .replace(">=", " ")
-        .replace("<=", " ");
-    reduced
-        .split(|c| ops.contains(c))
-        .all(|s| s.is_empty() || allowed.contains(s) || s.bytes().all(|b| b.is_ascii_digit()))
+    let mut questions = vec![0usize];
+    let mut need_value = true;
+    loop {
+        rest = rest.trim_start_matches(' ');
+        let Some(&first) = rest.as_bytes().first() else {
+            return !need_value && questions == [0];
+        };
+        if need_value {
+            match first {
+                b'(' => questions.push(0),
+                b'-' | b'!' | b'~' => (),
+                b'0'..=b'9' => {
+                    rest = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+                    if let Some(fraction) = rest.strip_prefix('.') {
+                        rest = fraction.trim_start_matches(|c: char| c.is_ascii_digit());
+                        if rest == fraction {
+                            return false;
+                        }
+                    }
+                    need_value = false;
+                    continue;
+                }
+                _ => {
+                    let end = rest
+                        .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                        .unwrap_or(rest.len());
+                    if end == 0 || !allowed.contains(&rest[..end]) {
+                        return false;
+                    }
+                    rest = &rest[end..];
+                    need_value = false;
+                    continue;
+                }
+            }
+            rest = &rest[1..];
+        } else if first == b')' {
+            if questions.len() == 1 || questions.pop() != Some(0) {
+                return false;
+            }
+            rest = &rest[1..];
+        } else {
+            let Some(op) = [
+                ">>>", "<<", ">>", "~/", "==", "!=", ">=", "<=", "&&", "||", "??", "+", "-", "*",
+                "/", "%", "<", ">", "|", "&", "^", "?", ":",
+            ]
+            .into_iter()
+            .find(|op| rest.starts_with(op)) else {
+                return false;
+            };
+            let level = questions.len() - 1;
+            match op {
+                "?" => questions[level] += 1,
+                ":" if questions[level] > 0 => questions[level] -= 1,
+                ":" => return false,
+                _ => (),
+            }
+            rest = &rest[op.len()..];
+            need_value = true;
+        }
+    }
 }
 
 pub(super) fn automated(view: &View) -> Result<()> {
@@ -393,20 +436,58 @@ mod tests {
     #[test]
     fn automatic_execution_is_expression_only() {
         let before = "int value(int a, int b) => a - b;";
-        for body in ["a + b", "a > b ? a : b", "a == b ? 0 : 1"] {
+        for body in [
+            "a + b",
+            "a > b ? a : b",
+            "a == b ? 0 : 1",
+            "(a + b) ~/ 2",
+            "(a > b && b != 0) ? (a - b) : -(b + 1)",
+            "a == 0 ? 0 : (b < 0 ? -b : b)",
+            "a * (b + (3 - a))",
+        ] {
             assert!(bounded(
                 before,
                 &format!("int value(int a, int b) => {body};")
             ));
         }
         for body in [
-            "run()", "a++", "a = 2", "newValue", "a.call()", "a; x", "a /* b", "'a'", "exit(0)",
+            "run()",
+            "a++",
+            "a = 2",
+            "newValue",
+            "a.call()",
+            "a; x",
+            "a /* b",
+            "'a'",
+            "exit(0)",
+            "a(b)",
+            "(a)(b)",
+            "a! (b)",
+            "(a + b)()",
+            "a ( b )",
+            "a + ()",
+            "a ? (b : a)",
+            "a : b",
+            "a ? b",
+            "a +",
+            "(a +) b",
+            "a b",
+            "a &&= b",
+            "a - (b",
+            "1.0.toInt()",
+            "1..2",
         ] {
             assert!(!bounded(
                 before,
                 &format!("int value(int a, int b) => {body};")
             ));
         }
+        assert!(!bounded(before, "int other(int a, int b) => a + b;"));
+        assert!(bounded(
+            "double cost(double a) => a;",
+            "double cost(double a) => (a * 0.25) + 1.75;"
+        ));
+        assert!(bounded("int count() => 1;", "int count() => 2;"));
     }
     #[test]
     fn preview_follows_actual_calls_and_stops_on_ambiguity() {

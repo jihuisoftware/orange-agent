@@ -11,7 +11,13 @@ pub(super) struct Block<'a> {
 }
 impl Block<'_> {
     fn arrow(&self) -> String {
-        format!("{} => {};", self.signature, self.value)
+        let value = self
+            .value
+            .lines()
+            .map(str::trim)
+            .collect::<Vec<_>>()
+            .join(" ");
+        format!("{} => {value};", self.signature)
     }
     pub(super) fn replace(&self, expr: &str) -> Option<String> {
         let body = expr.trim().strip_suffix(';')?.trim();
@@ -22,7 +28,7 @@ impl Block<'_> {
     }
 }
 
-fn ident(v: &str) -> bool {
+pub(super) fn ident(v: &str) -> bool {
     v.as_bytes()
         .first()
         .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_')
@@ -42,23 +48,29 @@ pub(super) fn parse(source: &str) -> Option<Block<'_>> {
     let signature = header.trim_end();
     let (head, params) = signature.strip_suffix(')')?.split_once('(')?;
     let (kind, name) = head.split_once(' ')?;
-    if !matches!(kind, "bool" | "int" | "num" | "double")
+    if !safe_text(signature)
+        || !matches!(kind, "bool" | "int" | "num" | "double")
         || !ident(name)
-        || params.split(',').any(|p| {
-            !p.trim()
-                .split_once(' ')
-                .is_some_and(|(t, n)| matches!(t, "bool" | "int" | "num" | "double") && ident(n))
-        })
+        || (!params.trim().is_empty()
+            && params.split(',').any(|p| {
+                !p.trim().split_once(' ').is_some_and(|(t, n)| {
+                    matches!(t, "bool" | "int" | "num" | "double") && ident(n)
+                })
+            }))
     {
         return None;
     }
-    let remainder = rest.trim_start().strip_prefix("return ")?.trim_start();
+    let returned = rest.trim_start().strip_prefix("return")?;
+    if !returned.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let remainder = returned.trim_start();
     let value = remainder
         .strip_suffix('}')?
         .trim_end()
         .strip_suffix(';')?
         .trim_end();
-    if value.is_empty() || value.contains(['\n', '\r', ';', '{', '}']) {
+    if value.is_empty() || value.contains([';', '{', '}']) {
         return None;
     }
     let prefix = &source[..source.len() - remainder.len()];
@@ -99,14 +111,15 @@ pub(super) fn targets(file: &str) -> Vec<&str> {
             continue;
         }
         let mut len = first.len();
-        if first.trim_end().ends_with('{') {
-            let (Some(body), Some(end)) = (lines.next(), lines.next()) else {
-                continue;
-            };
-            if !body.trim_start().starts_with("return ") || end.trim() != "}" {
-                continue;
+        if !first.contains('}') {
+            // The first closing brace is the only possible end. Parsing
+            // below excludes nested blocks, extra statements and comments.
+            for line in lines {
+                len += line.len();
+                if line.contains('}') || len > 258 || at + len > 1802 {
+                    break;
+                }
             }
-            len += body.len() + end.len();
         }
         let snippet = file[at..at + len].trim_end();
         let text = snippet.trim_start();

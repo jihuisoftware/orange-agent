@@ -724,6 +724,54 @@ mod tests {
         Batch::new("binding".into(), "model".into(), &choices, &files).expect("plan")
     }
     #[test]
+    fn wrapped_expressions_preserve_the_reviewed_function_and_survive_reopen() {
+        let signature = "double average(double x, double y)";
+        let original = format!("{signature} {{\r\n  return\r\n    (x -\r\n      y) / 2.0;\r\n}}");
+        let path = "lib/average.dart";
+        let source = format!("// Visible declaration\r\n{original}\r\n");
+        assert_eq!(return_targets(&source), [original.as_str()]);
+        assert_eq!(
+            block::canonical(&original),
+            format!("{signature} => (x - y) / 2.0;")
+        );
+        let files = Files::from([(path.to_owned(), source)]);
+        let mut batch = Batch::new(
+            "bound".into(),
+            "model".into(),
+            &[Choice {
+                path: path.into(),
+                sha256: digest(&files[path]),
+                before: original.clone(),
+                goal: "average".into(),
+            }],
+            &files,
+        )
+        .unwrap();
+        batch.reserve(0, "step", None, false).unwrap();
+        let output = format!("{signature} => (x + y) * 0.5;");
+        batch.steps[0].phase = Phase::Proposed(suffix(&original, &output).unwrap());
+        let reopened: Batch = serde_json::from_slice(&serde_json::to_vec(&batch).unwrap()).unwrap();
+        let draft = reopened.view("rev".into(), &files, true).unwrap();
+        agent::automated(&draft).unwrap();
+        assert_eq!(
+            draft.steps[0].candidate,
+            Some(format!(
+                "{signature} {{\r\n  return\r\n    (x + y) * 0.5;\r\n}}"
+            ))
+        );
+        for bad in [
+            "x;\n return y",
+            "x +\n (y)(x)",
+            "x // comment\n + y",
+            "x /*\n*/ + y",
+            "x.y",
+            "((x)",
+        ] {
+            assert!(return_targets(&format!("{signature} {{\n  return {bad};\n}}")).is_empty());
+        }
+    }
+
+    #[test]
     fn reviewed_blocks_survive_checkpoint_and_only_change_the_return_value() {
         let declaration = "int total(int a, int b) {\r\n    return a - b;\r\n  }";
         let source = format!("class Calculator {{\r\n  {declaration}\r\n}}\r\n");
