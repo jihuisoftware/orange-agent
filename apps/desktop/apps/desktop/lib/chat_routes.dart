@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'studio_routing.dart';
+
 import 'chat_gateway.dart';
 import 'src/rust/api/gateway.dart';
 import 'src/rust/api/host.dart' show BridgeError;
@@ -238,6 +240,10 @@ class _LocalServiceState extends State<LocalServiceDialog>
     if (locked || route == null) return;
     final api = widget.api;
     final text = question.text.trim();
+    if (ModelNeed.requiresLocal(text)) {
+      setState(() => notice = ModelNeed.privateNotice);
+      return;
+    }
     if (limit > route.maxOutput ||
         limit >= (route.contextTokens ?? 0x7fffffff)) {
       setState(() => notice = '输出上限超过该模型可用范围，请调低后再预览。');

@@ -31,6 +31,7 @@ import 'vision_dialog.dart';
 import 'studio_markdown.dart';
 import 'research/desk.dart';
 import 'studio_model_picker.dart';
+import 'studio_routing.dart';
 import 'studio_queue.dart';
 import 'session_lesson.dart';
 import 'personal_inference.dart';
@@ -175,6 +176,7 @@ class StudioPanelState extends State<StudioPanel> {
       return;
     }
     final text = draft.text;
+    if (blockPrivateTransfer(text)) return;
     final target = remote;
     final local = target == null ? connection?.modelId : null;
     final prefs = _preferences;
@@ -684,6 +686,29 @@ class StudioPanelState extends State<StudioPanel> {
     );
   }
 
+  ModelNeed modelNeed(String text) {
+    try {
+      final plan = choices.plan(turns, text);
+      return ModelNeed.fromTurn(
+        text,
+        turns,
+        plan.selection,
+        plan.bytes,
+        plan.valid,
+      );
+    } on FormatException {
+      return const ModelNeed(valid: false, localOnly: true);
+    }
+  }
+
+  bool blockPrivateTransfer(String text) {
+    if (remote == null || !modelNeed(text).localOnly) return false;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('内容包含仅本机标记或疑似凭据，尚未发送。请选本机模型或移除敏感内容及相关历史。')),
+    );
+    return true;
+  }
+
   Future<void> chooseModel() async {
     if (c.busy ||
         c.hidden ||
@@ -698,6 +723,7 @@ class StudioPanelState extends State<StudioPanel> {
     final choice = await showDialog<Object>(
       context: context,
       builder: (_) => StudioModelPicker(
+        need: modelNeed(draft.text),
         selected: before,
         projectName: activeProject?.locked == false
             ? activeProject?.title
@@ -1097,6 +1123,7 @@ class StudioPanelState extends State<StudioPanel> {
       return;
     }
     if (_dispatching) return;
+    if (blockPrivateTransfer(before)) return;
     if (lookup == null && !choices.plan(turns, before).valid) {
       setState(() => choosing = true);
       return;

@@ -1,0 +1,154 @@
+import 'owned_model.dart';
+import 'src/rust/api/owned_node.dart';
+import 'src/rust/api/studio.dart';
+
+/// Advice only. No HTTP client, order, API key, prompt, or fallback executor
+/// is part of a routing decision. Only a fresh native snapshot is eligible.
+enum RoutePreference {
+  task('按任务推荐'),
+  local('优先本机'),
+  quality('优先较大模型'),
+  latency('优先低延迟');
+
+  const RoutePreference(this.title);
+  final String title;
+}
+
+enum TextTask { simple, coding, reasoning }
+
+class ModelNeed {
+  const ModelNeed({
+    this.task = TextTask.simple,
+    this.localOnly = false,
+    this.bytes = 0,
+    this.output = 256,
+    this.valid = true,
+  });
+
+  final TextTask task;
+  final bool localOnly, valid;
+  final int bytes, output;
+
+  // Explicit local-only marker and common credential assignments. This is
+  // a guard against accidental sharing, not a general secret detector.
+  static final _private = RegExp(
+    r'^\s*\[(?:仅本机|local-only)\]|-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----|(?:api[_-]?key|password|access[_-]?token|密码|密钥)\s*[:=：]\s*\S+|authorization\s*:\s*bearer\s+\S+',
+    caseSensitive: false,
+    multiLine: true,
+  );
+  static bool requiresLocal(String text) => _private.hasMatch(text);
+  static const privateNotice = '仅本机标记或疑似凭据，请使用内置本机模型或移除敏感内容。';
+
+  static final _code = RegExp(
+    r'```|编程|代码|单元测试|调试|编译|修复.*错误|\b(?:rust|python|typescript|flutter|debug|cargo|refactor|stacktrace)\b',
+    caseSensitive: false,
+  );
+  static final _complex = RegExp(
+    r'推理|论证|架构|仔细分析|详细比较|逐步|\b(?:analyze|architecture|reasoning|compare)\b',
+    caseSensitive: false,
+  );
+
+  factory ModelNeed.fromTurn(
+    String text,
+    List<StudioTurn> turns,
+    StudioContext selection,
+    int bytes,
+    bool valid,
+  ) {
+    final localOnly =
+        requiresLocal(text) ||
+        selection.ordinals.any(
+          (n) =>
+              n < 1 ||
+              n > turns.length ||
+              requiresLocal(turns[n - 1].question) ||
+              requiresLocal(turns[n - 1].answer),
+        );
+    return ModelNeed(
+      task: _code.hasMatch(text)
+          ? TextTask.coding
+          : (_complex.hasMatch(text) || bytes >= 1500
+                ? TextTask.reasoning
+                : TextTask.simple),
+      localOnly: localOnly,
+      bytes: bytes,
+      output: selection.outputLimit,
+      valid: valid,
+    );
+  }
+
+  bool fits(StudioModelOption option) =>
+      valid &&
+      bytes >= 0 &&
+      bytes <= 3000 &&
+      output > 0 &&
+      option.contextTokens >= bytes + output + 64;
+
+  /// Byte count is a conservative hint. The model host checks exact capacity.
+  StudioModelOption? suggest(
+    Iterable<StudioModelOption> options,
+    RoutePreference preference,
+    OwnedDevice? preferred,
+  ) {
+    final usable = options.where((entry) {
+      if (entry.availability != 'idle' || !fits(entry)) return false;
+      final d = entry.device;
+      if (d == null) return entry.localModelId?.isNotEmpty == true;
+      if (localOnly ||
+          d.state != 'ready' ||
+          d.modelSha256 != entry.modelSha256) {
+        return false;
+      }
+      if (entry.modelSha256 == LocalWeights.nine &&
+          (entry.freeMib ?? 0) < 10500) {
+        return false;
+      }
+      return const {
+        LocalWeights.small,
+        LocalWeights.nine,
+        LocalWeights.large,
+      }.contains(entry.modelSha256);
+    }).toList();
+    if (usable.isEmpty) return null;
+    if (preference == RoutePreference.task && preferred != null && !localOnly) {
+      final pinned = usable.where((v) => v.device == preferred).firstOrNull;
+      if (pinned != null) return pinned;
+    }
+    int tier(StudioModelOption v) {
+      if (localOnly) return 0;
+      if (preference == RoutePreference.local ||
+          preference == RoutePreference.latency ||
+          (preference == RoutePreference.task && task == TextTask.simple)) {
+        return v.device == null ? 0 : 1;
+      }
+      if (preference == RoutePreference.task &&
+          task == TextTask.coding &&
+          v.device == null &&
+          v.modelSha256 == LocalWeights.coder) {
+        return 0;
+      }
+      return switch (v.modelSha256) {
+        LocalWeights.large => 1,
+        LocalWeights.nine => 2,
+        _ => v.device == null ? 3 : 4,
+      };
+    }
+
+    usable.sort((a, b) {
+      final weight = tier(a).compareTo(tier(b));
+      if (weight != 0) return weight;
+      if (preference != RoutePreference.latency) {
+        final native = b.recommended == a.recommended
+            ? 0
+            : (a.recommended ? -1 : 1);
+        if (native != 0) return native;
+      }
+      final speed = (a.latencyMs ?? 0x7fffffff).compareTo(
+        b.latencyMs ?? 0x7fffffff,
+      );
+      if (speed != 0) return speed;
+      return (a.device?.peer ?? '').compareTo(b.device?.peer ?? '');
+    });
+    return usable.first;
+  }
+}

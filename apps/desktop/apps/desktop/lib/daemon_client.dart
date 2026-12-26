@@ -5,6 +5,8 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'studio_routing.dart';
+
 import 'src/rust/api/host.dart';
 import 'owned_model.dart';
 
@@ -264,6 +266,12 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
 
   Future<void> act(Map<String, Object?> cmd) async {
     if (!mounted || !visible || busy || instance == null) return;
+    if (cmd['op'] == 'preview' &&
+        target?.startsWith('local-') != true &&
+        ModelNeed.requiresLocal(draft.text)) {
+      setState(() => notice = ModelNeed.privateNotice);
+      return;
+    }
     if (pending != null && const {'confirm', 'preview'}.contains(cmd['op'])) {
       return;
     }

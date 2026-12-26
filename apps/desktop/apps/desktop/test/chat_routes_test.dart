@@ -191,6 +191,14 @@ void main() {
       expect(find.textContaining('上下文 4096 tokens'), findsOneWidget);
       await t.enterText(
         find.byKey(const ValueKey('service-question')),
+        '[仅本机] 示例',
+      );
+      await tap(t, find.text('预览发送内容'));
+      expect(find.textContaining('仅本机标记'), findsOneWidget);
+      expect(find.text('仅批准本次发送'), findsNothing);
+      expect(api.posts, 0);
+      await t.enterText(
+        find.byKey(const ValueKey('service-question')),
         'approved text',
       );
       await tap(t, find.text('预览发送内容'));

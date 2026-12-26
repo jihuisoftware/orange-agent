@@ -1,4 +1,8 @@
 import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:orange_desktop/owned_model.dart';
+import 'package:orange_desktop/studio_routing.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,6 +21,8 @@ const local = StudioModelOption(
 );
 StudioModelOption paired(
   String peer, {
+  String digest = LocalWeights.small,
+  int latency = 23,
   String state = 'idle',
   String backend = 'cpu-llama.cpp',
   int context = 4096,
@@ -27,7 +33,7 @@ StudioModelOption paired(
   contextTokens: context,
   availability: state,
   recommended: recommended,
-  latencyMs: 23,
+  latencyMs: latency,
   freeMib: freeMib,
   device: OwnedDevice(
     peer: peer,
@@ -44,6 +50,7 @@ Future<void> open(
   StudioDirectoryLoader load,
   ValueChanged<Object?> capture, {
   bool waitForCatalog = true,
+  ModelNeed need = const ModelNeed(),
   OwnedDevice? preferred,
 }) async {
   await t.pumpWidget(
@@ -55,6 +62,7 @@ Future<void> open(
               await showDialog<Object>(
                 context: context,
                 builder: (_) => StudioModelPicker(
+                  need: need,
                   localName: '通用 0.5B',
                   selected: null,
                   projectName: 'sample',
@@ -83,6 +91,91 @@ Future<void> open(
 }
 
 void main() {
+  ModelNeed forText(String text, {bool history = false}) => ModelNeed.fromTurn(
+    text,
+    [const StudioTurn(question: '[仅本机] 这段不外发', answer: 'ok')],
+    StudioContext(
+      ordinals: Uint32List.fromList(history ? [1] : []),
+      protocol: 'chat_completions',
+      outputLimit: 256,
+    ),
+    100,
+    true,
+  );
+  test(
+    'routing accounts for the user pin, task, load, context and latency',
+    () {
+      final gpu = paired(
+        'gpu',
+        digest: LocalWeights.nine,
+        backend: 'nvidia-llama.cpp',
+        freeMib: 11500,
+      );
+      final limited = paired(
+        'small-gpu',
+        digest: LocalWeights.nine,
+        freeMib: 4096,
+      );
+      final short = paired('short', context: 256);
+      const coder = StudioModelOption(
+        localModelId: 'code',
+        modelSha256: LocalWeights.coder,
+        contextTokens: 4096,
+        availability: 'idle',
+        recommended: false,
+      );
+      final items = [short, limited, local, gpu];
+      final normal = forText('你好');
+      expect(normal.suggest(items, RoutePreference.task, null), local);
+      expect(normal.suggest(items, RoutePreference.task, gpu.device), gpu);
+      expect(normal.suggest(items, RoutePreference.quality, null), gpu);
+      expect(forText('分析系统架构').suggest(items, RoutePreference.task, null), gpu);
+      expect(
+        forText('分析系统架构').suggest(items, RoutePreference.local, null),
+        local,
+      );
+      expect(
+        forText('修复单元测试').suggest([gpu, coder], RoutePreference.task, null),
+        coder,
+      );
+      expect(
+        normal.suggest([short, limited], RoutePreference.quality, null),
+        isNull,
+      );
+      final fast = paired('fast', latency: 2);
+      expect(normal.suggest([gpu, fast], RoutePreference.latency, null), fast);
+      for (final need in [
+        forText('密码：测试内容'),
+        forText('answer', history: true),
+        forText('[local-only] code'),
+      ]) {
+        expect(need.suggest(items, RoutePreference.quality, gpu.device), local);
+        expect(need.suggest([gpu], RoutePreference.task, gpu.device), isNull);
+      }
+    },
+  );
+  testWidgets(
+    'local-only drafts do not probe other devices or offer paid routes',
+    (t) async {
+      final reads = <bool>[];
+      await open(
+        t,
+        (include) async {
+          reads.add(include);
+          return [local, paired('unexpected')];
+        },
+        (_) {},
+        need: forText('[仅本机] 草稿'),
+      );
+      expect(reads, [false]);
+      expect(key('studio-owned-scope'), findsNothing);
+      expect(key('studio-public-models'), findsNothing);
+      expect(key('model-center'), findsNothing);
+      expect(find.textContaining('其他设备'), findsNothing);
+      expect(key('studio-local-model'), findsOneWidget);
+    },
+  );
+
   testWidgets(
     'public orders require a separate action after loading paired devices',
     (t) async {

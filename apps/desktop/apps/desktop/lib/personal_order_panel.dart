@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'studio_routing.dart';
+
 import 'personal_identity.dart';
 import 'personal_inference.dart';
 import 'ledger_amount.dart';
@@ -1413,6 +1415,14 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       return;
     }
     if (!_current(epoch) || !_draftIsCurrent()) return;
+    if (ModelNeed.requiresLocal(_prompt.text) ||
+        ModelNeed.requiresLocal(prompt)) {
+      setState(() {
+        _busy = false;
+        _notice = ModelNeed.privateNotice;
+      });
+      return;
+    }
     if (utf8.encode(prompt).length > (_codex ? 8192 : 65536)) {
       setState(() {
         _busy = false;

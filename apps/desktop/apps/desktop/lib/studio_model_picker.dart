@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'owned_model.dart';
+import 'studio_routing.dart';
 import 'src/rust/api/owned_node.dart';
 import 'src/rust/api/studio.dart';
 
@@ -33,10 +34,12 @@ class StudioModelPicker extends StatefulWidget {
     required this.localSettings,
     required this.localCompatible,
     this.sharedTasks = false,
+    this.need = const ModelNeed(),
     this.projectName,
     this.preferred,
     super.key,
   });
+  final ModelNeed need;
   final StudioDirectoryLoader load;
   final OwnedDevice? selected;
   final String? projectName;
@@ -49,7 +52,8 @@ class StudioModelPicker extends StatefulWidget {
 }
 
 class _PickerState extends State<StudioModelPicker> {
-  bool owned = true;
+  late bool owned = !widget.need.localOnly;
+  RoutePreference preference = RoutePreference.task;
   late Future<List<StudioModelOption>> request = widget.load(owned);
 
   void reload(bool includeOwned) {
@@ -101,6 +105,7 @@ class _PickerState extends State<StudioModelPicker> {
       if (!nested) place(option),
       status(option),
       if (free != null) '空闲显存 $free MiB',
+      '上下文 ${option.contextTokens} tokens',
     ].join(' · ');
     final pinned = d != null && d == widget.preferred;
     return ListTile(
@@ -142,19 +147,16 @@ class _PickerState extends State<StudioModelPicker> {
               e.device == null ? widget.localCompatible : owned && !localOnly,
         )
         .toList();
-    final pinned = visible
-        .where(
-          (e) =>
-              e.device != null &&
-              e.device == widget.preferred &&
-              e.availability == 'idle',
-        )
-        .firstOrNull;
-    final best =
-        pinned ??
-        visible
-            .where((e) => e.recommended && e.availability == 'idle')
-            .firstOrNull;
+    final best = widget.need.suggest(visible, preference, widget.preferred);
+    final pinned = best?.device != null && best?.device == widget.preferred;
+    final reason = switch (preference) {
+      RoutePreference.task => switch (widget.need.task) {
+        TextTask.coding => '代码任务',
+        TextTask.reasoning => '分析任务',
+        TextTask.simple => '日常问答',
+      },
+      _ => preference.title,
+    };
     final groups = <(String, int), List<StudioModelOption>>{};
     for (final entry in visible) {
       (groups[(entry.modelSha256, entry.contextTokens)] ??= []).add(entry);
@@ -173,7 +175,7 @@ class _PickerState extends State<StudioModelPicker> {
             title: Text(
               best == null
                   ? '暂无可推荐的模型'
-                  : '${pinned == null ? "推荐" : "项目首选"} · ${name(best)}',
+                  : '${pinned ? "项目首选" : "推荐"} · ${name(best)}',
             ),
             subtitle: Text(
               best == null
@@ -181,8 +183,8 @@ class _PickerState extends State<StudioModelPicker> {
                         ? '请启动本机模型或检查设备状态'
                         : '可启动本机模型，或查看已配对设备'
                   : best.device == null
-                  ? '优先在本机处理 · 不计费'
-                  : '${place(best)} · 自有设备，不计费',
+                  ? '$reason · 本机处理 · 不计费'
+                  : '$reason · ${place(best)} · 自有设备，不计费',
             ),
             enabled: best != null,
             onTap: best == null ? null : () => Navigator.pop(context, best),
@@ -254,6 +256,17 @@ class _PickerState extends State<StudioModelPicker> {
       title: Row(
         children: [
           const Expanded(child: Text('选择模型')),
+          if (!widget.need.localOnly)
+            PopupMenuButton<RoutePreference>(
+              tooltip: '推荐偏好',
+              icon: const Icon(Icons.tune),
+              initialValue: preference,
+              onSelected: (v) => setState(() => preference = v),
+              itemBuilder: (_) => [
+                for (final item in RoutePreference.values)
+                  PopupMenuItem(value: item, child: Text(item.title)),
+              ],
+            ),
           IconButton(
             tooltip: '刷新可用性',
             onPressed: () => reload(owned),
@@ -272,15 +285,18 @@ class _PickerState extends State<StudioModelPicker> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SwitchListTile(
-                key: const ValueKey('studio-owned-scope'),
-                contentPadding: EdgeInsets.zero,
-                title: const Text('查看我的其他设备'),
-                subtitle: Text(owned ? '仅查询配对设备的模型和状态，不发送对话' : '当前仅查看本机'),
-                value: owned,
-                onChanged: reload,
-              ),
-              if (widget.preferred case final device?)
+              if (widget.need.localOnly)
+                const Text('本轮包含仅本机标记或疑似凭据，只显示本机模型。')
+              else
+                SwitchListTile(
+                  key: const ValueKey('studio-owned-scope'),
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('查看我的其他设备'),
+                  subtitle: Text(owned ? '仅查询配对设备的模型和状态，不发送对话' : '当前仅查看本机'),
+                  value: owned,
+                  onChanged: reload,
+                ),
+              if (widget.preferred case final device? when owned)
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   title: Text('新会话首选 · ${ownedModelLabel(device.modelSha256)}'),
@@ -312,53 +328,58 @@ class _PickerState extends State<StudioModelPicker> {
                   return catalog(snapshot.requireData);
                 },
               ),
-              const Divider(),
-              ExpansionTile(
-                key: const ValueKey('model-center'),
-                tilePadding: EdgeInsets.zero,
-                title: const Text('其他模型接口'),
-                subtitle: const Text('单次文本 · 独立预览 · 不带入项目内容'),
-                children: [
-                  ListTile(
-                    leading: const Icon(Icons.dns_outlined),
-                    title: const Text('本机 API'),
-                    subtitle: const Text('Ollama、Chat Completions、Responses'),
-                    onTap: () => Navigator.pop(context, ModelSetup.service),
-                  ),
-                  ListTile(
-                    leading: const Icon(Icons.https_outlined),
-                    title: const Text('外部 HTTPS 模型'),
-                    subtitle: const Text('Chat Completions、Responses · 按次授权'),
-                    onTap: () => Navigator.pop(context, ModelSetup.https),
-                  ),
-                ],
-              ),
-              if (widget.sharedTasks) ...[
+              if (!widget.need.localOnly) ...[
                 const Divider(),
-                Text('使用他人的模型', style: Theme.of(context).textTheme.titleSmall),
-                const SizedBox(height: 4),
-                const Text('单条文本任务。先核对提供者与费用，不发送会话历史。'),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
+                ExpansionTile(
+                  key: const ValueKey('model-center'),
+                  tilePadding: EdgeInsets.zero,
+                  title: const Text('其他模型接口'),
+                  subtitle: const Text('单次文本 · 独立预览 · 不带入项目内容'),
                   children: [
-                    OutlinedButton.icon(
-                      key: const ValueKey('studio-shared-models'),
-                      icon: const Icon(Icons.person_outline),
-                      onPressed: () =>
-                          Navigator.pop(context, ModelSetup.sharedTask),
-                      label: const Text('好友授权'),
+                    ListTile(
+                      leading: const Icon(Icons.dns_outlined),
+                      title: const Text('本机 API'),
+                      subtitle: const Text('Ollama、Chat Completions、Responses'),
+                      onTap: () => Navigator.pop(context, ModelSetup.service),
                     ),
-                    OutlinedButton.icon(
-                      key: const ValueKey('studio-public-models'),
-                      icon: const Icon(Icons.public),
-                      onPressed: () =>
-                          Navigator.pop(context, ModelSetup.publicTask),
-                      label: const Text('公共算力'),
+                    ListTile(
+                      leading: const Icon(Icons.https_outlined),
+                      title: const Text('外部 HTTPS 模型'),
+                      subtitle: const Text('Chat Completions、Responses · 按次授权'),
+                      onTap: () => Navigator.pop(context, ModelSetup.https),
                     ),
                   ],
                 ),
+                if (widget.sharedTasks) ...[
+                  const Divider(),
+                  Text(
+                    '使用他人的模型',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 4),
+                  const Text('单条文本任务。先核对提供者与费用，不发送会话历史。'),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      OutlinedButton.icon(
+                        key: const ValueKey('studio-shared-models'),
+                        icon: const Icon(Icons.person_outline),
+                        onPressed: () =>
+                            Navigator.pop(context, ModelSetup.sharedTask),
+                        label: const Text('好友授权'),
+                      ),
+                      OutlinedButton.icon(
+                        key: const ValueKey('studio-public-models'),
+                        icon: const Icon(Icons.public),
+                        onPressed: () =>
+                            Navigator.pop(context, ModelSetup.publicTask),
+                        label: const Text('公共算力'),
+                      ),
+                    ],
+                  ),
+                ],
               ],
               const Divider(),
               Text(
