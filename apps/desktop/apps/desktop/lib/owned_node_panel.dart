@@ -15,6 +15,7 @@ import 'owned_pool.dart';
 import 'owned_run_dialog.dart';
 import 'virtual_project_dialog.dart';
 import 'src/rust/api/host.dart' show BridgeError, WorkspaceView;
+import 'studio_routing.dart' show ModelNeed;
 import 'src/rust/api/owned_node.dart';
 
 /// A separate explicit destination. Local chat and TXT never call this transport.
@@ -306,6 +307,7 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
     'NETWORK_AUTH_CHANGED' => '跨网授权失效，未切换设备。请核对原登记。',
     'NETWORK_OFFLINE' || 'NETWORK_LINK_PENDING' => '跨网连接尚不可用，请核对中继。未重发任务。',
     'OWNED_INVALID' => '请核对配对信息、证书和问题长度。仅支持指定的本机或私有 IPv4 地址。',
+    'TEXT_LOCAL_ONLY' => ModelNeed.privateNotice,
     'OWNED_CHANGED' => '原授权或记录已变化，请重新核对。',
     'OWNED_DENIED' => '配对码或访问许可无效，请核对原设备。',
     'OWNED_NOT_FOUND' => '未查到原操作。不会自动重新发送。',

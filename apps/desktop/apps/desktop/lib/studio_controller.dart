@@ -8,6 +8,7 @@ import 'personal_inference.dart';
 import 'studio_context.dart';
 import 'src/rust/api/host.dart' show BridgeError, HostWorkspaceRef;
 import 'src/rust/api/studio.dart';
+import 'studio_routing.dart' show ModelNeed;
 import 'src/rust/api/owned_node.dart';
 
 /// Changing models never submits work. A generation change fences late UI responses.
@@ -112,6 +113,7 @@ class StudioController extends ChangeNotifier {
     BridgeError(code: 'CHAT_MODEL_CHANGED') => '本机模型与会话记录不同，请切回原模型或另开会话。',
     BridgeError(code: 'MODEL_CAPABILITY_UNAVAILABLE') =>
       '当前模型不支持这项操作。代码模型可用于纯文本会话和本机 TXT 问答。',
+    BridgeError(code: 'TEXT_LOCAL_ONLY') => ModelNeed.privateNotice,
     BridgeError(code: 'CHAT_LIMIT') => '上下文过长，请缩短问题。',
     BridgeError(
       code: 'MODEL_NOT_CONFIGURED' ||

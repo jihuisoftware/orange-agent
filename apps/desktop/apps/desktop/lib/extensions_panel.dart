@@ -18,11 +18,13 @@ import 'personal_media_panel.dart' show mediaPreview;
 import 'src/rust/api/extensions.dart';
 import 'src/rust/api/personal_media.dart'
     show AttachmentPreview, inspectLocalMedia;
+import 'studio_routing.dart' show ModelNeed;
 import 'src/rust/api/host.dart'
     show BridgeError, LocalSkillChoice, listLocalSkills, setLocalSkillEnabled;
 
 String toolProblem(Object e) => switch (e) {
   BridgeError(code: 'MCP_TRANSFER_CHANGED') => '工具结果或授权已失效，请重新核对来源。',
+  BridgeError(code: 'TEXT_LOCAL_ONLY') => ModelNeed.privateNotice,
   BridgeError(code: 'MCP_SELECTION_INVALID') =>
     '请核对选段。请勿选择隐藏控制字符，要求与引用编码后合计最多 3000 字节。',
   BridgeError(code: 'RESOURCE_DISK_LOW') => '磁盘空间不足，尚未开始执行。请在“存储与备份”中核对可用空间。',

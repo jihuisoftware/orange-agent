@@ -363,6 +363,7 @@ pub(crate) async fn review(
     extension_transfer: Option<String>,
 ) -> Result<OwnedReview> {
     super::super::gateway::budget(limit)?;
+    super::super::gateway::allow_outbound(&text)?;
     local(&handle, move |h| {
         compute::check(h, extension_transfer.as_deref(), Destination::Pool, &text)?;
         h.device_pool.pending = None;

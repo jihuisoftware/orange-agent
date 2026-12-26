@@ -103,6 +103,21 @@ void main() {
     true,
   );
   test(
+    'local-only markers survive chat labels and pasted excerpts without hiding ordinary text',
+    () {
+      for (final value in [
+        '用户：[仅本机] 草稿',
+        'quoted "[Local-Only] draft"',
+        '请复核\nAuthorization: Bearer sample',
+        '密码：示例',
+      ]) {
+        expect(forText(value).localOnly, isTrue);
+      }
+      expect(forText('普通问题').localOnly, isFalse);
+      expect(forText('普通问题', history: true).localOnly, isTrue);
+    },
+  );
+  test(
     'routing accounts for the user pin, task, load, context and latency',
     () {
       final gpu = paired(

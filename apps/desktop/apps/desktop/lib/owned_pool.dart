@@ -11,6 +11,7 @@ import 'owned_task_status.dart';
 
 import 'src/rust/api/host.dart' show BridgeError;
 import 'src/rust/api/owned_node.dart';
+import 'studio_routing.dart' show ModelNeed;
 import 'src/rust/api/extensions.dart' show ExtensionComputeInput;
 
 String poolBackend(OwnedDevice d) =>
@@ -38,6 +39,7 @@ const _statuses = {
 };
 String _problem(Object e) => switch (e) {
   BridgeError(code: 'MCP_TRANSFER_CHANGED') => '工具选段或授权已失效，请重新预览。',
+  BridgeError(code: 'TEXT_LOCAL_ONLY') => ModelNeed.privateNotice,
   BridgeError(code: 'POOL_CHANGED') => '设备状态或本机选择已变化。请重新检查，旧批准不能复用。',
   BridgeError(code: 'POOL_LIMIT') => '最多加入 8 台设备。请先移出其他设备。',
   BridgeError(code: 'POOL_GPU_BUSY') => '发送前显卡已被占用，未发送。请重新检查。',

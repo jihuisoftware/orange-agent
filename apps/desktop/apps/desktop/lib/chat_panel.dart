@@ -14,6 +14,7 @@ import 'personal_navigation.dart';
 import 'personal_identity.dart' show SharedTaskSource;
 import 'src/rust/api/gateway.dart' show TextRoute;
 import 'src/rust/api/host.dart' show BridgeError;
+import 'studio_routing.dart' show ModelNeed;
 import 'src/rust/api/owned_node.dart';
 
 class ChatPanel extends StatefulWidget {
@@ -244,7 +245,7 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
     reviewExpiry?.cancel();
     if (pending != null && !sent) unawaited(release(pending: pending.reviewId));
     setState(() {
-      if (remote || code == 'CHAT_MODEL_CHANGED') {
+      if ((remote && code != 'TEXT_LOCAL_ONLY') || code == 'CHAT_MODEL_CHANGED') {
         reset();
         if (remote) devices = [];
         if (code == 'CHAT_MODEL_CHANGED') {
@@ -263,6 +264,7 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
               'CODEX_UNAVAILABLE' =>
                 '没有找到已核验的 Codex 预览程序。请检查开发配置，或手动切回 Orange。',
               'CODEX_UNCONFIRMED' => 'Codex 未返回可核对的结果。本轮已停止，未重复发送。',
+              'TEXT_LOCAL_ONLY' => ModelNeed.privateNotice,
               'CHAT_LIMIT' => '上下文太长，请缩短问题或关闭引用。',
               'CHAT_MODEL_CHANGED' => '本机模型已变化，上轮对话已清除。',
               'MODEL_CAPABILITY_UNAVAILABLE' =>

@@ -47,6 +47,7 @@ pub(super) fn placement(d: &OrderDraft) -> Result<TextPlacement> {
     {
         return Err(failure("ORDER_INPUT_INVALID"));
     }
+    crate::host::gateway::allow_outbound(&d.prompt)?;
     Ok(p)
 }
 
@@ -561,6 +562,18 @@ mod tests {
             output_limit: 32,
             consent_to_upload: true,
             selection_id: Some("chosen".into()),
+        }
+    }
+    #[test]
+    fn outbound_guard_denies_paid_discovery_and_upload_before_spending() {
+        for scope in [None, Some("friends".into()), Some("public".into())] {
+            let mut d = draft();
+            d.network_scope = scope;
+            d.prompt = "review [仅本机] this text".into();
+            assert_eq!(placement(&d).unwrap_err().code, "TEXT_LOCAL_ONLY");
+            d.consent_to_upload = false;
+            d.selection_id = None;
+            assert_eq!(placement(&d).unwrap_err().code, "TEXT_LOCAL_ONLY");
         }
     }
     #[test]

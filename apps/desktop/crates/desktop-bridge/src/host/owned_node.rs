@@ -93,6 +93,7 @@ pub(super) async fn review_repair(
     text: String,
     link: super::project_desk::repair::Pending,
 ) -> Result<OwnedReview> {
+    super::gateway::allow_outbound(&text)?;
     preflight(&handle, &peer, QWEN35_9B).await?;
     prepare_review(handle, peer, text, 512, Purpose::Repair(Box::new(link))).await
 }
@@ -530,6 +531,7 @@ fn build_pending(
     limit: u32,
     purpose: Purpose,
 ) -> Result<Pending> {
+    super::gateway::allow_outbound(&text)?;
     let a = access(&db(h)?, &peer)?;
     if a.view.state != "ready" {
         return Err(changed());
@@ -668,6 +670,7 @@ async fn confirm_impl(
                 if n!=1{return Err(changed())}
             }
             Command::Submit{question:q,paired_model}=>{
+                super::gateway::allow_outbound(&q.text)?;
                 match pending.purpose {
                     Purpose::Direct=>(),
                     Purpose::Mission(link)=>link.reserve(&db,&v)?,

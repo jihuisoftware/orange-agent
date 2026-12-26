@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'owned_model.dart';
 
 import 'src/rust/api/host.dart' show BridgeError;
+import 'studio_routing.dart' show ModelNeed;
 import 'src/rust/api/owned_node.dart';
 
 typedef DeviceGoalDraft = ({
@@ -678,6 +679,7 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
           busy = false;
           note = switch (e is BridgeError ? e.code : '') {
             'GOAL_CHANGED' => '原目标已变更，请关闭并重新打开。',
+            'TEXT_LOCAL_ONLY' => ModelNeed.privateNotice,
             'OWNED_PLAN_MODEL_MISSING' => '所选计划模型已停用，请刷新计划模型。未提交。',
             _ => '无法生成预览，请检查设备、输入与配对权限。',
           };

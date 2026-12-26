@@ -125,7 +125,7 @@ fn validate(h: &Host, job: &Job, room: &StudioSession) -> Result<Option<OwnedDev
     {
         return Err(changed());
     }
-    selected_history(&room.turns, room.draft.trim(), &job.selection)?;
+    let history = selected_history(&room.turns, room.draft.trim(), &job.selection)?;
     match &prefs.device {
         Some(d)
             if d.state == "ready"
@@ -133,6 +133,9 @@ fn validate(h: &Host, job: &Job, room: &StudioSession) -> Result<Option<OwnedDev
                 && job.model == d.model_sha256
                 && job.route == device_route(d) =>
         {
+            // Enforce on enqueue and again after recovery, before either
+            // Orange or Codex can start a device turn.
+            device::check_selected(&room.draft, &history)?;
             Ok(Some(d.clone()))
         }
         Some(_) => Err(failure("STUDIO_DEVICE_UNAVAILABLE")),

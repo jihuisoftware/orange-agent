@@ -29,10 +29,10 @@ class ModelNeed {
   final bool localOnly, valid;
   final int bytes, output;
 
-  // Explicit local-only marker and common credential assignments. This is
+  // The marker survives labels, quoted history and JSON excerpts. This is
   // a guard against accidental sharing, not a general secret detector.
   static final _private = RegExp(
-    r'^\s*\[(?:仅本机|local-only)\]|-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----|(?:api[_-]?key|password|access[_-]?token|密码|密钥)\s*[:=：]\s*\S+|authorization\s*:\s*bearer\s+\S+',
+    r'\[(?:仅本机|local-only)\]|-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----|(?:api[_-]?key|password|access[_-]?token|密码|密钥)\s*[:=：]\s*\S+|authorization\s*:\s*bearer\s+\S+',
     caseSensitive: false,
     multiLine: true,
   );

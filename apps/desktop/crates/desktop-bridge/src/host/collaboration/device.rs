@@ -3,7 +3,6 @@
 use super::*;
 use crate::api::owned_node::{OwnedReview, OwnedTask};
 use crate::host::owned_node::{self, QWEN35_9B};
-use std::sync::LazyLock;
 
 const DEVICE: &str = "owned-9b:";
 const GPU: &str = "nvidia-llama.cpp";
@@ -42,12 +41,6 @@ pub(super) fn check_target(h: &Host, c: &Connection, m: &Mission) -> Result<()> 
     Ok(())
 }
 
-static PRIVATE: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(
-    r"(?i)\[(?:仅本机|local-only)\]|-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----|(?:api[_-]?key|password|access[_-]?token|密码|密钥)\s*[:=：]\s*\S+|authorization\s*:\s*bearer\s+\S+"
-).expect("credential and local-only pattern")
-});
-
 pub(crate) async fn create(handle: String, plan: MissionPlan, key: String) -> Result<Mission> {
     local(handle, move |_, c| {
         let endpoint = paired(c, &key)?;
@@ -56,7 +49,7 @@ pub(crate) async fn create(handle: String, plan: MissionPlan, key: String) -> Re
             format!("{DEVICE}{key}"),
             format!("Qwen3.5 9B · {endpoint}"),
         )?;
-        if PRIVATE.is_match(&m.plan.objective) {
+        if gateway::requires_local(&m.plan.objective) {
             return Err(failure("MISSION_PRIVATE"));
         }
         insert(c, &m)?;
@@ -76,12 +69,12 @@ fn simulate(m: &mut Mission, now: i64) -> Result<(Work, String)> {
     peer(m).ok_or_else(conflict)?;
     let work = reserve(m, false, now)?.ok_or_else(|| failure("MISSION_DEVICE_LIMIT"))?;
     let message = format!("{}\n{}", work.system, work.prompt);
-    if PRIVATE.is_match(&message)
+    if gateway::requires_local(&message)
         || input_indices(m, work.index)?.into_iter().any(|i| {
             m.progress[i]
                 .output
                 .as_deref()
-                .is_some_and(|s| PRIVATE.is_match(s))
+                .is_some_and(|s| gateway::requires_local(s))
         })
     {
         return Err(failure("MISSION_PRIVATE"));

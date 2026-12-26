@@ -14,6 +14,25 @@ pub(super) const RESPONSES: &str = "responses";
 const OLLAMA: &str = "ollama_chat";
 const MAX: u32 = 512;
 const TTL: i64 = 120;
+// Shared by every non-embedded text route. Check both raw inputs and the
+// final composed prompt. This guard grants no permission to send a request.
+use std::sync::LazyLock;
+static PRIVATE: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(
+    r"(?i)\[(?:仅本机|local-only)\]|-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----|(?:api[_-]?key|password|access[_-]?token|密码|密钥)\s*[:=：]\s*\S+|authorization\s*:\s*bearer\s+\S+"
+).expect("credential and local-only pattern")
+});
+
+pub(super) fn requires_local(text: &str) -> bool {
+    PRIVATE.is_match(text)
+}
+pub(super) fn allow_outbound(text: &str) -> Result<()> {
+    if requires_local(text) {
+        return Err(failure("TEXT_LOCAL_ONLY"));
+    }
+    Ok(())
+}
+
 fn invalid() -> BridgeError {
     failure("ROUTE_INVALID")
 }
@@ -198,6 +217,7 @@ impl Registry {
         if question.trim().is_empty() || question.len() > 3000 || question.contains('\0') {
             return Err(invalid());
         }
+        allow_outbound(&question)?;
         let item = self
             .available
             .iter()
@@ -346,6 +366,7 @@ pub(crate) async fn send_reviewed(
     })
     .await?;
     let submit = async {
+        allow_outbound(&pending.view.question)?;
         match (&pending.external, credential) {
             (None, None) => loopback::send(&pending).await,
             (Some(link), Some((origin, key))) if link.origin() == origin => {
@@ -383,6 +404,7 @@ pub(super) async fn deferred(handle: &str, text: &str, limit: usize) -> Result<S
     if text.trim().is_empty() || text.len() > limit || text.contains('\0') {
         return Err(failure("CHAT_LIMIT"));
     }
+    allow_outbound(text)?;
     let h = handle.to_owned();
     crate::actor::call(h.clone(), move |registry, _| {
         registry.current(&h)?;

@@ -16,6 +16,15 @@ pub(crate) struct Link {
     lookup: Option<StudioLookupScope>,
 }
 
+pub(super) fn check_selected(question: &str, history: &[String]) -> Result<()> {
+    use crate::host::gateway::allow_outbound;
+    allow_outbound(question)?;
+    for message in history {
+        allow_outbound(message)?;
+    }
+    Ok(())
+}
+
 fn payload(room: &StudioSession, link: &Link) -> Result<String> {
     if room.head.revision != link.revision || room.head.archived || room.head.unconfirmed {
         return Err(changed());
@@ -25,6 +34,7 @@ fn payload(room: &StudioSession, link: &Link) -> Result<String> {
         return Err(invalid());
     }
     let history = selected_history(&room.turns, &link.question, &link.selection)?;
+    check_selected(&link.question, &history)?;
     if let Some(roots) = &link.lookup {
         if !history.is_empty() || roots.project != room.head.project_id {
             return Err(changed());
@@ -87,7 +97,6 @@ pub(crate) async fn review(
     question: String,
     selection: StudioContext,
 ) -> Result<OwnedReview> {
-    owned_node::preflight(&handle, &peer, &model_sha256).await?;
     let link = Link {
         queued: None,
         id,
@@ -115,7 +124,6 @@ pub(crate) async fn review_lookup(
         roots.workspace.clone(),
     )
     .await?;
-    owned_node::preflight(&handle, &peer, &model_sha256).await?;
     let link = Link {
         queued: None,
         id,
@@ -138,6 +146,8 @@ async fn prepare(handle: String, peer: String, link: Link) -> Result<OwnedReview
         Ok((link, text))
     })
     .await?;
+    super::super::gateway::allow_outbound(&text)?;
+    owned_node::preflight(&handle, &peer, &link.model_sha256).await?;
     owned_node::review_bound(handle, peer, text, link.selection.output_limit, Some(link)).await
 }
 

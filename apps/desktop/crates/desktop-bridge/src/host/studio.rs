@@ -765,6 +765,45 @@ mod tests {
         }
     }
     #[test]
+    fn outbound_guard_only_checks_selected_turns_and_keeps_them_available_locally() {
+        let turns = vec![
+            StudioTurn {
+                question: "public".into(),
+                answer: "fine".into(),
+                usage: None,
+            },
+            StudioTurn {
+                question: "draft".into(),
+                answer: "prefix [仅本机] hidden".into(),
+                usage: None,
+            },
+            StudioTurn {
+                question: "Authorization: Bearer fixture".into(),
+                answer: "seen".into(),
+                usage: None,
+            },
+        ];
+        let selected = |indices| {
+            selected_history(&turns, "question", &context(indices)).expect("local selection")
+        };
+        device::check_selected("question", &selected(vec![1])).expect("no private reference");
+        for indices in [vec![2], vec![1, 3]] {
+            let history = selected(indices);
+            assert_eq!(
+                device::check_selected("question", &history)
+                    .unwrap_err()
+                    .code,
+                "TEXT_LOCAL_ONLY"
+            );
+        }
+        assert_eq!(
+            device::check_selected("[LOCAL-ONLY] sample", &[])
+                .unwrap_err()
+                .code,
+            "TEXT_LOCAL_ONLY"
+        );
+    }
+    #[test]
     fn selection_excludes_unselected_text_and_rejects_duplicates_reordering_and_excess_bytes() {
         let turns: Vec<_> = (1..=10)
             .map(|n| StudioTurn {

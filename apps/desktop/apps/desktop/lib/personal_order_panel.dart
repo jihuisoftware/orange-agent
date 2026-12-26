@@ -668,6 +668,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     'ORDER_REJECTED' => '服务端拒绝本次提交，请核对原订单。',
     'ORDER_NOT_VISIBLE' => '暂未查到回执，仍可能在处理中。请稍后查询原编号，避免重复下单。',
     'ORDER_STORAGE_UNAVAILABLE' => '本地订单记录不可用，请核对磁盘空间和目录权限。',
+    'TEXT_LOCAL_ONLY' => ModelNeed.privateNotice,
     'ORDER_INPUT_INVALID' => '请检查文本、模型版本和费用上限。',
     'ORDER_MODEL_UNAVAILABLE' => '所选模型当前不可用，请刷新。',
     'ORDER_RESPONSE_INVALID' => '无法核对返回的报价或任务，已停止本次操作。',

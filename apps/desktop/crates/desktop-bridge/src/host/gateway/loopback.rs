@@ -333,6 +333,30 @@ mod tests {
         )
     }
     #[test]
+    fn outbound_guard_rejects_before_review_and_retires_previous_approval() {
+        for protocol in [CHAT, RESPONSES, OLLAMA] {
+            let (mut r, id) = registry(protocol);
+            let first = r
+                .preview(id.clone(), "ordinary question".into(), 64)
+                .expect("approved route");
+            for input in [
+                "prefix [local-only] draft",
+                "用户：[仅本机] fixture",
+                "API_KEY = demo",
+                "密码：示例",
+                "Authorization: Bearer sample",
+                "-----BEGIN PRIVATE KEY-----",
+            ] {
+                assert_eq!(
+                    r.preview(id.clone(), input.into(), 64).unwrap_err().code,
+                    "TEXT_LOCAL_ONLY"
+                );
+                assert!(r.pending.is_none());
+            }
+            assert!(r.take(&first.request_id, &first.digest).is_err());
+        }
+    }
+    #[test]
     fn catalog_rejects_nontext_routes_and_limits_declared_capacity() {
         let body = json!({"data":[
             {"id":"photo","output_modalities":["image"]},

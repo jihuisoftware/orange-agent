@@ -85,13 +85,15 @@ def main():
         parser.add_argument('--'+name,type=Path,help='Only used by the separate dual-model fixture')
     parser.add_argument('--host',required=True)
     mode=parser.add_mutually_exclusive_group()
+    mode.add_argument('--routing',action='store_true',help='Check native text privacy fences and one 9B-only recommendation')
     mode.add_argument('--mission',action='store_true',help='Three approved 9B-only text assignments with read-only recovery')
     mode.add_argument('--plan',action='store_true',help='One 9B-only proposal, no local inference or delegated execution')
     mode.add_argument('--repair',action='store_true',help='Use only two synthetic Dart statements in a temporary project')
     parser.add_argument('--node-sha256',required=True)
     args=parser.parse_args()
-    if not (args.plan or args.mission or args.repair) and not (args.runtime and args.model_host):
-        parser.error('Choose --mission, --plan or --repair for an isolated 9B-only run or explicitly supply both local fixture paths')
+    device_only=args.plan or args.mission or args.repair or args.routing
+    if not device_only and not (args.runtime and args.model_host):
+        parser.error('Choose --routing, --mission, --plan or --repair for an isolated 9B-only run or explicitly supply both local fixture paths')
     if not (__debug__ and os.getenv('ORANGE_CODEX_BIN') and re.fullmatch('[a-z0-9_-]+@[A-Za-z0-9.-]+',args.host)
             and args.socket.is_socket() and args.socket.stat().st_uid==os.getuid()):
         parser.error('Need a pinned engine and an authorized private SSH socket')
@@ -148,6 +150,8 @@ def main():
                         suite=['acceptance/mission_device_test.dart']
                     if args.mission:
                         suite=['acceptance/mission_execution_test.dart']
+                    if args.routing:
+                        suite=['acceptance/device_routing_test.dart']
                     result=subprocess.run([tools['flutter'],'--no-version-check','--suppress-analytics','test',
                         '--no-pub','--reporter','expanded','--dart-define=ORANGE_CODEX_PREVIEW=true',*suite],
                         cwd=APP,env=env,timeout=320,capture_output=True,text=True)
@@ -156,6 +160,8 @@ def main():
                         expected='DEVICE_PLAN previews=2 submissions=1 missions=0 replay=denied private=denied'
                     if args.mission:
                         expected='DEVICE_MISSION submissions=3 restart=true merge=accepted replay=denied private_inputs=isolated'
+                    if args.routing:
+                        expected='DEVICE_ROUTING recommended=9B blocked=10 sent=1 revoked=true'
                     if result.returncode or expected not in result.stdout or 'All tests passed!' not in result.stdout:
                         for line in (result.stdout+'\n'+result.stderr).splitlines():
                             if line.startswith('Bad state: Model bundle fingerprint verification failed'):
@@ -180,7 +186,7 @@ def main():
                 remote.stdin.close()
                 assert remote.wait(timeout=70)==0
     with tempfile.TemporaryDirectory(prefix='oa-desk-case-' if args.repair else 'oa-own-',dir='/private/tmp') as folder:
-        if args.repair or args.plan or args.mission:
+        if device_only:
             test(Path(folder),args)
         else:
             runpy.run_path(str(ROOT/'scripts/check-chat.py'))['local'](Path(folder),args,run_case=test)

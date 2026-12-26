@@ -184,6 +184,7 @@ class _LocalServiceState extends State<LocalServiceDialog>
         'ROUTE_DENIED' =>
           widget.https ? '接口拒绝访问或地址不可用。请核对域名与授权。' : '服务要求身份凭据，本窗口不发送密钥。',
         'ROUTE_INCOMPLETE' => '回答未完成，未采用部分内容。',
+        'TEXT_LOCAL_ONLY' => ModelNeed.privateNotice,
         'ROUTE_BUDGET' => '回答超出所选用量上限。',
         'ROUTE_INVALID' =>
           widget.https ? '请核对 HTTPS 域名、凭据及问题长度。' : '请检查问题，最多 3000 个 UTF-8 字节。',

@@ -38,6 +38,10 @@ pub(crate) async fn review(
     source: Option<(String, String)>,
     model_sha256: Option<String>,
 ) -> Result<OwnedRunReview> {
+    for step in &steps {
+        crate::host::gateway::allow_outbound(&step.text)?;
+        crate::host::gateway::allow_outbound(&step.required_text)?;
+    }
     let selected = if let Some(model) = model_sha256 {
         Some(
             super::plan_models(handle.clone(), peer.clone())
@@ -503,9 +507,39 @@ fn transition(old: &str, new: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{OwnedDevice, record_refusal, transition, verify_refusal};
+    use super::{OwnedDevice, OwnedRunStep, record_refusal, review, transition, verify_refusal};
     use std::io::{Read, Write};
 
+    #[tokio::test]
+    async fn outbound_guard_blocks_later_steps_before_device_discovery() {
+        let step = OwnedRunStep {
+            text: "plain".into(),
+            required_text: "ok".into(),
+            previous: false,
+            max_tokens: 64,
+            delay_seconds: 0,
+        };
+        for required in [false, true] {
+            let mut later = step.clone();
+            if required {
+                later.required_text = "access_token: fixture".into();
+            } else {
+                later.text = "[仅本机] task".into();
+            }
+            let err = review(
+                "no-host".into(),
+                "no-peer".into(),
+                vec![step.clone(), later],
+                0,
+                900,
+                None,
+                Some(super::super::QWEN35_9B.into()),
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(err.code, "TEXT_LOCAL_ONLY");
+        }
+    }
     #[tokio::test]
     async fn ambiguous_responses_cannot_be_interpreted_as_refusals() {
         let client = reqwest::Client::builder()
