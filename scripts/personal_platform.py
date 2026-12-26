@@ -36,7 +36,8 @@ def check_source(revision):
     checked(re.fullmatch("[a-f0-9]{40}", revision), "Expected a full service revision")
     subprocess.run(["git","merge-base","--is-ancestor",revision,"HEAD"], cwd=ROOT, check=True)
     # The desktop binding itself must follow the service commit.
-    paths = ["server","network","core","services","Cargo.toml","Cargo.lock","scripts/export_shared_workspace.py"]
+    paths = ["server","network","core","services","Cargo.toml","Cargo.lock","scripts/export_shared_workspace.py",
+             "apps/desktop/scripts/rust_release_paths.py"]
     subprocess.run(["git","diff","--quiet",revision,"--",*paths], cwd=ROOT, check=True)
 
 

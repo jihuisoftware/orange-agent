@@ -58,7 +58,8 @@ def main():
     # desktop dependencies and preserving the existing payload filenames.
     import runpy
     shared = runpy.run_path(str(ROOT.parent / "scripts/export_shared_workspace.py"))
-    for area in ("Cargo.toml","Cargo.lock","core","network","services","scripts/export_shared_workspace.py"):
+    for area in ("Cargo.toml","Cargo.lock","core","network","services","scripts/export_shared_workspace.py",
+                 "apps/desktop/scripts/rust_release_paths.py"):
         if subprocess.check_output(["git","status","--porcelain","--",area],cwd=ROOT.parent) or subprocess.run(
                 ["git","diff","--quiet",native,packaging,"--",area],cwd=ROOT.parent).returncode:
             raise ValueError("Shared build input changed: "+area)

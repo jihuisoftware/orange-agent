@@ -54,18 +54,26 @@ report = {"profile":args.profile,"source_commit":args.commit,"target":target,"ma
 builds=[]
 if args.profile=="personal":
     import fcntl
+    import runpy
     import time
     guard=(dest/".compile.lock").open("a")
     fcntl.flock(guard,fcntl.LOCK_EX|fcntl.LOCK_NB)
     if subprocess.check_output(["git","show",args.commit+":./scripts/build-embedding-release.py"],cwd=root)!=Path(__file__).read_bytes():
         raise ValueError("Run the selected commit's personal build recipe")
+    helper="apps/desktop/scripts/rust_release_paths.py"
+    path_script=root.parent/helper
+    if subprocess.check_output(["git","show",args.commit+":"+helper],cwd=root.parent)!=path_script.read_bytes():
+        raise ValueError("Use the path mappings from the selected revision")
+    paths=runpy.run_path(str(path_script))
     checkpoint=dest/"first-build.json"
     if checkpoint.is_file():
         saved=json.loads(checkpoint.read_bytes())
         if saved["environment"]!=report or set(saved["files"])!=set(programs):
             raise ValueError("Different first build environment")
         for name,value in saved["files"].items():
-            if hashlib.sha256((dest/"first"/name).read_bytes()).hexdigest()!=value:
+            prior=(dest/"first"/name).read_bytes()
+            paths["reject_private_paths"](prior,root.parent,cargo.parent.parent)
+            if hashlib.sha256(prior).hexdigest()!=value:
                 raise ValueError("First build no longer matches receipt")
         builds.append(saved["files"])
     if (dest/"native-build.json").is_file():
@@ -78,7 +86,7 @@ if args.profile=="personal":
     if shutil.disk_usage(dest).free<8*1024**3:
         raise SystemExit("Insufficient scratch space for personal build")
 with tempfile.TemporaryDirectory(prefix="oe-build-") as tmp:
-    tmp=Path(tmp)
+    tmp=Path(tmp).resolve() if args.profile=="personal" else Path(tmp)
     import runpy
     shared = runpy.run_path(str(root.parent / "scripts/export_shared_workspace.py"))
     if subprocess.check_output(["git", "show", args.commit+":scripts/export_shared_workspace.py"],cwd=root.parent) != (root.parent/"scripts/export_shared_workspace.py").read_bytes():
@@ -92,6 +100,7 @@ with tempfile.TemporaryDirectory(prefix="oe-build-") as tmp:
                  RUSTFLAGS="--remap-path-prefix="+str(tree)+"=/orange-agent",CFLAGS="-ffile-prefix-map="+str(tree)+"=/orange-agent")
         command=[cargo,"build","--locked","--offline","--target",target,"--release",*packages,*target_args]
         if args.profile=="personal":
+            paths["bind_sources"](env,cargo,tree,"/orange-agent")
             env["CARGO_BUILD_JOBS"]=str(min(3,max(1,int(os.environ.get("CARGO_BUILD_JOBS","1")))))
             print("Independent personal build",i+1,flush=True)
             with subprocess.Popen(command,cwd=tree,env=env,start_new_session=True) as child:
@@ -118,7 +127,10 @@ with tempfile.TemporaryDirectory(prefix="oe-build-") as tmp:
             linkage=subprocess.check_output(["otool","-L",artifact],text=True).splitlines()[1:]
             if any(not line.strip().startswith(("/usr/lib/","/System/Library/")) for line in linkage):
                 raise ValueError("unbundled native dependency")
-            files[artifact.name]=hashlib.sha256(artifact.read_bytes()).hexdigest()
+            binary=artifact.read_bytes()
+            if args.profile=="personal":
+                paths["reject_private_paths"](binary,tree,tmp,root.parent,cargo.parent.parent)
+            files[artifact.name]=hashlib.sha256(binary).hexdigest()
             if i==1 and builds[0][artifact.name]==files[artifact.name]:
                 shutil.copy2(artifact,dest/artifact.name)
         builds.append(files)
