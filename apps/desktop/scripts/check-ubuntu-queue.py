@@ -85,15 +85,16 @@ def main():
         parser.add_argument('--'+name,type=Path,help='Only used by the separate dual-model fixture')
     parser.add_argument('--host',required=True)
     mode=parser.add_mutually_exclusive_group()
+    mode.add_argument('--batch',action='store_true',help='Recover a two-file device repair on 9B, without write permission')
     mode.add_argument('--routing',action='store_true',help='Check native text privacy fences and one 9B-only recommendation')
     mode.add_argument('--mission',action='store_true',help='Three approved 9B-only text assignments with read-only recovery')
     mode.add_argument('--plan',action='store_true',help='One 9B-only proposal, no local inference or delegated execution')
     mode.add_argument('--repair',action='store_true',help='Use only two synthetic Dart statements in a temporary project')
     parser.add_argument('--node-sha256',required=True)
     args=parser.parse_args()
-    device_only=args.plan or args.mission or args.repair or args.routing
+    device_only=args.batch or args.plan or args.mission or args.repair or args.routing
     if not device_only and not (args.runtime and args.model_host):
-        parser.error('Choose --routing, --mission, --plan or --repair for an isolated 9B-only run or explicitly supply both local fixture paths')
+        parser.error('Choose --batch, --routing, --mission, --plan or --repair for an isolated 9B-only run or explicitly supply both local fixture paths')
     if not (__debug__ and os.getenv('ORANGE_CODEX_BIN') and re.fullmatch('[a-z0-9_-]+@[A-Za-z0-9.-]+',args.host)
             and args.socket.is_socket() and args.socket.stat().st_uid==os.getuid()):
         parser.error('Need a pinned engine and an authorized private SSH socket')
@@ -107,12 +108,15 @@ def main():
     subprocess.run([*ssh,'-O','check',args.host],check=True,timeout=6)
     binary=args.node.read_bytes()
     assert binary.startswith(b'\x7fELF') and hashlib.sha256(binary).hexdigest()==args.node_sha256
-    count=3 if args.mission else 1
+    count=3 if args.mission or args.batch else 1
     program=shlex.join(['python3','-IBu','-c',REMOTE,str(len(binary)),args.node_sha256,lab['NINE'],str(count)])
     def test(root,_args):
         env,tools=tool_environment()
         env.update(ORANGE_TEST_QUEUE='1',ORANGE_QUEUE_CODEX='1',ORANGE_OWNED_FIXTURE=str(root),
                    ORANGE_OWNED_BRIDGE=str((ROOT/'target/debug/liborange_desktop_bridge.dylib').resolve(strict=True)))
+        if args.batch:
+            env.update(ORANGE_BATCH_RUNNER=str((ROOT/'target/debug/examples/orange-project').resolve(strict=True)),
+                       ORANGE_DART=str((tools['flutter'].parent/'cache/dart-sdk/bin/dart').resolve(strict=True)))
         if args.repair:
             scope=runpy.run_path(str(ROOT/'scripts/check-scope.py'))
             repo=root/'repo'
@@ -152,31 +156,38 @@ def main():
                         suite=['acceptance/mission_execution_test.dart']
                     if args.routing:
                         suite=['acceptance/device_routing_test.dart']
-                    result=subprocess.run([tools['flutter'],'--no-version-check','--suppress-analytics','test',
-                        '--no-pub','--reporter','expanded','--dart-define=ORANGE_CODEX_PREVIEW=true',*suite],
-                        cwd=APP,env=env,timeout=320,capture_output=True,text=True)
-                    expected='DEVICE_REPAIR previews=2 submissions=1 codex=true' if args.repair else 'STUDIO_QUEUE dual=true independent=true parallel=true replay=false codex=true'
-                    if args.plan:
-                        expected='DEVICE_PLAN previews=2 submissions=1 missions=0 replay=denied private=denied'
-                    if args.mission:
-                        expected='DEVICE_MISSION submissions=3 restart=true merge=accepted replay=denied private_inputs=isolated'
-                    if args.routing:
-                        expected='DEVICE_ROUTING recommended=9B blocked=10 sent=1 revoked=true'
-                    if result.returncode or expected not in result.stdout or 'All tests passed!' not in result.stdout:
-                        for line in (result.stdout+'\n'+result.stderr).splitlines():
-                            if line.startswith('Bad state: Model bundle fingerprint verification failed'):
-                                print('Native bundle does not match the current Runtime pin.')
-                            if any(s in line for s in ['DEVICE_FAILURE ', 'DEVICE_STEP ', 'BridgeError', 'mission_execution_test.dart:', 'Timeout ','acceptance/studio_device_test.dart ','project_desk_test.dart:', 'Missing ', 'Error:','EXCEPTION','Expected:','Actual:','未确认','未完成','未通过']):
-                                print(line[:180])
-                        raise RuntimeError('Isolated GPU turn not verified')
-                    if args.repair:
-                        assert 'SCOPE_UI baseline=1/3 candidate=3/3' in result.stdout
-                        assert scope['snapshot'](repo)==initial
-                        print('SCOPE_UI baseline=1/3 candidate=3/3 restored=true',flush=True)
-                    if args.plan:
-                        expected,=[s for s in result.stdout.splitlines() if s.startswith(expected+' steps=')]
-                        assert re.fullmatch('DEVICE_PLAN previews=2 submissions=1 missions=0 replay=denied private=denied steps=[3-9]',expected)
-                    print(expected,flush=True)
+                    if args.batch:
+                        suite=['acceptance/codex_device_batch_test.dart']
+                    phases=('start','resume') if args.batch else ('single',)
+                    for phase in phases:
+                        result=subprocess.run([tools['flutter'],'--no-version-check','--suppress-analytics','test',
+                            '--no-pub','--reporter','expanded','--dart-define=ORANGE_CODEX_PREVIEW=true',*suite],
+                            cwd=APP,env=dict(env,OA_BATCH_PHASE=phase),timeout=320,capture_output=True,text=True)
+                        expected='DEVICE_REPAIR previews=2 submissions=1 codex=true' if args.repair else 'STUDIO_QUEUE dual=true independent=true parallel=true replay=false codex=true'
+                        if args.plan:
+                            expected='DEVICE_PLAN previews=2 submissions=1 missions=0 replay=denied private=denied'
+                        if args.mission:
+                            expected='DEVICE_MISSION submissions=3 restart=true merge=accepted replay=denied private_inputs=isolated'
+                        if args.routing:
+                            expected='DEVICE_ROUTING recommended=9B blocked=10 sent=1 revoked=true'
+                        if args.batch:
+                            expected=('BATCH_DEVICE held=1 cancelled=denied changed_file=denied' if phase=='start' else
+                                      'BATCH_DEVICE recovered=1 submissions=3 retained=1 revised=1 passed=4 failed=0 unapproved=denied writes=0')
+                        if result.returncode or expected not in result.stdout or 'All tests passed!' not in result.stdout:
+                            for line in (result.stdout+'\n'+result.stderr).splitlines():
+                                if line.startswith('Bad state: Model bundle fingerprint verification failed'):
+                                    print('Native bundle does not match the current Runtime pin.')
+                                if any(s in line for s in ['BATCH_DEVICE ', 'codex_device_batch_test.dart:', 'DEVICE_FAILURE ', 'DEVICE_STEP ', 'BridgeError', 'mission_execution_test.dart:', 'Timeout ','acceptance/studio_device_test.dart ','project_desk_test.dart:', 'Missing ', 'Error:','EXCEPTION','Expected:','Actual:','未确认','未完成','未通过']):
+                                    print(line[:180])
+                            raise RuntimeError('Isolated GPU turn not verified')
+                        if args.repair:
+                            assert 'SCOPE_UI baseline=1/3 candidate=3/3' in result.stdout
+                            assert scope['snapshot'](repo)==initial
+                            print('SCOPE_UI baseline=1/3 candidate=3/3 restored=true',flush=True)
+                        if args.plan:
+                            expected,=[s for s in result.stdout.splitlines() if s.startswith(expected+' steps=')]
+                            assert re.fullmatch('DEVICE_PLAN previews=2 submissions=1 missions=0 replay=denied private=denied steps=[3-9]',expected)
+                        print(expected,flush=True)
                 remote.stdin.write(b'finish\n')
                 remote.stdin.flush()
                 receipt=receive()
@@ -185,8 +196,11 @@ def main():
             finally:
                 remote.stdin.close()
                 assert remote.wait(timeout=70)==0
-    with tempfile.TemporaryDirectory(prefix='oa-desk-case-' if args.repair else 'oa-own-',dir='/private/tmp') as folder:
-        if device_only:
+    prefix='oa-chat-test-' if args.batch else 'oa-desk-case-' if args.repair else 'oa-own-'
+    with tempfile.TemporaryDirectory(prefix=prefix,dir='/private/tmp') as folder:
+        if args.batch:
+            runpy.run_path(str(ROOT/'scripts/codex_recheck.py'))['batch'](Path(folder),lambda:test(Path(folder),args))
+        elif device_only:
             test(Path(folder),args)
         else:
             runpy.run_path(str(ROOT/'scripts/check-chat.py'))['local'](Path(folder),args,run_case=test)

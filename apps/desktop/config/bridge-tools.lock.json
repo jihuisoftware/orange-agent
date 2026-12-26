@@ -702,6 +702,7 @@
         "reviewCodexDeviceRepair",
         "projectRepairStatus",
         "codexRepairBatch",
+        "reviewCodexBatchStep",
         "resolveProjectRepair",
         "pairProjectDesk",
         "runProjectDesk",

@@ -122,7 +122,7 @@ pub(super) fn plan(files: &Files, objective: &str) -> Result<View> {
 
 // No strings, calls, imports, member access, assignment, comments or new
 // identifiers in automatically tested expressions. Other drafts stay manual.
-fn bounded(before: &str, after: &str) -> bool {
+pub(super) fn bounded(before: &str, after: &str) -> bool {
     let Some((_, params)) = before.split_once('(') else {
         return false;
     };

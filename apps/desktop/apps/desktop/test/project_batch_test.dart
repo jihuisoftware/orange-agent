@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/chat_gateway.dart';
+import 'package:orange_desktop/owned_model.dart';
+import 'package:orange_desktop/src/rust/api/owned_node.dart';
 import 'package:orange_desktop/project_batch.dart';
 import 'package:orange_desktop/codex_repair_loop.dart';
 import 'package:orange_desktop/src/rust/api/checks.dart';
@@ -47,6 +49,52 @@ class Api implements RustLibApi {
   bool saved = true;
   int revision = 0;
   int tickets = 0;
+  String? peer;
+  @override
+  Future<List<OwnedDevice>> crateApiOwnedNodeListOwnedDevices({
+    required String handle,
+  }) async => const [
+    OwnedDevice(
+      modelSha256: LocalWeights.nine,
+      device: 'test-device',
+      peer: 'test-peer',
+      endpoint: 'https://127.0.0.1:8443',
+      backend: 'nvidia-llama.cpp',
+      state: 'ready',
+    ),
+  ];
+  @override
+  Future<OwnedReview> crateApiChecksReviewCodexBatchStep({
+    required String handle,
+    required CodexRepairCommand command,
+  }) async {
+    log.add('review');
+    expect(command.modelId, isNull);
+    expect(command.requestId, isNull);
+    expect(command.revision, 'r0');
+    return OwnedReview(
+      reviewId: 'offer',
+      device: 'test-device',
+      peer: 'test-peer',
+      digest: 'digest',
+      endpoint: 'https://127.0.0.1:8443',
+      modelSha256: LocalWeights.nine,
+      backend: 'nvidia-llama.cpp',
+      question: choice(0).before,
+      outputLimit: 128,
+      expiresUnix: '4000000000',
+    );
+  }
+
+  @override
+  Future<void> crateApiOwnedNodeDiscardOwnedReview({
+    required String handle,
+    required String reviewId,
+  }) async {
+    expect(reviewId, 'offer');
+    log.add('discard-preview');
+  }
+
   @override
   Future<ProjectGitView> crateApiChecksInspectProjectHead({
     required String handle,
@@ -108,6 +156,8 @@ class Api implements RustLibApi {
     if (command.action == 'load' && !saved) return null;
     if (command.action == 'create') {
       expect(command.choices.length, 2);
+      peer = command.devicePeer;
+      if (peer != null) expect(command.modelId, isNull);
       saved = true;
     } else if (command.action != 'load') {
       expect(command.revision, 'r$revision');
@@ -126,6 +176,7 @@ class Api implements RustLibApi {
       revision++;
     }
     return CodexRepairPlan(
+      devicePeer: peer,
       revision: 'r$revision',
       steps: List.of(steps),
       budget: 4,
@@ -246,6 +297,31 @@ void main() {
     expect(api.log, ['step', 'cancel']);
     expect(api.tickets, 1);
   });
+
+  testWidgets(
+    'a paired batch cannot auto-run and a dismissed review sends nothing',
+    (t) async {
+      api.saved = false;
+      await open(t);
+      await tap(t, '选择设备');
+      await tap(t, 'Qwen3.5 9B');
+      for (var i = 0; i < 2; i++) {
+        await tap(t, '${i + 1}. ${paths[i]}');
+        await t.pumpAndSettle();
+        await t.enterText(find.byKey(ValueKey('batch-goal-$i')), 'Return two');
+        await t.pump();
+      }
+      await tap(t, '保存计划，不运行');
+      expect(api.peer, 'test-peer');
+      expect(find.text('批准生成剩余步骤'), findsNothing);
+      await tap(t, '预览第 1 步发送内容');
+      expect(find.byKey(const ValueKey('batch-device-send')), findsOneWidget);
+      await tap(t, '放弃发送');
+      expect(api.log, ['load', 'create', 'review', 'discard-preview']);
+      expect(api.tickets, 0);
+      expect(drafts, isEmpty);
+    },
+  );
 
   testWidgets('a new selection is split by file, saving never starts a turn', (
     t,

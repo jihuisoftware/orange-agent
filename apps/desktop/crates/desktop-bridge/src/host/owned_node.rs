@@ -69,6 +69,8 @@ enum Purpose {
     Chat(Box<super::studio::device::Link>),
     #[cfg(target_os = "macos")]
     Repair(Box<super::project_desk::repair::Pending>),
+    #[cfg(target_os = "macos")]
+    Batch(Box<super::project_desk::repair::batch::device::PendingStep>),
 }
 impl Purpose {
     fn model(&self, default: &str) -> String {
@@ -76,7 +78,7 @@ impl Purpose {
             Self::Direct | Self::Mission(_) => default.to_owned(),
             Self::Chat(s) => s.model_sha256.clone(),
             #[cfg(target_os = "macos")]
-            Self::Repair(_) => QWEN35_9B.into(),
+            Self::Repair(_) | Self::Batch(_) => QWEN35_9B.into(),
         }
     }
     fn studio_id(&self) -> Option<&String> {
@@ -85,6 +87,17 @@ impl Purpose {
             _ => None,
         }
     }
+}
+#[cfg(target_os = "macos")]
+pub(super) async fn review_batch_step(
+    handle: String,
+    peer: String,
+    text: String,
+    link: super::project_desk::repair::batch::device::PendingStep,
+) -> Result<OwnedReview> {
+    super::gateway::allow_outbound(&text)?;
+    preflight(&handle, &peer, QWEN35_9B).await?;
+    prepare_review(handle, peer, text, 128, Purpose::Batch(Box::new(link))).await
 }
 #[cfg(target_os = "macos")]
 pub(super) async fn review_repair(
@@ -677,6 +690,8 @@ async fn confirm_impl(
                     Purpose::Chat(link)=>super::studio::device::reserve_turn(h,&db,*link,&v)?,
                     #[cfg(target_os="macos")]
                     Purpose::Repair(link)=>link.reserve(h,_rt,&db,&v)?,
+                    #[cfg(target_os="macos")]
+                    Purpose::Batch(link)=>link.reserve(h,_rt,&db,&v)?,
                 }
                 let n=db.execute("INSERT INTO owned_tasks(id,peer,approval,phase)
                    SELECT ?1,peer,?2,'unconfirmed' FROM owned_peers WHERE peer=?3 AND device=?4 AND endpoint=?5 AND backend=?6 AND model_sha256=?7 AND state='ready'",

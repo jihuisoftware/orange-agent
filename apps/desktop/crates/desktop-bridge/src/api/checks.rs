@@ -199,6 +199,8 @@ pub struct CodexRepairStep {
 }
 
 pub struct CodexRepairPlan {
+    pub device_peer: Option<String>,
+    pub device_task: Option<String>,
     pub revision: String,
     pub used: u32,
     pub budget: u32,
@@ -208,6 +210,8 @@ pub struct CodexRepairPlan {
 }
 
 pub struct CodexRepairCommand {
+    /// Used only when saving a new device plan. Subsequent actions use the stored pairing.
+    pub device_peer: Option<String>,
     pub context: ProjectRepairRequest,
     pub action: String,
     pub revision: String,
@@ -215,6 +219,22 @@ pub struct CodexRepairCommand {
     pub index: u32,
     pub request_id: Option<String>,
     pub model_id: Option<String>,
+}
+
+/// Prepare exactly one bounded function for the original device. No dispatch.
+pub async fn review_codex_batch_step(
+    handle: String,
+    command: CodexRepairCommand,
+) -> Result<super::owned_node::OwnedReview, BridgeError> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::host::project_desk::repair::batch::device::review(handle, command).await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (handle, command);
+        Err(crate::host::failure("DESK_UNAVAILABLE"))
+    }
 }
 
 /// No writing authority. A completed batch may only produce an editable draft.

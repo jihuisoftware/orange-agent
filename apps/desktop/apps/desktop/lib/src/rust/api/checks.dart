@@ -55,6 +55,15 @@ Future<ProjectReportView> inspectProjectReportV4({
   scope: scope,
 );
 
+/// Prepare exactly one bounded function for the original device. No dispatch.
+Future<OwnedReview> reviewCodexBatchStep({
+  required String handle,
+  required CodexRepairCommand command,
+}) => RustLib.instance.api.crateApiChecksReviewCodexBatchStep(
+  handle: handle,
+  command: command,
+);
+
 /// No writing authority. A completed batch may only produce an editable draft.
 Future<CodexRepairPlan?> codexRepairBatch({
   required String handle,
@@ -365,6 +374,8 @@ class CodexRepairChoice {
 }
 
 class CodexRepairCommand {
+  /// Used only when saving a new device plan. Subsequent actions use the stored pairing.
+  final String? devicePeer;
   final ProjectRepairRequest context;
   final String action;
   final String revision;
@@ -374,6 +385,7 @@ class CodexRepairCommand {
   final String? modelId;
 
   const CodexRepairCommand({
+    this.devicePeer,
     required this.context,
     required this.action,
     required this.revision,
@@ -385,6 +397,7 @@ class CodexRepairCommand {
 
   @override
   int get hashCode =>
+      devicePeer.hashCode ^
       context.hashCode ^
       action.hashCode ^
       revision.hashCode ^
@@ -398,6 +411,7 @@ class CodexRepairCommand {
       identical(this, other) ||
       other is CodexRepairCommand &&
           runtimeType == other.runtimeType &&
+          devicePeer == other.devicePeer &&
           context == other.context &&
           action == other.action &&
           revision == other.revision &&
@@ -408,6 +422,8 @@ class CodexRepairCommand {
 }
 
 class CodexRepairPlan {
+  final String? devicePeer;
+  final String? deviceTask;
   final String revision;
   final int used;
   final int budget;
@@ -416,6 +432,8 @@ class CodexRepairPlan {
   final String? draft;
 
   const CodexRepairPlan({
+    this.devicePeer,
+    this.deviceTask,
     required this.revision,
     required this.used,
     required this.budget,
@@ -426,6 +444,8 @@ class CodexRepairPlan {
 
   @override
   int get hashCode =>
+      devicePeer.hashCode ^
+      deviceTask.hashCode ^
       revision.hashCode ^
       used.hashCode ^
       budget.hashCode ^
@@ -438,6 +458,8 @@ class CodexRepairPlan {
       identical(this, other) ||
       other is CodexRepairPlan &&
           runtimeType == other.runtimeType &&
+          devicePeer == other.devicePeer &&
+          deviceTask == other.deviceTask &&
           revision == other.revision &&
           used == other.used &&
           budget == other.budget &&

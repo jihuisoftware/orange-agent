@@ -10,6 +10,7 @@ use crate::host::studio::references;
 use serde::{Deserialize, Serialize};
 
 mod agent;
+pub(crate) mod device;
 
 const MAX: usize = 6;
 const RETRIES: u32 = 2;
@@ -35,6 +36,8 @@ enum Phase {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Batch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    device: Option<device::Binding>,
     binding: String,
     model: String,
     steps: Vec<Item>,
@@ -198,6 +201,7 @@ impl Batch {
             });
         }
         Ok(Self {
+            device: None,
             binding,
             model,
             steps,
@@ -216,6 +220,9 @@ impl Batch {
         self.steps.iter().map(|s| s.attempts.max(1)).sum()
     }
     fn validate(&self) -> Result<()> {
+        if let Some(target) = &self.device {
+            target.validate(&self.steps)?;
+        }
         if !(1..=MAX).contains(&self.steps.len())
             || self.steps.iter().any(|i| {
                 i.attempts > 2
@@ -236,6 +243,9 @@ impl Batch {
         unresolved: bool,
     ) -> Result<()> {
         self.validate()?;
+        if self.device.as_ref().is_some_and(|d| d.pending.is_some()) {
+            return Err(failure("REPAIR_PENDING"));
+        }
         if self.used() >= self.budget() || (action != "step" && self.committed() >= self.budget()) {
             return Err(failure("PROJECT_GOAL_BUDGET"));
         }
@@ -345,14 +355,24 @@ impl Batch {
         } else {
             None
         };
-        Ok(View {
+        let view = View {
+            device_peer: self.device.as_ref().map(|d| d.peer.clone()),
+            device_task: self
+                .device
+                .as_ref()
+                .and_then(|d| d.pending.as_ref())
+                .map(|p| p.task.clone()),
             revision: rev,
             steps,
             used: self.used(),
             budget: self.budget(),
             stale: false,
             draft,
-        })
+        };
+        if self.device.is_some() && view.draft.is_some() {
+            agent::automated(&view)?;
+        }
+        Ok(view)
     }
 }
 
@@ -416,8 +436,16 @@ fn prepare(host: &Host, rt: &Runtime, command: &Command, objective: &str) -> Res
     }
     let (rev, mut batch) = match (action, saved) {
         ("create", None) if command.revision.is_empty() => {
-            let model = model_pin(host, command.model_id.as_deref().ok_or_else(invalid)?)?;
-            let batch = Batch::new(binding, model, &command.choices, &files)?;
+            let (model, target) = match (&command.device_peer, &command.model_id) {
+                (Some(peer), None) if command.request_id.is_none() => {
+                    let target = device::Binding::new(peer);
+                    (target.pin(&conn)?, Some(target))
+                }
+                (None, Some(id)) => (model_pin(host, id)?, None),
+                _ => return Err(invalid()),
+            };
+            let mut batch = Batch::new(binding, model, &command.choices, &files)?;
+            batch.device = target;
             batch.view(String::new(), &files, false)?;
             let rev = save(&conn, ctx, "", &batch)?;
             return Ok(Action::Done(Some(batch.view(rev, &files, false)?)));
@@ -425,10 +453,17 @@ fn prepare(host: &Host, rt: &Runtime, command: &Command, objective: &str) -> Res
         (_, Some((rev, b))) if action == "load" || rev == command.revision => (rev, b),
         _ => return Err(stale()),
     };
-    if batch.binding != binding {
+    if batch.binding != binding
+        || batch
+            .device
+            .as_ref()
+            .is_some_and(|d| !d.pin(&conn).is_ok_and(|pin| pin == batch.model))
+    {
         if action == "load" {
             return Ok(Action::Done(Some(View {
                 revision: rev,
+                device_peer: None,
+                device_task: None,
                 stale: true,
                 steps: vec![],
                 used: 0,
@@ -443,6 +478,9 @@ fn prepare(host: &Host, rt: &Runtime, command: &Command, objective: &str) -> Res
         &files,
         matches!(action, "draft" | "test_draft" | "feedback"),
     )?;
+    if batch.device.is_some() && !matches!(action, "load" | "draft") {
+        return Err(failure("REPAIR_DEVICE_REVIEW"));
+    }
     if action == "test_draft" {
         let active = &local_txt::model(host)?.view.model_id;
         if model_pin(host, active)? != batch.model {
@@ -461,8 +499,26 @@ fn prepare(host: &Host, rt: &Runtime, command: &Command, objective: &str) -> Res
     if batch.model != model {
         return Err(failure("CHAT_MODEL_CHANGED"));
     }
+    let (index, choice) = reserve_choice(&mut batch, command, &view, &report, &files)?;
+    let rev = save(&conn, ctx, &rev, &batch)?;
+    Ok(Action::Generate(Pending {
+        rev,
+        choice,
+        index,
+        retry: action == "retry",
+    }))
+}
+
+fn reserve_choice(
+    batch: &mut Batch,
+    command: &Command,
+    view: &View,
+    report: &Report,
+    files: &Files,
+) -> Result<(usize, Choice)> {
+    let action = command.action.as_str();
     let correction = if action == "feedback" {
-        Some(agent::feedback(&view, &report, &files)?)
+        Some(agent::feedback(view, report, files)?)
     } else {
         None
     };
@@ -483,13 +539,7 @@ fn prepare(host: &Host, rt: &Runtime, command: &Command, objective: &str) -> Res
     )?;
     let mut choice = choice;
     choice.goal = correction.map_or_else(|| batch.steps[index].goal.clone(), |v| v.1);
-    let rev = save(&conn, ctx, &rev, &batch)?;
-    Ok(Action::Generate(Pending {
-        rev,
-        choice,
-        index,
-        retry: action == "retry",
-    }))
+    Ok((index, choice))
 }
 
 async fn generate(handle: &str, cmd: &Command, p: &Pending) -> Result<String> {
@@ -533,6 +583,12 @@ async fn generate(handle: &str, cmd: &Command, p: &Pending) -> Result<String> {
 
 pub(crate) async fn run(handle: String, mut command: Command) -> Result<Option<View>> {
     let objective = std::mem::replace(&mut command.context.objective, "codex-batch-v1".into());
+    if command.device_peer.is_some() && command.action != "create" {
+        return Err(invalid());
+    }
+    if command.action == "sync_device" {
+        return device::sync(handle, command).await.map(Some);
+    }
     let cmd = Arc::new(command);
     let h = handle.clone();
     let input = cmd.clone();
