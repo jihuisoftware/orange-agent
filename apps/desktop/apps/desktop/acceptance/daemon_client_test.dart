@@ -1,6 +1,9 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:orange_desktop/studio_queue.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show ExternalLibrary;
@@ -71,6 +74,52 @@ void main() {
       await waitFor(find.text('查看回答'));
       expect(find.text('查看回答'), findsOneWidget);
       await t.pumpWidget(const SizedBox());
+    },
+  );
+  testWidgets(
+    'queue links a chosen service and releases temporary directory access',
+    (t) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final queue = StudioQueue('test-unused');
+      const platform = MethodChannel('orange_agent/platform');
+      final messenger = t.binding.defaultBinaryMessenger;
+      final actions = <String>[];
+      messenger.setMockMethodCallHandler(platform, (call) async {
+        actions.add(call.method);
+        if (call.method == 'chooseAgentService') {
+          return {'selectionId': 'only-this-window', 'path': profile};
+        }
+        expect(call.method, 'releaseAgentService');
+        expect(call.arguments, {'selectionId': 'only-this-window'});
+        return null;
+      });
+      try {
+        await t.pumpWidget(
+          MaterialApp(
+            home: StudioQueueDialog(queue: queue, project: 'personal'),
+          ),
+        );
+        await t.pumpAndSettle();
+        await t.tap(find.text('连接独立后台'));
+        await t.pumpAndSettle();
+        for (int i = 0; i < 80 && find.text('查看回答').evaluate().isEmpty; i++) {
+          await t.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 40)),
+          );
+          await t.pump(const Duration(milliseconds: 40));
+        }
+        expect(find.text('查看回答'), findsOneWidget);
+        expect(actions, ['chooseAgentService']);
+        await t.tap(find.byType(BackButton));
+        await t.pumpAndSettle();
+        expect(actions, ['chooseAgentService', 'releaseAgentService']);
+        expect(find.text('连接独立后台'), findsOneWidget);
+      } finally {
+        await t.pumpWidget(const SizedBox());
+        messenger.setMockMethodCallHandler(platform, null);
+        queue.dispose();
+        debugDefaultTargetPlatformOverride = null;
+      }
     },
   );
 }

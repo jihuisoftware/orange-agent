@@ -2,6 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'daemon_client.dart';
 
 import 'owned_model.dart';
 import 'src/rust/api/studio.dart';
@@ -180,6 +183,48 @@ class StudioQueueDialog extends StatefulWidget {
 
 class _StudioQueueDialogState extends State<StudioQueueDialog> {
   bool all = false;
+  bool choosing = false;
+  String? connectionIssue;
+  static const platform = MethodChannel('orange_agent/platform');
+
+  Future<void> attachService() async {
+    if (choosing || widget.queue.concealed) return;
+    setState(() {
+      choosing = true;
+      connectionIssue = null;
+    });
+    String? token;
+    try {
+      final selected = await platform.invokeMapMethod<String, String>(
+        'chooseAgentService',
+      );
+      token = selected?['selectionId'];
+      if (selected == null || !mounted || widget.queue.concealed) return;
+      final profile = selected['path'];
+      if (token == null || profile == null || profile.isEmpty) {
+        throw const FormatException();
+      }
+      final route = MaterialPageRoute<void>(
+        builder: (_) => DaemonClient(profile: profile, standalone: false),
+      );
+      await Navigator.push(context, route);
+      await route.completed;
+    } catch (_) {
+      if (mounted) setState(() => connectionIssue = '无法连接。请选择已启动的独立服务资料目录。');
+    } finally {
+      if (token != null) {
+        try {
+          await platform.invokeMethod<void>('releaseAgentService', {
+            'selectionId': token,
+          });
+        } catch (_) {
+          if (mounted) setState(() => connectionIssue = '目录权限释放未确认，请退出桌面后重试。');
+        }
+      }
+      if (mounted) setState(() => choosing = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.queue,
@@ -219,6 +264,15 @@ class _StudioQueueDialogState extends State<StudioQueueDialog> {
               Wrap(
                 spacing: 8,
                 children: [
+                  if (defaultTargetPlatform == TargetPlatform.macOS)
+                    ActionChip(
+                      avatar: const Icon(Icons.link),
+                      label: const Text('连接独立后台'),
+                      onPressed: choosing || queue.concealed
+                          ? null
+                          : attachService,
+                    ),
+                  if (connectionIssue != null) Text(connectionIssue!),
                   ChoiceChip(
                     label: const Text('当前项目'),
                     selected: !all,

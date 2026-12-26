@@ -485,6 +485,47 @@ class MainFlutterWindow: NSWindow {
         }
         return
       }
+      if call.method == "chooseAgentService" {
+        guard !self.pickerActive else { result(FlutterError(code:"PICKER_BUSY",message:nil,details:nil)); return }
+        self.pickerActive = true
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "连接独立后台"
+        panel.message = "选择运行中的 orange-agentd 个人资料文件夹。只连接本机套接字，关闭连接后释放本次目录权限。不会启动服务或导入文件。"
+        panel.beginSheetModal(for:self) { response in
+          self.pickerActive = false
+          guard response == .OK, let url = panel.url else { result(nil); return }
+          let path = url.resolvingSymlinksInPath().standardizedFileURL
+          let scoped = path.startAccessingSecurityScopedResource()
+          var metadata = stat()
+          let endpoint = path.appendingPathComponent("agent.sock").path
+          guard endpoint.utf8.count <= 100,
+                lstat(endpoint,&metadata) == 0, metadata.st_mode & S_IFMT == S_IFSOCK,
+                metadata.st_uid == geteuid(), metadata.st_mode & 0o077 == 0 else {
+            if scoped { path.stopAccessingSecurityScopedResource() }
+            result(FlutterError(code:"SERVICE_UNAVAILABLE",message:nil,details:nil))
+            return
+          }
+          let selection = UUID().uuidString
+          self.selections[selection] = (path,scoped,"agent_service")
+          result(["selectionId":selection,"path":path.path])
+        }
+        return
+      }
+      if call.method == "releaseAgentService" {
+        guard let args = call.arguments as? [String:Any], let id = args["selectionId"] as? String,
+              let (path,scoped,purpose) = self.selections[id], purpose == "agent_service" else {
+          result(FlutterError(code:"INVALID_SELECTION",message:nil,details:nil))
+          return
+        }
+        self.selections.removeValue(forKey:id)
+        if scoped { path.stopAccessingSecurityScopedResource() }
+        result(nil)
+        return
+      }
       if call.method == "chooseWorkspace" || call.method == "chooseModelFile" || call.method == "chooseCreationWorkspace" || call.method == "chooseEditingWorkspace" || call.method == "chooseRecoveryInspectionWorkspace" || call.method == "chooseRecoveryWriteWorkspace" || call.method == "chooseRetentionWorkspace" || call.method == "chooseExportDestination" || call.method == "chooseExportInspectionDirectory" || call.method == "chooseExportRetirementDirectory" || call.method == "chooseExportRestorationDirectory" {
         guard !self.pickerActive else { result(FlutterError(code: "PICKER_BUSY", message: nil, details: nil)); return }
         self.pickerActive = true

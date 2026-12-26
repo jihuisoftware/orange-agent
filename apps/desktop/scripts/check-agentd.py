@@ -52,6 +52,9 @@ def check(root,args):
         first=call('status')
         instance=first['instance']
         assert first['value']['jobs']==[]
+        assert first['value']['local']=={'state':'attached','instance_id':None}
+        call('wake_model',error='APPROVAL_INVALID')
+        call('release_model',instance_id='foreign',error='APPROVAL_INVALID')
         other=subprocess.run([binary,'serve',profile],env=env,cwd=root,capture_output=True,timeout=14)
         assert other.returncode and b'HOST_BUSY' in other.stderr
         call('models',include_owned=True,error='OWNED_DISABLED')
@@ -65,7 +68,14 @@ def check(root,args):
         call('confirm',ticket=discard['ticket'],error='APPROVAL_INVALID')
         task=preview()
         job=call('confirm',ticket=task['ticket'])['value']['job']
+        assert call('receipt',ticket=task['ticket'])['value']=={'job':job}
+        assert call('receipt',ticket=discard['ticket'])['value']=={'job':None}
         call('confirm',ticket=task['ticket'],error='APPROVAL_INVALID')
+        for action,phase in [('pause','paused'),('prioritize','paused'),('resume','queued')]:
+            call('control',action=action,job=job)
+            row,=call('status')['value']['jobs']
+            assert row['phase']==phase and row['priority']==(action!='pause')
+        print('AGENTD receipt=true pause_resume=true priority=true external_model_control=denied',flush=True)
         call('answer',job=job,error='RESULT_NOT_COMMITTED')
         status=call('status')['value']
         assert status['jobs'][0]['phase']=='queued'
@@ -121,6 +131,7 @@ def check(root,args):
         instance=previous
         call('suspend',error='STALE_INSTANCE')
         instance=second['instance']
+        assert call('receipt',ticket=task['ticket'])['value']=={'job':None}
         assert call('answer',job=job)['value']['answer']==answer
         assert not call('status')['value']['suspended']
         print('AGENTD restart=true stale_instance=denied new_inference=0 original_answer=true',flush=True)
