@@ -10,6 +10,7 @@ use crate::host::studio::references;
 use serde::{Deserialize, Serialize};
 
 mod agent;
+mod block;
 pub(crate) mod device;
 
 const MAX: usize = 6;
@@ -136,6 +137,9 @@ fn goal_valid(goal: &str) -> bool {
 }
 
 fn original_valid(line: &str) -> bool {
+    if line.len() <= 256 && block::parse(line).is_some() {
+        return true;
+    }
     let Some((left, right)) = line.split_once("=>") else {
         return false;
     };
@@ -151,12 +155,34 @@ fn original_valid(line: &str) -> bool {
         && !line.contains('`')
 }
 
+pub(crate) fn return_targets(excerpt: &str) -> Vec<String> {
+    if excerpt.len() > 3000 {
+        return vec![];
+    }
+    block::targets(excerpt)
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
+
+fn declarations(body: &str) -> impl Iterator<Item = &str> {
+    body.split_inclusive('\n')
+        .scan(0usize, |offset, row| {
+            let end = *offset + row.trim_end().len();
+            *offset += row.len();
+            (end <= 1800).then_some(row.trim())
+        })
+        .filter(|s| s.contains("=>") && original_valid(s))
+        .chain(block::targets(body))
+}
+
 fn suffix(before: &str, output: &str) -> Option<String> {
     let line = output.trim();
-    let prefix = &before[..before.find("=>")? + 2];
+    let canonical = block::canonical(before);
+    let prefix = &canonical[..canonical.find("=>")? + 2];
     let expression = line.strip_prefix(prefix)?;
     let body = expression.strip_suffix(';')?;
-    if line == before
+    if line == canonical.as_ref()
         || line.len() > 512
         || !safe_text(line)
         || sensitive(line)
@@ -167,6 +193,10 @@ fn suffix(before: &str, output: &str) -> Option<String> {
         || body.contains('`')
     {
         return None;
+    }
+    if let Some(block) = block::parse(before) {
+        let candidate = block.replace(expression)?;
+        block::parse(&candidate)?;
     }
     Some(expression.to_owned())
 }
@@ -187,7 +217,7 @@ impl Batch {
                 || file.len() > project_schema::FILE_LIMIT
                 || digest(file) != c.sha256
                 || file.find(&c.before) != file.rfind(&c.before)
-                || !file.lines().any(|line| line.trim() == c.before)
+                || !declarations(file).any(|line| line == c.before)
                 || !file[..file.floor_char_boundary(1800)].contains(&c.before)
             {
                 return Err(invalid());
@@ -293,10 +323,8 @@ impl Batch {
             {
                 return Err(stale());
             }
-            let before = body
-                .lines()
-                .map(str::trim)
-                .find(|v| v.len() <= 128 && digest(v) == i.line_hash)
+            let before = declarations(body)
+                .find(|v| digest(v) == i.line_hash)
                 .ok_or_else(stale)?;
             if !original_valid(before) || body.find(before) != body.rfind(before) {
                 return Err(stale());
@@ -306,11 +334,22 @@ impl Batch {
                 Phase::Invalid => ("invalid", None),
                 Phase::Unconfirmed => ("unconfirmed", None),
                 Phase::Proposed(expr) => {
-                    let mut after = before[..before.find("=>").ok_or_else(stale)? + 2].to_string();
-                    after.push_str(expr);
-                    if suffix(before, &after).as_ref() != Some(expr) {
+                    let original = block::canonical(before);
+                    let mut answer =
+                        original[..original.find("=>").ok_or_else(stale)? + 2].to_string();
+                    answer.push_str(expr);
+                    if suffix(before, &answer).as_ref() != Some(expr) {
                         return Err(stale());
                     }
+                    let after = if let Some(form) = block::parse(before) {
+                        let replacement = form.replace(expr).ok_or_else(stale)?;
+                        if block::parse(&replacement).is_none() {
+                            return Err(stale());
+                        }
+                        replacement
+                    } else {
+                        answer
+                    };
                     edits.push(scope::Replacement {
                         key: path.clone(),
                         before: before.to_owned(),
@@ -564,7 +603,8 @@ async fn generate(handle: &str, cmd: &Command, p: &Pending) -> Result<String> {
     };
     let question = format!(
         "{hint}Correct the code according to the requirement. {} Output one line only. Format: int name(int x, int y) => expression;\n{}",
-        p.choice.goal, p.choice.before
+        p.choice.goal,
+        block::canonical(&p.choice.before)
     );
     references::ask(
         handle.into(),
@@ -575,7 +615,13 @@ async fn generate(handle: &str, cmd: &Command, p: &Pending) -> Result<String> {
         cmd.model_id.clone().ok_or_else(invalid)?,
         references::Question::Search {
             question,
-            term: p.choice.before.clone(),
+            term: p
+                .choice
+                .before
+                .lines()
+                .next()
+                .ok_or_else(invalid)?
+                .to_owned(),
         },
     )
     .await

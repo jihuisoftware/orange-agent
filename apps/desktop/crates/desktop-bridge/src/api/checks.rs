@@ -237,6 +237,21 @@ pub async fn review_codex_batch_step(
     }
 }
 
+/// Local inspection of an already visible excerpt. Does not open a path.
+pub async fn codex_return_targets(excerpt: String) -> Result<Vec<String>, BridgeError> {
+    #[cfg(target_os = "macos")]
+    {
+        Ok(crate::host::project_desk::repair::batch::return_targets(
+            &excerpt,
+        ))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = excerpt;
+        Err(crate::host::failure("DESK_UNAVAILABLE"))
+    }
+}
+
 /// No writing authority. A completed batch may only produce an editable draft.
 pub async fn codex_repair_batch(
     handle: String,

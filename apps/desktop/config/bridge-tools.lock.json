@@ -709,6 +709,7 @@
         "reviewProjectRepair",
         "reviewCodexDeviceRepair",
         "projectRepairStatus",
+        "codexReturnTargets",
         "codexRepairBatch",
         "reviewCodexBatchStep",
         "resolveProjectRepair",

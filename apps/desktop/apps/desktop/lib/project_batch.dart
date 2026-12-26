@@ -44,6 +44,7 @@ class _BatchState extends State<ProjectBatch> with WidgetsBindingObserver {
   CodexRepairPlan? plan;
   List<MissionSummary>? comparisons;
   List<StudioAttachment> excerpts = [];
+  List<List<String>> targets = [];
   List<String> originals = [];
   List<String> goals = [];
   int epoch = 0;
@@ -88,6 +89,7 @@ class _BatchState extends State<ProjectBatch> with WidgetsBindingObserver {
     plan = null;
     objective = "";
     excerpts = [];
+    targets = [];
     originals = [];
     goals = [];
     busy = pausing = generating = false;
@@ -216,6 +218,7 @@ class _BatchState extends State<ProjectBatch> with WidgetsBindingObserver {
       return;
     }
     final next = <StudioAttachment>[];
+    final candidates = <List<String>>[];
     final lines = <String>[];
     for (final (index, path) in selected.indexed) {
       final snapshot = await studioReferences(
@@ -228,8 +231,13 @@ class _BatchState extends State<ProjectBatch> with WidgetsBindingObserver {
       final file = snapshot.files.single;
       final old = saved?.steps[index].choice;
       final options = repairLines(file.text);
+      if (file.text.contains('return ')) {
+        final blocks = await codexReturnTargets(excerpt: file.text);
+        if (!live(n)) return;
+        options.addAll(blocks);
+      }
       if (options.isEmpty) {
-        message = '$path 的预览中没有能唯一定位的单行 Dart 函数。请使用手动补丁。';
+        message = '$path 的预览中未找到唯一的箭头函数或单条 return 函数。请使用手动补丁。';
         return;
       }
       if (file.path != path ||
@@ -238,9 +246,11 @@ class _BatchState extends State<ProjectBatch> with WidgetsBindingObserver {
         throw StateError('selection changed');
       }
       next.add(file);
+      candidates.add(options);
       lines.add(old?.before ?? options.first);
     }
     excerpts = next;
+    targets = candidates;
     originals = lines;
     goals = [
       for (final (i, _) in next.indexed) saved?.steps[i].choice.goal ?? '',
@@ -605,14 +615,22 @@ class _BatchState extends State<ProjectBatch> with WidgetsBindingObserver {
             isExpanded: true,
             value: originals[i],
             items: [
-              for (final line in repairLines(file.text))
+              for (final line in targets[i])
                 DropdownMenuItem(
                   value: line,
-                  child: Text(line, overflow: TextOverflow.ellipsis),
+                  child: Text(
+                    line.replaceAll(RegExp(r'\r?\n *'), ' '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
             ],
             onChanged: busy ? null : (v) => setState(() => originals[i] = v!),
           ),
+          if (!originals[i].contains('=>')) ...[
+            SelectableText(originals[i]),
+            const Text('仅用等价的箭头形式提问。候选补丁只替换 return 后的表达式，保留函数体格式。'),
+          ],
           TextFormField(
             key: ValueKey('batch-goal-$i'),
             initialValue: goals[i],

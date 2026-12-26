@@ -76,7 +76,8 @@ fn question(choice: &Choice) -> Result<String> {
     }
     let line = format!(
         "Correct this Dart function. Preserve its exact signature. Return only the complete declaration on one line, ending with a semicolon. No Markdown or explanation. Use a simple expression involving parameters and operators only.\nRequirement: {}\nOriginal: {}",
-        choice.goal, choice.before
+        choice.goal,
+        block::canonical(&choice.before)
     );
     gateway::allow_outbound(&line)?;
     Ok(line)

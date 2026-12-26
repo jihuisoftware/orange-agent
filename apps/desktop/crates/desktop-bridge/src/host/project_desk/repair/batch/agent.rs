@@ -83,11 +83,7 @@ pub(super) fn plan(files: &Files, objective: &str) -> Result<View> {
         .filter(|(p, b)| scope::editable(p) && b.len() <= project_schema::FILE_LIMIT)
     {
         let mut matches = vec![];
-        for line in body[..body.floor_char_boundary(1800)]
-            .lines()
-            .map(str::trim)
-            .filter(|l| original_valid(l))
-        {
+        for line in declarations(body) {
             let Some(symbol) = name(line) else { continue };
             if body.matches(line).count() != 1 {
                 continue;
@@ -160,6 +156,23 @@ pub(super) fn bounded(before: &str, after: &str) -> bool {
     {
         return false;
     }
+    // A parameter name is an allowed operand, never an allowed callee.
+    // Reject postfix calls on parenthesized expressions as well.
+    let mut depth = 0usize;
+    let mut operand = false;
+    for c in body.chars().filter(|c| !c.is_whitespace()) {
+        match c {
+            '(' if operand => return false,
+            '(' => depth += 1,
+            ')' if depth == 0 => return false,
+            ')' => depth -= 1,
+            _ => (),
+        }
+        operand = c.is_ascii_alphanumeric() || matches!(c, '_' | ')') || (c == '!' && operand);
+    }
+    if depth != 0 {
+        return false;
+    }
     let ops = "+-*/%~!?:<>|&^ ";
     let reduced = body
         .replace("==", " ")
@@ -175,7 +188,7 @@ pub(super) fn automated(view: &View) -> Result<()> {
     if view.steps.iter().any(|s| {
         s.candidate
             .as_deref()
-            .is_none_or(|v| !bounded(&s.choice.before, v))
+            .is_none_or(|v| !bounded(&s.choice.before, &block::canonical(v)))
     }) {
         return Err(failure("AGENT_MANUAL_REVIEW"));
     }
@@ -186,6 +199,8 @@ pub(super) fn automated(view: &View) -> Result<()> {
 // failed assertion has literal integer inputs, the name agrees with the
 // arithmetic, and the original declaration has the corresponding shape.
 fn hint(before: &str, title: &str, assertion: &str) -> Option<String> {
+    let form = block::canonical(before);
+    let before = form.as_ref();
     let symbol = name(before)?;
     let (params, old) = before.split_once('(')?.1.split_once(')')?;
     let (left, right) = params.split_once(',')?;

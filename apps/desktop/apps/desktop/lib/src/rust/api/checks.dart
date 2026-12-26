@@ -64,6 +64,10 @@ Future<OwnedReview> reviewCodexBatchStep({
   command: command,
 );
 
+/// Local inspection of an already visible excerpt. Does not open a path.
+Future<List<String>> codexReturnTargets({required String excerpt}) =>
+    RustLib.instance.api.crateApiChecksCodexReturnTargets(excerpt: excerpt);
+
 /// No writing authority. A completed batch may only produce an editable draft.
 Future<CodexRepairPlan?> codexRepairBatch({
   required String handle,
