@@ -16,6 +16,7 @@ import '../studio_markdown.dart';
 import 'analysis.dart';
 import 'device.dart';
 import 'reader.dart';
+import 'page_watch.dart';
 import 'report.dart';
 import 'sheet_view.dart';
 
@@ -74,7 +75,8 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
   Timer? poll, scheduled;
   ReadingDelta? delta;
   bool changesOnly = false;
-  String? due;
+  PageWatch? monitor;
+  PageComparison? comparison;
 
   DialogRoute<bool>? approval;
 
@@ -157,11 +159,13 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
   void cancelCheck() {
     scheduled?.cancel();
     scheduled = null;
-    due = null;
+    monitor?.stop();
+    monitor = null;
   }
 
   void resetPage() {
     cancelCheck();
+    comparison = null;
     delta = null;
     changesOnly = false;
     session?.cancel();
@@ -260,7 +264,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
     }
   }
 
-  Future<bool> allow(Uri url, String title) async {
+  Future<bool> allow(Uri url, String title, {String? watchScope}) async {
     if (ModelNeed.requiresLocal(Uri.decodeComponent(url.toString()))) {
       throw const FormatException('网址或关键词包含仅本机标记或疑似凭据，未访问网站。');
     }
@@ -274,6 +278,10 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               SelectableText(url.toString()),
+              if (watchScope != null) ...[
+                const SizedBox(height: 12),
+                Text(watchScope),
+              ],
               const SizedBox(height: 12),
               const Text('将直接请求此公开地址。站点可见你的网络地址和请求内容。不附加对话、项目文件或账号凭据。'),
             ],
@@ -286,7 +294,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('仅允许此次访问'),
+            child: Text(watchScope == null ? '仅允许此次访问' : '仅批准这 3 次复查'),
           ),
         ],
       ),
@@ -311,54 +319,162 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
       showPage(value);
     }
   });
-  Future<void> checkPage(int n, ReadingPage source) async {
-    if (!live(n) || !identical(page, source)) return;
-    final url = source.url;
-    if (url == null || !permittedPage(url)) return;
-    final refreshed = await client.open(url);
-    if (!live(n) || !identical(page, source)) return;
-    final diff = ReadingDelta(source, refreshed);
-    setState(() {
-      showPage(refreshed);
-      delta = diff;
-      message = diff.added.isEmpty && diff.removed.isEmpty
-          ? '本次读取的正文段落没有增减。'
-          : '复查完成。旧版可从后退按钮查看。';
-    });
+  bool get keepPage =>
+      selected.isNotEmpty ||
+      question.text.isNotEmpty ||
+      pendingReading != null ||
+      result != null ||
+      filter.text.isNotEmpty;
+
+  void applyComparison(PageComparison change) {
+    if (!identical(page, change.source) ||
+        pendingReading != null ||
+        !widget.current()) {
+      return;
+    }
+    showPage(change.latest);
+    delta = change.delta;
+    if (change.keyword.isNotEmpty) filter.text = change.keyword;
+    message = change.delta.added.isEmpty && change.delta.removed.isEmpty
+        ? '本次读取的正文段落没有增减。'
+        : '复查完成。旧版可从后退按钮查看。';
   }
 
-  Future<void> reviewCheck(int n, ReadingPage source, int minutes) async {
+  Future<void> checkPage(int n, ReadingPage source, {PageWatch? plan}) async {
+    bool current() =>
+        live(n) &&
+        identical(page, source) &&
+        (plan == null ||
+            (identical(plan, monitor) &&
+                plan.running &&
+                WidgetsBinding.instance.lifecycleState ==
+                    AppLifecycleState.resumed &&
+                ModalRoute.of(context)?.isCurrent == true));
+    try {
+      final url = source.url;
+      if (!current() || url == null || !permittedPage(url)) return;
+      final refreshed = await client.open(url);
+      if (!current()) return;
+      final change = PageComparison(source, refreshed, plan?.keyword ?? '');
+      if (plan != null && plan.finish(change)) {
+        setState(() {
+          message = '已复查 ${plan.count} / ${plan.maximum} 次，暂未发现关注的变化。';
+          arm(plan);
+        });
+        return;
+      }
+      setState(() {
+        cancelCheck();
+        if (keepPage || plan?.maximum == 3) {
+          comparison = change;
+          message = change.hit ? '复查已停止，发现关注的变化。' : '复查已结束，未发现关注的段落增减。';
+        } else {
+          applyComparison(change);
+        }
+      });
+    } finally {
+      // A read error, loss of focus or source change never earns another try.
+      if (plan != null && identical(monitor, plan) && plan.running) {
+        cancelCheck();
+      }
+    }
+  }
+
+  Future<void> reviewCheck(
+    int n,
+    ReadingPage source,
+    int minutes, {
+    bool repeat = false,
+  }) async {
     final url = source.url;
     if (!live(n) ||
         url == null ||
         !permittedPage(url) ||
         !identical(page, source) ||
-        !const {0, 5, 15}.contains(minutes)) {
+        !const {0, 5, 15}.contains(minutes) ||
+        (repeat && minutes == 0) ||
+        monitor != null ||
+        comparison != null ||
+        pendingReading != null) {
       return;
     }
-    final title = minutes == 0 ? '重新访问并比较正文' : '$minutes 分钟后仅复查一次，切页或失焦取消';
-    if (!await allow(url, title) || !live(n) || !identical(page, source)) {
+    final keyword = repeat ? filter.text.trim() : '';
+    if (!PageWatch.safeKeyword(keyword)) {
+      throw const FormatException('请将关注词缩短至 120 个字符以内，并移除控制字符。');
+    }
+    final title = repeat
+        ? '在前台限次复查此网页'
+        : minutes == 0
+        ? '重新访问并比较正文'
+        : '$minutes 分钟后仅复查一次，切页或失焦取消';
+    final scope = repeat
+        ? '每 $minutes 分钟读取一次，最多 3 次，共 ${minutes * 3} 分钟。'
+              '${keyword.isEmpty ? "正文段落有增减" : "含「$keyword」的段落有增减"}就停止。'
+              '关注词仅在本机匹配，不上传、不调用模型。切页、失焦、读取失败或超时会结束本次监测。'
+        : null;
+    if (!await allow(url, title, watchScope: scope) ||
+        !live(n) ||
+        !identical(page, source)) {
       return;
     }
-    cancelCheck();
     if (minutes == 0) return checkPage(n, source);
-    final delay = Duration(minutes: minutes);
-    final when = widget.now().add(delay);
-    final watch = Stopwatch()..start();
-    due = when.toLocal().toIso8601String().substring(11, 16);
-    scheduled = Timer(delay, () {
-      if (!mounted) return;
-      setState(cancelCheck);
+    final plan = PageWatch(
+      source: source,
+      minutes: minutes,
+      maximum: repeat ? 3 : 1,
+      keyword: keyword,
+      start: widget.now(),
+    );
+    monitor = plan;
+    arm(plan);
+  }
+
+  void arm(PageWatch plan) {
+    scheduled?.cancel();
+    final delay = plan.due.difference(widget.now());
+    if (delay <= Duration.zero ||
+        delay > Duration(minutes: plan.minutes, seconds: 30)) {
+      cancelCheck();
+      message = '复查时间已变化，已停止访问。';
+      return;
+    }
+    // Dart timers have millisecond precision. Do not round a deadline down.
+    final rounded = Duration(
+      milliseconds: (delay.inMicroseconds + 999) ~/ 1000,
+    );
+    scheduled = Timer(rounded, () {
+      if (!mounted || !identical(plan, monitor)) return;
       if (!widget.current() ||
-          !identical(page, source) ||
+          !identical(page, plan.source) ||
           busy ||
-          watch.elapsed > delay + const Duration(seconds: 30) ||
-          widget.now().difference(when).abs() > const Duration(seconds: 30) ||
-          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
-        setState(() => message = '复查条件已变化，已取消本次访问。');
+          pendingReading != null ||
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
+          ModalRoute.of(context)?.isCurrent != true ||
+          !plan.begin(widget.now())) {
+        setState(() {
+          cancelCheck();
+          message = '复查条件已变化，已取消本次访问。';
+        });
         return;
       }
-      unawaited(perform((ticket) => checkPage(ticket, source)));
+      unawaited(
+        perform((ticket) => checkPage(ticket, plan.source, plan: plan)),
+      );
+    });
+  }
+
+  void stopWatching() {
+    final plan = monitor;
+    if (plan == null) return;
+    final running = plan.running;
+    setState(() {
+      if (running) {
+        ++epoch;
+        busy = false;
+        client.cancel();
+      }
+      cancelCheck();
+      message = running ? '已停止等待和后续复查。已发出的访问无法撤回。' : '已取消后续复查。';
     });
   }
 
@@ -862,30 +978,95 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
               if (doc != null) ...[
                 const Divider(height: 28),
                 if (doc.url != null) ...[
-                  if (scheduled != null)
+                  if (monitor case final plan?) ...[
+                    if (plan.maximum > 1)
+                      Text(
+                        '${plan.condition}即停止 · 已发起 ${plan.count}/${plan.maximum} 次 · 每 ${plan.minutes} 分钟一次',
+                      ),
                     TextButton(
-                      onPressed: () => setState(cancelCheck),
-                      child: Text('取消 $due 的单次复查'),
-                    )
-                  else
+                      onPressed: stopWatching,
+                      child: Text(
+                        plan.running
+                            ? '停止当前读取与后续复查'
+                            : plan.maximum == 1
+                            ? '取消 ${plan.label} 的单次复查'
+                            : '取消连续复查 · 下次 ${plan.label}',
+                      ),
+                    ),
+                  ] else if (comparison case final change?) ...[
+                    Text(
+                      '${change.keyword.isEmpty ? "正文" : "关注词「${change.keyword}」"} · 新增 ${change.additions.length} 段 · 移除 ${change.removals.length} 段${change.delta.partial ? " · 仅比较截取范围" : ""}',
+                    ),
+                    for (final entry in {
+                      '新增内容': change.additions,
+                      '旧版移除内容': change.removals,
+                    }.entries)
+                      if (entry.value.isNotEmpty)
+                        ExpansionTile(
+                          title: Text(entry.key),
+                          children: [
+                            for (final text in entry.value.take(12))
+                              SelectableText(text),
+                            if (entry.value.length > 12)
+                              const Text('仅预览前 12 段。打开新快照后可查看完整差异。'),
+                          ],
+                        ),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        OutlinedButton(
+                          onPressed: locked
+                              ? null
+                              : () => setState(() => applyComparison(change)),
+                          child: Text(
+                            selected.isNotEmpty ||
+                                    question.text.isNotEmpty ||
+                                    result != null
+                                ? '清空当前选段和问答，打开新快照'
+                                : '打开新快照',
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: busy
+                              ? null
+                              : () => setState(() {
+                                  comparison = null;
+                                  message = '已保留当前快照。';
+                                }),
+                          child: const Text('保留当前快照'),
+                        ),
+                      ],
+                    ),
+                  ] else ...[
                     Wrap(
                       spacing: 8,
                       children: [
                         TextButton(
-                          onPressed: busy
+                          onPressed: locked
                               ? null
                               : () => perform((n) => reviewCheck(n, doc, 0)),
                           child: const Text('复查网页变化'),
                         ),
-                        PopupMenuButton<int>(
-                          enabled: !busy,
-                          onSelected: (minutes) =>
-                              perform((n) => reviewCheck(n, doc, minutes)),
+                        PopupMenuButton<({int minutes, bool repeat})>(
+                          enabled: !locked,
+                          onSelected: (rule) => perform(
+                            (n) => reviewCheck(
+                              n,
+                              doc,
+                              rule.minutes,
+                              repeat: rule.repeat,
+                            ),
+                          ),
                           itemBuilder: (_) => [
                             for (final m in [5, 15])
                               PopupMenuItem(
-                                value: m,
+                                value: (minutes: m, repeat: false),
                                 child: Text('$m 分钟后复查一次'),
+                              ),
+                            for (final m in [5, 15])
+                              PopupMenuItem(
+                                value: (minutes: m, repeat: true),
+                                child: Text('每 $m 分钟复查，最多 3 次'),
                               ),
                           ],
                           child: const Padding(
@@ -895,6 +1076,8 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
                         ),
                       ],
                     ),
+                    const Text('连续复查只在前台运行。可先在下方查找框填写关注词，匹配段落有增减即停。'),
+                  ],
                   if (delta case final diff?) ...[
                     Text(
                       '新增 ${diff.added.length} 段 · 移除 ${diff.removed.length} 段${diff.partial ? " · 仅比较截取范围" : ""}',
