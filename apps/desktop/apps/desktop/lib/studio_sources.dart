@@ -6,7 +6,9 @@ import 'package:flutter/material.dart';
 import 'chat_gateway.dart';
 import 'chat_reference.dart';
 import 'goal_memory_panel.dart';
+import 'project_finder.dart';
 import 'project_recall.dart';
+import 'src/rust/api/knowledge.dart' show KnowledgeSelection;
 import 'src/rust/api/memory.dart' show MemorySelection;
 import 'src/rust/api/studio.dart';
 import 'studio_markdown.dart';
@@ -61,12 +63,6 @@ class ProjectExcerpt {
   }
 }
 
-class SourceItem {
-  const SourceItem(this.ref, {this.head});
-  final ChatReference ref;
-  final SessionHead? head;
-}
-
 class StudioSources extends StatefulWidget {
   const StudioSources({
     super.key,
@@ -80,6 +76,7 @@ class StudioSources extends StatefulWidget {
     this.memoryAccess,
     this.tool,
     this.knowledge,
+    this.knowledgeAccess,
   });
   final ChatGateway gateway;
   final HostWorkspaceRef? scope;
@@ -89,6 +86,7 @@ class StudioSources extends StatefulWidget {
   final String protocol;
   final ChatReference? Function()? memory, knowledge;
   final MemorySelection? Function()? memoryAccess;
+  final KnowledgeSelection? Function()? knowledgeAccess;
   final ChatReference? tool;
 
   @override
@@ -102,6 +100,7 @@ class _StudioSourcesState extends State<StudioSources>
   );
   List<SourceItem> items = [];
   final selected = <int>{};
+  bool selectedOnly = false;
   String? answer, notice, request;
   bool loading = true, asking = false;
   int epoch = 0;
@@ -147,6 +146,7 @@ class _StudioSourcesState extends State<StudioSources>
     request = null;
     if (id != null) unawaited(cancel(id));
     selected.clear();
+    selectedOnly = false;
     answer = null;
     items = [];
     asking = false;
@@ -168,10 +168,10 @@ class _StudioSourcesState extends State<StudioSources>
     try {
       final projects = await studioProjects(handle: handle);
       if (!live(n) || !projects.contains(widget.project)) return false;
-      for (final source in sources) {
-        if (!live(n) || !await source.ref.valid()) return false;
-      }
-      return live(n) && widget.isCurrent();
+      return await SourceItem.validate(
+        sources,
+        () => live(n) && widget.isCurrent(),
+      );
     } catch (_) {
       return false;
     }
@@ -275,34 +275,72 @@ class _StudioSourcesState extends State<StudioSources>
     if (source != null && live(n) && widget.isCurrent()) await attach(source);
   }
 
+  Future<void> findSources() async {
+    if (asking || loading || !widget.isCurrent() || widget.tool != null) return;
+    final n = epoch;
+    final chosen = await showDialog<List<SourceItem>>(
+      context: context,
+      builder: (_) => ProjectFinder(
+        handle: handle,
+        project: widget.project,
+        current: () => live(n) && widget.isCurrent(),
+        scope: widget.scope,
+        memoryAccess: widget.memoryAccess,
+        knowledgeAccess: widget.knowledgeAccess,
+      ),
+    );
+    if (chosen == null || chosen.isEmpty || !live(n) || !widget.isCurrent()) {
+      return;
+    }
+    await attachSources(chosen, focusSelection: true);
+  }
+
   Future<void> attach(ChatReference? ref) async {
     if (asking || loading) return;
     if (ref == null) {
       setState(() => notice = '请先打开个人记忆或在知识库中打开一条引用。');
       return;
     }
-    if (utf8.encode(ref.text).length > 2000) {
+    await attachSources([SourceItem(ref)]);
+  }
+
+  Future<void> attachSources(
+    List<SourceItem> additions, {
+    bool focusSelection = false,
+  }) async {
+    if (asking || loading || !widget.isCurrent()) return;
+    if (additions.any(
+      (s) => s.ref.text.trim().isEmpty || utf8.encode(s.ref.text).length > 2000,
+    )) {
       setState(() => notice = '资料超过 2000 字节，请在来源页选取更短片段。');
       return;
     }
     final n = epoch;
     setState(() => loading = true);
-    if (!await validate(n, [SourceItem(ref)])) {
+    if (!await validate(n, additions)) {
       if (live(n)) clear('资料已变化或不可用，请返回来源页核对。');
       return;
     }
     if (!live(n)) return;
     setState(() {
       loading = false;
-      final previous = items.indexWhere(
-        (s) =>
-            s.head == null &&
-            s.ref.binding == ref.binding &&
-            s.ref.title == ref.title &&
-            s.ref.text == ref.text,
-      );
-      if (previous < 0) items = [...items, SourceItem(ref)];
-      selected.add(previous < 0 ? items.length - 1 : previous);
+      for (final source in additions) {
+        final ref = source.ref;
+        final previous = items.indexWhere(
+          (s) =>
+              s.head == source.head &&
+              s.ref.binding == ref.binding &&
+              s.ref.title == ref.title &&
+              s.ref.text == ref.text,
+        );
+        if (previous < 0) {
+          items.add(source);
+        } else {
+          items[previous] = source;
+        }
+        selected.add(previous < 0 ? items.length - 1 : previous);
+      }
+      if (focusSelection) selectedOnly = true;
       notice = null;
       answer = null;
     });
@@ -312,6 +350,23 @@ class _StudioSourcesState extends State<StudioSources>
   String get references => (selected.toList()..sort())
       .map((i) => '[${i + 1}] ${items[i].ref.text}')
       .join('\n\n');
+
+  bool get promptTooLong {
+    if (selected.isEmpty || question.text.trim().isEmpty) return false;
+    try {
+      ChatInput.compose(
+        widget.localIdentity ?? '',
+        const [],
+        question.text,
+        remote: false,
+        includeHistory: false,
+        localReference: references,
+      );
+      return false;
+    } on FormatException {
+      return true;
+    }
+  }
 
   bool get memoryOverBudget {
     final linked = selected
@@ -402,6 +457,7 @@ class _StudioSourcesState extends State<StudioSources>
     final theme = Theme.of(context);
     final busy = loading || asking;
     final local = widget.localIdentity != null;
+    final tooLong = local && promptTooLong;
     return AlertDialog(
       title: Text('${widget.project.title} · 项目摘要'),
       content: SizedBox(
@@ -411,6 +467,13 @@ class _StudioSourcesState extends State<StudioSources>
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (widget.tool == null)
+                FilledButton.tonalIcon(
+                  key: const ValueKey('project-find'),
+                  onPressed: busy ? null : findSources,
+                  icon: const Icon(Icons.search),
+                  label: const Text('查找会话、记忆和知识库'),
+                ),
               if (widget.gateway.codexPreview &&
                   widget.memoryAccess != null &&
                   widget.tool == null)
@@ -436,9 +499,36 @@ class _StudioSourcesState extends State<StudioSources>
                   label: const Text('询问项目记忆'),
                 ),
               const Text('按置顶和最近更新列出最多 8 条会话的末轮摘录。草稿、未确认和归档会话不参与。'),
+              if (selected.isNotEmpty)
+                Wrap(
+                  spacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    FilterChip(
+                      selected: selectedOnly,
+                      label: Text('只看已选（${selected.length}）'),
+                      onSelected: busy
+                          ? null
+                          : (v) => setState(() => selectedOnly = v),
+                    ),
+                    TextButton(
+                      onPressed: busy
+                          ? null
+                          : () => setState(() {
+                              selected.clear();
+                              selectedOnly = false;
+                              answer = null;
+                              notice = null;
+                            }),
+                      child: const Text('取消全选'),
+                    ),
+                  ],
+                ),
               if (loading) const LinearProgressIndicator(),
               if (items.isEmpty && !loading) const Text('还没有可用的会话摘录。'),
-              for (final (i, source) in items.indexed)
+              for (final (i, source) in items.indexed.where(
+                (row) => !selectedOnly || selected.contains(row.$1),
+              ))
                 Card(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -454,6 +544,7 @@ class _StudioSourcesState extends State<StudioSources>
                                   selected.add(i);
                                 } else {
                                   selected.remove(i);
+                                  if (selected.isEmpty) selectedOnly = false;
                                 }
                                 answer = null;
                                 notice = null;
@@ -524,6 +615,7 @@ class _StudioSourcesState extends State<StudioSources>
                 ),
               if (memoryOverBudget)
                 const Text('每次最多引用 5 条任务记忆，合计 1200 字节。请取消部分选择。'),
+              if (tooLong) const Text('问题与资料合计超出本机输入上限，请精简问题或取消部分选择。'),
               Text(
                 '已选 ${selected.length} 条 · ${utf8.encode(references).length} 字节',
                 style: theme.textTheme.labelLarge,
@@ -571,6 +663,7 @@ class _StudioSourcesState extends State<StudioSources>
                   !local ||
                   selected.isEmpty ||
                   memoryOverBudget ||
+                  tooLong ||
                   question.text.trim().isEmpty
               ? null
               : summarize,

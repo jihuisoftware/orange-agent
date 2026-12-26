@@ -11,7 +11,7 @@ import 'owned_node.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<StudioSession> checkpointStudioEditor({
   required String handle,
@@ -182,6 +182,31 @@ Future<List<SessionHead>> studioSessions({
   projectId: projectId,
   query: query,
   archived: archived,
+);
+
+Future<List<StudioTurnMatch>> searchStudioTurns({
+  required String handle,
+  required String projectId,
+  required String projectRevision,
+  required String query,
+}) => RustLib.instance.api.crateApiStudioSearchStudioTurns(
+  handle: handle,
+  projectId: projectId,
+  projectRevision: projectRevision,
+  query: query,
+);
+
+/// Expand an explicitly opened match without disclosing other turns or the draft.
+Future<StudioTurn> readStudioMatch({
+  required String handle,
+  required String projectRevision,
+  required SessionHead session,
+  required int ordinal,
+}) => RustLib.instance.api.crateApiStudioReadStudioMatch(
+  handle: handle,
+  projectRevision: projectRevision,
+  session: session,
+  ordinal: ordinal,
 );
 
 Future<StudioSession> createStudioSession({
@@ -1102,6 +1127,35 @@ class StudioTurn {
           usage == other.usage &&
           question == other.question &&
           answer == other.answer;
+}
+
+/// One literal match from a committed turn. Never includes the editor draft.
+class StudioTurnMatch {
+  final SessionHead head;
+  final int ordinal;
+  final bool answer;
+  final String excerpt;
+
+  const StudioTurnMatch({
+    required this.head,
+    required this.ordinal,
+    required this.answer,
+    required this.excerpt,
+  });
+
+  @override
+  int get hashCode =>
+      head.hashCode ^ ordinal.hashCode ^ answer.hashCode ^ excerpt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StudioTurnMatch &&
+          runtimeType == other.runtimeType &&
+          head == other.head &&
+          ordinal == other.ordinal &&
+          answer == other.answer &&
+          excerpt == other.excerpt;
 }
 
 class StudioUsage {

@@ -22,6 +22,20 @@ class KnowledgePanel extends StatefulWidget {
 
 class KnowledgePanelState extends State<KnowledgePanel>
     with WidgetsBindingObserver {
+  /// Only expose the collection the user explicitly opened, while its
+  /// original workspace grant is still live. Never reopen a saved name here.
+  api.KnowledgeSelection? activeCollection() {
+    final s = _selection;
+    if (!mounted || _busy || _confirmRetirement || s == null) return null;
+    return _available.any(
+          (w) =>
+              w.workspaceId == s.workspaceId &&
+              w.sessionToken == s.sessionToken,
+        )
+        ? s
+        : null;
+  }
+
   final _files = TextEditingController();
   final _query = TextEditingController();
   final _name = TextEditingController();

@@ -7,6 +7,7 @@ import 'chat_gateway.dart';
 import 'chat_reference.dart';
 import 'chat_routes.dart' show LocalServiceDialog;
 import 'src/rust/api/memory.dart' show MemorySelection;
+import 'src/rust/api/knowledge.dart' show KnowledgeSelection;
 import 'extensions_panel.dart';
 import 'studio_sources.dart';
 import 'owned_model.dart';
@@ -47,6 +48,7 @@ class StudioPanel extends StatefulWidget {
     this.memoryReference,
     this.memoryAccess,
     this.knowledgeReference,
+    this.knowledgeAccess,
     this.modelInstance,
     this.coder = false,
     this.onTask,
@@ -71,6 +73,7 @@ class StudioPanel extends StatefulWidget {
   final ModelController? localModel;
   final ChatReference? Function()? memoryReference, knowledgeReference;
   final MemorySelection? Function()? memoryAccess;
+  final KnowledgeSelection? Function()? knowledgeAccess;
   final String? modelInstance;
   final bool coder;
   final bool Function(WorkspaceView)? onTask;
@@ -531,6 +534,7 @@ class StudioPanelState extends State<StudioPanel> {
         memory: widget.memoryReference,
         memoryAccess: widget.memoryAccess,
         knowledge: widget.knowledgeReference,
+        knowledgeAccess: widget.knowledgeAccess,
       ),
     );
     if (tool != null ||

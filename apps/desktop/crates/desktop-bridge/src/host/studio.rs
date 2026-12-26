@@ -311,6 +311,140 @@ pub(crate) async fn sessions(
         q.query_map(params![project,archived,query.trim()],head).map_err(storage)?.collect::<rusqlite::Result<Vec<_>>>().map_err(storage)
     }).await
 }
+/// Return a bounded UTF-8 window preserving the entire match. SQLite lower()
+/// and to_ascii_lowercase() both preserve the original byte positions.
+fn matched_excerpt(value: &str, term: &str) -> Option<String> {
+    let at = value.to_ascii_lowercase().find(term)?;
+    let start = value.ceil_char_boundary(at.saturating_sub(128));
+    let end = value.floor_char_boundary((start + 480).min(value.len()));
+    Some(format!(
+        "{}{}{}",
+        if start > 0 { "…" } else { "" },
+        &value[start..end],
+        if end < value.len() { "…" } else { "" }
+    ))
+}
+
+pub(crate) async fn search_turns(
+    handle: String,
+    project: String,
+    revision: String,
+    query: String,
+) -> Result<Vec<StudioTurnMatch>> {
+    let term = query.trim().to_ascii_lowercase();
+    if term.is_empty() || term.len() > 256 || term.chars().any(char::is_control) {
+        return Err(invalid());
+    }
+    local(handle, move |h, c| {
+        let grant = access(h, c, &project)?;
+        let current: bool = c
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM studio_projects_v1 WHERE id=? AND revision=?)",
+                params![project, revision],
+                |r| r.get(0),
+            )
+            .map_err(storage)?;
+        if !current {
+            return Err(changed());
+        }
+        // Rank each conversation's latest match before older hits so a
+        // single long discussion does not crowd out the other sessions.
+        let sql = format!(
+            "WITH visible AS ({HEAD} WHERE project=?1 AND archived=0 AND pending IS NULL),
+            hits AS (
+                SELECT t.session,t.ordinal,s.pinned,s.updated,
+                    row_number() OVER(PARTITION BY t.session ORDER BY t.ordinal DESC) AS depth
+                FROM visible s JOIN studio_turns_v1 t ON t.session=s.id
+                WHERE instr(lower(t.question),?2)>0 OR instr(lower(t.answer),?2)>0
+                ORDER BY depth,s.pinned DESC,s.updated DESC,t.session LIMIT 8
+            )
+            SELECT v.*,t.ordinal,t.question,t.answer FROM hits m
+            JOIN visible v ON m.session=v.id
+            JOIN studio_turns_v1 t ON t.session=m.session AND t.ordinal=m.ordinal
+            ORDER BY m.depth,m.pinned DESC,m.updated DESC,m.session"
+        );
+        let mut statement = c.prepare(&sql).map_err(storage)?;
+        let mut rows = statement.query(params![project, term]).map_err(storage)?;
+        let mut hits = Vec::new();
+        while let Some(row) = rows.next().map_err(storage)? {
+            let head = head(row).map_err(storage)?;
+            let ordinal: u32 = row.get(10).map_err(storage)?;
+            if head.project_id != project
+                || head.archived
+                || head.unconfirmed
+                || !(1..=head.turn_count).contains(&ordinal)
+            {
+                return Err(changed());
+            }
+            let answer: String = row.get(12).map_err(storage)?;
+            let (answer, excerpt) = if let Some(text) = matched_excerpt(&answer, &term) {
+                (true, text)
+            } else {
+                let question: String = row.get(11).map_err(storage)?;
+                (
+                    false,
+                    matched_excerpt(&question, &term).ok_or_else(changed)?,
+                )
+            };
+            hits.push(StudioTurnMatch {
+                head,
+                ordinal,
+                answer,
+                excerpt,
+            });
+        }
+        if grant.as_ref().is_some_and(|g| g.is_revoked()) {
+            return Err(changed());
+        }
+        Ok(hits)
+    })
+    .await
+}
+
+pub(crate) async fn read_match(
+    handle: String,
+    project_revision: String,
+    session: SessionHead,
+    ordinal: u32,
+) -> Result<StudioTurn> {
+    local(handle, move |h, c| {
+        let grant = access(h, c, &session.project_id)?;
+        if session.archived || session.unconfirmed || !(1..=session.turn_count).contains(&ordinal) {
+            return Err(changed());
+        }
+        let turn = c
+            .query_row(
+                "SELECT t.question,t.answer
+             FROM studio_turns_v1 t JOIN studio_sessions_v1 s ON t.session=s.id
+             JOIN studio_projects_v1 p ON p.id=s.project
+             WHERE p.id=? AND p.revision=? AND s.id=? AND s.revision=?
+             AND s.archived=0 AND s.pending IS NULL AND t.ordinal=?",
+                params![
+                    session.project_id,
+                    project_revision,
+                    session.id,
+                    session.revision,
+                    ordinal
+                ],
+                |row| {
+                    Ok(StudioTurn {
+                        question: row.get(0)?,
+                        answer: row.get(1)?,
+                        usage: None,
+                    })
+                },
+            )
+            .optional()
+            .map_err(storage)?
+            .ok_or_else(changed)?;
+        if grant.as_ref().is_some_and(|g| g.is_revoked()) {
+            return Err(changed());
+        }
+        Ok(turn)
+    })
+    .await
+}
+
 pub(crate) async fn create_session(handle: String, project: String) -> Result<StudioSession> {
     local(handle, move |h, c| {
         access(h, c, &project)?;

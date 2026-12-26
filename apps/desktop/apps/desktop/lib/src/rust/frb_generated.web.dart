@@ -265,6 +265,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ScheduleWorkspace dco_decode_box_autoadd_schedule_workspace(dynamic raw);
 
   @protected
+  SessionHead dco_decode_box_autoadd_session_head(dynamic raw);
+
+  @protected
   SharingIntent dco_decode_box_autoadd_sharing_intent(dynamic raw);
 
   @protected
@@ -767,6 +770,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<StudioTurn> dco_decode_list_studio_turn(dynamic raw);
+
+  @protected
+  List<StudioTurnMatch> dco_decode_list_studio_turn_match(dynamic raw);
 
   @protected
   List<SupplyDevice> dco_decode_list_supply_device(dynamic raw);
@@ -1386,6 +1392,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StudioTurn dco_decode_studio_turn(dynamic raw);
 
   @protected
+  StudioTurnMatch dco_decode_studio_turn_match(dynamic raw);
+
+  @protected
   StudioUsage dco_decode_studio_usage(dynamic raw);
 
   @protected
@@ -1817,6 +1826,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ScheduleWorkspace sse_decode_box_autoadd_schedule_workspace(
     SseDeserializer deserializer,
   );
+
+  @protected
+  SessionHead sse_decode_box_autoadd_session_head(SseDeserializer deserializer);
 
   @protected
   SharingIntent sse_decode_box_autoadd_sharing_intent(
@@ -2463,6 +2475,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<StudioTurn> sse_decode_list_studio_turn(SseDeserializer deserializer);
+
+  @protected
+  List<StudioTurnMatch> sse_decode_list_studio_turn_match(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<SupplyDevice> sse_decode_list_supply_device(
@@ -3234,6 +3251,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StudioTurn sse_decode_studio_turn(SseDeserializer deserializer);
 
   @protected
+  StudioTurnMatch sse_decode_studio_turn_match(SseDeserializer deserializer);
+
+  @protected
   StudioUsage sse_decode_studio_usage(SseDeserializer deserializer);
 
   @protected
@@ -3771,6 +3791,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_schedule_workspace(
     ScheduleWorkspace self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_session_head(
+    SessionHead self,
     SseSerializer serializer,
   );
 
@@ -4644,6 +4670,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_studio_turn(
     List<StudioTurn> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_studio_turn_match(
+    List<StudioTurnMatch> self,
     SseSerializer serializer,
   );
 
@@ -5630,6 +5662,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_studio_turn(StudioTurn self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_studio_turn_match(
+    StudioTurnMatch self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_studio_usage(StudioUsage self, SseSerializer serializer);

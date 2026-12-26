@@ -33,6 +33,14 @@ pub struct StudioTurn {
     pub question: String,
     pub answer: String,
 }
+/// One literal match from a committed turn. Never includes the editor draft.
+#[derive(Debug, Clone)]
+pub struct StudioTurnMatch {
+    pub head: SessionHead,
+    pub ordinal: u32,
+    pub answer: bool,
+    pub excerpt: String,
+}
 /// Only existing one-based turn numbers from the specified session revision.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct StudioContext {
@@ -262,6 +270,23 @@ pub async fn studio_sessions(
     archived: bool,
 ) -> Result<Vec<SessionHead>, BridgeError> {
     studio::sessions(handle, project_id, query, archived).await
+}
+pub async fn search_studio_turns(
+    handle: String,
+    project_id: String,
+    project_revision: String,
+    query: String,
+) -> Result<Vec<StudioTurnMatch>, BridgeError> {
+    studio::search_turns(handle, project_id, project_revision, query).await
+}
+/// Expand an explicitly opened match without disclosing other turns or the draft.
+pub async fn read_studio_match(
+    handle: String,
+    project_revision: String,
+    session: SessionHead,
+    ordinal: u32,
+) -> Result<StudioTurn, BridgeError> {
+    studio::read_match(handle, project_revision, session, ordinal).await
 }
 pub async fn create_studio_session(
     handle: String,
