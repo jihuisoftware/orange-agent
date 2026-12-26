@@ -41,6 +41,27 @@ enum DocumentChecks {
       precondition(actual == data)
       precondition((try? PersonalAttachment.save(data,to:output,ext:ext,digest:digest)) == nil)
     }
+    let finalText = "最终结果 & <w:instrText>\r\nlabel = GARDEN54"
+    let finalBytes = Data(finalText.utf8)
+    func pinText(_ bytes: Data) -> String {
+      SHA256.hash(data: bytes).map { String(format:"%02x",$0) }.joined()
+    }
+    let finalPin = pinText(finalBytes)
+    for ext in ["txt", "docx", "pdf"] {
+      let out = folder.appendingPathComponent("accepted." + ext)
+      for unsafeText in ["", "hidden\u{202e}text", "unknown\0answer", String(repeating:"x",count:16385)] {
+        let data = Data(unsafeText.utf8)
+        precondition((try? ResearchOffice.saveFinal(data,to:out,ext:ext,digest:pinText(data))) == nil)
+      }
+      precondition((try? ResearchOffice.saveFinal(finalBytes,to:out,ext:ext,digest:"wrong")) == nil)
+      try ResearchOffice.saveFinal(finalBytes,to:out,ext:ext,digest:finalPin)
+      let (text, pin) = try PersonalAttachment.documentText(out)
+      precondition(text.contains("GARDEN54") && !text.contains("资料研究报告"))
+      if ext == "txt" { precondition(text == finalText && pin == finalPin) }
+      if ext == "docx" { precondition(text.contains("& <w:instrText>")) }
+      precondition((try? ResearchOffice.saveFinal(finalBytes,to:out,ext:ext,digest:finalPin)) == nil)
+    }
+    print("FINAL_EXPORT formats=3 digest=required overwrite=denied controls=denied")
     let note = ["Orange & <demo>", "https://example.invalid/notes", hash, "=1+1",
                 "Local analysis", String(repeating: "收入 12.50 & report evidence <foo> ", count: 110)]
     let payload = try JSONEncoder().encode([note,note])

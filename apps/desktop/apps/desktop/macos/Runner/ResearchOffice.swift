@@ -8,8 +8,35 @@ import zlib
 /// interpret caller-provided bytes as Office parts, filenames, URLs or PDF.
 enum ResearchOffice {
   static let formats = ["docx", "xlsx", "pptx", "pdf"]
+  static let finalFormats = ["txt", "docx", "pdf"]
   static let labels = ["资料", "来源", "SHA-256", "问题", "分析结果（待核实）", "原文依据"]
   typealias Invalid = PersonalAttachment.Failure
+
+  // The picker binds both the format and this plain-text payload. Even text
+  // that looks like a report, Office XML or a link is only document content.
+  static func saveFinal(_ payload: Data, to url: URL, ext: String, digest: String) throws {
+    guard finalFormats.contains(ext), (1...16384).contains(payload.count),
+          SHA256.hash(data: payload).map({ String(format: "%02x", $0) }).joined() == digest,
+          let text = String(data: payload, encoding: .utf8),
+          !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+          text.unicodeScalars.allSatisfy({ scalar in
+            switch scalar.value {
+            case 9, 10, 13: return true
+            case 0...31, 127...159, 0x202a...0x202e, 0x2066...0x2069, 0xfffe, 0xffff: return false
+            default: return true
+            }
+          }) else { throw Invalid.invalid }
+    let lines = [(text.replacingOccurrences(of: "\r\n", with: "\n"), false)]
+    let data: Data
+    switch ext {
+    case "txt": data = payload
+    case "docx": data = try word(lines)
+    case "pdf": data = try pdf(lines)
+    default: throw Invalid.invalid
+    }
+    guard (1...8*1024*1024).contains(data.count) else { throw Invalid.oversize }
+    try PersonalAttachment.writeFresh(data, to: url, ext: ext)
+  }
 
   static func save(_ payload: Data, to url: URL, ext: String, digest: String) throws {
     guard formats.contains(ext), payload.count <= 192 * 1024,
@@ -30,8 +57,8 @@ enum ResearchOffice {
     }), rows.joined().reduce(0, { $0 + $1.utf8.count }) <= 65536 else { throw Invalid.invalid }
     let data: Data
     switch ext {
-    case "pdf": data = try pdf(rows)
-    case "docx": data = try word(rows)
+    case "pdf": data = try pdf(paragraphs(rows))
+    case "docx": data = try word(paragraphs(rows))
     case "xlsx": data = try workbook(rows)
     case "pptx": data = try presentation(rows)
     default: throw Invalid.invalid
@@ -51,13 +78,13 @@ enum ResearchOffice {
     return lines
   }
 
-  private static func pdf(_ rows: [[String]]) throws -> Data {
+  private static func pdf(_ lines: [(String,Bool)]) throws -> Data {
     var bounds = CGRect(x: 0, y: 0, width: 595, height: 842)
     let data = NSMutableData()
     guard let consumer = CGDataConsumer(data: data as CFMutableData),
           let canvas = CGContext(consumer: consumer, mediaBox: &bounds, nil) else { throw Invalid.invalid }
     let body = NSMutableAttributedString(string: "")
-    for (line, heading) in paragraphs(rows) {
+    for (line, heading) in lines {
       let font = CTFontCreateWithName((heading ? "PingFangSC-Semibold" : "PingFangSC-Regular") as CFString, heading ? 17 : 11, nil)
       let color = heading ? CGColor(red: 0.64, green: 0.24, blue: 0.04, alpha: 1) : CGColor(gray: 0.12, alpha: 1)
       body.append(NSAttributedString(string:line + "\n\n", attributes: [
@@ -151,9 +178,9 @@ enum ResearchOffice {
     return bytes
   }
 
-  private static func word(_ rows: [[String]]) throws -> Data {
+  private static func word(_ lines: [(String,Bool)]) throws -> Data {
     let main = "word/document.xml"
-    let text = paragraphs(rows).map { line, heading in
+    let text = lines.map { line, heading in
       let prop = heading ? #"<w:rPr><w:b/><w:color w:val="A34415"/><w:sz w:val="32"/></w:rPr>"# : ""
       let value = line.components(separatedBy:.newlines).map { #"<w:t xml:space="preserve">\#(escape($0))</w:t>"# }.joined(separator:"<w:br/>")
       return #"<w:p><w:pPr><w:spacing w:after="140"/></w:pPr><w:r>\#(prop)\#(value)</w:r></w:p>"#

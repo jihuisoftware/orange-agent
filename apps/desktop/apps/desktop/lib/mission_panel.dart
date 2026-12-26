@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, listEquals;
 import 'package:flutter/material.dart';
 
 import 'mission_driver.dart';
@@ -8,6 +8,7 @@ import 'chat_gateway.dart';
 import 'text_goal_session.dart';
 import 'src/rust/api/host.dart' show BridgeError;
 import 'mission_editor.dart';
+import 'mission_export.dart';
 import 'mission_merge.dart';
 import 'mission_revision.dart';
 import 'src/rust/api/collaboration.dart';
@@ -540,6 +541,51 @@ class _PanelState extends State<MissionPanel> {
     }
 
     unawaited(poll());
+  }
+
+  Future<void> exportFinal(Mission m, String ext) async {
+    if (working || !driver.visible || driver.busy || selected != m) return;
+    final n = ++epoch;
+    setState(() {
+      working = true;
+      confirmation = null;
+      note = null;
+    });
+    String? feedback;
+    var stale = false;
+    try {
+      final result = await FinalExport.save(
+        shown: m,
+        extension: ext,
+        current: () => current(n) && identical(selected, m) && !editing,
+        reload: () =>
+            loadMissionRevision(handle: handle, id: m.id, revision: m.revision),
+      );
+      stale = result == FinalExport.stale;
+      feedback = switch (result) {
+        FinalExport.saved => '已将验收定稿保存为 ${ext.toUpperCase()}。',
+        FinalExport.cancelled => null,
+        FinalExport.stale => '定稿已变化或不再可用，未保存。请重新打开协作目标。',
+        FinalExport.unknown => '保存结果未确认，请先核对所选文件。没有自动重试。',
+      };
+    } on FormatException catch (e) {
+      feedback = e.message;
+    } on BridgeError catch (e) {
+      stale = true;
+      feedback = missionMessage(e);
+    } catch (_) {
+      feedback = '未能确认导出，请检查保存位置和文件名。不会自动覆盖已有文件。';
+    } finally {
+      if (current(n)) {
+        setState(() {
+          working = false;
+          note = feedback;
+          if (stale) selected = null;
+        });
+        if (stale) unawaited(browse());
+        if (feedback != null) scrollTop();
+      }
+    }
   }
 
   Future<void> action(Future<Mission> Function() operation) async {
@@ -1295,6 +1341,31 @@ class _PanelState extends State<MissionPanel> {
           yield Text('${pick.field} ← ${pick.slot} 第 ${pick.line} 行');
         }
         yield SelectableText(merged.output);
+      }
+      if (defaultTargetPlatform == TargetPlatform.macOS) {
+        yield ExpansionTile(
+          key: ValueKey('export-final-${m.revision}'),
+          title: const Text('导出验收定稿'),
+          leading: const Icon(Icons.file_download_outlined),
+          tilePadding: EdgeInsets.zero,
+          expandedCrossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('只保存下方正文。请核对后选择格式和新文件位置。'),
+            const SizedBox(height: 8),
+            SelectableText(m.resolution?.output ?? m.progress.last.output!),
+            Wrap(
+              spacing: 8,
+              children: [
+                for (final ext in FinalExport.formats)
+                  OutlinedButton(
+                    key: ValueKey('export-final-$ext'),
+                    onPressed: locked ? null : () => exportFinal(m, ext),
+                    child: Text(ext.toUpperCase()),
+                  ),
+              ],
+            ),
+          ],
+        );
       }
       if (widget.toWorkspaceDraft != null) {
         yield OutlinedButton(

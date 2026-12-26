@@ -1,4 +1,10 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/mission_driver.dart';
 import 'package:orange_desktop/mission_panel.dart';
@@ -155,7 +161,119 @@ class _Gateway implements RustLibApi {
       throw StateError('unexpected ${i.memberName}');
 }
 
+class _Accepted extends _Gateway {
+  bool deleted = false;
+  @override
+  Mission record(String revision) {
+    if (deleted) {
+      throw const BridgeError(code: 'MISSION_CHANGED', correlationId: 'gone');
+    }
+    final draft = super.record(revision);
+    return Mission(
+      id: draft.id,
+      revision: revision,
+      plan: draft.plan,
+      modelId: draft.modelId,
+      modelLabel: draft.modelLabel,
+      approval: draft.approval,
+      state: 'accepted',
+      startUnix: draft.startUnix,
+      expiresUnix: draft.expiresUnix,
+      spent: 128,
+      mergeConflicts: const ['label'],
+      progress: [
+        for (final line in ['branch only', 'OK old editor output'])
+          AgentProgress(
+            state: 'passed',
+            spent: 64,
+            estimated: true,
+            attempts: 1,
+            output: line,
+          ),
+      ],
+      resolution: const MissionResolution(
+        reviewRevision: 'prev',
+        digest: 'accepted-digest',
+        picks: [MissionPick(field: 'label', slot: 'a', line: 1)],
+        output: 'OK merged',
+      ),
+    );
+  }
+}
+
 void main() {
+  testWidgets(
+    'only export accepted text, invalidate the destination if deleted in the sheet',
+    (t) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final api = _Accepted();
+      RustLib.initMock(api: api);
+      addTearDown(RustLib.dispose);
+      final driver = _Driver();
+      addTearDown(driver.dispose);
+      var chooses = 0, saves = 0, discards = 0;
+      const native = MethodChannel('orange_agent/platform');
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(native, (
+        call,
+      ) async {
+        final args = call.arguments as Map;
+        switch (call.method) {
+          case 'chooseMissionDestination':
+            expect(args, {
+              'extension': 'docx',
+              'sha256': sha256.convert(utf8.encode('OK merged')).toString(),
+            });
+            if (++chooses == 2) api.deleted = true;
+            return 'selection-$chooses';
+          case 'savePersonalAttachment':
+            expect(args['token'], 'selection-1');
+            expect(utf8.decode(args['content'] as List<int>), 'OK merged');
+            saves++;
+            return true;
+          case 'discardPersonalAttachmentDestination':
+            expect(args['token'], 'selection-2');
+            discards++;
+            return null;
+          default:
+            throw StateError('unexpected platform operation');
+        }
+      });
+      try {
+        await t.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: MissionPanel(
+                  driver: driver,
+                  close: () {},
+                  initial: (id: 'goal', revision: 'done'),
+                ),
+              ),
+            ),
+          ),
+        );
+        await t.pumpAndSettle();
+        Future<void> hit(Finder finder) async {
+          await t.ensureVisible(finder);
+          await t.pumpAndSettle();
+          await t.tap(finder);
+          await t.pumpAndSettle();
+        }
+
+        await hit(find.text('导出验收定稿'));
+        final docx = find.byKey(const ValueKey('export-final-docx'));
+        await hit(docx);
+        expect((chooses, saves, discards), (1, 1, 0));
+        await hit(docx);
+        expect((chooses, saves, discards), (2, 1, 1));
+        expect(find.text('导出验收定稿'), findsNothing);
+        expect((api.reviews, api.approved, api.reads), (0, 0, 0));
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+        t.binding.defaultBinaryMessenger.setMockMethodCallHandler(native, null);
+      }
+    },
+  );
   testWidgets(
     'preview cancel sends nothing and a lost acknowledgement polls only the committed assignment',
     (t) async {

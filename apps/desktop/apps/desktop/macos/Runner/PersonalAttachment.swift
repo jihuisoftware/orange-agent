@@ -210,7 +210,7 @@ import FlutterMacOS
 import UniformTypeIdentifiers
 
 final class PersonalAttachmentPicker {
-  private var target: (token: String, url: URL, ext: String, digest: String, expiry: TimeInterval)?
+  private var target: (token: String, url: URL, ext: String, digest: String, expiry: TimeInterval, mission: Bool)?
 
   func perform(_ call: FlutterMethodCall, on window: NSWindow, result: @escaping FlutterResult) {
     let invalid = FlutterError(code: "MEDIA_DESTINATION", message: nil, details: nil)
@@ -280,8 +280,10 @@ final class PersonalAttachmentPicker {
     }
     guard let args = call.arguments as? [String: Any] else { result(invalid); return }
     let research = call.method == "chooseResearchDestination"
-    if research || call.method == "choosePersonalAttachmentDestination" {
-      let permitted = research ? ["md","csv"] + ResearchOffice.formats : ["png","wav","txt"]
+    let mission = call.method == "chooseMissionDestination"
+    if mission || research || call.method == "choosePersonalAttachmentDestination" {
+      let permitted = mission ? ResearchOffice.finalFormats :
+        (research ? ["md","csv"] + ResearchOffice.formats : ["png","wav","txt"])
       guard let ext = args["extension"] as? String, permitted.contains(ext),
             let type = UTType(filenameExtension: ext), let digest = args["sha256"] as? String,
             digest.utf8.count == 64, digest.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
@@ -298,7 +300,7 @@ final class PersonalAttachmentPicker {
         guard url.isFileURL, url.pathExtension.lowercased() == ext,
               lstat(url.path, &st) != 0, errno == ENOENT else { result(invalid); return }
         let token = UUID().uuidString
-        self.target = (token, url, ext, digest, ProcessInfo.processInfo.systemUptime + 120)
+        self.target = (token, url, ext, digest, ProcessInfo.processInfo.systemUptime + 120, mission)
         DispatchQueue.main.asyncAfter(deadline: .now() + 120) { [weak owner = self] in
           if owner?.target?.token == token { owner?.target = nil }
         }
@@ -317,7 +319,9 @@ final class PersonalAttachmentPicker {
     DispatchQueue.global(qos: .userInitiated).async {
       defer { if scoped { selected.url.stopAccessingSecurityScopedResource() } }
       do {
-        if ResearchOffice.formats.contains(selected.ext) {
+        if selected.mission {
+          try ResearchOffice.saveFinal(bytes, to: selected.url, ext: selected.ext, digest: selected.digest)
+        } else if ResearchOffice.formats.contains(selected.ext) {
           try ResearchOffice.save(bytes, to: selected.url, ext: selected.ext, digest: selected.digest)
         } else {
           try PersonalAttachment.save(bytes, to: selected.url, ext: selected.ext, digest: selected.digest)
