@@ -5,10 +5,11 @@
 
 import '../frb_generated.dart';
 import 'host.dart';
+import 'owned_node.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`
 
 Future<GoalCheckpoint> createTextGoal({
   required String handle,
@@ -22,6 +23,44 @@ Future<GoalCheckpoint> createTextGoal({
 
 Future<List<GoalSummary>> listTextGoals({required String handle}) =>
     RustLib.instance.api.crateApiGoalsListTextGoals(handle: handle);
+
+/// Prepares the saved objective only. No access to criteria, files, tools or history.
+Future<GoalPlanningPreview> previewDeviceGoalPlan({
+  required String handle,
+  required String id,
+  required String revision,
+  required String peer,
+}) => RustLib.instance.api.crateApiGoalsPreviewDeviceGoalPlan(
+  handle: handle,
+  id: id,
+  revision: revision,
+  peer: peer,
+);
+
+Future<GoalCheckpoint> checkDeviceGoalPlan({
+  required String handle,
+  required String id,
+  required String revision,
+  required String task,
+}) => RustLib.instance.api.crateApiGoalsCheckDeviceGoalPlan(
+  handle: handle,
+  id: id,
+  revision: revision,
+  task: task,
+);
+
+/// Stop waiting locally without cancelling, resubmitting or approving any step.
+Future<GoalCheckpoint> detachDeviceGoalPlan({
+  required String handle,
+  required String id,
+  required String revision,
+  required String task,
+}) => RustLib.instance.api.crateApiGoalsDetachDeviceGoalPlan(
+  handle: handle,
+  id: id,
+  revision: revision,
+  task: task,
+);
 
 Future<GoalCheckpoint> loadTextGoalRevision({
   required String handle,
@@ -99,6 +138,7 @@ class GoalCheckpoint {
   final List<String> outputs;
   final String? modelId;
   final String? pending;
+  final GoalPlanningReceipt? planning;
   final bool accepted;
 
   const GoalCheckpoint({
@@ -111,6 +151,7 @@ class GoalCheckpoint {
     required this.outputs,
     this.modelId,
     this.pending,
+    this.planning,
     required this.accepted,
   });
 
@@ -125,6 +166,7 @@ class GoalCheckpoint {
       outputs.hashCode ^
       modelId.hashCode ^
       pending.hashCode ^
+      planning.hashCode ^
       accepted.hashCode;
 
   @override
@@ -141,7 +183,54 @@ class GoalCheckpoint {
           outputs == other.outputs &&
           modelId == other.modelId &&
           pending == other.pending &&
+          planning == other.planning &&
           accepted == other.accepted;
+}
+
+class GoalPlanningPreview {
+  final OwnedReview review;
+  final String pathLabel;
+
+  const GoalPlanningPreview({required this.review, required this.pathLabel});
+
+  @override
+  int get hashCode => review.hashCode ^ pathLabel.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GoalPlanningPreview &&
+          runtimeType == other.runtimeType &&
+          review == other.review &&
+          pathLabel == other.pathLabel;
+}
+
+class GoalPlanningReceipt {
+  final String peer;
+  final String task;
+  final String proof;
+  final String state;
+
+  const GoalPlanningReceipt({
+    required this.peer,
+    required this.task,
+    required this.proof,
+    required this.state,
+  });
+
+  @override
+  int get hashCode =>
+      peer.hashCode ^ task.hashCode ^ proof.hashCode ^ state.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GoalPlanningReceipt &&
+          runtimeType == other.runtimeType &&
+          peer == other.peer &&
+          task == other.task &&
+          proof == other.proof &&
+          state == other.state;
 }
 
 class GoalSummary {

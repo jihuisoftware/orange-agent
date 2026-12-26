@@ -16,6 +16,9 @@ class TextGoal extends ChangeNotifier {
   GoalCheckpoint? _record;
   String? get savedId => _record?.id;
   String? get savedRevision => _record?.revision;
+  GoalCheckpoint? get planningSource =>
+      phase == GoalPhase.review && !syncing ? _record : null;
+  bool get waitingForPlan => _record?.planning?.state == 'pending';
   bool get uncertain => _record?.pending != null;
   bool syncing = false;
   Future<GoalCheckpoint>? _writing;
@@ -53,6 +56,11 @@ class TextGoal extends ChangeNotifier {
   Future<void> reopen(String id, {String? revision}) async {
     if (journal == null || busy || syncing || phase != GoalPhase.draft) return;
     await _reload(id, ++_generation, revision: revision);
+  }
+
+  Future<void> refreshPlanning(String id) async {
+    if (journal == null || planningSource?.id != id) return;
+    await _reload(id, ++_generation, note: '已核对本机目标。未开始执行计划。');
   }
 
   Future<void> _reload(
@@ -150,6 +158,7 @@ class TextGoal extends ChangeNotifier {
   }
 
   Future<void> _savedRun(String? edited, bool retry) async {
+    if (waitingForPlan) return;
     if (phase != GoalPhase.review && phase != GoalPhase.paused) return;
     if (phase == GoalPhase.paused && uncertain != retry) {
       _update(GoalPhase.paused, '上一次结果未确认，需要明确选择重新执行。');

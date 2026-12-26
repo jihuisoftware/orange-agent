@@ -135,6 +135,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   GoalMemoryTarget dco_decode_box_autoadd_goal_memory_target(dynamic raw);
 
   @protected
+  GoalPlanningReceipt dco_decode_box_autoadd_goal_planning_receipt(dynamic raw);
+
+  @protected
   GoalRemoteView dco_decode_box_autoadd_goal_remote_view(dynamic raw);
 
   @protected
@@ -510,6 +513,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   GoalMemoryTarget dco_decode_goal_memory_target(dynamic raw);
+
+  @protected
+  GoalPlanningPreview dco_decode_goal_planning_preview(dynamic raw);
+
+  @protected
+  GoalPlanningReceipt dco_decode_goal_planning_receipt(dynamic raw);
 
   @protected
   GoalRemoteView dco_decode_goal_remote_view(dynamic raw);
@@ -1002,6 +1011,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ExportOutcomeView? dco_decode_opt_box_autoadd_export_outcome_view(
+    dynamic raw,
+  );
+
+  @protected
+  GoalPlanningReceipt? dco_decode_opt_box_autoadd_goal_planning_receipt(
     dynamic raw,
   );
 
@@ -1696,6 +1710,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  GoalPlanningReceipt sse_decode_box_autoadd_goal_planning_receipt(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   GoalRemoteView sse_decode_box_autoadd_goal_remote_view(
     SseDeserializer deserializer,
   );
@@ -2183,6 +2202,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   GoalMemoryTarget sse_decode_goal_memory_target(SseDeserializer deserializer);
+
+  @protected
+  GoalPlanningPreview sse_decode_goal_planning_preview(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  GoalPlanningReceipt sse_decode_goal_planning_receipt(
+    SseDeserializer deserializer,
+  );
 
   @protected
   GoalRemoteView sse_decode_goal_remote_view(SseDeserializer deserializer);
@@ -2823,6 +2852,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ExportOutcomeView? sse_decode_opt_box_autoadd_export_outcome_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  GoalPlanningReceipt? sse_decode_opt_box_autoadd_goal_planning_receipt(
     SseDeserializer deserializer,
   );
 
@@ -3683,6 +3717,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_goal_planning_receipt(
+    GoalPlanningReceipt self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_goal_remote_view(
     GoalRemoteView self,
     SseSerializer serializer,
@@ -4336,6 +4376,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_goal_memory_target(
     GoalMemoryTarget self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_goal_planning_preview(
+    GoalPlanningPreview self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_goal_planning_receipt(
+    GoalPlanningReceipt self,
     SseSerializer serializer,
   );
 
@@ -5188,6 +5240,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_export_outcome_view(
     ExportOutcomeView? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_goal_planning_receipt(
+    GoalPlanningReceipt? self,
     SseSerializer serializer,
   );
 

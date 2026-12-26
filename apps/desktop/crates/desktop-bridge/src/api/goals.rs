@@ -4,6 +4,18 @@ use crate::host::goals;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct GoalPlanningReceipt {
+    pub peer: String,
+    pub task: String,
+    pub proof: String,
+    pub state: String,
+}
+pub struct GoalPlanningPreview {
+    pub review: super::owned_node::OwnedReview,
+    pub path_label: String,
+}
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GoalCheckpoint {
     pub id: String,
     pub revision: String,
@@ -14,6 +26,8 @@ pub struct GoalCheckpoint {
     pub outputs: Vec<String>,
     pub model_id: Option<String>,
     pub pending: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub planning: Option<GoalPlanningReceipt>,
     pub accepted: bool,
 }
 
@@ -38,6 +52,32 @@ pub async fn create_text_goal(
 }
 pub async fn list_text_goals(handle: String) -> Result<Vec<GoalSummary>, BridgeError> {
     goals::list(handle).await
+}
+/// Prepares the saved objective only. No access to criteria, files, tools or history.
+pub async fn preview_device_goal_plan(
+    handle: String,
+    id: String,
+    revision: String,
+    peer: String,
+) -> Result<GoalPlanningPreview, BridgeError> {
+    goals::planning::preview(handle, id, revision, peer).await
+}
+pub async fn check_device_goal_plan(
+    handle: String,
+    id: String,
+    revision: String,
+    task: String,
+) -> Result<GoalCheckpoint, BridgeError> {
+    goals::planning::sync(handle, id, revision, task).await
+}
+/// Stop waiting locally without cancelling, resubmitting or approving any step.
+pub async fn detach_device_goal_plan(
+    handle: String,
+    id: String,
+    revision: String,
+    task: String,
+) -> Result<GoalCheckpoint, BridgeError> {
+    goals::planning::detach(handle, id, revision, task).await
 }
 pub async fn load_text_goal_revision(
     handle: String,

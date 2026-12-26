@@ -660,12 +660,17 @@
     },
     "goals": {
       "classes": [
+        "GoalPlanningReceipt",
+        "GoalPlanningPreview",
         "GoalCheckpoint",
         "GoalSummary"
       ],
       "functions": [
         "createTextGoal",
         "listTextGoals",
+        "previewDeviceGoalPlan",
+        "checkDeviceGoalPlan",
+        "detachDeviceGoalPlan",
         "loadTextGoal",
         "loadTextGoalRevision",
         "editTextGoal",

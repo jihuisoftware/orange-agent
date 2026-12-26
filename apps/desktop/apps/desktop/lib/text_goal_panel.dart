@@ -9,6 +9,7 @@ import 'chat_gateway.dart';
 import 'text_goal.dart';
 import 'goal_journal.dart';
 import 'goal_device_picker.dart';
+import 'goal_device_planner.dart';
 import 'mission_driver.dart';
 import 'mission_panel.dart';
 import 'src/rust/api/goals.dart' show GoalSummary;
@@ -98,6 +99,58 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
     transfer = route;
     await Navigator.of(context).push(route);
     if (transfer == route) transfer = null;
+  }
+
+  Future<void> planWithDevice({bool create = false}) async {
+    final service = widget.panel.gateway;
+    if (transfer != null ||
+        listing ||
+        goal.busy ||
+        goal.syncing ||
+        widget.panel.journal?.handle != service.handle) {
+      return;
+    }
+    if (create) {
+      if (!save || goal.phase != GoalPhase.draft) return;
+      await begin(manual: true);
+    }
+    if (!mounted || edited || plan.text.isNotEmpty) return;
+    final source = goal.planningSource;
+    if (source == null ||
+        (!goal.waitingForPlan &&
+            (source.pending != null ||
+                source.planning != null ||
+                source.modelId != null ||
+                source.proposal.isNotEmpty))) {
+      return;
+    }
+    final n = epoch;
+    bool current() =>
+        mounted &&
+        n == epoch &&
+        goal.planningSource?.revision == source.revision &&
+        widget.panel.gateway.handle == service.handle &&
+        !edited &&
+        plan.text.isEmpty;
+    final route = DialogRoute<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) =>
+          GoalDevicePlanner(gateway: service, source: source, current: current),
+    );
+    transfer = route;
+    try {
+      await Navigator.of(context).push(route);
+    } finally {
+      if (transfer == route) transfer = null;
+    }
+    if (!current()) return;
+    await goal.refreshPlanning(source.id);
+    if (mounted && n == epoch && goal.savedId == source.id) {
+      plan.text = goal.proposal;
+      session?.forget(source.id);
+      setState(() => edited = false);
+    }
   }
 
   void rememberDraft() {
@@ -516,6 +569,15 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
                         onPressed: () => begin(manual: false),
                         child: const Text('生成计划'),
                       ),
+                      if (save &&
+                          widget.panel.journal?.handle ==
+                              widget.panel.gateway.handle)
+                        OutlinedButton.icon(
+                          key: const ValueKey('goal-9b-plan'),
+                          onPressed: () => planWithDevice(create: true),
+                          icon: const Icon(Icons.devices_outlined),
+                          label: const Text('保存目标并预览 9B 规划'),
+                        ),
                       OutlinedButton(
                         onPressed: () => begin(manual: true),
                         child: const Text('自己写步骤'),
@@ -536,13 +598,37 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
                   Text('必须包含「${goal.requiredText}」'),
                 const Divider(height: 24),
               ],
-              if (!goal.syncing && goal.uncertain)
+              if (!goal.syncing && goal.waitingForPlan) ...[
+                const Text('上次设备规划尚未取得结果。只能核对原任务，或结束等待后手动填写。'),
+                OutlinedButton(
+                  key: const ValueKey('goal-9b-resume'),
+                  onPressed: () => planWithDevice(),
+                  child: const Text('查看原规划任务'),
+                ),
+              ] else if (!goal.syncing && goal.uncertain)
                 Text(
                   goal.steps.isEmpty
                       ? '上次生成计划的结果未确认。请自行填写计划后再批准，不会自动重试。'
                       : '第 ${outputs.length + 1} 步结果未确认。重试可能再次执行该步，之前的步骤会保留。',
                 ),
-              if (!goal.syncing && phase == GoalPhase.review) ...[
+              if (!goal.syncing &&
+                  phase == GoalPhase.review &&
+                  !goal.waitingForPlan) ...[
+                if (goal.planningSource?.planning case final receipt?)
+                  Text(switch (receipt.state) {
+                    'completed' => '自有 9B 提供了计划草稿。请逐行核对和修改，后续执行需要单独批准。',
+                    'detached' => '已停止同步设备规划。请手动填写计划。',
+                    _ => '原设备任务已结束，未取得计划。可以手动填写。',
+                  })
+                else if (!edited &&
+                    !goal.uncertain &&
+                    plan.text.isEmpty &&
+                    goal.planningSource != null &&
+                    goal.planningSource?.modelId == null)
+                  OutlinedButton(
+                    onPressed: () => planWithDevice(),
+                    child: const Text('用已配对的 9B 规划'),
+                  ),
                 TextField(
                   key: const ValueKey('goal-proposal'),
                   onChanged: rememberPlan,
@@ -582,7 +668,11 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
                   ),
                 FilledButton(
                   onPressed: () => goal.run(plan.text),
-                  child: const Text('批准并依次执行'),
+                  child: Text(
+                    goal.planningSource?.planning == null
+                        ? '批准并依次执行'
+                        : '批准后在本机依次执行',
+                  ),
                 ),
               ],
               if (goal.steps.isNotEmpty) ...[

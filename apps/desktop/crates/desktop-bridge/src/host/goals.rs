@@ -5,6 +5,7 @@ use crate::api::goals::{GoalCheckpoint as Goal, GoalSummary};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
 use uuid::Uuid;
+pub(crate) mod planning;
 
 type Result<T> = std::result::Result<T, BridgeError>;
 const LIMIT: i64 = 32;
@@ -25,7 +26,8 @@ fn valid_text(s: &str, max: usize) -> bool {
     s.len() <= max && !s.trim().is_empty() && !s.contains('\0')
 }
 fn validate(g: &Goal) -> Result<()> {
-    if Uuid::parse_str(&g.id).is_err()
+    if !planning::valid(g)
+        || Uuid::parse_str(&g.id).is_err()
         || Uuid::parse_str(&g.revision).is_err()
         || !valid_text(&g.objective, 600)
         || g.criterion.len() > 120
@@ -43,7 +45,8 @@ fn validate(g: &Goal) -> Result<()> {
             !m.strip_prefix("local-")
                 .is_some_and(orange_protocol::valid_digest)
         })
-        || ((!g.outputs.is_empty() || g.pending.is_some()) && g.model_id.is_none())
+        || ((!g.outputs.is_empty() || (g.pending.is_some() && !planning::waiting(g)))
+            && g.model_id.is_none())
         || g.pending.as_ref().is_some_and(|id| {
             Uuid::parse_str(id).is_err()
                 || (!g.steps.is_empty() && g.outputs.len() == g.steps.len())
@@ -112,6 +115,7 @@ fn insert(conn: &mut Connection, objective: String, criterion: String) -> Result
         outputs: vec![],
         model_id: None,
         pending: None,
+        planning: None,
         accepted: false,
     };
     validate(&g)?;
@@ -135,7 +139,17 @@ fn change(
     edit: impl FnOnce(&mut Goal) -> Result<()>,
 ) -> Result<Goal> {
     let tx = conn.transaction().map_err(storage)?;
-    let mut goal = read(&tx, id)?;
+    let goal = change_in(&tx, id, revision, edit)?;
+    tx.commit().map_err(storage)?;
+    Ok(goal)
+}
+fn change_in(
+    tx: &rusqlite::Transaction<'_>,
+    id: &str,
+    revision: &str,
+    edit: impl FnOnce(&mut Goal) -> Result<()>,
+) -> Result<Goal> {
+    let mut goal = read(tx, id)?;
     if goal.revision != revision || goal.accepted {
         return Err(conflict());
     }
@@ -148,7 +162,6 @@ fn change(
     if n != 1 {
         return Err(conflict());
     }
-    tx.commit().map_err(storage)?;
     Ok(goal)
 }
 fn remove(conn: &Connection, id: &str, revision: &str) -> Result<()> {
@@ -214,7 +227,7 @@ pub(crate) async fn edit(
 ) -> Result<Goal> {
     local(handle, move |conn| {
         change(conn, &id, &revision, |g| {
-            if !g.steps.is_empty() {
+            if !g.steps.is_empty() || planning::waiting(g) {
                 return Err(conflict());
             }
             if let Some(items) = steps {
@@ -232,6 +245,12 @@ pub(crate) async fn edit(
 }
 
 fn begin(g: &mut Goal, request: &str, model: String, retry: bool) -> Result<()> {
+    if g.planning
+        .as_ref()
+        .is_some_and(|p| g.steps.is_empty() || p.task == request)
+    {
+        return Err(conflict());
+    }
     if g.model_id.as_ref().is_some_and(|m| m != &model) {
         return Err(failure("CHAT_MODEL_CHANGED"));
     }
