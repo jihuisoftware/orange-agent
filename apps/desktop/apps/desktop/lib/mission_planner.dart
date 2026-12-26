@@ -18,8 +18,8 @@ abstract final class MissionPlanner {
         RegExp(r'^```(?:json)?\s*([\s\S]*?)\s*```$').firstMatch(stripped)?[1] ??
         stripped;
     final rows = jsonDecode(source);
-    if (rows is! List || rows.length < 2 || rows.length > 4) {
-      throw const FormatException('需要 2 至 4 项分工');
+    if (rows is! List || rows.length < 2 || rows.length > 6) {
+      throw const FormatException('需要 2 至 6 项分工');
     }
     final tasks = <AgentAssignment>[];
     final unique = <String>{};
@@ -42,6 +42,7 @@ abstract final class MissionPlanner {
           RegExp(r'[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]').hasMatch(task) ||
           !unique.add(task.toLowerCase()) ||
           refs.length > i ||
+          refs.length > 4 ||
           refs.any((v) => v is! int || v < 1 || v > i) ||
           refs.toSet().length != refs.length) {
         throw const FormatException('请检查角色、重复步骤和前置编号');
@@ -70,12 +71,38 @@ abstract final class MissionPlanner {
         ),
       );
     }
+    var editorInputs = tasks.map((t) => t.slot).toList();
+    if (tasks.length > 4) {
+      // Every branch reaches the editor without expanding the four-input grant.
+      final mid = (tasks.length + 1) ~/ 2;
+      final groups = [
+        editorInputs.take(mid).toList(),
+        editorInputs.skip(mid).toList(),
+      ];
+      editorInputs = [];
+      for (final (i, group) in groups.indexed) {
+        final slot = 'review_${i + 1}';
+        tasks.add(
+          AgentAssignment(
+            slot: slot,
+            role: 'critic',
+            instruction: '仅汇总本组的结论和依据，保留来源编号、分歧和未解决事项。',
+            inputs: group,
+            limit: 128,
+            repairOnce: false,
+            requiredText: '',
+            forbiddenText: '',
+          ),
+        );
+        editorInputs.add(slot);
+      }
+    }
     tasks.add(
       AgentAssignment(
         slot: 'final',
         role: 'editor',
         instruction: '按原目标合并所有分支，注明结论、依据和未解决的分歧。不得把未执行的步骤描述为已完成。',
-        inputs: tasks.map((t) => t.slot).toList(),
+        inputs: editorInputs,
         limit: 256,
         repairOnce: false,
         requiredText: requiredText.trim().isEmpty ? '结论' : requiredText.trim(),
@@ -106,12 +133,12 @@ abstract final class MissionPlanner {
         .convert(raw.trim())
         .where((line) => line.trim().isNotEmpty)
         .toList();
-    if (lines.length < 2 || lines.length > 4) {
+    if (lines.length < 2 || lines.length > 6) {
       throw const FormatException('分工数量不正确');
     }
     final steps = <List<Object>>[];
     for (final (index, line) in lines.indexed) {
-      final match = RegExp(r'^([1-4])[.、)]\s*(.+)$').firstMatch(line.trim());
+      final match = RegExp(r'^([1-6])[.、)]\s*(.+)$').firstMatch(line.trim());
       if (match == null || int.parse(match[1]!) != index + 1) {
         throw const FormatException('分工编号不连续');
       }
@@ -162,7 +189,7 @@ abstract final class MissionPlanner {
       final prompt = attempt == 1
           ? 'Task: $objective\nWrite only two short work items for the task as a numbered list. Begin with "1." and end after "2.". No introduction.'
           : 'Plan this text-only assignment: ${jsonEncode(objective)}\n'
-                'Return only a JSON array with 2 to 4 different tasks. Each task is [role, instruction, list of earlier task numbers]. '
+                'Return only a JSON array with 2 to 6 different tasks. Limit inputs to four per task. Each task is [role, instruction, list of earlier task numbers]. '
                 'Use only writer, critic or planner. A separate editor will merge the results. '
                 'Example: [["writer","Outline the subject",[]],["writer","Describe alternatives",[]],["critic","Check both",[1,2]]]. ';
       final input = ChatInput.compose(

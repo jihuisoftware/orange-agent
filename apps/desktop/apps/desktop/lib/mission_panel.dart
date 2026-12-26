@@ -128,7 +128,7 @@ class _PanelState extends State<MissionPanel> {
   MissionDriver get driver => widget.driver;
   String get handle => driver.handle;
   Mission? selected;
-  ({String slot, Mission plan})? proposed;
+  ({String? slot, Mission plan})? proposed;
   MissionPlan? copy;
   Mission? revising;
   List<String> changes = const [];
@@ -351,7 +351,7 @@ class _PanelState extends State<MissionPanel> {
     });
   }
 
-  Future<void> replan(Mission original, String slot) async {
+  Future<void> replan(Mission original, String? slot) async {
     if (!driver.visible || working || driver.busy) return;
     final n = ++epoch;
     setState(() {
@@ -361,12 +361,18 @@ class _PanelState extends State<MissionPanel> {
       confirmation = null;
     });
     try {
-      final fresh = await replanMissionAssignment(
-        handle: handle,
-        id: original.id,
-        revision: original.revision,
-        slot: slot,
-      );
+      final fresh = slot == null
+          ? await replanMissionFailures(
+              handle: handle,
+              id: original.id,
+              revision: original.revision,
+            )
+          : await replanMissionAssignment(
+              handle: handle,
+              id: original.id,
+              revision: original.revision,
+              slot: slot,
+            );
       if (!current(n) || selected?.revision != original.revision) return;
       if (fresh.id != original.id ||
           fresh.revision != original.revision ||
@@ -378,7 +384,7 @@ class _PanelState extends State<MissionPanel> {
           fresh.plan.budget != original.plan.budget ||
           fresh.expiresUnix != original.expiresUnix ||
           fresh.plan.assignments.length !=
-              original.plan.assignments.length + 1) {
+              original.plan.assignments.length + (slot == null ? 0 : 1)) {
         throw StateError('stale proposal');
       }
       setState(() => proposed = (slot: slot, plan: fresh));
@@ -726,7 +732,9 @@ class _PanelState extends State<MissionPanel> {
       '${p.engine == null ? "Orange" : "Codex"} · ${m.modelLabel} · ${p.automatic ? "自动执行" : "手动逐步执行"}',
     );
     if (p.parallel == true) {
-      yield const Text('独立起草分支最多两个并行，共用总预算。暂停会等待本组结束，取消会通知组内所有调用。');
+      yield const Text(
+        '独立起草分支最多两个并行。优先处理后续依赖链预计用量更高的分支，共用总预算。暂停会等待本组结束，取消会通知组内所有调用。',
+      );
     }
     if (p.engine != null) yield const Text('每步仅共享声明的文本。协作意见不能替代项目复测或写入批准。');
     if (m.state == 'draft') {
@@ -797,6 +805,87 @@ class _PanelState extends State<MissionPanel> {
         onPressed: locked ? null : () => command(m, 'resume'),
         child: const Text('继续目标'),
       );
+    }
+    final failed = [
+      for (final (index, item) in m.progress.indexed)
+        if (item.state == 'failed') index,
+    ];
+    if (const {'paused', 'failed'}.contains(m.state) &&
+        failed.isNotEmpty &&
+        failed.every(
+          (i) => const {
+            'quotation',
+            'missing',
+            'forbidden',
+          }.contains(m.progress[i].issue),
+        )) {
+      final offer = proposed;
+      if (offer != null &&
+          offer.slot == null &&
+          offer.plan.id == m.id &&
+          offer.plan.revision == m.revision) {
+        final updated = offer.plan;
+        yield Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '原位修订 ${failed.length} 个未通过步骤',
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+                const Text('仅清除未通过的输出。保留已完成分支、原输入范围、使用量、总预算与截止时间。'),
+                for (final i in failed) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    '${i + 1}. ${p.assignments[i].slot} · ${missionIssue(m.progress[i].issue)}',
+                  ),
+                  Text(updated.plan.assignments[i].instruction),
+                  Text(
+                    '输入 ${p.assignments[i].inputs.isEmpty ? "仅目标" : p.assignments[i].inputs.join("、")} · 最多 ${p.assignments[i].limit} tokens',
+                  ),
+                ],
+                const SizedBox(height: 8),
+                Text('计划摘要 ${updated.approval}'),
+                Wrap(
+                  children: [
+                    FilledButton.tonal(
+                      key: const ValueKey('mission-approve-corrections'),
+                      onPressed: locked
+                          ? null
+                          : () => unawaited(
+                              action(
+                                () => replanMissionFailures(
+                                  handle: handle,
+                                  id: m.id,
+                                  revision: m.revision,
+                                  approval: updated.approval,
+                                ),
+                              ),
+                            ),
+                      child: const Text('批准修订并保持暂停'),
+                    ),
+                    TextButton(
+                      onPressed: locked
+                          ? null
+                          : () => setState(() => proposed = null),
+                      child: const Text('保留原计划'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      } else {
+        yield OutlinedButton.icon(
+          key: const ValueKey('mission-review-corrections'),
+          onPressed: locked ? null : () => replan(m, null),
+          icon: const Icon(Icons.rule),
+          label: Text('预览修订全部未通过步骤（${failed.length}）'),
+        );
+      }
     }
     for (final (i, a) in p.assignments.indexed) {
       final status = m.progress[i];

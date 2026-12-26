@@ -331,25 +331,19 @@ class _BatchState extends State<ProjectBatch> with WidgetsBindingObserver {
   Future<void> chooseMission(int n) async {
     final items = await listMissions(handle: widget.gateway.handle);
     if (!live(n)) return;
+    final count = plan!.steps.length;
     comparisons = items
         .where(
           (m) =>
-              m.total == 5 &&
-              m.completed >= 3 &&
+              m.total >= count + 3 &&
+              m.total <= 10 &&
+              m.completed >= count + 1 &&
               {'active', 'paused', 'review', 'accepted'}.contains(m.state),
         )
         .toList();
   }
 
   Future<void> merge(int n, {MissionSummary? compare}) async {
-    final selected = compare == null
-        ? null
-        : await loadMissionRevision(
-            handle: widget.gateway.handle,
-            id: compare.id,
-            revision: compare.revision,
-          );
-    if (!live(n)) return;
     final result = await command('draft');
     if (!live(n)) return;
     final rows = jsonDecode(result!.draft!) as List;
@@ -367,12 +361,20 @@ class _BatchState extends State<ProjectBatch> with WidgetsBindingObserver {
       );
     }
     if (draft.length != plan!.steps.length) throw StateError('partial draft');
+    final selected = compare == null
+        ? null
+        : await loadMissionRevision(
+            handle: widget.gateway.handle,
+            id: compare.id,
+            revision: compare.revision,
+          );
+    if (!live(n)) return;
     if (selected != null &&
         !agreesWithWriters(
           selected,
           draft.values.map((e) => e.after).toList(),
         )) {
-      message = '两个独立编程步骤与当前补丁未能逐项匹配。请核对引擎、依赖、文件顺序和函数内容。未导入草稿。';
+      message = '分支与补丁未能逐项匹配。请核对引擎、依赖、冲突、文件顺序和函数内容。未导入草稿。';
       return;
     }
     widget.onDraft(draft);
@@ -550,22 +552,20 @@ class _BatchState extends State<ProjectBatch> with WidgetsBindingObserver {
           ],
           if (!busy && saved != null)
             if (index < 0) ...[
-              if (saved.steps.length == 2) ...[
+              if (saved.steps.length >= 2 && saved.steps.length <= 6) ...[
                 OutlinedButton(
                   onPressed: () => run(chooseMission),
-                  child: const Text('与个人协作的两个编程步骤核对'),
+                  child: Text('与 ${saved.steps.length} 个独立起草分支核对'),
                 ),
                 if (comparisons case final items?) ...[
                   Text(
-                    items.isEmpty
-                        ? '没有已完成前三步的五步协作。'
-                        : '选择本机 Codex 五步协作。逐文件一致才导入草稿，仍需隔离复测与写入批准。',
+                    items.isEmpty ? '没有进度匹配的协作。' : '选择本机 Codex 协作。每个文件对应一个起草分支，内容和顺序完全一致才导入草稿。仍需隔离复测与写入批准。',
                   ),
                   for (final m in items)
                     ListTile(
                       title: Text(m.title),
                       subtitle: Text(
-                        '${m.completed}/5 步 · ${m.spent}/${m.budget} tokens',
+                        '${m.completed}/${m.total} 步 · ${m.spent}/${m.budget} tokens',
                       ),
                       onTap: () => run((n) => merge(n, compare: m)),
                     ),

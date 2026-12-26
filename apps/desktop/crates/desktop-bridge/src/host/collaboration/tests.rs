@@ -461,3 +461,38 @@ fn six_distinct_requests_run_in_pairs_with_partitioned_review() {
     assert_eq!(m.state, "review");
     assert!(m.spent < m.plan.budget);
 }
+
+#[test]
+fn longer_ready_branch_runs_first_without_claiming_dependent_or_serial_work() {
+    let mut p = plan();
+    p.assignments = vec![
+        assignment("short", "writer", &[]),
+        assignment("middle", "writer", &[]),
+        assignment("long", "writer", &[]),
+        assignment("dependent", "writer", &["long"]),
+        assignment("critique", "critic", &["dependent", "middle"]),
+        assignment("report", "editor", &["short", "critique"]),
+    ];
+    let mut serial = active(p.clone());
+    assert_eq!(reserve_group(&mut serial, true, 120).unwrap()[0].index, 0);
+    p.parallel = Some(true);
+    let mut m = active(p);
+    let group = reserve_group(&mut m, true, 120).unwrap();
+    assert_eq!(
+        group.iter().map(|w| w.index).collect::<Vec<_>>(),
+        vec![2, 1]
+    );
+    assert_eq!(m.progress[3].state, "blocked");
+    finish(&mut m, &group[1], "ok middle", Some(4), 122).unwrap();
+    assert!(reserve_group(&mut m, true, 123).is_err());
+    finish(&mut m, &group[0], "ok long", Some(7), 123).unwrap();
+    let second = reserve_group(&mut m, true, 124).unwrap();
+    assert_eq!(
+        second.iter().map(|w| w.index).collect::<Vec<_>>(),
+        vec![3, 0]
+    );
+    assert!(second[0].prompt.contains("ok long"));
+    assert!(!second[0].prompt.contains("ok middle"));
+    assert!(!second[1].prompt.contains("ok long"));
+    validate(&m).unwrap();
+}

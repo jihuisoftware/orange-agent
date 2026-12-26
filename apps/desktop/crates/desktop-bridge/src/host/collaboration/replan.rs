@@ -129,6 +129,117 @@ pub(crate) async fn review(
     .await
 }
 
+// A full graph may have no free slot for another reviewer. In-place
+// repair changes only settled failures and consumes the original budget.
+// The caller cannot supply instructions, outputs or a replacement graph.
+fn repair_set(original: &Mission, at: i64) -> Result<Mission> {
+    validate(original)?;
+    if !matches!(original.state.as_str(), "failed" | "paused")
+        || expired(original, at)?
+        || original.progress.iter().any(|p| p.state == "uncertain")
+    {
+        return Err(conflict());
+    }
+    let mut next = original.clone();
+    let mut changed = Vec::new();
+    for (i, prior) in original.progress.iter().enumerate() {
+        if prior.state != "failed" {
+            continue;
+        }
+        let a = &mut next.plan.assignments[i];
+        if prior.output.is_none()
+            || prior.attempts == 0
+            || prior.attempts >= 8
+            || a.instruction.contains(
+                "
+[Review before delivery]",
+            )
+        {
+            return Err(failure("MISSION_REPLAN_LIMIT"));
+        }
+        if !a.forbidden_text.is_empty()
+            && quotation(original, i).is_some_and(|q| q.contains(&a.forbidden_text))
+        {
+            return Err(failure("MISSION_CONTRADICTION"));
+        }
+        let check = match prior.issue.as_deref() {
+            Some("missing") => "Verify that your answer includes the exact required phrase.",
+            Some("quotation") => {
+                "Copy the required original quotation in full without translation."
+            }
+            Some("forbidden") => "Check the full response and remove the forbidden phrase.",
+            _ => return Err(conflict()),
+        };
+        a.instruction.push_str(
+            "
+[Review before delivery] ",
+        );
+        a.instruction.push_str(check);
+        if a.instruction.len() > 600 {
+            return Err(failure("MISSION_REPLAN_LIMIT"));
+        }
+        let p = &mut next.progress[i];
+        p.issue = None;
+        p.output = None;
+        p.state = "ready".into();
+        changed.push(i);
+    }
+    if changed.is_empty() {
+        return Err(conflict());
+    }
+    next.state = "paused".into();
+    refresh(&mut next);
+    let remaining: u32 = next
+        .progress
+        .iter()
+        .zip(&next.plan.assignments)
+        .filter(|(p, _)| p.state != "passed")
+        .map(|(_, a)| a.limit)
+        .sum();
+    if next.spent + remaining > next.plan.budget {
+        return Err(failure("MISSION_BUDGET"));
+    }
+    for i in changed {
+        prompt(&next, i)?;
+    }
+    next.approval_revision = Some(original.revision.clone());
+    next.approval = digest(&next)?;
+    next.merge_conflicts = graph::conflicts(&next);
+    validate(&next)?;
+    Ok(next)
+}
+
+fn apply_set(m: &mut Mission, proof: &str, at: i64) -> Result<()> {
+    let proposed = repair_set(m, at)?;
+    if proof != proposed.approval {
+        return Err(conflict());
+    }
+    *m = proposed;
+    Ok(())
+}
+
+pub(crate) async fn review_set(
+    handle: String,
+    id: String,
+    revision: String,
+    approval: Option<String>,
+) -> Result<Mission> {
+    local(handle, move |h, c| {
+        if let Some(proof) = approval {
+            change(c, &id, &revision, |m| {
+                if model(h)?.0 != m.model_id {
+                    return Err(failure("CHAT_MODEL_CHANGED"));
+                }
+                ready_engine(&m.plan)?;
+                apply_set(m, &proof, runs::now()?)
+            })
+        } else {
+            repair_set(&read_at(c, &id, Some(&revision))?, runs::now()?)
+        }
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -176,6 +287,50 @@ mod tests {
         assert!(m.spent <= m.plan.budget);
         command(&mut m, "accept", 133).unwrap();
         assert_eq!(m.state, "accepted");
+    }
+    #[test]
+    fn repair_two_branches_is_atomic_and_preserves_completed_dependencies() {
+        use super::super::tests::{active, plan, step};
+        let mut p = plan();
+        p.parallel = Some(true);
+        p.assignments[3].inputs = vec!["outline".into()];
+        let mut m = active(p);
+        step(&mut m, "ok plan");
+        let work = reserve_group(&mut m, true, 126).unwrap();
+        assert!(repair_set(&m, 127).is_err());
+        finish(&mut m, &work[0], "incomplete", Some(8), 128).unwrap();
+        finish(&mut m, &work[1], "ok forbidden", Some(7), 128).unwrap();
+        let before = serde_json::to_vec(&m).unwrap();
+        let proposed = repair_set(&m, 129).unwrap();
+        assert!(apply_set(&mut m, "wrong", 130).is_err());
+        assert_eq!(serde_json::to_vec(&m).unwrap(), before);
+        assert!(repair_set(&m, 710).is_err());
+        apply_set(&mut m, &proposed.approval, 130).unwrap();
+        assert_eq!(m.spent, 25);
+        assert_eq!(m.state, "paused");
+        assert!(apply_set(&mut m, &proposed.approval, 130).is_err());
+        assert_eq!(m.progress[0].output.as_deref(), Some("ok plan"));
+        assert!(m.progress[1].output.is_none() && m.progress[3].output.is_none());
+        assert!(reserve_group(&mut m, true, 130).is_err());
+        command(&mut m, "resume", 131).unwrap();
+        let repaired = reserve_group(&mut m, true, 132).unwrap();
+        assert_eq!(repaired.len(), 2);
+        assert!(
+            repaired
+                .iter()
+                .all(|w| w.prompt.contains("ok plan") && !w.prompt.contains("incomplete"))
+        );
+        for item in repaired {
+            finish(&mut m, &item, "ok revised", Some(6), 133).unwrap();
+        }
+        step(&mut m, "ok review");
+        step(&mut m, "ok final");
+        assert_eq!(m.state, "review");
+        assert_eq!(
+            m.progress.iter().map(|p| p.attempts).collect::<Vec<_>>(),
+            vec![1, 2, 1, 2, 1]
+        );
+        assert_eq!(m.spent, 57);
     }
     #[test]
     fn no_extra_approval_for_expired_unknown_or_over_budget_work() {

@@ -170,3 +170,13 @@ pub async fn replan_mission_assignment(
 ) -> Result<Mission, BridgeError> {
     engine::replan::review(handle, id, revision, slot, approval).await
 }
+
+/// Preview all settled corrections, or commit the exact reviewed graph while paused.
+pub async fn replan_mission_failures(
+    handle: String,
+    id: String,
+    revision: String,
+    approval: Option<String>,
+) -> Result<Mission, BridgeError> {
+    engine::replan::review_set(handle, id, revision, approval).await
+}

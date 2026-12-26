@@ -136,6 +136,19 @@ Future<Mission> replanMissionAssignment({
   approval: approval,
 );
 
+/// Preview all settled corrections, or commit the exact reviewed graph while paused.
+Future<Mission> replanMissionFailures({
+  required String handle,
+  required String id,
+  required String revision,
+  String? approval,
+}) => RustLib.instance.api.crateApiCollaborationReplanMissionFailures(
+  handle: handle,
+  id: id,
+  revision: revision,
+  approval: approval,
+);
+
 class AgentAssignment {
   final String slot;
   final String role;

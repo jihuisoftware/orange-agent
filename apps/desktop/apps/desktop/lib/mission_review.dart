@@ -12,19 +12,51 @@ String dartWriterInstruction(String value) {
       : '$text $dartDeclarationFormat';
 }
 
-/// Compare two explicitly selected, independent writer outputs with the
+/// Compare independent, ordered writer outputs with the
 /// already validated native batch. Never copy model text into an edit.
 bool agreesWithWriters(Mission mission, List<String> candidates) {
   final tasks = mission.plan.assignments;
+  final n = candidates.length;
   if (mission.plan.engine?.startsWith('codex.text.v1.') != true ||
       !{'active', 'paused', 'review', 'accepted'}.contains(mission.state) ||
-      candidates.length != 2 ||
-      tasks.map((t) => t.role).join(',') !=
-          'planner,writer,writer,critic,editor' ||
+      n < 2 ||
+      n > 6 ||
+      mission.mergeConflicts.isNotEmpty ||
+      tasks.length < n + 3 ||
+      tasks.length > 10 ||
       mission.progress.length != tasks.length ||
+      tasks.first.role != 'planner' ||
+      tasks.first.inputs.isNotEmpty ||
+      tasks.last.role != 'editor' ||
+      tasks.map((t) => t.slot).toSet().length != tasks.length ||
       mission.progress.first.state != 'passed') {
     return false;
   }
+  final writers = tasks.sublist(1, n + 1);
+  final reviews = tasks.sublist(n + 1, tasks.length - 1);
+  if (writers.any((t) => t.role != 'writer') ||
+      reviews.any((t) => t.role != 'critic')) {
+    return false;
+  }
+  final slots = writers.map((t) => t.slot).toSet();
+  final reviewed = <String>{};
+  final finalInputs = tasks.last.inputs.toSet();
+  if (finalInputs.length != tasks.last.inputs.length ||
+      finalInputs
+          .difference(slots)
+          .difference(reviews.map((r) => r.slot).toSet())
+          .isNotEmpty) {
+    return false;
+  }
+  for (final review in reviews) {
+    if (!finalInputs.contains(review.slot) ||
+        review.inputs.isEmpty ||
+        review.inputs.length > 4 ||
+        review.inputs.any((s) => !slots.contains(s) || !reviewed.add(s))) {
+      return false;
+    }
+  }
+  if (reviewed.length != n) return false;
   for (final (i, expected) in candidates.indexed) {
     final task = tasks[i + 1];
     final result = mission.progress[i + 1];

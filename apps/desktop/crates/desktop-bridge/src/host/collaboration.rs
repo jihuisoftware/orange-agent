@@ -484,13 +484,10 @@ pub(crate) async fn selected(handle: String, id: String, revision: String) -> Re
 }
 
 // A summary does not include prompts, results, approval tokens or request IDs.
-// Preserve the scheduler's first-ready order even when branches join later.
+// Use exactly the same next claim in the overview and the dispatcher.
 pub(super) fn summary(m: Mission) -> MissionSummary {
     let count = |state: &str| m.progress.iter().filter(|t| t.state == state).count() as u32;
-    let next = m
-        .progress
-        .iter()
-        .position(|t| matches!(t.state.as_str(), "ready" | "repair"));
+    let next = next_group(&m).first().copied();
     let next_role = if matches!(m.state.as_str(), "draft" | "active" | "paused") {
         next.map(|i| m.plan.assignments[i].role.clone())
     } else {
@@ -775,43 +772,85 @@ fn prompt(m: &Mission, i: usize) -> Result<String> {
     }
     Ok(message)
 }
+// The native host recomputes priorities at each claim. Only the relative
+// order of independent, explicitly parallel writers can change. Preserve
+// plan order for ties, serial work and non-writer approval boundaries.
+fn next_group(m: &Mission) -> Vec<usize> {
+    let Some(first) = m
+        .progress
+        .iter()
+        .position(|t| matches!(t.state.as_str(), "ready" | "repair"))
+    else {
+        return vec![];
+    };
+    if m.plan.parallel != Some(true) || m.plan.assignments[first].role != "writer" {
+        return vec![first];
+    }
+
+    let tasks = &m.plan.assignments;
+    let mut cost = vec![0u32; tasks.len()];
+    for (i, a) in tasks.iter().enumerate().rev() {
+        if matches!(
+            m.progress[i].state.as_str(),
+            "failed" | "blocked" | "passed" | "uncertain"
+        ) {
+            continue;
+        }
+        let downstream = tasks
+            .iter()
+            .enumerate()
+            .skip(i + 1)
+            .filter(|(_, b)| b.inputs.contains(&a.slot))
+            .map(|(j, _)| cost[j])
+            .max()
+            .unwrap_or(0);
+        cost[i] = a.limit + downstream;
+    }
+    let mut ready: Vec<_> = tasks
+        .iter()
+        .enumerate()
+        .filter(|(i, a)| {
+            a.role == "writer" && matches!(m.progress[*i].state.as_str(), "ready" | "repair")
+        })
+        .map(|(i, _)| i)
+        .collect();
+    ready.sort_by_key(|i| (std::cmp::Reverse(cost[*i]), *i));
+    ready.truncate(2);
+    ready
+}
+
 pub(super) fn reserve(m: &mut Mission, automatic: bool, at: i64) -> Result<Option<Work>> {
+    Ok(reserve_next(m, automatic, at, 1)?.pop())
+}
+
+fn reserve_group(m: &mut Mission, automatic: bool, at: i64) -> Result<Vec<Work>> {
+    reserve_next(m, automatic, at, 2)
+}
+
+fn reserve_next(m: &mut Mission, automatic: bool, at: i64, width: usize) -> Result<Vec<Work>> {
     if m.state != "active" || (automatic && !m.plan.automatic) {
         return Err(conflict());
     }
     if expired(m, at)? {
         m.state = "expired".into();
-        return Ok(None);
+        return Ok(Vec::new());
     }
     if at < m.start_unix.parse::<i64>().map_err(storage)? {
         return Err(failure("MISSION_EARLY"));
     }
-    let i = m
-        .progress
-        .iter()
-        .position(|t| matches!(t.state.as_str(), "ready" | "repair"))
-        .ok_or_else(conflict)?;
-    claim(m, i)
-}
-
-fn reserve_group(m: &mut Mission, automatic: bool, at: i64) -> Result<Vec<Work>> {
-    let Some(first) = reserve(m, automatic, at)? else {
-        return Ok(vec![]);
-    };
-    let mut work = vec![first];
-    if m.plan.parallel == Some(true) && m.plan.assignments[work[0].index].role == "writer" {
-        // refresh() has already blocked every dependent of the first claim.
-        // Only an independently ready writer may enter this transaction.
-        if let Some(i) = m
-            .progress
-            .iter()
-            .zip(&m.plan.assignments)
-            .position(|(p, a)| a.role == "writer" && matches!(p.state.as_str(), "ready" | "repair"))
-        {
-            if let Some(next) = claim(m, i)? {
-                work.push(next);
-            }
+    // Select both before reserving either. The first reservation marks
+    // shared downstream dependencies blocked until its receipt settles.
+    let group = next_group(m);
+    if group.is_empty() {
+        return Err(conflict());
+    }
+    let mut work = vec![];
+    for i in group.into_iter().take(width) {
+        if !matches!(m.progress[i].state.as_str(), "ready" | "repair") {
+            return Err(conflict());
         }
+        let Some(next) = claim(m, i)? else { break };
+        work.push(next);
     }
     Ok(work)
 }

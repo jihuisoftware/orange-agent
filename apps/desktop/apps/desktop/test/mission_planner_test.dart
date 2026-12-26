@@ -2,6 +2,35 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/mission_planner.dart';
 
 void main() {
+  test('six independent outputs use disjoint reviews and stay inside the original budget', () {
+    final plan = MissionPlanner.numbered(
+      '1. Cost\n2. Quality\n3. Scope\n4. Delivery\n5. Pricing\n6. Risks',
+      'Produce a report',
+      'done',
+      true,
+    );
+    final steps = plan.assignments;
+    expect(steps, hasLength(9));
+    expect(steps[6].inputs, ['work_1', 'work_2', 'work_3']);
+    expect(steps[7].inputs, ['work_4', 'work_5', 'work_6']);
+    expect(steps.last.inputs, ['review_1', 'review_2']);
+    expect(steps.last.requiredText, 'done');
+    expect(plan.automatic, isFalse);
+    expect(plan.parallel, isTrue);
+    expect(
+      steps.fold<int>(0, (a, b) => a + b.limit),
+      lessThanOrEqualTo(plan.budget),
+    );
+    expect(
+      () => MissionPlanner.parse(
+        '[["writer","a",[]],["writer","b",[]],["writer","c",[]],["writer","d",[]],["writer","e",[]],["critic","compare",[1,2,3,4,5]]]',
+        'task',
+        'ok',
+        false,
+      ),
+      throwsFormatException,
+    );
+  });
   test('malformed structured plans can be replaced only by consecutive numbered text', () {
     final plan = MissionPlanner.numbered(
       '1. Prepare options\n2. Estimate costs\n3. Review both',

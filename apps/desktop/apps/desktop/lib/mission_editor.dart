@@ -1,9 +1,13 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
 import 'src/rust/api/collaboration.dart';
 import 'mission_planner.dart';
+import 'mission_device_planner.dart';
+import 'src/rust/api/owned_node.dart' show OwnedDevice;
+import 'studio_routing.dart';
 import 'mission_review.dart';
 import 'chat_gateway.dart';
 
@@ -58,7 +62,46 @@ class MissionEditor extends StatefulWidget {
   State<MissionEditor> createState() => _Editor();
 }
 
-class _Editor extends State<MissionEditor> {
+class _Editor extends State<MissionEditor> with WidgetsBindingObserver {
+  Route<dynamic>? review;
+  int generation = 0;
+
+  Future<T?> _review<T>({
+    required BuildContext context,
+    required WidgetBuilder builder,
+  }) async {
+    final dialog = DialogRoute<T>(context: context, builder: builder);
+    review = dialog;
+    try {
+      return await Navigator.of(context).push(dialog);
+    } finally {
+      if (identical(review, dialog)) review = null;
+    }
+  }
+
+  void invalidate() {
+    ++generation;
+    final pending = review;
+    review = null;
+    if (pending != null) {
+      scheduleMicrotask(() {
+        if (pending.isActive) pending.navigator?.removeRoute(pending);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    invalidate();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) invalidate();
+  }
+
   final steps = <_Task>[];
   late String objective;
   bool auto = false, saving = false;
@@ -68,6 +111,7 @@ class _Editor extends State<MissionEditor> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     final p = widget.source;
     objective = p?.objective ?? widget.objective;
     codex = p?.engine != null;
@@ -139,7 +183,87 @@ class _Editor extends State<MissionEditor> {
     }
   }
 
-  Future<void> decompose({bool useModel = false}) async {
+  Future<MissionPlan?> deviceProposal(
+    String source,
+    bool engine,
+    bool Function() current,
+  ) async {
+    final api = widget.planningGateway!;
+    if (ModelNeed.requiresLocal(source)) {
+      throw const FormatException('目标仅限本机处理。');
+    }
+    final devices = (await api.devices())
+        .where(DevicePlanDraft.eligible)
+        .toList();
+    if (!current() || !mounted) return null;
+    if (devices.isEmpty) {
+      throw const FormatException('没有已配对且默认使用 Qwen3.5 9B 的 GPU 设备。');
+    }
+    final device = await _review<OwnedDevice>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: const Text('选择已配对的 9B 设备'),
+        children: [
+          for (final d in devices)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, d),
+              child: Text(d.endpoint),
+            ),
+        ],
+      ),
+    );
+    if (!current() || device == null) return null;
+    final draft = await DevicePlanDraft.prepare(
+      api,
+      device,
+      source,
+      steps.last.requiredText,
+      engine,
+      current,
+    );
+    try {
+      if (!mounted || !current()) return null;
+      final approved = await _review<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('核对设备分工请求'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('${device.endpoint} · Qwen3.5 9B · 最多 512 tokens'),
+                Text(engine ? '本机 Codex 已核对请求。' : '使用 Orange 发起请求。'),
+                const Text('只发送以下文字。不附带文件、记忆或历史，不启动分支。'),
+                SelectableText(draft.input.wire),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('仅批准本次分工请求'),
+            ),
+          ],
+        ),
+      );
+      if (approved != true || !current()) return null;
+      return await draft.confirm(current);
+    } catch (_) {
+      if (draft.submitted) {
+        throw FormatException('未取得可用分工。请核对设备任务 ${draft.review.reviewId}，未重发。');
+      }
+      rethrow;
+    } finally {
+      await draft.discard();
+    }
+  }
+
+  Future<void> decompose({bool useModel = false, bool device = false}) async {
     if (saving) return;
     if (objective.trim().isEmpty) {
       setState(() => error = '请先填写希望完成的目标。');
@@ -150,14 +274,18 @@ class _Editor extends State<MissionEditor> {
       error = null;
     });
     try {
+      final run = ++generation;
       final source = objective;
       final engine = codex;
       bool current() =>
           mounted &&
+          generation == run &&
           source == objective &&
           engine == codex &&
-          (!useModel || widget.canPlan?.call() == true);
-      final plan = useModel
+          (!(useModel || device) || widget.canPlan?.call() == true);
+      final plan = device
+          ? await deviceProposal(source, engine, current)
+          : useModel
           ? await MissionPlanner.propose(
               widget.planningGateway!,
               source,
@@ -170,8 +298,8 @@ class _Editor extends State<MissionEditor> {
               requiredText: steps.last.requiredText,
               codex: codex,
             );
-      if (!mounted || !current()) return;
-      final yes = await showDialog<bool>(
+      if (!mounted || !current() || plan == null) return;
+      final yes = await _review<bool>(
         context: context,
         builder: (context) => AlertDialog(
           title: const Text('核对拆分结果'),
@@ -194,7 +322,9 @@ class _Editor extends State<MissionEditor> {
                 ],
                 const SizedBox(height: 12),
                 Text(
-                  useModel
+                  device
+                      ? '这是设备生成的分工建议。采用后只更新本机草稿，保留原预算和时间设置。实际分支需要本机模型和独立批准。'
+                      : useModel
                       ? '这是本机模型建议，采用后替换当前编辑中的步骤。保留原预算与时间设置，保存和执行仍需确认。'
                       : '采用后替换当前编辑中的步骤，保留预算和时间设置。尚未调用模型，也不会自动保存或执行。',
                 ),
@@ -214,10 +344,12 @@ class _Editor extends State<MissionEditor> {
         ),
       );
       if (current() && yes == true) setState(() => loadTasks(plan));
-    } catch (_) {
+    } catch (e) {
       if (mounted) {
         setState(
-          () => error = useModel
+          () => error = device
+              ? (e is FormatException ? e.message : '未能核对设备授权或分工，原步骤已保留。')
+              : useModel
               ? '未获得有效分工。请检查本机通用模型，或改用按目标拆分。原步骤已保留。'
               : '无法拆分该目标，请检查目标和验收文字的长度，原步骤已保留。',
         );
@@ -598,6 +730,15 @@ class _Editor extends State<MissionEditor> {
             icon: const Icon(Icons.account_tree_outlined),
             label: const Text('按目标拆分并预览'),
           ),
+          if (widget.planningGateway != null)
+            ListTile(
+              key: const ValueKey('mission-plan-device'),
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.devices_outlined),
+              title: const Text('让自有 9B 设备建议分工'),
+              subtitle: const Text('先选择设备并核对外发内容。只起草计划，分支仍在本机执行。'),
+              onTap: saving ? null : () => decompose(device: true),
+            ),
           if (widget.planningGateway != null)
             ListTile(
               contentPadding: EdgeInsets.zero,
