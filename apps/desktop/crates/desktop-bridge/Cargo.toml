@@ -17,6 +17,7 @@ orange-agent-host.workspace = true
 orange-network.workspace = true
 toml = { version = "=1.1.4", default-features = false, features = ["std","parse","serde"] }
 base64 = "=0.22.1"
+regex.workspace = true
 ring = "=0.17.14"
 rquickjs = { version = "=0.15.0", default-features = false, features = ["std"] }
 flutter_rust_bridge.workspace = true
