@@ -37,6 +37,42 @@ BigInt estimateOrder(OrderOffer offer, int input, int output) =>
     tokenCost(offer.inputPrice, BigInt.from(input)) +
     tokenCost(offer.outputPrice, BigInt.from(output));
 
+/// The lower bound is a single input token. A sample larger than the
+/// actual prompt must never prohibit an otherwise feasible request.
+bool fitsMinimumHold(OrderOffer offer, OrderDraft draft, BigInt remaining) {
+  final minimum = estimateOrder(offer, 1, draft.outputLimit);
+  return draft.outputLimit > 0 &&
+      draft.outputLimit <= (int.tryParse(offer.outputLimit) ?? 0) &&
+      minimum.toString() == offer.minimumHold &&
+      minimum <= remaining &&
+      minimum <= BigInt.parse(draft.ceiling);
+}
+
+/// Invert the independently rounded output charge after paying the rounded
+/// sample input. This can only lower the user's token limit.
+int affordableOutput(
+  OrderOffer offer, {
+  required int input,
+  required int output,
+  required int contextTokens,
+  required BigInt ceiling,
+  required BigInt remaining,
+}) {
+  final maximum = int.tryParse(offer.outputLimit) ?? 0;
+  if (maximum < 1 || input < 1 || output < 1 || contextTokens <= input) {
+    return 0;
+  }
+  final cap = output.clamp(1, maximum).clamp(1, contextTokens - input);
+  final balance =
+      (ceiling < remaining ? ceiling : remaining) -
+      tokenCost(offer.inputPrice, BigInt.from(input));
+  if (balance.isNegative) return 0;
+  final rate = BigInt.parse(offer.outputPrice);
+  if (rate == BigInt.zero) return cap;
+  final tokens = balance * tokenPriceScale ~/ rate;
+  return tokens < BigInt.from(cap) ? tokens.toInt() : cap;
+}
+
 /// Compare the same workload only within the already authorized snapshot.
 /// No provider, price or approval is changed when the reference size changes.
 class OfferComparison {
@@ -141,10 +177,12 @@ class OrderOffers extends StatefulWidget {
     required this.draft,
     required this.remaining,
     required this.contextTokens,
+    this.onReduce,
   });
   final List<OrderOffer> rows;
   final OrderOffer? selected;
   final ValueChanged<OrderOffer>? onChoose;
+  final void Function(OrderOffer offer, int output)? onReduce;
   final OrderDraft draft;
   final BigInt remaining;
   final int contextTokens;
@@ -159,6 +197,8 @@ class _Offers extends State<OrderOffers> {
     final colors = Theme.of(context).colorScheme;
     BigInt cost(OrderOffer o) =>
         estimateOrder(o, sample, widget.draft.outputLimit);
+    bool eligible(OrderOffer o) =>
+        fitsMinimumHold(o, widget.draft, widget.remaining);
     final ceiling = BigInt.parse(widget.draft.ceiling);
     final comparison = OfferComparison.forSample(
       widget.rows,
@@ -176,14 +216,39 @@ class _Offers extends State<OrderOffers> {
         ceiling: ceiling,
         remaining: widget.remaining,
       );
-      return Text(
-        estimate.tokens == 0
-            ? '按当前${estimate.limit}，不足以预留输出和 1 个输入 token。'
-            : '预计最多输入 ${estimate.tokens} 个 token · 受${estimate.limit}限制',
-        key: ValueKey('offer-allowance-${offer.priceVersion}'),
-        style: TextStyle(
-          color: estimate.tokens == 0 ? colors.error : colors.onSurfaceVariant,
-        ),
+      final lower = affordableOutput(
+        offer,
+        input: sample,
+        output: widget.draft.outputLimit,
+        contextTokens: widget.contextTokens,
+        ceiling: ceiling,
+        remaining: widget.remaining,
+      );
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            estimate.tokens == 0
+                ? '按当前${estimate.limit}，不足以预留输出和 1 个输入 token。'
+                : '预计最多输入 ${estimate.tokens} 个 token · 受${estimate.limit}限制',
+            key: ValueKey('offer-allowance-${offer.priceVersion}'),
+            style: TextStyle(
+              color: estimate.tokens == 0
+                  ? colors.error
+                  : colors.onSurfaceVariant,
+            ),
+          ),
+          if (lower == 0)
+            Text('按 $sample 个输入 token 估算，无法预留 1 个输出 token。')
+          else if (lower < widget.draft.outputLimit && widget.onReduce != null)
+            TextButton(
+              key: ValueKey('offer-lower-${offer.selectionId}'),
+              onPressed: widget.onChoose == null
+                  ? null
+                  : () => widget.onReduce!(offer, lower),
+              child: Text('按参考量将输出降至 $lower tokens，返回编辑'),
+            ),
+        ],
       );
     }
 
@@ -310,7 +375,9 @@ class _Offers extends State<OrderOffers> {
                           'order-offer-${o.source == null ? o.priceVersion : o.selectionId}',
                         ),
                         onPressed:
-                            widget.onChoose == null || widget.selected == o
+                            widget.onChoose == null ||
+                                widget.selected == o ||
+                                !eligible(o)
                             ? null
                             : () => widget.onChoose!(o),
                         icon: Icon(
@@ -318,7 +385,13 @@ class _Offers extends State<OrderOffers> {
                               ? Icons.check_circle
                               : Icons.radio_button_unchecked,
                         ),
-                        label: Text(widget.selected == o ? '已选择' : '选择此报价'),
+                        label: Text(
+                          !eligible(o)
+                              ? '不满足最低预留'
+                              : widget.selected == o
+                              ? '已选择'
+                              : '选择此报价',
+                        ),
                       ),
                     ],
                   ),

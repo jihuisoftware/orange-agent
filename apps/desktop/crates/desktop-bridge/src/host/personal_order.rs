@@ -51,6 +51,7 @@ fn review_error(e: ReviewError) -> BridgeError {
 #[derive(Default)]
 pub(super) struct State {
     identity: Option<(String, String)>,
+    budget_after: Option<String>,
     generation: Option<Uuid>,
     quote: Option<Pending>,
     offers: Option<selection::Batch>,
@@ -431,17 +432,12 @@ pub(crate) async fn first_budget(
         .await
 }
 
-pub(crate) async fn context(
-    handle: String,
-    reference: String,
-    after: Option<String>,
-) -> Result<OrderContext> {
-    let access = Access::open(handle, reference).await?;
+async fn budget_page(access: &Access, after: Option<&str>) -> Result<PersonalBudgetList> {
     let page: PersonalBudgetList = if let Some(cursor) = after {
-        if !valid(&cursor) {
+        if !valid(cursor) {
             return Err(invalid());
         }
-        access.read("budgets", &[("after", &cursor)]).await?
+        access.read("budgets", &[("after", cursor)]).await?
     } else {
         access.read("budgets", &[]).await?
     };
@@ -452,20 +448,65 @@ pub(crate) async fn context(
     {
         return Err(invalid());
     }
-    let mut budgets = Vec::new();
-    for b in page.data {
-        if !valid(&b.root_budget_id) || !valid(&b.scope_id) {
+    let mut ids = std::collections::BTreeSet::new();
+    for b in &page.data {
+        if !valid(&b.root_budget_id) || !valid(&b.scope_id) || !ids.insert(&b.root_budget_id) {
             return Err(invalid());
         }
+    }
+    Ok(page)
+}
+
+fn remaining_budget(b: &orange_protocol::BudgetView) -> Result<orange_domain::Credits> {
+    b.limit
+        .0
+        .checked_sub(b.spent.0)
+        .and_then(|v| v.checked_sub(b.reserved.0))
+        .map_err(|_| invalid())
+}
+
+// Check the signed-in account's selected page without sending the prompt,
+// prompt length or provider data. Only the quote can establish exact usage.
+async fn budget_preflight(
+    access: &Access,
+    after: Option<&str>,
+    d: &OrderDraft,
+    price: &TextPriceView,
+) -> Result<()> {
+    let page = budget_page(access, after)
+        .await
+        .map_err(|e| match e.code.as_str() {
+            "ACCOUNT_KEY_INACTIVE" | "ACCOUNT_LEDGER_MISMATCH" | "ACCOUNT_SCOPE_DENIED" => e,
+            _ => failure("ORDER_BUDGET_UNAVAILABLE_PREFLIGHT"),
+        })?;
+    if page.user_id != d.user_id || page.owner_id != d.owner_id {
+        return Err(changed());
+    }
+    let b = page
+        .data
+        .iter()
+        .find(|b| b.root_budget_id == d.budget_id && b.status == "active")
+        .ok_or_else(|| failure("ORDER_BUDGET_PREFLIGHT"))?;
+    let minimum = selection::minimum_hold(price, d.output_limit)?;
+    if minimum > remaining_budget(b)? {
+        return Err(failure("ORDER_BUDGET_PREFLIGHT"));
+    }
+    Ok(())
+}
+
+pub(crate) async fn context(
+    handle: String,
+    reference: String,
+    after: Option<String>,
+) -> Result<OrderContext> {
+    let access = Access::open(handle, reference).await?;
+    let page = budget_page(&access, after.as_deref()).await?;
+    let mut budgets = Vec::new();
+    for b in page.data {
         if b.status != "active" {
             continue;
         }
-        let remaining = b
-            .limit
-            .0
-            .checked_sub(b.spent.0)
-            .and_then(|v| v.checked_sub(b.reserved.0))
-            .map_err(|_| invalid())?;
+        let remaining = remaining_budget(&b)?;
         budgets.push(OrderBudget {
             id: b.root_budget_id,
             label: b.scope_id,
@@ -482,6 +523,7 @@ pub(crate) async fn context(
                 return Err(changed());
             }
             state.identity = Some(identity);
+            state.budget_after = after;
             let recent = recent(&db(&host.root)?, &state.scope(&service)?)?;
             Ok(OrderContext {
                 user_id: page.user_id,
@@ -638,7 +680,7 @@ pub(crate) async fn prepare(
     }
     let mut placement = selection::placement(&d)?;
     let access = Access::open(handle, reference).await?;
-    let (ticket, price, issued, pin, d) = access
+    let (ticket, price, issued, pin, after, d) = access
         .local(move |h| {
             compute::check(
                 h,
@@ -647,7 +689,14 @@ pub(crate) async fn prepare(
                 &d.prompt,
             )?;
             let (ticket, price, issued, pin) = selection::consume(&mut h.order_state, &d)?;
-            Ok((ticket, price, issued, pin, d))
+            Ok((
+                ticket,
+                price,
+                issued,
+                pin,
+                h.order_state.budget_after.clone(),
+                d,
+            ))
         })
         .await?;
     // Check again at upload even after the reviewed offer list was validated.
@@ -679,6 +728,7 @@ pub(crate) async fn prepare(
         selection::candidates(&access, &d, &placement).await?
     };
     selection::current(&pin, &price, &rows, issued)?;
+    budget_preflight(&access, after.as_deref(), &d, &price).await?;
     let request = Prepare {
         user_id: d.user_id,
         owner_id: d.owner_id,
@@ -1119,6 +1169,7 @@ mod tests {
         };
         let state = State {
             identity: Some(("alice".into(), "personal".into())),
+            budget_after: None,
             generation: Some(Uuid::new_v4()),
             offers: None,
             quote: Some(Pending {

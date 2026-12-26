@@ -650,6 +650,8 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       '设备询价暂不可用（503）。本次未上传文本，未冻结$creditLabel。请稍后重新核对设备。',
     'ORDER_PRICE_CHANGED_PREFLIGHT' =>
       '设备费率已变化（409）。本次未上传文本，未冻结$creditLabel。请重新选择设备。',
+    'ORDER_BUDGET_PREFLIGHT' => '预算已关闭、已变化或不足最低预留。本次未上传文本。请刷新预算与模型后重新选择。',
+    'ORDER_BUDGET_UNAVAILABLE_PREFLIGHT' => '无法核对当前预算，本次未上传文本。请刷新预算与模型。',
     'ORDER_PRICING_REVIEW' =>
       '报价服务暂不可用（503）。文本可能已上传，未提交订单，未冻结$creditLabel。请重新核对后再决定是否上传。',
     'ORDER_PRICE_CHANGED_REVIEW' =>
@@ -1330,6 +1332,35 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
           setState(() => _reset(message: accountConflict));
           return;
         }
+        if (_draft case final draft?) {
+          final fresh = page.budgets
+              .where((b) => b.id == draft.budgetId)
+              .firstOrNull;
+          final quote = _quote;
+          if (fresh == null ||
+              (quote != null &&
+                  BigInt.parse(fresh.remaining) <
+                      BigInt.parse(quote.maximum))) {
+            _page = page;
+            _budget = fresh;
+            await _edit(
+              quote == null
+                  ? '当前预算已不可用，已关闭选单。未上传文本。'
+                  : '预算已变化，已放弃报价，未提交订单。询价时上传的文本不会自动删除。',
+            );
+            return;
+          }
+          if (_budget != fresh) {
+            setState(() {
+              _page = page;
+              _budget = fresh;
+              if (quote == null && _choice != null && !_fits(draft, _choice!)) {
+                _choice = null;
+                _notice = '预算变化后原报价不满足最低预留，已取消选择。请重新核对。';
+              }
+            });
+          }
+        }
         if (canResume &&
             pending == _pendingLookup &&
             _receipt == null &&
@@ -1486,10 +1517,14 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       setState(() {
         _busy = false;
         _offers = offers;
-        _choice =
-            offers.length == 1 || (draft.networkScope != null && _recommend)
-            ? offers.first
-            : null;
+        final suggested =
+            offers.length == 1 || (draft.networkScope != null && _recommend);
+        _choice = suggested && _fits(draft, offers.first) ? offers.first : null;
+        if (!offers.any((o) => _fits(draft, o))) {
+          _notice = '按当前预算，所有报价均超过可用额度。请降低输出上限或返回编辑并刷新预算。';
+        } else if (suggested && _choice == null) {
+          _notice = '推荐报价不满足最低预留，请手动选择其他报价。';
+        }
       });
       _countdown = Timer(
         Duration(seconds: draft.networkScope == null ? 60 : 29),
@@ -1510,6 +1545,31 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     }
   }
 
+  bool _fits(OrderDraft draft, OrderOffer offer) {
+    final budget = _budget;
+    return budget != null &&
+        budget.id == draft.budgetId &&
+        fitsMinimumHold(offer, draft, BigInt.parse(budget.remaining));
+  }
+
+  Future<void> _reduceOutput(
+    OrderDraft draft,
+    OrderOffer offer,
+    int output,
+  ) async {
+    if (_busy ||
+        _draft != draft ||
+        _quote != null ||
+        !_offers.contains(offer) ||
+        output < 1 ||
+        output >= draft.outputLimit ||
+        !_draftIsCurrent()) {
+      return;
+    }
+    _limit.text = output.toString();
+    await _edit('输出上限已降至 $output tokens，原选单已取消。未上传文本，费用上限未变。请重新核对报价。');
+  }
+
   Future<void> _review() async {
     final draft = _draft;
     final chosen = _choice;
@@ -1518,6 +1578,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         _quote != null ||
         chosen == null ||
         !_offers.contains(chosen) ||
+        !_fits(draft, chosen) ||
         !_draftIsCurrent()) {
       return;
     }
@@ -1616,6 +1677,8 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
               'ORDER_OFFER_CHANGED',
               'ORDER_PRICING_PREFLIGHT',
               'ORDER_PRICE_CHANGED_PREFLIGHT',
+              'ORDER_BUDGET_PREFLIGHT',
+              'ORDER_BUDGET_UNAVAILABLE_PREFLIGHT',
             }.contains(e.code),
       );
     }
@@ -2314,6 +2377,12 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
           remaining: BigInt.parse(_budget!.remaining),
           contextTokens: _model!.contextTokens,
           onChoose: _busy ? null : (v) => setState(() => _choice = v),
+          onReduce: (offer, output) =>
+              unawaited(_reduceOutput(d, offer, output)),
+        ),
+      if (_choice case final selected?)
+        Text(
+          '选中报价最低预留 ${ledgerAmount(selected.minimumHold)}，按 1 个输入 token 计算。上传前会复核预算，实际金额以询价为准。',
         ),
       Text(
         '询价将把上方文本上传并保存到 ${_endpoint!.origin}。取消询价不会自动删除已上传的内容。费用上限为 ${ledgerAmount(d.ceiling, "开发微积分")}，询价不会冻结余额。',
@@ -2338,7 +2407,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
           '赠送 ${ledgerValue(q.gift)}  ·  供给收益 ${ledgerValue(q.earned)}  ·  购买 ${ledgerValue(q.purchased)}',
         ),
         Text(
-          '当前预算可用 ${ledgerAmount(q.remaining)}。输入 ${q.inputUnits} 个 token，每千个 ${ledgerAmount(q.inputPrice)}。输出每千个 ${ledgerAmount(q.outputPrice)}。',
+          '报价时预算可用 ${ledgerAmount(q.remaining)}。输入 ${q.inputUnits} 个 token，每千个 ${ledgerAmount(q.inputPrice)}。输出每千个 ${ledgerAmount(q.outputPrice)}。',
         ),
       ],
       Text('价格版本 ${q.priceVersion}'),
@@ -2365,7 +2434,9 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         if (q == null && _offers.isNotEmpty)
           FilledButton(
             key: const ValueKey('order-upload'),
-            onPressed: _busy || _choice == null ? null : _review,
+            onPressed: _busy || _choice == null || !_fits(d, _choice!)
+                ? null
+                : _review,
             child: const Text('同意上传并询价'),
           )
         else if (q != null)

@@ -72,17 +72,20 @@ fn binding(d: &OrderDraft) -> Result<String> {
     Ok(hex::encode(Sha256::digest(data)))
 }
 
-fn valid_offer(offer: &TextCapacityOffer, placement: &TextPlacement, limit: u32) -> Result<()> {
-    let price = &offer.price;
-    let max = price.output_limit.parse::<u32>().map_err(|_| invalid())?;
-    let estimated = TextQuote {
+pub(super) fn minimum_hold(price: &TextPriceView, limit: u32) -> Result<orange_domain::Credits> {
+    TextQuote {
         input_units: 1,
         output_limit: u64::from(limit),
         input_price: price.input_price.0,
         output_price: price.output_price.0,
     }
     .maximum()
-    .map_err(|_| invalid())?;
+    .map_err(|_| invalid())
+}
+fn valid_offer(offer: &TextCapacityOffer, placement: &TextPlacement, limit: u32) -> Result<()> {
+    let price = &offer.price;
+    let max = price.output_limit.parse::<u32>().map_err(|_| invalid())?;
+    let estimated = minimum_hold(price, limit)?;
     if offer.region_id != placement.region_id
         || price.model_version != placement.model_version
         || !valid(&price.node_id)
@@ -756,6 +759,7 @@ mod tests {
     fn state() -> State {
         State {
             identity: Some(("alice".into(), "personal".into())),
+            budget_after: None,
             generation: Some(Uuid::new_v4()),
             offers: Some(Batch {
                 binding: binding(&draft()).expect("hash"),
