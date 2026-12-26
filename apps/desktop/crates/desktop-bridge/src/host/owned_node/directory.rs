@@ -14,6 +14,8 @@ fn local_entry(h: &Host, id: &str) -> Result<Entry> {
         return Err(changed());
     }
     Ok(Entry {
+        path_label: None,
+        network_review: None,
         free_mib: None,
         local_model_id: Some(id.into()),
         device: None,
@@ -32,6 +34,8 @@ fn observed(d: OwnedDevice, state: &str, free: Option<u32>, latency: Option<u32>
         state => state,
     };
     Entry {
+        path_label: None,
+        network_review: None,
         free_mib: free,
         local_model_id: None,
         model_sha256: d.model_sha256.clone(),
@@ -112,7 +116,7 @@ pub(crate) async fn options(
         if include_owned {
             let db = db(h)?;
             // A peer may be revoked or re-paired during a slower peer's probe.
-            for e in &entries {
+            for e in &mut entries {
                 let d = e.device.as_ref().ok_or_else(changed)?;
                 let origin = access(&db, &d.peer)?.view;
                 if origin.state != "ready"
@@ -123,6 +127,17 @@ pub(crate) async fn options(
                         && !valid_alternate(&origin, &d.model_sha256))
                 {
                     return Err(changed());
+                }
+                match network::admission_path(&db, &d.peer) {
+                    Ok((review, label)) => {
+                        e.path_label = Some(label);
+                        e.network_review = review;
+                    }
+                    Err(e1) if e1.code == "NETWORK_LINK_PENDING" => {
+                        e.availability = "link_pending".into();
+                        e.path_label = Some("网络授权待核对".into());
+                    }
+                    Err(error) => return Err(error),
                 }
             }
         }

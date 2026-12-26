@@ -1,5 +1,6 @@
 //! Background turns are authorized against the exact saved draft and route.
 //! No network, model, or timer await holds the Host actor or a SQL transaction.
+use super::super::owned_node::network::admission_path;
 use super::super::{gateway, local_txt};
 use super::*;
 use crate::actor::{LiveChat, Signals};
@@ -34,6 +35,12 @@ pub(super) fn owner(h: &Host) -> String {
 }
 fn device_route(d: &OwnedDevice) -> String {
     hash(&[&d.peer, &d.device, &d.model_sha256, &d.endpoint, &d.backend])
+}
+fn with_path(identity: String, review: Option<&str>) -> String {
+    match review {
+        Some(digest) => format!("{identity}:{digest}"),
+        None => identity,
+    }
 }
 fn busy() -> BridgeError {
     failure("STUDIO_JOB_BUSY")
@@ -75,6 +82,8 @@ pub(super) fn bind_device(
         &review.endpoint,
         &review.backend,
     ]);
+    let (path, _) = admission_path(c, &review.peer)?;
+    let route = with_path(route, path.as_deref());
     ensure(c.execute("UPDATE studio_jobs_v1 SET request=? WHERE id=? AND session=? AND revision=? AND phase='running'
       AND route=? AND request IS NULL AND expires>?",
       params![review.review_id,id,room.head.id,room.head.revision,route,runs::now()?]).map_err(storage)?)
@@ -112,7 +121,12 @@ fn get(c: &Connection, id: &str) -> Result<Job> {
         engine: r.get(9).map_err(storage)?,
     })
 }
-fn validate(h: &Host, job: &Job, room: &StudioSession) -> Result<Option<OwnedDevice>> {
+fn validate(
+    h: &Host,
+    c: &Connection,
+    job: &Job,
+    room: &StudioSession,
+) -> Result<Option<OwnedDevice>> {
     if room.head.archived
         || room.head.unconfirmed
         || room.head.revision != job.revision
@@ -128,12 +142,11 @@ fn validate(h: &Host, job: &Job, room: &StudioSession) -> Result<Option<OwnedDev
     }
     let history = selected_history(&room.turns, room.draft.trim(), &job.selection)?;
     match &prefs.device {
-        Some(d)
-            if d.state == "ready"
-                && job.lane == d.device
-                && job.model == d.model_sha256
-                && job.route == device_route(d) =>
-        {
+        Some(d) if d.state == "ready" && job.lane == d.device && job.model == d.model_sha256 => {
+            let (path, _) = admission_path(c, &d.peer)?;
+            if job.route != with_path(device_route(d), path.as_deref()) {
+                return Err(failure("STUDIO_ROUTE_CHANGED"));
+            }
             // Enforce on enqueue and again after recovery, before either
             // Orange or Codex can start a device turn.
             device::check_selected(&room.draft, &history)?;
@@ -204,12 +217,15 @@ fn enqueue_in(
     priority: bool,
     after: Option<String>,
     codex: bool,
+    network_review: Option<String>,
 ) -> Result<String> {
     let (lane, model, route) = match (device, model) {
-        (Some(d), None) if d.state == "ready" => {
-            (d.device.clone(), d.model_sha256.clone(), device_route(&d))
-        }
-        (None, Some(m)) => ("local".into(), m.clone(), hash(&[&m])),
+        (Some(d), None) if d.state == "ready" => (
+            d.device.clone(),
+            d.model_sha256.clone(),
+            with_path(device_route(&d), network_review.as_deref()),
+        ),
+        (None, Some(m)) if network_review.is_none() => ("local".into(), m.clone(), hash(&[&m])),
         _ => return Err(invalid()),
     };
     let j = Job {
@@ -225,7 +241,7 @@ fn enqueue_in(
         owner: owner(h),
         request: None,
     };
-    validate(h, &j, room)?;
+    validate(h, c, &j, room)?;
     add(
         c,
         &j,
@@ -248,6 +264,7 @@ pub struct DaemonTurn {
     pub text: String,
     pub model: Option<String>,
     pub peer: Option<OwnedDevice>,
+    pub network_review: Option<String>,
     pub limit: u32,
     pub codex: bool,
 }
@@ -301,6 +318,7 @@ impl DaemonTurn {
                 false,
                 None,
                 self.codex,
+                self.network_review,
             )?;
             // Both the saved draft and job roll back on expiry or rejection.
             if self.expires <= std::time::Instant::now() {
@@ -324,6 +342,7 @@ pub(crate) async fn enqueue(
     priority: bool,
     after: Option<String>,
     codex: bool,
+    network_review: Option<String>,
 ) -> Result<String> {
     local(handle, move |h, c| {
         let room = load(h, c, &id)?;
@@ -342,6 +361,7 @@ pub(crate) async fn enqueue(
             priority,
             after,
             codex,
+            network_review,
         )
     })
     .await
@@ -412,7 +432,7 @@ pub(crate) async fn control(handle: String, id: String, action: String) -> Resul
         let next=match (job.phase.as_str(),action.as_str()) {
             ("queued","pause")=>"paused",
             ("paused","resume")=>{
-                validate(h,&job,&room)?;
+                validate(h,c,&job,&room)?;
                 // Authorization cannot silently cross a process or expire.
                 if job.owner!=current || c.query_row("SELECT expires<=? FROM studio_jobs_v1 WHERE id=?",params![now,id],|r|r.get::<_,bool>(0)).map_err(storage)?{
                     return Err(failure("STUDIO_QUEUE_REVIEW"));
@@ -443,7 +463,7 @@ async fn run_local(handle: String, id: String) -> Result<()> {
         let j=get(c,&job_id)?;
         if j.phase!="running" || j.owner!=owner(h){return Err(changed())}
         let room=load(h,c,&j.session)?;
-        if validate(h,&j,&room)?.is_some(){return Err(changed())}
+        if validate(h,c,&j,&room)?.is_some(){return Err(changed())}
         let grant=access(h,c,&room.head.project_id)?;
         super::super::resources::before_dispatch(c)?;
         let question=room.draft.trim().to_string();
@@ -497,7 +517,7 @@ async fn run_device(handle: String, id: String) -> Result<()> {
             return Err(changed());
         }
         let room = load(h, c, &j.session)?;
-        let device = validate(h, &j, &room)?.ok_or_else(changed)?;
+        let device = validate(h, c, &j, &room)?.ok_or_else(changed)?;
         Ok((room, device, j.selection, codex_turn::engine(&j.engine)?))
     })
     .await?;

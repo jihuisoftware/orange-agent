@@ -159,12 +159,28 @@ void main() {
       } else {
         await denied(choose(activated, true), 'NETWORK_LINK_PENDING');
       }
-      final items = await studio.studioModelDirectory(
+      final items = await studio.studioModelDirectoryV2(
         handle: h,
         includeOwned: true,
       );
       expect(items.single.device?.peer, peer);
       expect(items.single.availability, 'idle');
+      final path = await node.readOwnedLink(handle: h, peer: peer);
+      expect(items.single.networkReview, isNotNull);
+      expect(items.single.networkReview, path?.reviewDigest);
+      expect(
+        items.single.pathLabel,
+        contains(
+          adaptive
+              ? '自动直连'
+              : direct
+              ? '私网直连'
+              : '指定中继',
+        ),
+      );
+      if (direct) {
+        expect(items.single.networkReview, isNot(activated.reviewDigest));
+      }
       if (Platform.environment['ORANGE_LINK_OUTAGE'] == '1') {
         signal('read-begin', true);
         await wait('read-go');

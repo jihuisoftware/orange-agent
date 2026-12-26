@@ -95,7 +95,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1175857718;
+  int get rustContentHash => 1628867205;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -1151,7 +1151,7 @@ abstract class RustLibApi extends BaseApi {
     List<String>? approvedSteps,
   });
 
-  Future<String> crateApiStudioEnqueueStudioJobV2({
+  Future<String> crateApiStudioEnqueueStudioJobV3({
     required String handle,
     required String id,
     required String revision,
@@ -1161,6 +1161,7 @@ abstract class RustLibApi extends BaseApi {
     required bool priority,
     String? after,
     required bool codex,
+    String? networkReview,
   });
 
   Future<VirtualProject> crateApiOwnedNodeExecuteVirtualProject({
@@ -2602,7 +2603,7 @@ abstract class RustLibApi extends BaseApi {
 
   Future<List<StudioJob>> crateApiStudioStudioJobs({required String handle});
 
-  Future<List<StudioModelOption>> crateApiStudioStudioModelDirectory({
+  Future<List<StudioModelOption>> crateApiStudioStudioModelDirectoryV2({
     required String handle,
     String? localModelId,
     required bool includeOwned,
@@ -9411,7 +9412,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
-  Future<String> crateApiStudioEnqueueStudioJobV2({
+  Future<String> crateApiStudioEnqueueStudioJobV3({
     required String handle,
     required String id,
     required String revision,
@@ -9421,6 +9422,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required bool priority,
     String? after,
     required bool codex,
+    String? networkReview,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -9435,6 +9437,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_bool(priority, serializer);
           sse_encode_opt_String(after, serializer);
           sse_encode_bool(codex, serializer);
+          sse_encode_opt_String(networkReview, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -9446,7 +9449,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_String,
           decodeErrorData: sse_decode_bridge_error,
         ),
-        constMeta: kCrateApiStudioEnqueueStudioJobV2ConstMeta,
+        constMeta: kCrateApiStudioEnqueueStudioJobV3ConstMeta,
         argValues: [
           handle,
           id,
@@ -9457,15 +9460,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           priority,
           after,
           codex,
+          networkReview,
         ],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiStudioEnqueueStudioJobV2ConstMeta =>
+  TaskConstMeta get kCrateApiStudioEnqueueStudioJobV3ConstMeta =>
       const TaskConstMeta(
-        debugName: "enqueue_studio_job_v2",
+        debugName: "enqueue_studio_job_v3",
         argNames: [
           "handle",
           "id",
@@ -9476,6 +9480,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           "priority",
           "after",
           "codex",
+          "networkReview",
         ],
       );
 
@@ -18289,7 +18294,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "studio_jobs", argNames: ["handle"]);
 
   @override
-  Future<List<StudioModelOption>> crateApiStudioStudioModelDirectory({
+  Future<List<StudioModelOption>> crateApiStudioStudioModelDirectoryV2({
     required String handle,
     String? localModelId,
     required bool includeOwned,
@@ -18312,16 +18317,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_list_studio_model_option,
           decodeErrorData: sse_decode_bridge_error,
         ),
-        constMeta: kCrateApiStudioStudioModelDirectoryConstMeta,
+        constMeta: kCrateApiStudioStudioModelDirectoryV2ConstMeta,
         argValues: [handle, localModelId, includeOwned],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiStudioStudioModelDirectoryConstMeta =>
+  TaskConstMeta get kCrateApiStudioStudioModelDirectoryV2ConstMeta =>
       const TaskConstMeta(
-        debugName: "studio_model_directory",
+        debugName: "studio_model_directory_v2",
         argNames: ["handle", "localModelId", "includeOwned"],
       );
 
@@ -24922,17 +24927,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   StudioModelOption dco_decode_studio_model_option(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 8)
-      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    if (arr.length != 10)
+      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
     return StudioModelOption(
-      freeMib: dco_decode_opt_box_autoadd_u_32(arr[0]),
-      localModelId: dco_decode_opt_String(arr[1]),
-      device: dco_decode_opt_box_autoadd_owned_device(arr[2]),
-      modelSha256: dco_decode_String(arr[3]),
-      contextTokens: dco_decode_u_32(arr[4]),
-      availability: dco_decode_String(arr[5]),
-      latencyMs: dco_decode_opt_box_autoadd_u_32(arr[6]),
-      recommended: dco_decode_bool(arr[7]),
+      pathLabel: dco_decode_opt_String(arr[0]),
+      networkReview: dco_decode_opt_String(arr[1]),
+      freeMib: dco_decode_opt_box_autoadd_u_32(arr[2]),
+      localModelId: dco_decode_opt_String(arr[3]),
+      device: dco_decode_opt_box_autoadd_owned_device(arr[4]),
+      modelSha256: dco_decode_String(arr[5]),
+      contextTokens: dco_decode_u_32(arr[6]),
+      availability: dco_decode_String(arr[7]),
+      latencyMs: dco_decode_opt_box_autoadd_u_32(arr[8]),
+      recommended: dco_decode_bool(arr[9]),
     );
   }
 
@@ -32452,6 +32459,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     SseDeserializer deserializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_pathLabel = sse_decode_opt_String(deserializer);
+    var var_networkReview = sse_decode_opt_String(deserializer);
     var var_freeMib = sse_decode_opt_box_autoadd_u_32(deserializer);
     var var_localModelId = sse_decode_opt_String(deserializer);
     var var_device = sse_decode_opt_box_autoadd_owned_device(deserializer);
@@ -32461,6 +32470,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_latencyMs = sse_decode_opt_box_autoadd_u_32(deserializer);
     var var_recommended = sse_decode_bool(deserializer);
     return StudioModelOption(
+      pathLabel: var_pathLabel,
+      networkReview: var_networkReview,
       freeMib: var_freeMib,
       localModelId: var_localModelId,
       device: var_device,
@@ -38637,6 +38648,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     SseSerializer serializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_String(self.pathLabel, serializer);
+    sse_encode_opt_String(self.networkReview, serializer);
     sse_encode_opt_box_autoadd_u_32(self.freeMib, serializer);
     sse_encode_opt_String(self.localModelId, serializer);
     sse_encode_opt_box_autoadd_owned_device(self.device, serializer);

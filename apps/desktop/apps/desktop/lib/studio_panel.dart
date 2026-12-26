@@ -255,12 +255,51 @@ class StudioPanelState extends State<StudioPanel> {
       final room = c.room!;
       final generation = c.generation;
       final input = SessionInput(room, text, plan.selection);
+      String? networkReview;
+      var route = pickerLabel;
+      if (target != null) {
+        final link = await readOwnedLink(handle: c.handle, peer: target.peer);
+        if (!mounted ||
+            !c.live(generation) ||
+            c.busy ||
+            c.room?.head != room.head ||
+            draft.text != text ||
+            _preferences != prefs) {
+          return;
+        }
+        var path = '局域网';
+        if (link != null) {
+          if (link.peer != target.peer ||
+              !const {
+                'active',
+                'requesting',
+                'pending',
+                'offered',
+              }.contains(link.state) ||
+              (link.state == 'active' &&
+                  (link.reviewDigest == null || link.relay == null))) {
+            ScaffoldMessenger.maybeOf(
+              context,
+            )?.showSnackBar(const SnackBar(content: Text('设备网络授权待核对，未加入队列。')));
+            return;
+          }
+          if (link.state == 'active') {
+            networkReview = link.reviewDigest;
+            final mode = link.adaptiveNode != null
+                ? '自动直连或指定中继'
+                : link.directActive
+                ? '私网直连'
+                : '指定中继';
+            path = '$mode · ${link.relay}';
+          }
+        }
+        route = '$deviceName · ${target.endpoint}\n$path';
+      }
+      if (!mounted || !c.live(generation)) return;
       final order = await showDialog<JobOrder>(
         context: context,
         builder: (_) => ReviewQueuedTurn(
-          route: target == null
-              ? pickerLabel
-              : '$deviceName · ${target.endpoint}',
+          route: route,
           input: input.payload,
           limit: input.selection.outputLimit,
           parents: queue.jobs
@@ -288,6 +327,7 @@ class StudioPanelState extends State<StudioPanel> {
         c.handle,
         localId: local,
         device: target,
+        networkReview: networkReview,
         priority: order.priority,
         codex: order.codex,
         after: order.after,
@@ -827,7 +867,7 @@ class StudioPanelState extends State<StudioPanel> {
         localSettings: widget.localModel != null,
         localConnected: local != null,
         localCompatible: compatible,
-        load: (includeOwned) => studioModelDirectory(
+        load: (includeOwned) => studioModelDirectoryV2(
           handle: handle,
           localModelId: compatible ? local?.modelId : null,
           includeOwned: includeOwned,

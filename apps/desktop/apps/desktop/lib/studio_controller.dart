@@ -81,6 +81,7 @@ class StudioController extends ChangeNotifier {
     BridgeError(code: 'OWNED_NOT_FOUND') => '原设备上没有该任务记录。未自动重发。',
     BridgeError(code: 'OWNED_UNCONFIRMED') => '未能确认设备响应。请查询原任务，未自动重发。',
     BridgeError(code: 'NETWORK_OFFLINE') => '网络暂时不可用。恢复后可查询原任务，未自动重发。',
+    BridgeError(code: 'STUDIO_ROUTE_CHANGED') => '设备或网络路径已变化，未派发。请重新核对目标和路径。',
     BridgeError(code: 'NETWORK_AUTH_CHANGED' || 'NETWORK_LINK_PENDING') =>
       '设备授权已变更或正在撤销。请先核对网络登记。',
     BridgeError(code: 'OWNED_INVALID') => '请检查设备模型、问题长度和上下文。',

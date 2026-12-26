@@ -19,12 +19,13 @@ struct Offer {
     view: QueueRenewal,
     proof: String,
     grant: Option<WorkspaceGrant>,
+    route: String,
 }
 
 fn inspect(host: &Host, c: &Connection, ticket: &Ticket, now: i64) -> Result<Offer> {
     let current = owner(host);
     recover(c, &current, now)?;
-    let job = get(c, &ticket.job)?;
+    let mut job = get(c, &ticket.job)?;
     if job.phase != "paused" || job.request.is_some() {
         return Err(stale());
     }
@@ -59,7 +60,21 @@ fn inspect(host: &Host, c: &Connection, ticket: &Ticket, now: i64) -> Result<Off
         }
         None => String::new(),
     };
-    let target = validate(host, &job, &room)?;
+    // Only a new, explicit review may replace the path. Never replace the
+    // original device, pairing, endpoint, engine or model.
+    let previous = job.route.clone();
+    let destination = if let Some(d) = room.preferences.as_ref().and_then(|p| p.device.as_ref()) {
+        let identity = device_route(d);
+        if previous.split(':').next() != Some(identity.as_str()) {
+            return Err(stale());
+        }
+        let (pin, label) = admission_path(c, &d.peer)?;
+        job.route = with_path(identity, pin.as_deref());
+        format!("{} · {}", label, d.endpoint)
+    } else {
+        local_txt::model(host)?.view.display_name.clone()
+    };
+    let target = validate(host, c, &job, &room)?;
     let engine = codex_turn::engine(&job.engine)?;
     engine
         .verify_text_profile(&job.engine)
@@ -72,10 +87,6 @@ fn inspect(host: &Host, c: &Connection, ticket: &Ticket, now: i64) -> Result<Off
         ).optional().map_err(storage)?.ok_or_else(stale)?)
     } else {
         None
-    };
-    let destination = match &target {
-        Some(d) => d.endpoint.clone(),
-        None => local_txt::model(host)?.view.display_name.clone(),
     };
     let view = QueueRenewal {
         ticket: ticket.nonce.clone(),
@@ -104,6 +115,7 @@ fn inspect(host: &Host, c: &Connection, ticket: &Ticket, now: i64) -> Result<Off
         &current,
         &scope,
         &body,
+        &previous,
         &job.route,
         &job.lane,
         &job.engine,
@@ -113,7 +125,12 @@ fn inspect(host: &Host, c: &Connection, ticket: &Ticket, now: i64) -> Result<Off
     if grant.as_ref().is_some_and(|g| g.is_revoked()) {
         return Err(changed());
     }
-    Ok(Offer { view, proof, grant })
+    Ok(Offer {
+        view,
+        proof,
+        grant,
+        route: job.route,
+    })
 }
 
 pub(crate) async fn review(handle: String, id: String) -> Result<QueueRenewal> {
@@ -174,10 +191,17 @@ pub(crate) async fn approve(handle: String, nonce: String) -> Result<()> {
         let current = owner(h);
         ensure(
             tx.execute(
-                "UPDATE studio_jobs_v1 SET owner=?1,expires=?2,issue=NULL,phase='queued'
+                "UPDATE studio_jobs_v1 SET owner=?1,expires=?2,issue=NULL,phase='queued',route=?6
              WHERE id=?3 AND revision=?4 AND phase='paused' AND issue='APPROVAL_EXPIRED'
              AND request IS NULL AND (owner<>?1 OR expires<=?5)",
-                params![current, deadline, ticket.job, offered.view.revision, now],
+                params![
+                    current,
+                    deadline,
+                    ticket.job,
+                    offered.view.revision,
+                    now,
+                    offered.route
+                ],
             )
             .map_err(storage)?,
         )?;

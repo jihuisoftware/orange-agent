@@ -143,6 +143,7 @@ struct Target {
     name: String,
     local: Option<String>,
     peer: Option<OwnedDevice>,
+    network_review: Option<String>,
     available: bool,
 }
 impl State {
@@ -219,45 +220,17 @@ impl State {
             .map_err(|_| "MODEL_BUSY")?
             .model
             .clone();
-        let list = studio::studio_model_directory(self.handle.clone(), model, include_owned)
+        let list = studio::studio_model_directory_v2(self.handle.clone(), model, include_owned)
             .await
             .map_err(code)?;
         let mut targets = Vec::new();
         for opt in list {
             let (key, name) = if let Some(d) = &opt.device {
-                let link = orange_desktop_bridge::api::owned_node::read_owned_link(
-                    self.handle.clone(),
-                    d.peer.clone(),
-                )
-                .await
-                .map_err(code)?;
-                let (path, pin) = match link {
-                    Some(l) if l.state == "active" => {
-                        let label = if l.adaptive_node.is_some() {
-                            "自动直连或指定中继"
-                        } else if l.direct_active {
-                            "私网直连"
-                        } else {
-                            "指定中继"
-                        };
-                        let relay = l.relay.ok_or_else(reject)?;
-                        let id = l.binding_id.ok_or_else(reject)?;
-                        (
-                            format!("{label} · {relay}"),
-                            fingerprint(&[
-                                label,
-                                &l.request_id,
-                                &id,
-                                &relay,
-                                l.direct_node.as_deref().unwrap_or(""),
-                                l.adaptive_node.as_deref().unwrap_or(""),
-                                l.adaptive_caller.as_deref().unwrap_or(""),
-                            ]),
-                        )
-                    }
-                    Some(l) if matches!(l.state.as_str(), "activating" | "revoking") => continue,
-                    _ => ("局域网".into(), String::new()),
-                };
+                if opt.availability == "link_pending" {
+                    continue;
+                }
+                let path = opt.path_label.as_deref().ok_or_else(reject)?;
+                let pin = opt.network_review.as_deref().unwrap_or("");
                 (
                     format!(
                         "peer-{}",
@@ -267,7 +240,7 @@ impl State {
                             &d.endpoint,
                             &d.model_sha256,
                             &d.backend,
-                            &pin
+                            pin
                         ])
                     ),
                     format!("{} · {} · {}", path, d.endpoint, d.model_sha256),
@@ -283,6 +256,7 @@ impl State {
                 name,
                 local: opt.local_model_id,
                 peer: opt.device,
+                network_review: opt.network_review,
                 available: opt.availability == "idle",
             });
         }
@@ -556,6 +530,7 @@ impl State {
                     text: offer.text,
                     model: route.local,
                     peer: route.peer,
+                    network_review: route.network_review,
                     limit: offer.limit,
                     codex: offer.codex,
                 }

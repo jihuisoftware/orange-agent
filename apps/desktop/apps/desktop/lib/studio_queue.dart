@@ -52,6 +52,7 @@ String jobPhase(StudioJob job) => switch (job.phase) {
   'paused' => job.issue == 'APPROVAL_EXPIRED' ? '需重新确认' : '已暂停',
   'done' => '回答已保存',
   'cancelled' => '已取消',
+  'failed' when job.issue == 'STUDIO_ROUTE_CHANGED' => '路径变化，未发送',
   'failed' => job.issue == 'DEPENDENCY_FAILED' ? '前置任务未完成' : '执行失败',
   _ => '结果待核对',
 };
@@ -395,7 +396,7 @@ class _StudioQueueDialogState extends State<StudioQueueDialog> {
                             '${jobPhase(j)} · ${j.codex ? "Codex · " : ""}$source · 上限 ${j.outputLimit} tokens',
                             if (j.after case final parent?)
                               '前置任务 · ${queue.jobs.where((v) => v.id == parent).firstOrNull?.title ?? "已移除"}',
-                            if (expired) '授权已过期，点此核对原内容后可重新批准。',
+                            if (expired) '授权已失效，点此核对原内容和当前路径。',
                             if (j.phase == 'unknown') '打开原会话核对，未自动重发。',
                             if (j.phase == 'failed' && j.issue != null)
                               j.issue!,

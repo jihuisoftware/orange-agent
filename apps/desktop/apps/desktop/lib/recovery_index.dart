@@ -129,7 +129,7 @@ class _IndexState extends State<RecoveryIndex> with WidgetsBindingObserver {
 
   String sessionStatus(SessionRecovery entry) {
     final state = switch (entry.state) {
-      'review' => '排队授权已过期，核对后可重新批准',
+      'review' => '排队授权已失效，核对内容和路径后可重新批准',
       'device_pending' => '设备结果未确认，可回到原会话查询',
       'unknown' => '结果未确认，回到原会话核对',
       'queued' => '等待调度，查看队列',

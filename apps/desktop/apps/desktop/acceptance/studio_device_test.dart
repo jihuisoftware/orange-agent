@@ -151,7 +151,7 @@ void main() {
         () => host.controlHostDispatch(handle: handle, action: 'suspend'),
       );
       final localId = await native(
-        () => enqueueStudioJobV2(
+        () => enqueueStudioJobV3(
           codex: codex,
           handle: handle,
           id: localDraft.head.id,

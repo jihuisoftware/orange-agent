@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1175857718;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1628867205;
 
 // Section: executor
 
@@ -7288,7 +7288,7 @@ fn wire__crate__api__goals__edit_text_goal_impl(
         },
     )
 }
-fn wire__crate__api__studio__enqueue_studio_job_v2_impl(
+fn wire__crate__api__studio__enqueue_studio_job_v3_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -7296,7 +7296,7 @@ fn wire__crate__api__studio__enqueue_studio_job_v2_impl(
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "enqueue_studio_job_v2",
+            debug_name: "enqueue_studio_job_v3",
             port: Some(port_),
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
@@ -7320,11 +7320,12 @@ fn wire__crate__api__studio__enqueue_studio_job_v2_impl(
             let api_priority = <bool>::sse_decode(&mut deserializer);
             let api_after = <Option<String>>::sse_decode(&mut deserializer);
             let api_codex = <bool>::sse_decode(&mut deserializer);
+            let api_network_review = <Option<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, crate::api::host::BridgeError>(
                     (move || async move {
-                        let output_ok = crate::api::studio::enqueue_studio_job_v2(
+                        let output_ok = crate::api::studio::enqueue_studio_job_v3(
                             api_handle,
                             api_id,
                             api_revision,
@@ -7334,6 +7335,7 @@ fn wire__crate__api__studio__enqueue_studio_job_v2_impl(
                             api_priority,
                             api_after,
                             api_codex,
+                            api_network_review,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)
@@ -17061,7 +17063,7 @@ fn wire__crate__api__studio__studio_jobs_impl(
         },
     )
 }
-fn wire__crate__api__studio__studio_model_directory_impl(
+fn wire__crate__api__studio__studio_model_directory_v2_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -17069,7 +17071,7 @@ fn wire__crate__api__studio__studio_model_directory_impl(
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "studio_model_directory",
+            debug_name: "studio_model_directory_v2",
             port: Some(port_),
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
@@ -17090,7 +17092,7 @@ fn wire__crate__api__studio__studio_model_directory_impl(
             move |context| async move {
                 transform_result_sse::<_, crate::api::host::BridgeError>(
                     (move || async move {
-                        let output_ok = crate::api::studio::studio_model_directory(
+                        let output_ok = crate::api::studio::studio_model_directory_v2(
                             api_handle,
                             api_local_model_id,
                             api_include_owned,
@@ -25333,6 +25335,8 @@ impl SseDecode for crate::api::studio::StudioMatch {
 impl SseDecode for crate::api::studio::StudioModelOption {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_pathLabel = <Option<String>>::sse_decode(deserializer);
+        let mut var_networkReview = <Option<String>>::sse_decode(deserializer);
         let mut var_freeMib = <Option<u32>>::sse_decode(deserializer);
         let mut var_localModelId = <Option<String>>::sse_decode(deserializer);
         let mut var_device =
@@ -25343,6 +25347,8 @@ impl SseDecode for crate::api::studio::StudioModelOption {
         let mut var_latencyMs = <Option<u32>>::sse_decode(deserializer);
         let mut var_recommended = <bool>::sse_decode(deserializer);
         return crate::api::studio::StudioModelOption {
+            path_label: var_pathLabel,
+            network_review: var_networkReview,
             free_mib: var_freeMib,
             local_model_id: var_localModelId,
             device: var_device,
@@ -27068,7 +27074,7 @@ fn pde_ffi_dispatcher_primary_impl(
         ),
         169 => wire__crate__api__goals__edit_text_goal_impl(port, ptr, rust_vec_len, data_len),
         170 => {
-            wire__crate__api__studio__enqueue_studio_job_v2_impl(port, ptr, rust_vec_len, data_len)
+            wire__crate__api__studio__enqueue_studio_job_v3_impl(port, ptr, rust_vec_len, data_len)
         }
         171 => wire__crate__api__owned_node__execute_virtual_project_impl(
             port,
@@ -27887,9 +27893,12 @@ fn pde_ffi_dispatcher_primary_impl(
         }
         394 => wire__crate__api__studio__studio_files_impl(port, ptr, rust_vec_len, data_len),
         395 => wire__crate__api__studio__studio_jobs_impl(port, ptr, rust_vec_len, data_len),
-        396 => {
-            wire__crate__api__studio__studio_model_directory_impl(port, ptr, rust_vec_len, data_len)
-        }
+        396 => wire__crate__api__studio__studio_model_directory_v2_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
         397 => wire__crate__api__studio__studio_preview_impl(port, ptr, rust_vec_len, data_len),
         398 => wire__crate__api__studio__studio_projects_impl(port, ptr, rust_vec_len, data_len),
         399 => wire__crate__api__studio__studio_recovery_impl(port, ptr, rust_vec_len, data_len),
@@ -33377,6 +33386,8 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::studio::StudioMatch>
 impl flutter_rust_bridge::IntoDart for crate::api::studio::StudioModelOption {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.path_label.into_into_dart().into_dart(),
+            self.network_review.into_into_dart().into_dart(),
             self.free_mib.into_into_dart().into_dart(),
             self.local_model_id.into_into_dart().into_dart(),
             self.device.into_into_dart().into_dart(),
@@ -38645,6 +38656,8 @@ impl SseEncode for crate::api::studio::StudioMatch {
 impl SseEncode for crate::api::studio::StudioModelOption {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<String>>::sse_encode(self.path_label, serializer);
+        <Option<String>>::sse_encode(self.network_review, serializer);
         <Option<u32>>::sse_encode(self.free_mib, serializer);
         <Option<String>>::sse_encode(self.local_model_id, serializer);
         <Option<crate::api::owned_node::OwnedDevice>>::sse_encode(self.device, serializer);

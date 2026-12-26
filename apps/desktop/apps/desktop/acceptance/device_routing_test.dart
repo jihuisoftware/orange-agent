@@ -46,7 +46,7 @@ void main() {
         digest: pair.digest,
       );
       stage = 'catalog';
-      final list = await studio.studioModelDirectory(
+      final list = await studio.studioModelDirectoryV2(
         handle: handle,
         includeOwned: true,
       );
@@ -127,7 +127,7 @@ void main() {
       for (final codex in [false, true]) {
         await refuse(
           'queue-$codex',
-          studio.enqueueStudioJobV2(
+          studio.enqueueStudioJobV3(
             handle: handle,
             id: local.head.id,
             revision: local.head.revision,
@@ -272,7 +272,7 @@ void main() {
       );
       await node.revokeOwnedDevice(handle: handle, peer: device.peer);
       expect(
-        (await studio.studioModelDirectory(
+        (await studio.studioModelDirectoryV2(
           handle: handle,
           includeOwned: true,
         )).where((e) => e.device != null),

@@ -211,6 +211,53 @@ pub(super) fn route(c: &Connection, peer: &str) -> Result<Option<PathKey>> {
     Ok(None)
 }
 
+/// Bind the approved transport policy, not the last observed data path.
+/// An adaptive direct/relay choice is intentionally one approved policy.
+pub(crate) fn admission_path(c: &Connection, peer: &str) -> Result<(Option<String>, String)> {
+    let Some(r) = record(c, peer)? else {
+        return Ok((None, "局域网".into()));
+    };
+    match r.state.as_str() {
+        "requesting" | "pending" | "offered" => Ok((None, "局域网".into())),
+        "active" => {
+            let approved = r.review_digest().ok_or_else(locked)?;
+            let route = r
+                .snapshot
+                .as_ref()
+                .and_then(|s| s.route.as_ref())
+                .ok_or_else(locked)?;
+            let label = if route.adaptive.is_some() {
+                "自动直连或指定中继"
+            } else if r.choice.is_some_and(|p| p.direct) {
+                "私网直连"
+            } else {
+                "指定中继"
+            };
+            Ok((Some(approved), format!("{label} · {}", route.relay)))
+        }
+        _ => Err(locked()),
+    }
+}
+
+/// Keep original ids and dependencies, but never let a transport change
+/// turn an existing queue entry into approval for a new endpoint.
+fn pause_queued(c: &Connection, peer: &str) -> Result<()> {
+    let installed:bool=c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='studio_jobs_v1')",
+        [], |row|row.get(0),
+    ).map_err(storage)?;
+    if installed {
+        c.execute(
+            "UPDATE studio_jobs_v1 SET phase='paused',issue='APPROVAL_EXPIRED',expires=0
+            WHERE request IS NULL AND phase IN ('queued','paused') AND lane<>'local' AND session IN
+            (SELECT session FROM studio_editor_v1 WHERE peer=?)",
+            [peer],
+        )
+        .map_err(storage)?;
+    }
+    Ok(())
+}
+
 fn transport_error(e: orange_network::Error) -> BridgeError {
     match e {
         orange_network::Error::Unknown => unknown(()),
@@ -639,7 +686,8 @@ pub(crate) async fn activate(
         return Err(invalid());
     }
     let (a, link) = local(&handle, move |h| {
-        let c = db(h)?;
+        let mut conn = db(h)?;
+        let c = conn.transaction().map_err(storage)?;
         let a = check_peer(&c, &peer)?;
         let r = record(&c, &peer)?.ok_or_else(changed)?;
         if r.review_digest().as_deref() != Some(digest.as_str())
@@ -659,6 +707,9 @@ pub(crate) async fn activate(
             params![peer, request],
         )
         .map_err(storage)?;
+        pause_queued(&c, &peer)?;
+        c.commit().map_err(storage)?;
+        h.queue_renewal = None;
         h.owned_review = None;
         Ok((a, path))
     })
@@ -726,8 +777,10 @@ pub(crate) async fn select_path(
         }
         if c.execute("UPDATE owned_network_paths SET direct=?, revision=revision+1 WHERE request_id=? AND revision=?",
             params![direct,request,prior.revision]).map_err(storage)?!=1{return Err(changed());}
+        pause_queued(&c,&peer)?;
         let view=record(&c,&peer)?.ok_or_else(changed)?.view();
         c.commit().map_err(storage)?;
+        h.queue_renewal=None;
         h.owned_review=None;
         Ok((view,h.owned_endpoint.take()))
     }).await?;
@@ -815,6 +868,10 @@ pub(crate) async fn withdraw(
         let a = check_peer(&c, &peer)?;
         let authorized = block_for_withdrawal(&c, &peer, &request)?;
         h.owned_review = None;
+        h.queue_renewal = None;
+        if authorized {
+            pause_queued(&c, &peer)?;
+        }
         // The conditional update already checks peer and request. Re-read
         // after the block: revoking has no data path, even on the first
         // attempt. A pre-block Choice would fail the endpoint's stale check.

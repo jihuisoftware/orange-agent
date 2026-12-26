@@ -74,7 +74,11 @@ class _PickerState extends State<StudioModelPicker> {
   String place(StudioModelOption option) {
     final d = option.device;
     if (d == null) return '本机';
-    return '${d.backend == "nvidia-llama.cpp" ? "GPU" : "CPU"} · ${d.endpoint}';
+    return [
+      d.backend == "nvidia-llama.cpp" ? "GPU" : "CPU",
+      ?option.pathLabel,
+      d.endpoint,
+    ].join(' · ');
   }
 
   String status(StudioModelOption option) => switch (option.availability) {
@@ -88,6 +92,7 @@ class _PickerState extends State<StudioModelPicker> {
     'unsupported' => '仅支持手动选择',
     'probe_unavailable' => '显卡状态待核对',
     'closing' => '正在关闭',
+    'link_pending' => '请先完成网络授权或撤销',
     'unreachable' => '暂时无法连接',
     _ => '状态异常',
   };

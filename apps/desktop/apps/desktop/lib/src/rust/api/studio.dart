@@ -30,11 +30,11 @@ Future<StudioSession> checkpointStudioEditor({
 );
 
 /// Opening a list may query paired endpoints. This never submits a turn.
-Future<List<StudioModelOption>> studioModelDirectory({
+Future<List<StudioModelOption>> studioModelDirectoryV2({
   required String handle,
   String? localModelId,
   required bool includeOwned,
-}) => RustLib.instance.api.crateApiStudioStudioModelDirectory(
+}) => RustLib.instance.api.crateApiStudioStudioModelDirectoryV2(
   handle: handle,
   localModelId: localModelId,
   includeOwned: includeOwned,
@@ -454,7 +454,7 @@ Future<void> approveQueueRenewal({
   ticket: ticket,
 );
 
-Future<String> enqueueStudioJobV2({
+Future<String> enqueueStudioJobV3({
   required String handle,
   required String id,
   required String revision,
@@ -464,7 +464,8 @@ Future<String> enqueueStudioJobV2({
   required bool priority,
   String? after,
   required bool codex,
-}) => RustLib.instance.api.crateApiStudioEnqueueStudioJobV2(
+  String? networkReview,
+}) => RustLib.instance.api.crateApiStudioEnqueueStudioJobV3(
   handle: handle,
   id: id,
   revision: revision,
@@ -474,6 +475,7 @@ Future<String> enqueueStudioJobV2({
   priority: priority,
   after: after,
   codex: codex,
+  networkReview: networkReview,
 );
 
 Future<List<StudioJob>> studioJobs({required String handle}) =>
@@ -959,6 +961,8 @@ class StudioMatch {
 
 /// One concrete choice. The catalog is read-only and grants no right to send.
 class StudioModelOption {
+  final String? pathLabel;
+  final String? networkReview;
   final int? freeMib;
   final String? localModelId;
   final OwnedDevice? device;
@@ -969,6 +973,8 @@ class StudioModelOption {
   final bool recommended;
 
   const StudioModelOption({
+    this.pathLabel,
+    this.networkReview,
     this.freeMib,
     this.localModelId,
     this.device,
@@ -981,6 +987,8 @@ class StudioModelOption {
 
   @override
   int get hashCode =>
+      pathLabel.hashCode ^
+      networkReview.hashCode ^
       freeMib.hashCode ^
       localModelId.hashCode ^
       device.hashCode ^
@@ -995,6 +1003,8 @@ class StudioModelOption {
       identical(this, other) ||
       other is StudioModelOption &&
           runtimeType == other.runtimeType &&
+          pathLabel == other.pathLabel &&
+          networkReview == other.networkReview &&
           freeMib == other.freeMib &&
           localModelId == other.localModelId &&
           device == other.device &&

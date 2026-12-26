@@ -96,6 +96,8 @@ pub struct StudioDeviceProgress {
 /// One concrete choice. The catalog is read-only and grants no right to send.
 #[derive(Debug, Clone)]
 pub struct StudioModelOption {
+    pub path_label: Option<String>,
+    pub network_review: Option<String>,
     pub free_mib: Option<u32>,
     pub local_model_id: Option<String>,
     pub device: Option<super::owned_node::OwnedDevice>,
@@ -107,7 +109,7 @@ pub struct StudioModelOption {
 }
 
 /// Opening a list may query paired endpoints. This never submits a turn.
-pub async fn studio_model_directory(
+pub async fn studio_model_directory_v2(
     handle: String,
     local_model_id: Option<String>,
     include_owned: bool,
@@ -588,7 +590,7 @@ pub async fn approve_queue_renewal(handle: String, ticket: String) -> Result<(),
     Ok(())
 }
 
-pub async fn enqueue_studio_job_v2(
+pub async fn enqueue_studio_job_v3(
     handle: String,
     id: String,
     revision: String,
@@ -598,10 +600,20 @@ pub async fn enqueue_studio_job_v2(
     priority: bool,
     after: Option<String>,
     codex: bool,
+    network_review: Option<String>,
 ) -> Result<String, BridgeError> {
     let dispatch = crate::actor::dispatch::control(&handle)?;
     let id = studio::queue::enqueue(
-        handle, id, revision, model_id, device, selection, priority, after, codex,
+        handle,
+        id,
+        revision,
+        model_id,
+        device,
+        selection,
+        priority,
+        after,
+        codex,
+        network_review,
     )
     .await?;
     dispatch.wake_queue();

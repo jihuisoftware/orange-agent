@@ -904,7 +904,7 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
                                 overflow: TextOverflow.ellipsis,
                               ),
                               if (expired(j)) ...[
-                                const Text('授权已过期，未派发。请重新核对原内容。'),
+                                const Text('授权已失效，未派发。请重新核对原内容和当前路径。'),
                                 TextButton(
                                   key: ValueKey('daemon-renew-${j["id"]}'),
                                   onPressed:
