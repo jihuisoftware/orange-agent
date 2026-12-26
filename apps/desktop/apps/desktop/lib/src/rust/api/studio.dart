@@ -111,16 +111,18 @@ Future<OwnedReview> reviewStudioDevice({
   selection: selection,
 );
 
-Future<StudioSession> submitStudioDevice({
+Future<StudioSession> submitStudioDeviceV2({
   required String handle,
   required String id,
   required String reviewId,
   required String digest,
-}) => RustLib.instance.api.crateApiStudioSubmitStudioDevice(
+  String? networkReview,
+}) => RustLib.instance.api.crateApiStudioSubmitStudioDeviceV2(
   handle: handle,
   id: id,
   reviewId: reviewId,
   digest: digest,
+  networkReview: networkReview,
 );
 
 Future<StudioDeviceProgress> syncStudioDevice({

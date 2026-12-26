@@ -13,6 +13,9 @@ pub struct OwnedDevice {
 }
 #[derive(Clone, Debug)]
 pub struct OwnedReview {
+    /// Locally approved policy, independent of the device's pairing address.
+    pub path_label: Option<String>,
+    pub network_review: Option<String>,
     pub review_id: String,
     pub digest: String,
     pub device: String,

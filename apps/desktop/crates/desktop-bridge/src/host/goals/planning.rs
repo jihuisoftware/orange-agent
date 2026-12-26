@@ -255,6 +255,8 @@ mod tests {
         };
         let now = runs::now().unwrap();
         let v = OwnedReview {
+            path_label: Some("局域网".into()),
+            network_review: None,
             review_id: key(),
             peer: peer.clone(),
             device: "device".into(),

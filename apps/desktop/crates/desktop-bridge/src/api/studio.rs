@@ -191,14 +191,20 @@ pub async fn review_studio_device(
     .await
 }
 
-pub async fn submit_studio_device(
+pub async fn submit_studio_device_v2(
     handle: String,
     id: String,
     review_id: String,
     digest: String,
+    network_review: Option<String>,
 ) -> Result<StudioSession, BridgeError> {
-    crate::host::owned_node::confirm_bound(handle.clone(), review_id, digest, Some(id.clone()))
-        .await?;
+    crate::host::owned_node::confirm_bound(
+        handle.clone(),
+        review_id,
+        digest,
+        Some((id.clone(), network_review)),
+    )
+    .await?;
     studio::open(handle, id).await
 }
 

@@ -241,7 +241,7 @@ void main() {
       expect(review.peer, device.peer);
       expect(review.modelSha256, LocalWeights.nine);
       expect(review.outputLimit, 128);
-      var session = await studio.submitStudioDevice(
+      var session = await studio.submitStudioDeviceV2(
         handle: handle,
         id: room.head.id,
         reviewId: review.reviewId,

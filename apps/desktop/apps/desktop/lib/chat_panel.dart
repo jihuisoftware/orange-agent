@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import 'owned_path.dart';
 import 'owned_model.dart';
 
 import 'chat_gateway.dart';
@@ -245,7 +246,8 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
     reviewExpiry?.cancel();
     if (pending != null && !sent) unawaited(release(pending: pending.reviewId));
     setState(() {
-      if ((remote && code != 'TEXT_LOCAL_ONLY') || code == 'CHAT_MODEL_CHANGED') {
+      if ((remote && code != 'TEXT_LOCAL_ONLY') ||
+          code == 'CHAT_MODEL_CHANGED') {
         reset();
         if (remote) devices = [];
         if (code == 'CHAT_MODEL_CHANGED') {
@@ -752,7 +754,7 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
               ),
             ] else if (r != null) ...[
               Text(
-                '将发送到 ${r.endpoint} · ${r.backend} · ${ownedModelLabel(r.modelSha256)}',
+                '发送路径 ${r.destination} · ${r.backend} · ${ownedModelLabel(r.modelSha256)}',
               ),
               Text('最多 ${r.outputLimit} tokens · 模型 ${r.modelSha256}'),
               SelectableText('设备指纹 ${r.device}'),

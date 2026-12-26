@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'owned_path.dart';
 import 'bridge_symbol_search.dart';
 import 'owned_model.dart';
 import 'src/rust/api/owned_node.dart';
@@ -116,7 +117,7 @@ class LookupApproval extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              '${ownedModelLabel(review.modelSha256)} · ${review.endpoint}',
+              '${ownedModelLabel(review.modelSha256)} · ${review.destination}',
               style: Theme.of(context).textTheme.titleMedium,
             ),
             Text('仅本次 · 历史 0 轮 · 最多 ${review.outputLimit} tokens'),

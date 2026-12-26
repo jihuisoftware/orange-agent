@@ -298,7 +298,7 @@ class _RepairPanelState extends State<_RepairPanel> {
             TextButton(onPressed: () => preview(d), child: Text(d.endpoint)),
         ] else ...[
           Text(
-            '${codex ? "Codex · " : ""}Qwen3.5 9B · ${v.endpoint} · 第 ${used + 1}/3 次',
+            '${codex ? "Codex · " : ""}Qwen3.5 9B · ${v.destination} · 第 ${used + 1}/3 次',
           ),
           const Text('仅发送下列需求、测试诊断和源码片段，不附加历史。请核对敏感信息。批准后仅生成建议并在本机复测，写入需另行批准。'),
           SelectableText(v.question!, key: const ValueKey('repair-content')),

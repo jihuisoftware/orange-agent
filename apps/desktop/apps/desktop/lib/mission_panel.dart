@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, listEquals;
 import 'package:flutter/material.dart';
 
+import 'owned_path.dart';
 import 'mission_driver.dart';
 import 'chat_gateway.dart';
 import 'text_goal_session.dart';
@@ -451,7 +452,7 @@ class _PanelState extends State<MissionPanel> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Qwen3.5 9B · ${preview.endpoint}'),
+                Text('Qwen3.5 9B · ${preview.destination}'),
                 Text('最多 ${preview.outputLimit} 输出 tokens · 不收费。仅发送以下文本。'),
                 const Divider(),
                 SelectableText(question),

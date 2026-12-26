@@ -5,6 +5,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import 'owned_path.dart';
 import 'chat_gateway.dart';
 import 'codex_repair_loop.dart';
 import 'mission_review.dart';
@@ -820,7 +821,7 @@ class _BatchState extends State<ProjectBatch> with WidgetsBindingObserver {
           ],
           if (!busy && saved != null)
             if (preview case final request?) ...[
-              Text('核对本步 · ${request.endpoint} · 最多 128 输出 tokens'),
+              Text('核对本步 · ${request.destination} · 最多 128 输出 tokens'),
               SelectableText(
                 request.question!,
                 key: const ValueKey('batch-device-preview'),

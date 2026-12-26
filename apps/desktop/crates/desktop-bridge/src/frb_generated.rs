@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 354287267;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1598611521;
 
 // Section: executor
 
@@ -17761,7 +17761,7 @@ fn wire__crate__api__owned_node__submit_owned_run_impl(
         },
     )
 }
-fn wire__crate__api__studio__submit_studio_device_impl(
+fn wire__crate__api__studio__submit_studio_device_v2_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -17769,7 +17769,7 @@ fn wire__crate__api__studio__submit_studio_device_impl(
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "submit_studio_device",
+            debug_name: "submit_studio_device_v2",
             port: Some(port_),
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
@@ -17787,15 +17787,17 @@ fn wire__crate__api__studio__submit_studio_device_impl(
             let api_id = <String>::sse_decode(&mut deserializer);
             let api_review_id = <String>::sse_decode(&mut deserializer);
             let api_digest = <String>::sse_decode(&mut deserializer);
+            let api_network_review = <Option<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, crate::api::host::BridgeError>(
                     (move || async move {
-                        let output_ok = crate::api::studio::submit_studio_device(
+                        let output_ok = crate::api::studio::submit_studio_device_v2(
                             api_handle,
                             api_id,
                             api_review_id,
                             api_digest,
+                            api_network_review,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)
@@ -24024,6 +24026,8 @@ impl SseDecode for crate::api::owned_node::OwnedPlanPage {
 impl SseDecode for crate::api::owned_node::OwnedReview {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_pathLabel = <Option<String>>::sse_decode(deserializer);
+        let mut var_networkReview = <Option<String>>::sse_decode(deserializer);
         let mut var_reviewId = <String>::sse_decode(deserializer);
         let mut var_digest = <String>::sse_decode(deserializer);
         let mut var_device = <String>::sse_decode(deserializer);
@@ -24035,6 +24039,8 @@ impl SseDecode for crate::api::owned_node::OwnedReview {
         let mut var_question = <Option<String>>::sse_decode(deserializer);
         let mut var_outputLimit = <Option<u32>>::sse_decode(deserializer);
         return crate::api::owned_node::OwnedReview {
+            path_label: var_pathLabel,
+            network_review: var_networkReview,
             review_id: var_reviewId,
             digest: var_digest,
             device: var_device,
@@ -28434,9 +28440,12 @@ fn pde_ffi_dispatcher_primary_impl(
         411 => {
             wire__crate__api__owned_node__submit_owned_run_impl(port, ptr, rust_vec_len, data_len)
         }
-        412 => {
-            wire__crate__api__studio__submit_studio_device_impl(port, ptr, rust_vec_len, data_len)
-        }
+        412 => wire__crate__api__studio__submit_studio_device_v2_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
         413 => wire__crate__api__personal_order__submit_text_order_impl(
             port,
             ptr,
@@ -31907,6 +31916,8 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::owned_node::OwnedPlanPage>
 impl flutter_rust_bridge::IntoDart for crate::api::owned_node::OwnedReview {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.path_label.into_into_dart().into_dart(),
+            self.network_review.into_into_dart().into_dart(),
             self.review_id.into_into_dart().into_dart(),
             self.digest.into_into_dart().into_dart(),
             self.device.into_into_dart().into_dart(),
@@ -38316,6 +38327,8 @@ impl SseEncode for crate::api::owned_node::OwnedPlanPage {
 impl SseEncode for crate::api::owned_node::OwnedReview {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<String>>::sse_encode(self.path_label, serializer);
+        <Option<String>>::sse_encode(self.network_review, serializer);
         <String>::sse_encode(self.review_id, serializer);
         <String>::sse_encode(self.digest, serializer);
         <String>::sse_encode(self.device, serializer);

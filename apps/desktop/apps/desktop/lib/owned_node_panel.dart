@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'owned_path.dart';
 import 'node_availability.dart';
 import 'nearby_pair.dart';
 import 'owned_model.dart';
@@ -893,7 +894,7 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
               ],
               if (r != null) ...[
                 SelectableText(
-                  '接收设备  ${r.endpoint}\n处理位置  ${backend(r.backend)}\n模型  ${ownedModelLabel(r.modelSha256)}\n设备指纹  ${r.device}\n模型摘要  ${r.modelSha256}',
+                  '接收设备  ${r.destination}\n处理位置  ${backend(r.backend)}\n模型  ${ownedModelLabel(r.modelSha256)}\n设备指纹  ${r.device}\n模型摘要  ${r.modelSha256}',
                 ),
                 if (r.question == null)
                   const Text('请与设备上显示的指纹逐字核对。确认后建立连接并将私有访问凭据保存在本机。本次不发送问题。')

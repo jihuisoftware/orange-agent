@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'owned_model.dart';
+import 'owned_path.dart';
 import 'studio_routing.dart';
 import 'src/rust/api/owned_node.dart';
 import 'src/rust/api/studio.dart';
@@ -21,8 +22,9 @@ enum ModelSetup {
 }
 
 class ProjectModelChoice {
-  const ProjectModelChoice(this.device);
+  const ProjectModelChoice(this.device, [this.path]);
   final OwnedDevice? device;
+  final OwnedPath? path;
 }
 
 class StudioModelPicker extends StatefulWidget {
@@ -136,7 +138,10 @@ class _PickerState extends State<StudioModelPicker> {
                   ? null
                   : () => Navigator.pop(
                       context,
-                      ProjectModelChoice(pinned ? null : d),
+                      ProjectModelChoice(
+                        pinned ? null : d,
+                        pinned ? null : OwnedPath.fromOption(option),
+                      ),
                     ),
             ),
         ],

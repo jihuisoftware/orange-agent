@@ -231,7 +231,7 @@ class _Link extends State<OwnedNetworkLink> {
       },
       expandedCrossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text('仅适用于已配置协调器和专属中继的个人节点。会话历史、项目工具与隔离工作区不会改用中继。'),
+        const Text('仅适用于已配置协调器和专属中继的个人节点。发送的文本可包含你选中的历史问答、文档段落或代码片段。跨网授权不会开放目录或远程执行工具。'),
         if (_notice case final info?) Text(info),
         if (!_loaded)
           TextButton(onPressed: _read, child: const Text('读取本机状态'))

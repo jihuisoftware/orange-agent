@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter/services.dart'
     show Clipboard, PlatformException, MethodChannel;
 
+import 'owned_path.dart';
 import 'chat_gateway.dart';
 import 'codex_repair_loop.dart';
 import 'personal_navigation.dart';

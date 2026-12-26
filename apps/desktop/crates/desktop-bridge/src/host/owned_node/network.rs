@@ -227,16 +227,35 @@ pub(crate) fn admission_path(c: &Connection, peer: &str) -> Result<(Option<Strin
                 .and_then(|s| s.route.as_ref())
                 .ok_or_else(locked)?;
             let label = if route.adaptive.is_some() {
-                "自动直连或指定中继"
+                format!("自动直连或指定中继 · {}", route.relay)
             } else if r.choice.is_some_and(|p| p.direct) {
-                "私网直连"
+                format!(
+                    "私网直连 · {}",
+                    route.direct.as_ref().ok_or_else(locked)?.node
+                )
             } else {
-                "指定中继"
+                format!("指定中继 · {}", route.relay)
             };
-            Ok((Some(approved), format!("{label} · {}", route.relay)))
+            Ok((Some(approved), label))
         }
         _ => Err(locked()),
     }
+}
+
+// The job queue checks its durable route as well. Other device dialogs
+// authorize the displayed preview itself, without a separate model picker.
+pub(super) fn check_admission(
+    c: &Connection,
+    preview: &OwnedReview,
+    composer: Option<Option<&str>>,
+) -> Result<()> {
+    let (current, _) = admission_path(c, &preview.peer)?;
+    if current != preview.network_review
+        || composer.is_some_and(|selected| selected != current.as_deref())
+    {
+        return Err(failure("STUDIO_ROUTE_CHANGED"));
+    }
+    Ok(())
 }
 
 /// Keep original ids and dependencies, but never let a transport change

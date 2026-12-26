@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import 'chat_gateway.dart';
+import 'owned_path.dart';
 import 'personal_inference.dart';
 import 'studio_context.dart';
 import 'src/rust/api/host.dart' show BridgeError, HostWorkspaceRef;
@@ -430,6 +431,7 @@ class StudioController extends ChangeNotifier {
     OwnedDevice device,
     String text,
     TurnChoices choices, {
+    required OwnedPath path,
     StudioLookupScope? lookup,
     Future<bool> Function(OwnedReview)? approveLookup,
     void Function(StudioLookupResult)? onLookup,
@@ -446,6 +448,19 @@ class StudioController extends ChangeNotifier {
     }
     if (!plan.valid || text.trim().isEmpty) {
       notice = '请减少引用或缩短问题。';
+      return;
+    }
+    // Local registration only. Stop before any remote preflight when the
+    // displayed choice has already expired, changed, or been withdrawn.
+    final current = OwnedPath.fromLink(
+      device.peer,
+      await readOwnedLink(handle: handle, peer: device.peer),
+    );
+    if (!live(n)) return;
+    if (current == null ||
+        current.review != path.review ||
+        current.label != path.label) {
+      notice = '设备网络路径已变化，未发送。请重新选择模型并核对路径。';
       return;
     }
     final fresh = room == null;
@@ -470,6 +485,10 @@ class StudioController extends ChangeNotifier {
           : await PairedTurn(input, device).run(handle);
       preview = result;
       if (!live(n)) return;
+      if (!path.accepts(result)) {
+        notice = '设备网络路径已变化，未发送。请重新选择模型并核对路径。';
+        return;
+      }
       if (device.state != 'ready' ||
           result.peer != device.peer ||
           result.device != device.device ||
@@ -500,11 +519,12 @@ class StudioController extends ChangeNotifier {
       pendingQuestion = text.trim();
       notifyListeners();
       dispatched = true;
-      final saved = await submitStudioDevice(
+      final saved = await submitStudioDeviceV2(
         handle: handle,
         id: head.id,
         reviewId: result.reviewId,
         digest: result.digest,
+        networkReview: path.review,
       );
       if (!live(n)) return;
       room = saved;

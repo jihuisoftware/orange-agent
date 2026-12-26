@@ -789,7 +789,7 @@
         "setStudioPreferredDevice",
         "studioDeviceModels",
         "reviewStudioDevice",
-        "submitStudioDevice",
+        "submitStudioDeviceV2",
         "syncStudioDevice",
         "studioFiles",
         "suggestStudioTests",

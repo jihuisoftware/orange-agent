@@ -480,6 +480,8 @@ pub(crate) async fn review_pair(handle: String, raw: String) -> Result<OwnedRevi
         let peer = Uuid::new_v4().to_string();
         let review_id = Uuid::new_v4().to_string();
         let view = OwnedReview {
+            path_label: None,
+            network_review: None,
             digest: digest(
                 serde_json::to_vec(&("pair", &review_id, &peer, &offer)).map_err(storage)?,
             ),
@@ -575,10 +577,12 @@ fn build_pending(
     purpose: Purpose,
 ) -> Result<Pending> {
     super::gateway::allow_outbound(&text)?;
-    let a = access(&db(h)?, &peer)?;
+    let conn = db(h)?;
+    let a = access(&conn, &peer)?;
     if a.view.state != "ready" {
         return Err(changed());
     }
+    let (network_review, path_label) = network::admission_path(&conn, &peer)?;
     if matches!(purpose, Purpose::Reading)
         && (a.view.backend != "nvidia-llama.cpp"
             || (a.view.model_sha256 != QWEN35_9B && !valid_alternate(&a.view, QWEN35_9B)))
@@ -600,6 +604,8 @@ fn build_pending(
         return Err(invalid());
     }
     let view = OwnedReview {
+        path_label: Some(path_label),
+        network_review,
         review_id: q.id.clone(),
         digest: q.approval(),
         device: q.device.clone(),
@@ -643,7 +649,7 @@ pub(super) async fn submit_queued(
         handle,
         pending.view.review_id.clone(),
         pending.view.digest.clone(),
-        Some(session),
+        Some((session, pending.view.network_review.clone())),
         Some(pending),
     )
     .await
@@ -694,7 +700,7 @@ pub(crate) async fn confirm_bound(
     handle: String,
     id: String,
     proof: String,
-    session: Option<String>,
+    session: Option<(String, Option<String>)>,
 ) -> Result<()> {
     confirm_impl(handle, id, proof, session, None).await
 }
@@ -703,7 +709,7 @@ async fn confirm_impl(
     handle: String,
     id: String,
     proof: String,
-    session: Option<String>,
+    session: Option<(String, Option<String>)>,
     queued: Option<Pending>,
 ) -> Result<()> {
     let host_id = handle.clone();
@@ -713,7 +719,7 @@ async fn confirm_impl(
             if h.owned_review.as_ref().is_none_or(|p|p.view.review_id!=id){return Err(changed())}
             h.owned_review.take().ok_or_else(changed)?
         };
-        if pending.purpose.studio_id()!=session.as_ref(){return Err(changed())}
+        if pending.purpose.studio_id()!=session.as_ref().map(|s|&s.0){return Err(changed())}
         let v=pending.view;
         if proof!=v.digest||pending.issued.elapsed()>=Duration::from_secs(CLIENT_TTL as u64)||
             v.expires_unix.parse::<i64>().map_err(storage)?<=now()?{return Err(changed())}
@@ -728,6 +734,10 @@ async fn confirm_impl(
                 if n!=1{return Err(changed())}
             }
             Command::Submit{question:q,paired_model}=>{
+                // A foreground send authorizes the policy visible in the
+                // composer. Both that choice and the one-use preview must
+                // still match before *any* budget, task or session write.
+                network::check_admission(&db, &v, session.as_ref().map(|s| s.1.as_deref()))?;
                 super::gateway::allow_outbound(&q.text)?;
                 match pending.purpose {
                     Purpose::Direct|Purpose::Reading=>(),

@@ -393,6 +393,8 @@ pub(crate) async fn review(
             return Err(invalid());
         }
         let view = OwnedReview {
+            path_label: Some("局域网 · 算力池".into()),
+            network_review: None,
             review_id: q.id.clone(),
             digest: Dispatch::proof(&ready.ticket, &q),
             device: q.device.clone(),

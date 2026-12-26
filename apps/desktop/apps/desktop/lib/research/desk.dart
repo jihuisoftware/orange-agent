@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../owned_path.dart';
 import '../chat_gateway.dart';
 import '../owned_model.dart';
 import '../src/rust/api/host.dart' show BridgeError;
@@ -589,7 +590,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Qwen3.5 9B · ${review.endpoint}'),
+                Text('Qwen3.5 9B · ${review.destination}'),
                 const Text(
                   '仅发送下面这条文本，最多 256 输出 tokens，不收费。设备会保留任务记录。不会追加查找、读取其他段落或附带文件。',
                 ),

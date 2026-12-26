@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:orange_desktop/owned_model.dart';
+import 'package:orange_desktop/owned_path.dart';
 import 'package:orange_desktop/studio_routing.dart';
 
 import 'package:flutter/material.dart';
@@ -28,7 +29,11 @@ StudioModelOption paired(
   int context = 4096,
   bool recommended = false,
   int? freeMib,
+  String? pathLabel,
+  String? networkReview,
 }) => StudioModelOption(
+  pathLabel: pathLabel,
+  networkReview: networkReview,
   modelSha256: digest,
   contextTokens: context,
   availability: state,
@@ -91,6 +96,71 @@ Future<void> open(
 }
 
 void main() {
+  test(
+    'a composer binds the reviewed route, not the last adaptive transport',
+    () {
+      final pin = 'a' * 64;
+      final rebound = 'b' * 64;
+      const relay = 'https://relay.example.invalid';
+      NetworkLink link({
+        String? observed,
+        bool direct = false,
+        String state = 'active',
+      }) => NetworkLink(
+        peer: 'gpu',
+        requestId: 'registration',
+        caller: 'owner',
+        state: state,
+        directActive: direct,
+        directNode: direct ? '10.1.2.3' : null,
+        adaptiveNode: direct ? null : '10.1.2.3',
+        relay: relay,
+        observedPath: observed,
+        reviewDigest: pin,
+      );
+      OwnedReview preview(String? digest, String label) => OwnedReview(
+        reviewId: 'request',
+        digest: 'payload',
+        device: 'gpu-host',
+        peer: 'gpu',
+        modelSha256: LocalWeights.nine,
+        backend: 'nvidia-llama.cpp',
+        endpoint: 'https://192.168.1.21:43138',
+        expiresUnix: '4000000000',
+        networkReview: digest,
+        pathLabel: label,
+      );
+      const label = '自动直连或指定中继 · $relay';
+      final selected = OwnedPath.fromOption(
+        paired(
+          'gpu',
+          digest: LocalWeights.nine,
+          pathLabel: label,
+          networkReview: pin,
+        ),
+      )!;
+      final send = preview(pin, label);
+      expect(selected.accepts(send), isTrue);
+      for (final observed in ['relay', 'direct']) {
+        expect(
+          OwnedPath.fromLink('gpu', link(observed: observed))!.accepts(send),
+          isTrue,
+        );
+      }
+      expect(send.destination, contains(relay));
+      expect(
+        OwnedPath.fromLink('gpu', link(direct: true))!.label,
+        '私网直连 · 10.1.2.3',
+      );
+      expect(OwnedPath.fromLink('other', link()), isNull);
+      expect(OwnedPath.fromLink('gpu', link(state: 'revoking')), isNull);
+      expect(OwnedPath.fromLink('gpu', null)!.accepts(send), isFalse);
+      expect(selected.accepts(preview(null, '局域网')), isFalse);
+      expect(selected.accepts(preview(rebound, label)), isFalse);
+      expect(selected.accepts(preview(pin, '私网直连 · 10.1.2.3')), isFalse);
+    },
+  );
+
   ModelNeed forText(String text, {bool history = false}) => ModelNeed.fromTurn(
     text,
     [const StudioTurn(question: '[仅本机] 这段不外发', answer: 'ok')],
@@ -102,21 +172,18 @@ void main() {
     100,
     true,
   );
-  test(
-    'local-only markers survive chat labels and pasted excerpts without hiding ordinary text',
-    () {
-      for (final value in [
-        '用户：[仅本机] 草稿',
-        'quoted "[Local-Only] draft"',
-        '请复核\nAuthorization: Bearer sample',
-        '密码：示例',
-      ]) {
-        expect(forText(value).localOnly, isTrue);
-      }
-      expect(forText('普通问题').localOnly, isFalse);
-      expect(forText('普通问题', history: true).localOnly, isTrue);
-    },
-  );
+  test('local-only markers survive chat labels and pasted excerpts without hiding ordinary text', () {
+    for (final value in [
+      '用户：[仅本机] 草稿',
+      'quoted "[Local-Only] draft"',
+      '请复核\nAuthorization: Bearer sample',
+      '密码：示例',
+    ]) {
+      expect(forText(value).localOnly, isTrue);
+    }
+    expect(forText('普通问题').localOnly, isFalse);
+    expect(forText('普通问题', history: true).localOnly, isTrue);
+  });
   test(
     'routing accounts for the user pin, task, load, context and latency',
     () {

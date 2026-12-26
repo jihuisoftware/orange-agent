@@ -288,6 +288,8 @@ mod checks {
         };
         let (w, question) = simulate(&mut m.clone(), now).expect("preview");
         let review = OwnedReview {
+            path_label: Some("局域网".into()),
+            network_review: None,
             review_id: key(),
             peer: user.clone(),
             device: "test".into(),

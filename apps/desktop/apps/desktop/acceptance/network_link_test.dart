@@ -206,6 +206,44 @@ void main() {
       final room = wanLab
           ? await studio.createStudioSession(handle: h, projectId: 'personal')
           : null;
+      if (room != null) {
+        // The user's previous LAN selection cannot consent to the new route.
+        // The device sees neither a submission nor a reservation.
+        final stale = await studio.reviewStudioDevice(
+          handle: h,
+          id: room.head.id,
+          revision: room.head.revision,
+          peer: peer,
+          modelSha256: items.single.modelSha256,
+          question: question,
+          selection: TurnChoices().plan(const [], question).selection,
+        );
+        expect(stale.networkReview, isNotNull);
+        expect(stale.networkReview, items.single.networkReview);
+        await expectLater(
+          studio.submitStudioDeviceV2(
+            handle: h,
+            id: room.head.id,
+            reviewId: stale.reviewId,
+            digest: stale.digest,
+          ),
+          throwsA(
+            isA<host.BridgeError>().having(
+              (e) => e.code,
+              'code',
+              'STUDIO_ROUTE_CHANGED',
+            ),
+          ),
+        );
+        final unchanged = await studio.openStudioSession(
+          handle: h,
+          id: room.head.id,
+        );
+        expect(unchanged.head.revision, room.head.revision);
+        expect(unchanged.pendingPeer, isNull);
+        expect(await node.listOwnedTasks(handle: h, peer: peer), isEmpty);
+        debugPrint('NETWORK_COMPOSER stale=denied reservations=0 unchanged=true');
+      }
       final review = room == null
           ? await node.reviewOwnedText(handle: h, peer: peer, text: question)
           : await studio.reviewStudioDevice(
@@ -217,6 +255,8 @@ void main() {
               question: question,
               selection: TurnChoices().plan(const [], question).selection,
             );
+      expect(review.pathLabel, items.single.pathLabel);
+      expect(review.networkReview, items.single.networkReview);
       if (room == null) {
         await node.confirmOwnedAction(
           handle: h,
@@ -226,7 +266,8 @@ void main() {
       } else {
         expect(review.question, question);
         expect(review.peer, peer);
-        final submitted = await studio.submitStudioDevice(
+        final submitted = await studio.submitStudioDeviceV2(
+          networkReview: items.single.networkReview,
           handle: h,
           id: room.head.id,
           reviewId: review.reviewId,

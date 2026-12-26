@@ -10,6 +10,7 @@ import 'src/rust/api/memory.dart' show MemorySelection;
 import 'extensions_panel.dart';
 import 'studio_sources.dart';
 import 'owned_model.dart';
+import 'owned_path.dart';
 import 'src/rust/api/owned_node.dart';
 import 'model_controller.dart';
 import 'agent_controller.dart';
@@ -266,33 +267,14 @@ class StudioPanelState extends State<StudioPanel> {
             _preferences != prefs) {
           return;
         }
-        var path = '局域网';
-        if (link != null) {
-          if (link.peer != target.peer ||
-              !const {
-                'active',
-                'requesting',
-                'pending',
-                'offered',
-              }.contains(link.state) ||
-              (link.state == 'active' &&
-                  (link.reviewDigest == null || link.relay == null))) {
-            ScaffoldMessenger.maybeOf(
-              context,
-            )?.showSnackBar(const SnackBar(content: Text('设备网络授权待核对，未加入队列。')));
-            return;
-          }
-          if (link.state == 'active') {
-            networkReview = link.reviewDigest;
-            final mode = link.adaptiveNode != null
-                ? '自动直连或指定中继'
-                : link.directActive
-                ? '私网直连'
-                : '指定中继';
-            path = '$mode · ${link.relay}';
-          }
+        final path = OwnedPath.fromLink(target.peer, link);
+        if (path == null) {
+          ScaffoldMessenger.maybeOf(context)
+              ?.showSnackBar(const SnackBar(content: Text('设备网络授权待核对，未加入队列。')));
+          return;
         }
-        route = '$deviceName · ${target.endpoint}\n$path';
+        networkReview = path.review;
+        route = '$deviceName · 配对地址 ${target.endpoint}\n${path.label}';
       }
       if (!mounted || !c.live(generation)) return;
       final order = await showDialog<JobOrder>(
@@ -377,10 +359,45 @@ class StudioPanelState extends State<StudioPanel> {
   bool get canSend =>
       !_unavailable &&
       !_wrongProfile &&
-      (remote != null || (connection != null && !differentModel));
+      (remote != null ? _path != null : connection != null && !differentModel);
   String get modelLabel => widget.coder ? '代码 0.5B' : '通用 0.5B';
 
   OwnedDevice? remote;
+  OwnedPath? _path;
+  int _pathGeneration = 0;
+  bool _readingPath = false;
+
+  // Saved model preferences do not authorize a transport. Read only the
+  // local registration when restoring a session or choosing a paired device.
+  void _setDestination(OwnedDevice? device, [OwnedPath? selection]) {
+    final generation = ++_pathGeneration;
+    remote = device;
+    _path = selection;
+    _readingPath =
+        device != null && device.state == 'ready' && selection == null;
+    if (_readingPath) unawaited(_restorePath(device!, generation));
+  }
+
+  Future<void> _restorePath(OwnedDevice device, int generation) async {
+    OwnedPath? path;
+    try {
+      final link = await readOwnedLink(handle: c.handle, peer: device.peer);
+      path = OwnedPath.fromLink(device.peer, link);
+    } on Object {
+      // An unreadable registration is never permission to use the LAN.
+    }
+    if (!mounted ||
+        c.hidden ||
+        generation != _pathGeneration ||
+        remote != device) {
+      return;
+    }
+    setState(() {
+      _path = path;
+      _readingPath = false;
+    });
+  }
+
   String? _initializedBlankProject;
   Timer? _saveTimer;
   int _observedWrites = 0;
@@ -466,7 +483,7 @@ class StudioPanelState extends State<StudioPanel> {
   }
 
   void _restoreDefaults(StudioPreferences? saved) {
-    remote = saved?.device;
+    _setDestination(saved?.device);
     _preferredLocal = saved?.localProfile ?? 'current';
     choices = TurnChoices();
     choosing = false;
@@ -497,12 +514,12 @@ class StudioPanelState extends State<StudioPanel> {
       ? (connection == null ? '选择模型' : '本机 · $modelLabel')
       : deviceName;
 
-  bool selectDevice(OwnedDevice? device) {
+  bool selectDevice(OwnedDevice? device, {OwnedPath? path}) {
     if (!mounted || c.busy || c.hidden || c.room?.head.unconfirmed == true) {
       return false;
     }
     setState(() {
-      remote = device;
+      _setDestination(device, path);
       _preferredLocal = device == null ? _localProfile : 'current';
       resetChoices();
       _scheduleSave();
@@ -902,7 +919,7 @@ class StudioPanelState extends State<StudioPanel> {
           remote != before) {
         return;
       }
-      if (device != null) selectDevice(device);
+      if (device != null) selectDevice(device, path: choice.path);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -921,7 +938,7 @@ class StudioPanelState extends State<StudioPanel> {
             .showSnackBar(const SnackBar(content: Text('本机模型已变化，请重新选择。')));
         return;
       }
-      selectDevice(choice.device);
+      selectDevice(choice.device, path: OwnedPath.fromOption(choice));
     } else if (choice == ModelSetup.service || choice == ModelSetup.https) {
       await showDialog<void>(
         context: context,
@@ -1101,7 +1118,7 @@ class StudioPanelState extends State<StudioPanel> {
       if (draft.text.isEmpty &&
           remote == null &&
           _preferredLocal == 'current') {
-        remote = c.project?.preferredDevice;
+        _setDestination(c.project?.preferredDevice);
         resetChoices();
       }
     }
@@ -1261,6 +1278,7 @@ class StudioPanelState extends State<StudioPanel> {
       return;
     }
     final target = remote;
+    final selectedPath = _path;
     final localId = connection?.modelId;
     final options = choices;
     StudioLookupResult? lookupResult;
@@ -1295,10 +1313,12 @@ class StudioPanelState extends State<StudioPanel> {
         return;
       }
       if (target != null) {
+        if (selectedPath == null || selectedPath != _path) return;
         await c.sendToDevice(
           target,
           before,
           options,
+          path: selectedPath,
           lookup: lookup,
           approveLookup: (review) async {
             if (!authorized() || draft.text != before) return false;
@@ -2542,10 +2562,17 @@ class StudioPanelState extends State<StudioPanel> {
                 _unavailable ? '原设备已断开，请重新选择模型' : '此会话使用其他本机模型，请切回原模型',
               ),
             )
+          else if (remote != null && !c.sending && _path == null)
+            TextButton.icon(
+              icon: const Icon(Icons.route_outlined),
+              onPressed: _readingPath || c.busy ? null : chooseModel,
+              label: Text(_readingPath ? '正在核对设备路径…' : '设备网络授权待核对，请重新选择模型'),
+            )
           else if (remote != null && !c.sending)
             Text(
-              '${choices.plan(turns, draft.text).selection.ordinals.isEmpty ? "仅发送本条" : "包含已选历史"} · ${remote!.endpoint}',
-              maxLines: 1,
+              '${choices.plan(turns, draft.text).selection.ordinals.isEmpty ? "仅发送本条" : "包含已选历史"} · ${_path!.label} · 配对地址 ${remote!.endpoint}',
+              key: const ValueKey('studio-approved-path'),
+              maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.bodySmall,
             )

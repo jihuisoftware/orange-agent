@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import 'owned_path.dart';
 import 'node_availability.dart';
 import 'owned_model.dart';
 
@@ -664,7 +665,7 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
       if (r != null) ...[
         Text('核对单次授权', style: theme.titleMedium),
         SelectableText(
-          '${r.endpoint} · ${r.backend} · ${ownedModelLabel(r.modelSha256)}\n设备指纹\n${r.device}\n模型 SHA-256\n${r.modelSha256}',
+          '${r.destination} · ${r.backend} · ${ownedModelLabel(r.modelSha256)}\n设备指纹\n${r.device}\n模型 SHA-256\n${r.modelSha256}',
         ),
         const SizedBox(height: 10),
         Text('只发送以下问题 · 最多 ${r.outputLimit} tokens', style: theme.titleSmall),

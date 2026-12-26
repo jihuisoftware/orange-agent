@@ -744,6 +744,9 @@ class OwnedPlanPage {
 }
 
 class OwnedReview {
+  /// Locally approved policy, independent of the device's pairing address.
+  final String? pathLabel;
+  final String? networkReview;
   final String reviewId;
   final String digest;
   final String device;
@@ -756,6 +759,8 @@ class OwnedReview {
   final int? outputLimit;
 
   const OwnedReview({
+    this.pathLabel,
+    this.networkReview,
     required this.reviewId,
     required this.digest,
     required this.device,
@@ -770,6 +775,8 @@ class OwnedReview {
 
   @override
   int get hashCode =>
+      pathLabel.hashCode ^
+      networkReview.hashCode ^
       reviewId.hashCode ^
       digest.hashCode ^
       device.hashCode ^
@@ -786,6 +793,8 @@ class OwnedReview {
       identical(this, other) ||
       other is OwnedReview &&
           runtimeType == other.runtimeType &&
+          pathLabel == other.pathLabel &&
+          networkReview == other.networkReview &&
           reviewId == other.reviewId &&
           digest == other.digest &&
           device == other.device &&

@@ -95,7 +95,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 354287267;
+  int get rustContentHash => 1598611521;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -2706,11 +2706,12 @@ abstract class RustLibApi extends BaseApi {
     required List<String> approvals,
   });
 
-  Future<StudioSession> crateApiStudioSubmitStudioDevice({
+  Future<StudioSession> crateApiStudioSubmitStudioDeviceV2({
     required String handle,
     required String id,
     required String reviewId,
     required String digest,
+    String? networkReview,
   });
 
   Future<OrderReceipt> crateApiPersonalOrderSubmitTextOrder({
@@ -18960,11 +18961,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<StudioSession> crateApiStudioSubmitStudioDevice({
+  Future<StudioSession> crateApiStudioSubmitStudioDeviceV2({
     required String handle,
     required String id,
     required String reviewId,
     required String digest,
+    String? networkReview,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -18974,6 +18976,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(id, serializer);
           sse_encode_String(reviewId, serializer);
           sse_encode_String(digest, serializer);
+          sse_encode_opt_String(networkReview, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -18985,17 +18988,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_studio_session,
           decodeErrorData: sse_decode_bridge_error,
         ),
-        constMeta: kCrateApiStudioSubmitStudioDeviceConstMeta,
-        argValues: [handle, id, reviewId, digest],
+        constMeta: kCrateApiStudioSubmitStudioDeviceV2ConstMeta,
+        argValues: [handle, id, reviewId, digest, networkReview],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiStudioSubmitStudioDeviceConstMeta =>
+  TaskConstMeta get kCrateApiStudioSubmitStudioDeviceV2ConstMeta =>
       const TaskConstMeta(
-        debugName: "submit_studio_device",
-        argNames: ["handle", "id", "reviewId", "digest"],
+        debugName: "submit_studio_device_v2",
+        argNames: ["handle", "id", "reviewId", "digest", "networkReview"],
       );
 
   @override
@@ -24028,19 +24031,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   OwnedReview dco_decode_owned_review(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 10)
-      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    if (arr.length != 12)
+      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
     return OwnedReview(
-      reviewId: dco_decode_String(arr[0]),
-      digest: dco_decode_String(arr[1]),
-      device: dco_decode_String(arr[2]),
-      peer: dco_decode_String(arr[3]),
-      endpoint: dco_decode_String(arr[4]),
-      backend: dco_decode_String(arr[5]),
-      modelSha256: dco_decode_String(arr[6]),
-      expiresUnix: dco_decode_String(arr[7]),
-      question: dco_decode_opt_String(arr[8]),
-      outputLimit: dco_decode_opt_box_autoadd_u_32(arr[9]),
+      pathLabel: dco_decode_opt_String(arr[0]),
+      networkReview: dco_decode_opt_String(arr[1]),
+      reviewId: dco_decode_String(arr[2]),
+      digest: dco_decode_String(arr[3]),
+      device: dco_decode_String(arr[4]),
+      peer: dco_decode_String(arr[5]),
+      endpoint: dco_decode_String(arr[6]),
+      backend: dco_decode_String(arr[7]),
+      modelSha256: dco_decode_String(arr[8]),
+      expiresUnix: dco_decode_String(arr[9]),
+      question: dco_decode_opt_String(arr[10]),
+      outputLimit: dco_decode_opt_box_autoadd_u_32(arr[11]),
     );
   }
 
@@ -31310,6 +31315,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   OwnedReview sse_decode_owned_review(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_pathLabel = sse_decode_opt_String(deserializer);
+    var var_networkReview = sse_decode_opt_String(deserializer);
     var var_reviewId = sse_decode_String(deserializer);
     var var_digest = sse_decode_String(deserializer);
     var var_device = sse_decode_String(deserializer);
@@ -31321,6 +31328,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_question = sse_decode_opt_String(deserializer);
     var var_outputLimit = sse_decode_opt_box_autoadd_u_32(deserializer);
     return OwnedReview(
+      pathLabel: var_pathLabel,
+      networkReview: var_networkReview,
       reviewId: var_reviewId,
       digest: var_digest,
       device: var_device,
@@ -38240,6 +38249,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_owned_review(OwnedReview self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_String(self.pathLabel, serializer);
+    sse_encode_opt_String(self.networkReview, serializer);
     sse_encode_String(self.reviewId, serializer);
     sse_encode_String(self.digest, serializer);
     sse_encode_String(self.device, serializer);

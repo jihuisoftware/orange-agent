@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import 'owned_path.dart';
 import 'src/rust/api/collaboration.dart';
 import 'mission_planner.dart';
 import 'mission_device_planner.dart';
@@ -268,7 +269,9 @@ class _Editor extends State<MissionEditor> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('${device.endpoint} · Qwen3.5 9B · 最多 512 tokens'),
+                Text(
+                  '${draft.review.destination} · Qwen3.5 9B · 最多 512 tokens',
+                ),
                 Text(engine ? '本机 Codex 已核对请求。' : '使用 Orange 发起请求。'),
                 const Text('只发送以下文字。不附带文件、记忆或历史，不启动分支。'),
                 SelectableText(draft.input.wire),
