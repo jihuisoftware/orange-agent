@@ -98,7 +98,7 @@ pub(super) fn confirm_withdrawal(n: &mut Node, id: &str) -> Result<()> {
     n.store.end_link(id, true)
 }
 
-pub(super) fn approve(n: &mut Node, id: &str) -> Result<()> {
+pub(super) fn approve(n: &mut Node, id: &str, adaptive: bool) -> Result<()> {
     if !uuid4(id) || n.store.paused()? || now()? >= n.network_window {
         return Err(Error::Denied);
     }
@@ -113,7 +113,7 @@ pub(super) fn approve(n: &mut Node, id: &str) -> Result<()> {
         return Err(Error::Config);
     }
     let approval: Approval = serde_json::from_slice(&data).map_err(|_| Error::Config)?;
-    if approval.registration.request_id != id {
+    if approval.registration.request_id != id || approval.route.adaptive.is_some() != adaptive {
         return Err(Error::Denied);
     }
     n.store.allow_link(approval, now()?)?;
@@ -179,24 +179,34 @@ pub(super) struct PathTotals {
     direct_get: u64,
     relay_submit: u64,
     relay_get: u64,
+    adaptive_submit: u64,
+    adaptive_get: u64,
+}
+#[derive(Clone, Copy)]
+enum Transport {
+    Direct,
+    Relay,
+    Adaptive,
 }
 async fn dispatch(
     shared: Shared,
     id: String,
     op: Operation,
     payload: String,
-    direct: bool,
+    path: Transport,
 ) -> Reply {
     let result = perform(shared.clone(), &id, op, payload).await;
     if result.is_ok()
         && let Ok(mut n) = shared.lock()
     {
         let t = &mut n.network_totals;
-        let counter = match (op, direct) {
-            (Operation::Submit, true) => Some(&mut t.direct_submit),
-            (Operation::Submit, false) => Some(&mut t.relay_submit),
-            (Operation::Get, true) => Some(&mut t.direct_get),
-            (Operation::Get, false) => Some(&mut t.relay_get),
+        let counter = match (op, path) {
+            (Operation::Submit, Transport::Adaptive) => Some(&mut t.adaptive_submit),
+            (Operation::Get, Transport::Adaptive) => Some(&mut t.adaptive_get),
+            (Operation::Submit, Transport::Direct) => Some(&mut t.direct_submit),
+            (Operation::Submit, Transport::Relay) => Some(&mut t.relay_submit),
+            (Operation::Get, Transport::Direct) => Some(&mut t.direct_get),
+            (Operation::Get, Transport::Relay) => Some(&mut t.relay_get),
             _ => None,
         };
         if let Some(c) = counter {
@@ -266,7 +276,15 @@ async fn direct_session(
                 dest.clone(),
                 route.binding.clone(),
                 presence.clone(),
-                move |op, payload| dispatch(state.clone(), marker.clone(), op, payload, true),
+                move |op, payload| {
+                    dispatch(
+                        state.clone(),
+                        marker.clone(),
+                        op,
+                        payload,
+                        Transport::Direct,
+                    )
+                },
             );
             tokio::pin!(serving);
             loop {
@@ -298,9 +316,25 @@ async fn session(shared: Shared, e: Enrollment) -> Result<()> {
         return Err(Error::Denied);
     }
     let dest = Destination::relayed(&route.coordinator, &route.relay).map_err(|_| Error::Config)?;
-    let network = Network::relay_only(key, Role::Node, &route.relay)
-        .await
-        .map_err(|_| Error::Busy)?;
+    let (network, path) = match route.adaptive.as_ref().filter(|_| e.state != "revoking") {
+        Some(pair) => (
+            Network::adaptive(
+                key,
+                Role::Node,
+                &route.relay,
+                pair.node,
+                &route.coordinator,
+                &route.binding.caller,
+            )
+            .await,
+            Transport::Adaptive,
+        ),
+        None => (
+            Network::relay_only(key, Role::Node, &route.relay).await,
+            Transport::Relay,
+        ),
+    };
+    let network = network.map_err(|_| Error::Busy)?;
     let b = route.binding;
     let control = |op| network.control(&dest, op);
     let result = async {
@@ -385,7 +419,7 @@ async fn session(shared: Shared, e: Enrollment) -> Result<()> {
                             reason: Refusal::Busy,
                         };
                     }
-                    dispatch(state, marker, op, payload, false).await
+                    dispatch(state, marker, op, payload, path).await
                 }
             },
         );

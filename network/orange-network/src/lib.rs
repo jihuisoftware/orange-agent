@@ -1,9 +1,12 @@
 //! Authenticated, bounded, one-operation streams for personal devices.
-//! No peer discovery service, public relay preset or implicit path fallback.
+//! No public discovery service or relay preset. Adaptive paths require an explicit grant.
 pub use iroh::SecretKey;
 use iroh::{
     Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl,
-    endpoint::{Connection, presets},
+    endpoint::{
+        AfterHandshakeOutcome, BeforeConnectOutcome, Connection, EndpointHooks, PortmapperConfig,
+        presets,
+    },
 };
 pub use orange_network_protocol as protocol;
 use protocol::{Binding, Call, Control, Decision, Operation, Refusal, Reply};
@@ -162,6 +165,44 @@ impl Idle {
     }
 }
 
+/// Bind candidate exchange to the single reviewed peer. Only the pinned
+/// coordinator may service control calls. No user-chosen candidate addresses.
+#[derive(Clone, Copy, Debug)]
+struct Adaptive {
+    peer: EndpointId,
+    coordinator: EndpointId,
+    local_lab: bool,
+}
+impl Adaptive {
+    fn allows(&self, id: EndpointId, alpn: &[u8]) -> bool {
+        (id == self.peer && alpn == protocol::PRIVATE)
+            || (id == self.coordinator && alpn == protocol::CONTROL)
+    }
+}
+impl EndpointHooks for Adaptive {
+    async fn before_connect<'a>(
+        &'a self,
+        addr: &'a EndpointAddr,
+        alpn: &'a [u8],
+    ) -> BeforeConnectOutcome {
+        if self.allows(addr.id, alpn) {
+            BeforeConnectOutcome::Accept
+        } else {
+            BeforeConnectOutcome::Reject
+        }
+    }
+    async fn after_handshake<'a>(&'a self, conn: &'a Connection) -> AfterHandshakeOutcome {
+        if self.allows(conn.remote_id(), conn.alpn()) {
+            AfterHandshakeOutcome::Accept
+        } else {
+            AfterHandshakeOutcome::Reject {
+                error_code: 1u32.into(),
+                reason: vec![],
+            }
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Network {
     endpoint: Endpoint,
@@ -169,6 +210,7 @@ pub struct Network {
     role: Role,
     relay: Option<RelayUrl>,
     approved_peer: Option<Ipv4Addr>,
+    adaptive: Option<Adaptive>,
 }
 impl Network {
     /// Only the configured relay is allowed; there are no direct IP transports.
@@ -196,8 +238,72 @@ impl Network {
             role,
             relay: Some(relay),
             approved_peer: None,
+            adaptive: None,
         })
     }
+    /// Opt-in QUIC migration on the same authenticated connection. The
+    /// designated relay provides rendezvous, not permission to resend an RPC.
+    pub async fn adaptive(
+        key: SecretKey,
+        role: Role,
+        url: &str,
+        bind: Ipv4Addr,
+        coordinator: &str,
+        peer: &str,
+    ) -> Result<Self> {
+        let policy = Adaptive {
+            coordinator: identity(coordinator)?,
+            peer: identity(peer)?,
+            local_lab: bind.is_loopback(),
+        };
+        let relay = relay_url(url)?;
+        if role == Role::Coordinator
+            || !private_ip(bind)
+            || [policy.peer, policy.coordinator].contains(&key.public())
+            || policy.peer == policy.coordinator
+            || (relay.scheme() == "http" && !policy.local_lab)
+        {
+            return Err(Error::Invalid);
+        }
+        let builder = Endpoint::builder(presets::Minimal)
+            .clear_address_lookup()
+            .clear_ip_transports()
+            .bind_addr((bind, 0))
+            .map_err(invalid)?
+            .portmapper_config(PortmapperConfig::Disabled)
+            .relay_mode(RelayMode::custom([relay.clone()]))
+            .hooks(policy)
+            .secret_key(key)
+            .alpns(role.alpn());
+        let endpoint = timeout(CONNECT, builder.bind())
+            .await
+            .map_err(offline)?
+            .map_err(offline)?;
+        if !matches!(endpoint.bound_sockets().as_slice(),[SocketAddr::V4(addr)] if *addr.ip()==bind && addr.port()>=1024)
+            || timeout(CONNECT, endpoint.online()).await.is_err()
+        {
+            endpoint.close().await;
+            return Err(Error::Unavailable);
+        }
+        Ok(Self {
+            endpoint,
+            idle: Default::default(),
+            role,
+            relay: Some(relay),
+            approved_peer: None,
+            adaptive: Some(policy),
+        })
+    }
+    fn path_scope(&self) -> &'static str {
+        if self.adaptive.is_some() {
+            "adaptive-v1"
+        } else if self.relay.is_some() {
+            "relay"
+        } else {
+            "direct"
+        }
+    }
+
     /// Separate direct baseline. Never binds a wildcard or advertises LAN addresses.
     pub async fn local_direct(key: SecretKey, role: Role) -> Result<Self> {
         Self::private_direct(key, role, Ipv4Addr::LOCALHOST, Ipv4Addr::LOCALHOST).await
@@ -236,6 +342,7 @@ impl Network {
             role,
             relay: None,
             approved_peer: Some(peer),
+            adaptive: None,
         })
     }
     pub fn id(&self) -> String {
@@ -264,18 +371,44 @@ impl Network {
         self.endpoint.bound_sockets()
     }
 
+    /// Observe an existing authenticated connection, without initiating
+    /// discovery or opening a stream. The path may change between calls.
+    pub fn selected_data_path(&self) -> Option<&'static str> {
+        let cache = self.idle.lock().ok()?;
+        let item = cache
+            .iter()
+            .find(|v| v.alive() && v.connection.alpn() == protocol::PRIVATE)?;
+        self.check_path(&item.connection).ok()?;
+        let paths = item.connection.paths();
+        let active = paths.iter().find(|p| p.is_selected())?;
+        Some(if active.is_relay() { "relay" } else { "direct" })
+    }
+
     fn check_path(&self, conn: &Connection) -> Result<()> {
         let paths = conn.paths();
-        if paths.is_empty()
-            || paths.iter().any(|p| {
-                if self.relay.is_some() {
-                    !p.is_relay()
-                } else {
-                    !matches!(p.remote_addr(),iroh::TransportAddr::Ip(SocketAddr::V4(addr)) if self.approved_peer==Some(*addr.ip()))
-                }
-            })
-        {
+        if paths.is_empty() {
             return Err(Error::Invalid);
+        }
+        for path in paths.iter() {
+            let permitted = match path.remote_addr() {
+                iroh::TransportAddr::Relay(url) => self.relay.as_ref() == Some(url),
+                iroh::TransportAddr::Ip(SocketAddr::V4(addr)) => match self.adaptive {
+                    Some(policy) => {
+                        conn.remote_id() == policy.peer
+                            && addr.ip().is_loopback() == policy.local_lab
+                            && !addr.ip().is_multicast()
+                            && !addr.ip().is_broadcast()
+                            && !addr.ip().is_unspecified()
+                            && !addr.ip().is_link_local()
+                            && addr.port() != 0
+                    }
+                    None => self.relay.is_none() && self.approved_peer == Some(*addr.ip()),
+                },
+                _ => false,
+            };
+            if !permitted {
+                return Err(Error::Invalid);
+            }
         }
         Ok(())
     }
@@ -399,7 +532,7 @@ impl Network {
             return Err(Error::Invalid);
         }
         let nonce = protocol::new_id();
-        let request_hash = commitment(operation, &nonce, &payload, data.relay.is_some())?;
+        let request_hash = commitment(operation, &nonce, &payload, data.path_scope())?;
         let Decision::Located { permit } = self
             .control(
                 coordinator,
@@ -503,7 +636,7 @@ impl Network {
             return Err(Error::Invalid);
         }
         let this = self.clone();
-        let relay_bound = data.relay.is_some();
+        let path_scope = data.path_scope();
         data.serve(
             protocol::PRIVATE,
             protocol::MAX_REQUEST,
@@ -522,7 +655,7 @@ impl Network {
                         || p.binding != binding
                         || p.presence != presence
                         || !protocol::valid_id(&call.nonce)
-                        || commitment(p.operation, &call.nonce, &call.payload, relay_bound)
+                        || commitment(p.operation, &call.nonce, &call.payload, path_scope)
                             .ok()
                             .as_ref()
                             != Some(&p.request_hash)
@@ -632,16 +765,9 @@ impl Network {
     }
 }
 
-fn commitment(op: Operation, nonce: &str, payload: &str, relayed: bool) -> Result<String> {
+fn commitment(op: Operation, nonce: &str, payload: &str, scope: &str) -> Result<String> {
     Ok(hex::encode(Sha256::digest(
-        serde_json::to_vec(&(
-            protocol::PRIVATE,
-            if relayed { "relay" } else { "direct" },
-            nonce,
-            op,
-            payload,
-        ))
-        .map_err(invalid)?,
+        serde_json::to_vec(&(protocol::PRIVATE, scope, nonce, op, payload)).map_err(invalid)?,
     )))
 }
 
@@ -661,9 +787,50 @@ mod tests {
             assert!(Destination::direct(&key, addr.parse().expect("test address")).is_err());
         }
         assert_ne!(
-            commitment(Operation::Describe, "test", "hello", true).expect("relay"),
-            commitment(Operation::Describe, "test", "hello", false).expect("direct")
+            commitment(Operation::Describe, "test", "hello", "relay").expect("relay"),
+            commitment(Operation::Describe, "test", "hello", "direct").expect("direct")
         );
+    }
+    #[tokio::test]
+    async fn adaptive_rejects_unapproved_identities_and_interfaces_before_binding() {
+        let key = SecretKey::generate();
+        let c = SecretKey::generate().public();
+        let n = SecretKey::generate().public();
+        let grant = Adaptive {
+            peer: n,
+            coordinator: c,
+            local_lab: true,
+        };
+        assert!(grant.allows(n, protocol::PRIVATE));
+        assert!(!grant.allows(n, protocol::CONTROL));
+        assert!(!grant.allows(c, protocol::PRIVATE));
+        assert!(!grant.allows(key.public(), protocol::PRIVATE));
+        for (bind, peer) in [
+            (Ipv4Addr::UNSPECIFIED, n),
+            (Ipv4Addr::LOCALHOST, c),
+            (Ipv4Addr::LOCALHOST, key.public()),
+            (Ipv4Addr::new(192, 168, 1, 5), n),
+        ] {
+            assert!(matches!(
+                Network::adaptive(
+                    key.clone(),
+                    Role::Caller,
+                    "http://127.0.0.1:12345/",
+                    bind,
+                    &c.to_string(),
+                    &peer.to_string()
+                )
+                .await,
+                Err(Error::Invalid)
+            ));
+        }
+    }
+
+    #[test]
+    fn adaptive_permits_are_scoped_to_a_different_transport() {
+        let hash = |scope| commitment(Operation::Submit, "unique", "test", scope).unwrap();
+        assert_ne!(hash("adaptive-v1"), hash("direct"));
+        assert_ne!(hash("adaptive-v1"), hash("relay"));
     }
     #[test]
     fn no_insecure_remote_or_embedded_credentials() {

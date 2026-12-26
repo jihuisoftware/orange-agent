@@ -106,7 +106,12 @@ impl Node {
             }
             s if s.starts_with("network-approve ") => {
                 let id = &s["network-approve ".len()..];
-                link::approve(self, id)?;
+                link::approve(self, id, false)?;
+                Ok(json!({"approved":id}))
+            }
+            s if s.starts_with("network-approve-adaptive ") => {
+                let id = &s["network-approve-adaptive ".len()..];
+                link::approve(self, id, true)?;
                 Ok(json!({"approved":id}))
             }
             s if s.starts_with("network-confirm ") => {

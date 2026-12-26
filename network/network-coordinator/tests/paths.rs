@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-async fn exercise(relayed: bool) -> Result<(), Box<dyn std::error::Error>> {
+async fn exercise(relayed: bool, adaptive: bool) -> Result<(), Box<dyn std::error::Error>> {
     let c = SecretKey::generate();
     let u = SecretKey::generate();
     let a = SecretKey::generate();
@@ -21,6 +21,7 @@ async fn exercise(relayed: bool) -> Result<(), Box<dyn std::error::Error>> {
         u.public().to_string(),
         a.public().to_string(),
     ];
+    let pins = ids.clone();
     let relay = if relayed {
         Some(Relay::start(0, ids, Duration::from_secs(90)).await?)
     } else {
@@ -28,6 +29,22 @@ async fn exercise(relayed: bool) -> Result<(), Box<dyn std::error::Error>> {
     };
     let url = relay.as_ref().map(Relay::url);
     let new_peer = async |key, role| match &url {
+        Some(url) if adaptive && role != Role::Coordinator => {
+            let peer = if role == Role::Caller {
+                &pins[1]
+            } else {
+                &pins[2]
+            };
+            Network::adaptive(
+                key,
+                role,
+                url,
+                std::net::Ipv4Addr::LOCALHOST,
+                &pins[0],
+                peer,
+            )
+            .await
+        }
         Some(url) => Network::relay_only(key, role, url).await,
         None => Network::local_direct(key, role).await,
     };
@@ -45,7 +62,10 @@ async fn exercise(relayed: bool) -> Result<(), Box<dyn std::error::Error>> {
     let server = coordinator.destination()?;
     let target = node.destination()?;
     for endpoint in [&caller, &node, &coordinator] {
-        assert_eq!(endpoint.direct_sockets().is_empty(), relayed);
+        assert_eq!(
+            endpoint.direct_sockets().is_empty(),
+            relayed && (!adaptive || endpoint.id() == coordinator.id())
+        );
         assert!(
             endpoint
                 .direct_sockets()
@@ -55,7 +75,7 @@ async fn exercise(relayed: bool) -> Result<(), Box<dyn std::error::Error>> {
     }
     if let Some(r) = &relay {
         let result = tokio::time::timeout(
-            Duration::from_secs(3),
+            Duration::from_secs(if adaptive { 10 } else { 3 }),
             new_peer(SecretKey::generate(), Role::Caller),
         )
         .await;
@@ -114,6 +134,21 @@ async fn exercise(relayed: bool) -> Result<(), Box<dyn std::error::Error>> {
             .await?,
         "reply-1"
     );
+    if adaptive {
+        let initial = caller.selected_data_path();
+        assert!(initial.is_some());
+        for _ in 0..35 {
+            if caller.selected_data_path() == Some("direct") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert_eq!(caller.selected_data_path(), Some("direct"));
+        println!(
+            "adaptive: initial={initial:?} selected={:?}",
+            caller.selected_data_path()
+        );
+    }
     assert_eq!(
         node.control(&server, Control::Revoke { binding: b.clone() })
             .await?,
@@ -137,9 +172,15 @@ async fn exercise(relayed: bool) -> Result<(), Box<dyn std::error::Error>> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn relay_only_no_direct_and_no_unregistered_client() -> Result<(), Box<dyn std::error::Error>>
 {
-    exercise(true).await
+    exercise(true, false).await
 }
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn direct_loopback_no_relay() -> Result<(), Box<dyn std::error::Error>> {
-    exercise(false).await
+    exercise(false, false).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn approved_adaptive_connection_still_requires_both_votes_and_one_permit()
+-> Result<(), Box<dyn std::error::Error>> {
+    exercise(true, true).await
 }

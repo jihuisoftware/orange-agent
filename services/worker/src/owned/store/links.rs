@@ -272,6 +272,7 @@ mod tests {
         assert!(!store.begin_dial(&id, 1200)?);
         let route = Route {
             direct: None,
+            adaptive: None,
             coordinator: key(),
             relay: "http://127.0.0.1:32123/".into(),
             binding: Binding {
@@ -343,6 +344,7 @@ mod tests {
             assert!(store.linked_peer(&reg.request_id).is_err());
             let route = Route {
                 direct: None,
+                adaptive: None,
                 coordinator: key(),
                 relay: "http://127.0.0.1:32123/".into(),
                 binding: Binding {

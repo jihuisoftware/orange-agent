@@ -14,7 +14,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = Path::new(folder);
     local::root(dir)?;
     let db = dir.join("bindings.sqlite");
-    const USAGE: &str = "keygen/id DIR | propose DIR CALLER NODE | offer DIR BINDING_JSON REQUEST_JSON RELAY [CALLER_IP NODE_IP] | managed DIR BINDING_JSON SECONDS [LOOPBACK_PORT [BYTE_LIMIT]] | traffic DIR BINDING_JSON | receipt DIR BINDING_JSON | retire DIR BINDING_JSON CALLER NODE | serve DIR RELAY | \
+    const USAGE: &str = "keygen/id DIR | propose DIR CALLER NODE | offer DIR BINDING_JSON REQUEST_JSON RELAY [ [--adaptive] CALLER_IP NODE_IP ] | managed DIR BINDING_JSON SECONDS [LOOPBACK_PORT [BYTE_LIMIT]] | traffic DIR BINDING_JSON | receipt DIR BINDING_JSON | retire DIR BINDING_JSON CALLER NODE | serve DIR RELAY | \
         approve/revoke DIR RELAY COORDINATOR_ID BINDING_JSON EXPECTED_PARTNER";
     match (command.as_str(), params) {
         ("keygen", []) => println!("{}", local::create(dir)?),

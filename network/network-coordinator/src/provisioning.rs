@@ -84,6 +84,16 @@ pub fn offer(
     let key = key(dir)?;
     let b = binding(binding_path)?;
     let request: wire::Enrollment = serde_json::from_slice(&read(request_path, 4096)?)?;
+    let (adaptive, ips) = match ips {
+        [flag, caller, node] if flag == "--adaptive" => (
+            Some(wire::DirectPair {
+                caller: caller.parse()?,
+                node: node.parse()?,
+            }),
+            &ips[3..],
+        ),
+        _ => (None, ips),
+    };
     let direct = match ips {
         [] => None,
         [caller, node] => Some(wire::DirectPair {
@@ -97,6 +107,7 @@ pub fn offer(
         binding: b,
         relay: relay.to_owned(),
         direct,
+        adaptive,
     };
     let at = super::now()?;
     if request.state != "pending"
