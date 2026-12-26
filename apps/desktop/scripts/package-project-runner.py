@@ -19,6 +19,7 @@ ROOT=Path(__file__).resolve().parents[1]
 NODE='d1e9d50a77e5d570c925adb03afa8a7e9b8c58cf14dff947f6839f35bd757558'
 BACKEND='d65c8c8f6ceafff9ba11130ba53e6572e1e0f8f2cc03b3aac6851776f4665a23'
 MANIFEST='distribution/project-runner/Cargo.toml'
+paths=runpy.run_path(str(ROOT/'scripts/rust_release_paths.py'))
 
 
 def sha(data):
@@ -29,21 +30,78 @@ def git(*args):
     return subprocess.check_output(['git','-C',ROOT,*args])
 
 
+def stage_runner(tree, root):
+    """Keep path dependencies below the runner workspace for stable Cargo crate ids."""
+    desk = tree / 'apps/desktop'
+    manifest = desk / MANIFEST
+    source = root / 'source'
+    source.mkdir()
+    for rel in ('Cargo.toml', 'core/domain', 'core/model-runtime', 'core/protocol',
+                'apps/desktop/crates/desktop-bridge', 'server/config', 'server/contracts',
+                'server/backends/orange_inference_backends'):
+        origin, target = tree / rel, source / rel
+        if origin.resolve() != origin:
+            raise ValueError('Runner input path is not canonical: ' + rel)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if origin.is_dir():
+            shutil.copytree(origin, target, symlinks=True)
+        else:
+            shutil.copyfile(origin, target)
+    if any(p.is_symlink() for p in source.rglob('*')):
+        raise ValueError('Linked runner inputs are not allowed')
+    # This preserves the nested workspace's inherited dependency versions and
+    # lint settings without adding its optional packages to the release lock.
+    raw = manifest.read_text()
+    for old, new, count in (
+        ('resolver = "2"', 'resolver = "2"\nexclude = ["source"]', 1),
+        ('"../../crates/', '"source/apps/desktop/crates/', 1),
+        ('"../../../../core/', '"source/core/', 2),
+    ):
+        if raw.count(old) != count:
+            raise ValueError('Review changed runner manifest layout')
+        raw = raw.replace(old, new)
+    (root / 'Cargo.toml').write_text(raw)
+    shutil.copyfile(manifest.with_suffix('.lock'), root / 'Cargo.lock')
+
+
+def rust_environment(env, cargo, root, target, epoch):
+    toolchain = cargo.parent.parent.resolve()
+    build = dict(env, PATH=str(cargo.parent)+':'+env['PATH'], RUSTUP_TOOLCHAIN='1.98.1',
+                 CARGO_NET_OFFLINE='true', CARGO_TARGET_DIR=str(target),
+                 CARGO_BUILD_JOBS='2', CARGO_INCREMENTAL='0', SOURCE_DATE_EPOCH=str(epoch),
+                 ZERO_AR_DATE='1', TZ='UTC', DYLD_FALLBACK_LIBRARY_PATH=str(toolchain/'lib'))
+    paths['bind_sources'](build,cargo,root,'/orange-project')
+    return build
+
+
 def build(tree,epoch):
-    manifest=tree/'apps/desktop'/MANIFEST
-    rustup=shutil.which('rustup') or '/opt/homebrew/opt/rustup/bin/rustup'
-    cargo=Path(subprocess.check_output([rustup,'which','--toolchain','1.98.1','cargo'],text=True).strip())
-    env=dict(os.environ,PATH=str(cargo.parent)+':'+os.environ['PATH'],CARGO_NET_OFFLINE='true',
-             CARGO_TARGET_DIR=str(tree/'target'),CARGO_BUILD_JOBS='2',CARGO_INCREMENTAL='0',SOURCE_DATE_EPOCH=epoch,
-             RUSTFLAGS=f'--remap-path-prefix={tree}=/orange-project',CFLAGS=f'-ffile-prefix-map={tree}=/orange-project',
-             CXXFLAGS=f'-ffile-prefix-map={tree}=/orange-project',ZERO_AR_DATE='1',TZ='UTC')
-    subprocess.run([cargo,'build','--manifest-path',manifest,'--locked','--offline','--release',
-                    '--target','aarch64-apple-darwin'],env=env,cwd=tree,check=True,timeout=1200)
-    exe=tree/'target/aarch64-apple-darwin/release/orange-project'
-    subprocess.run(['codesign','--verify','--strict',exe],check=True)
-    libs=subprocess.check_output(['otool','-L',exe],text=True).splitlines()[1:]
-    assert libs and all(s.strip().startswith(('/usr/lib/','/System/Library/')) for s in libs)
-    return exe.read_bytes()
+    rustup = shutil.which('rustup') or '/opt/homebrew/opt/rustup/bin/rustup'
+    cargo = Path(subprocess.check_output(
+        [rustup,'which','--toolchain','1.98.1','cargo'],text=True).strip())
+    with tempfile.TemporaryDirectory(dir='/private/tmp',prefix='oa-project-') as folder:
+        root = Path(folder).resolve()
+        stage_runner(tree.resolve(),root)
+        env = rust_environment(os.environ,cargo,root,root/'target',epoch)
+        platform = 'aarch64-apple-darwin'
+        meta = json.loads(subprocess.check_output(
+            [cargo,'metadata','--locked','--offline','--format-version','1','--filter-platform',platform],
+            cwd=root,env=env,timeout=90))
+        local = [p for p in meta['packages'] if p['source'] is None]
+        expected = {'orange-project':root, **{
+            'orange-'+name:root/'source/core'/name for name in ('domain','model-runtime','protocol')}}
+        if (len(local) != len(expected) or
+            any(Path(p['manifest_path']).parent != expected.get(p['name']) for p in local)):
+            raise ValueError('Unexpected local runner dependency')
+        subprocess.run([cargo,'build','--locked','--offline','--release','--target',platform],
+                       env=env,cwd=root,check=True,timeout=1500)
+        exe = root/'target'/platform/'release/orange-project'
+        subprocess.run(['codesign','--verify','--strict',exe],check=True)
+        libs = subprocess.check_output(['otool','-L',exe],text=True).splitlines()[1:]
+        if not libs or not all(s.strip().startswith(('/usr/lib/','/System/Library/')) for s in libs):
+            raise ValueError('Unexpected runner dependency')
+        binary = exe.read_bytes()
+        paths['reject_private_paths'](binary,root,tree,cargo.parent.parent)
+        return binary
 
 
 def cached_notice(dep,files):
@@ -156,7 +214,7 @@ def main():
     for area in ('Cargo.toml','Cargo.lock','core','network','server/contracts','server/config','scripts/export_shared_workspace.py'):
         assert not subprocess.check_output(['git','status','--porcelain','--',area],cwd=ROOT.parents[1])
         subprocess.run(['git','diff','--quiet',rev,packaging,'--',area],cwd=ROOT.parents[1],check=True)
-    assert set(git('diff','--relative','--no-renames','--name-only',rev,packaging,'--','.').splitlines()) <= {b'scripts/package-project-runner.py',b'scripts/Orange-Project.command'}
+    assert set(git('diff','--relative','--no-renames','--name-only',rev,packaging,'--','.').splitlines()) <= {b'scripts/package-project-runner.py',b'scripts/rust_release_paths.py',b'scripts/Orange-Project.command'}
     epoch=git('show','-s','--format=%ct',rev).decode().strip()
     shared=runpy.run_path(str(ROOT.parents[1]/'scripts/export_shared_workspace.py'))
     subprocess.run(['python3.12','-B',ROOT/'scripts/import-runtime.py','--verify'],check=True,cwd=ROOT)

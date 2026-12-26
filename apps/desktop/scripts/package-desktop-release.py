@@ -22,6 +22,7 @@ import tempfile
 from environment import APP,ROOT,tool_environment
 from bridge_surface import verify_locked_bridge
 from model_bundle import STAGED,digest,verify_bundle,verify_embedded
+from rust_release_paths import bind_sources, reject_private_paths
 
 
 def build():
@@ -37,10 +38,8 @@ def build():
     subprocess.run([sys.executable, "-B", ROOT / "scripts/verify-personal-checkout-contract.py"], check=True)
     subprocess.run([sys.executable, "-B", ROOT / "scripts/verify-wallet-activity-contract.py"], check=True)
     env,tools=tool_environment()
-    env.update(FLUTTER_MACOS_ARM64_ONLY="true",CARGO_NET_OFFLINE="true",CARGO_INCREMENTAL="0",ZERO_AR_DATE="1",TZ="UTC",
-               RUSTFLAGS="--remap-path-prefix="+str(ROOT.parents[1])+"=/orange-workspace",
-               CFLAGS="-ffile-prefix-map="+str(ROOT.parents[1])+"=/orange-workspace",
-               CXXFLAGS="-ffile-prefix-map="+str(ROOT.parents[1])+"=/orange-workspace")
+    env.update(FLUTTER_MACOS_ARM64_ONLY="true",CARGO_NET_OFFLINE="true",CARGO_INCREMENTAL="0",ZERO_AR_DATE="1",TZ="UTC")
+    bind_sources(env,tools["cargo"],ROOT.parents[1],"/orange-workspace")
     lock=json.loads((ROOT/"config/flutter.lock.json").read_bytes())
     found=json.loads(subprocess.check_output([tools["flutter"],"--suppress-analytics","--version","--machine"],env=env,cwd=ROOT))
     if any(found[field]!=lock[key] for field,key in [("frameworkVersion","version"),("frameworkRevision","framework_revision"),("dartSdkVersion","dart_version")]):
@@ -57,6 +56,9 @@ def build():
         extra.append("--dart-define=ORANGE_CODEX_PREVIEW=true")
     for args in (["pub","get","--enforce-lockfile","--offline"],["build","macos","--release","--no-pub","--target","lib/main.dart",*extra]):
         subprocess.run([tools["flutter"],"--suppress-analytics",*args],cwd=APP,env=env,timeout=1200,check=True)
+    product,=(APP/"build/macos/Build/Products/Release").glob("*.app")
+    bridge=product/"Contents/Frameworks/orange_desktop_bridge.framework/Versions/A/orange_desktop_bridge"
+    reject_private_paths(bridge.read_bytes(),ROOT.parents[1],tools["cargo"].parent.parent)
 
 
 def inspect(app, *, lock_source=None):

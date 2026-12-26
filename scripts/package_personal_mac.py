@@ -21,6 +21,7 @@ OUT = ROOT/".local/releases"
 sys.path.insert(0,str(ROOT/"scripts"))
 sys.path.insert(0,str(DESK/"scripts"))
 from model_bundle import binary_info, check_signature, verify_bundle, STAGED
+from rust_release_paths import bind_sources, reject_private_paths
 from export_shared_workspace import export
 from engine import digest, require, output, atomic
 import personal_platform as platform_kit
@@ -107,12 +108,14 @@ def service_kit(dest,desk,tree,clean):
     env=dict(clean,PATH=str(cargo.parent)+":"+clean["PATH"],CARGO_TARGET_DIR=str(target),
              CARGO_INCREMENTAL="0",ORANGE_MODEL_BUNDLE_SHA256=programs["model_manifest"],
              ORANGE_CODEX_BUILD_SHA256=programs["codex"],
-             RUSTFLAGS=f"--remap-path-prefix={tree}=/orange-agent",ZERO_AR_DATE="1",TZ="UTC",
+             ZERO_AR_DATE="1",TZ="UTC",
              DYLD_FALLBACK_LIBRARY_PATH=str(cargo.parent.parent/"lib"))
+    bind_sources(env,cargo,tree,"/orange-agent",external_target=target)
     run(cargo,"build","--manifest-path",tree/"Cargo.toml","-p","orange-agentd","--release",
         "--locked","--offline","--target","aarch64-apple-darwin",env=env,cwd=tree,timeout=1800)
     binary=dest/"orange-agentd"
     copy(target/"aarch64-apple-darwin/release"/binary.name,binary)
+    reject_private_paths(binary.read_bytes(),tree,target,cargo.parent.parent)
     copy(tree/"services/orange-agentd/README.md",dest/"README.md")
     binary.chmod(0o755)
     run("codesign","--force","--sign","-","--timestamp=none","--identifier","dev.orangeagent.agentd",binary)
@@ -130,24 +133,17 @@ def verify_service(folder,service):
         require(digest(folder/"Contents"/relative)==service["programs"][key],"Image changed "+key)
 
 
-def project_kit(dest,desk,tree):
+def project_kit(dest,desk,tree,epoch):
     # The external runner retains a separate user-granted directory boundary.
     # The UI cannot use its own sandbox access as a runner pairing.
     release=runpy.run_path(str(desk/"scripts/package-project-runner.py"))
-    target=WORK/"project-target"
-    cargo=Path(output("rustup","which","--toolchain","1.98.1","cargo"))
-    env=dict(os.environ, PATH=str(cargo.parent)+":"+os.environ["PATH"], CARGO_NET_OFFLINE="true",
-             RUSTUP_TOOLCHAIN="1.98.1",CARGO_TARGET_DIR=str(target),CARGO_BUILD_JOBS="2",CARGO_INCREMENTAL="0",
-             RUSTFLAGS=f"--remap-path-prefix={tree}=/orange-project",ZERO_AR_DATE="1",TZ="UTC",
-             DYLD_FALLBACK_LIBRARY_PATH=str(cargo.parent.parent/"lib"))
-    run(cargo,"build","--manifest-path",desk/"distribution/project-runner/Cargo.toml","--release",
-        "--locked","--offline","--target","aarch64-apple-darwin",env=env,cwd=tree,timeout=1500)
+    binary=release["build"](tree,epoch)
     engine=ROOT/"server/.local/model-runtime/build/bin/llama-server"
     require(digest(engine)==release["BACKEND"],"Unrecognized project backend")
     dest.mkdir()
     (dest/"bin").mkdir()
     (dest/"archives").mkdir()
-    copy(target/"aarch64-apple-darwin/release/orange-project",dest/"orange-project")
+    (dest/"orange-project").write_bytes(binary)
     copy(engine,dest/"bin/llama-server")
     copy(desk/"scripts/Orange-Project.command",dest/"Orange-Project.command")
     for file in ("orange-project","bin/llama-server","Orange-Project.command"):
@@ -253,9 +249,10 @@ def make():
         (platform_dir/"SHA256SUMS").write_text(platform["sha256"]+"  "+platform_archive.name+"\n")
         helper,notices,engine=signed_helper(scratch)
         (desk/".local/embedded-codex.sha256").write_text(engine["sha256"]+"\n")
-        project_pins=project_kit(volume/"Orange-Project",desk,tree)
+        epoch=output("git","show","-s","--format=%ct",commit,cwd=ROOT)
+        project_pins=project_kit(volume/"Orange-Project",desk,tree,epoch)
         env={k:v for k,v in os.environ.items() if not k.startswith(("ORANGE_","CODEX_"))}
-        env.update(ORANGE_CODEX_BUILD_SHA256=engine["sha256"],SOURCE_DATE_EPOCH=output("git","show","-s","--format=%ct",commit,cwd=ROOT),
+        env.update(ORANGE_CODEX_BUILD_SHA256=engine["sha256"],SOURCE_DATE_EPOCH=epoch,
                    CARGO_BUILD_JOBS="2",CARGO_NET_OFFLINE="true",RUSTUP_TOOLCHAIN="1.98.1",FLUTTER_SUPPRESS_ANALYTICS="true")
         env.pop("CARGO_TARGET_DIR",None)
         service=service_kit(volume/"Orange-Service",desk,tree,env)

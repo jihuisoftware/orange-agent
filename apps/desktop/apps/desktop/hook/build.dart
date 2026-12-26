@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_rust_bridge_hooks/flutter_rust_bridge_hooks.dart';
@@ -79,10 +80,34 @@ void main(List<String> args) async {
     if (enginePin != null && !RegExp(r'^[a-f0-9]{64}$').hasMatch(enginePin)) {
       throw StateError('Invalid Codex build digest');
     }
+    final nativeFlags = <String, String>{};
+    if (Platform.isMacOS) {
+      final script = input.packageRoot.resolve(
+        '../../scripts/rust_release_paths.py',
+      );
+      output.dependencies.addAll([
+        script,
+        input.packageRoot.resolve('../../config/bridge-tools.lock.json'),
+      ]);
+      final mapping = await Process.run('python3', [
+        '-B',
+        File.fromUri(script).path,
+        '--native-environment',
+      ]);
+      if (mapping.exitCode != 0) {
+        throw StateError('Unable to map private compiler paths');
+      }
+      final flags =
+          jsonDecode(mapping.stdout as String) as Map<String, dynamic>;
+      for (final key in ['CARGO_ENCODED_RUSTFLAGS', 'CFLAGS', 'CXXFLAGS']) {
+        nativeFlags[key] = flags[key] as String;
+      }
+    }
     await FlutterRustBridgeNativeAssetsBuilder(
       cratePath: '../../crates/desktop-bridge',
       extraCargoBuildArgs: ['--locked'],
       extraCargoEnvironmentVariables: {
+        ...nativeFlags,
         'ORANGE_MODEL_BUNDLE_SHA256': digest,
         'ORANGE_CODEX_BUILD_SHA256': ?enginePin,
       },
