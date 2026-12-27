@@ -9,6 +9,26 @@ import 'project_location.dart';
 import 'src/rust/api/host.dart' show HostWorkspaceRef;
 import 'src/rust/api/studio.dart';
 
+const _symbolModes = {
+  'text': '文本搜索',
+  'rust': 'Rust 符号',
+  'dart': 'Dart 符号',
+  'python': 'Python 符号',
+  'typescript': 'TypeScript 符号',
+};
+
+bool _testSource(StudioMatch hit) {
+  final parts = hit.path.split('/');
+  final name = parts.last;
+  return parts.any((s) => const {'test', 'tests', '__tests__'}.contains(s)) ||
+      name.endsWith('_test.dart') ||
+      name.endsWith('_test.py') ||
+      name.startsWith('test_') && name.endsWith('.py') ||
+      name.endsWith('.test.ts') ||
+      name.endsWith('.spec.ts') ||
+      name.endsWith('_test.rs');
+}
+
 /// Line-local hints are not a compiler's cross-file resolution. Do not
 /// classify partial matches or obvious comment lines as call sites.
 String? sourceHint(StudioMatch hit, String query) {
@@ -18,9 +38,15 @@ String? sourceHint(StudioMatch hit, String query) {
     return null;
   }
   final name = RegExp.escape(query);
+  if (hit.path.endsWith('.ts') &&
+      RegExp(
+        '^(?:export\\s+)?(?:declare\\s+)?(?:const|let)\\s+$name(?=\\s|:|=)',
+      ).hasMatch(line)) {
+    return '声明线索';
+  }
   if (hit.path.endsWith('.dart') &&
       RegExp(
-        '^(?:static\\s+)?(?:Future|FutureOr|Stream)<[^();=]*>\\??\\s+$name\\s*\\(',
+        '^(?:static\\s+)?(?:void|num|int|double|bool|dynamic|[A-Z][A-Za-z0-9_]*)(?:<[^();=]*>)?\\??\\s+$name\\s*\\(',
       ).hasMatch(line)) {
     return '声明线索';
   }
@@ -66,6 +92,9 @@ class _StudioSearchDialogState extends State<StudioSearchDialog>
   final rustDirectory = TextEditingController();
   final dartDirectory = TextEditingController();
   bool pairedSymbols = false;
+  String mode = 'text';
+  bool testsOnly = false;
+  bool get singleSymbol => !pairedSymbols && mode != 'text';
   final query = TextEditingController();
   final pattern = TextEditingController(text: '**/*.rs');
   StudioSearch? results;
@@ -117,6 +146,7 @@ class _StudioSearchDialogState extends State<StudioSearchDialog>
       query.clear();
       directory.text = '.';
       pattern.text = '**/*.rs';
+      mode = 'text';
       pairedSymbols = false;
       rustDirectory.clear();
       dartDirectory.clear();
@@ -130,6 +160,7 @@ class _StudioSearchDialogState extends State<StudioSearchDialog>
       results = null;
       dependencies = const [];
       showImports = false;
+      testsOnly = false;
       importsIncomplete = false;
       reused = 0;
       selected = null;
@@ -205,6 +236,7 @@ class _StudioSearchDialogState extends State<StudioSearchDialog>
       query.clear();
       directory.text = '.';
       pattern.text = '**/*.rs';
+      mode = 'text';
       rustDirectory.clear();
       dartDirectory.clear();
       pairedSymbols = false;
@@ -218,6 +250,14 @@ class _StudioSearchDialogState extends State<StudioSearchDialog>
     final symbol = pairedSymbols ? bridgeSymbol(query.text) : null;
     if (pairedSymbols && symbol == null) {
       reset('请输入小驼峰或下划线形式的函数名，例如 studioDeviceModels。');
+      return;
+    }
+    final folder = directory.text.trim();
+    final id = query.text.trim();
+    if (singleSymbol &&
+        (!validSymbolDirectory(folder) ||
+            !RegExp(r'^[a-zA-Z_][a-zA-Z0-9_]{0,127}$').hasMatch(id))) {
+      reset('请输入项目内的相对目录和单个符号名，例如 calculate_total。');
       return;
     }
     final rust = rustDirectory.text.trim(), dart = dartDirectory.text.trim();
@@ -241,7 +281,7 @@ class _StudioSearchDialogState extends State<StudioSearchDialog>
       final pages = <StudioSymbolIndex>[];
       Future<StudioSearch> indexed(
         String folder,
-        String glob,
+        String language,
         String text,
       ) async {
         final page = await indexStudioSymbols(
@@ -249,21 +289,24 @@ class _StudioSearchDialogState extends State<StudioSearchDialog>
           projectId: widget.projectId,
           scope: widget.scope,
           directory: folder,
-          language: glob == '**/*.rs' ? 'rust' : 'dart',
+          language: language,
           symbol: text,
         );
         pages.add(page);
         return page.matches;
       }
 
-      final response = symbol == null
+      final response = singleSymbol
+          ? await indexed(folder, mode, id)
+          : symbol == null
           ? await lookup(directory.text.trim(), pattern.text.trim(), query.text)
           : await findBridgeSymbol(
               symbol: symbol,
               rust: rust,
               dart: dart,
               active: () => mounted && n == epoch && widget.authorized(),
-              search: indexed,
+              search: (dir, glob, value) =>
+                  indexed(dir, glob == '**/*.rs' ? 'rust' : 'dart', value),
             );
       if (!mounted || n != epoch) return;
       if (!widget.authorized()) {
@@ -272,7 +315,28 @@ class _StudioSearchDialogState extends State<StudioSearchDialog>
       }
       setState(() {
         if (widget.location == null) {
-          results = response;
+          if (singleSymbol) {
+            final declarations = <StudioMatch>[],
+                tests = <StudioMatch>[],
+                rest = <StudioMatch>[];
+            for (final hit in response.hits) {
+              if (sourceHint(hit, id) == '声明线索') {
+                declarations.add(hit);
+              } else if (_testSource(hit)) {
+                tests.add(hit);
+              } else {
+                rest.add(hit);
+              }
+            }
+            results = StudioSearch(
+              hits: [...declarations, ...tests, ...rest],
+              files: response.files,
+              bytes: response.bytes,
+              incomplete: response.incomplete,
+            );
+          } else {
+            results = response;
+          }
           dependencies = [for (final page in pages) ...page.imports];
           importsIncomplete = pages.any((p) => p.importsTruncated);
           reused = pages.fold<int>(0, (n, p) => n + p.reused);
@@ -299,6 +363,8 @@ class _StudioSearchDialogState extends State<StudioSearchDialog>
               ? '授权已变化。'
               : pairedSymbols
               ? '无法查找两端源码，请核对 Rust、Dart 目录及授权。'
+              : singleSymbol
+              ? '无法核对源码索引，请检查项目目录、符号和读取授权。'
               : '请检查授权、项目内目录、文件通配符和搜索词。',
         );
       }
@@ -355,8 +421,13 @@ class _StudioSearchDialogState extends State<StudioSearchDialog>
     final response = results, hit = selected, excerpt = preview;
     final symbol = pairedSymbols ? bridgeSymbol(query.text) : null;
     final theme = Theme.of(context);
+    final tests = singleSymbol
+        ? response?.hits.where(_testSource).toList() ?? const <StudioMatch>[]
+        : const <StudioMatch>[];
     final locations = showImports
         ? dependencies
+        : testsOnly
+        ? tests
         : response?.hits ?? const <StudioMatch>[];
     return AlertDialog(
       title: Text(widget.location == null ? '在项目中查找源码' : '核对当前源码与引用'),
@@ -446,23 +517,44 @@ class _StudioSearchDialogState extends State<StudioSearchDialog>
                         decoration: const InputDecoration(labelText: '项目内目录'),
                       ),
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: TextField(
-                        controller: pattern,
-                        onChanged: (_) => reset(),
-                        decoration: const InputDecoration(
-                          labelText: '文件范围',
-                          hintText: '**/*.dart',
+                    if (!singleSymbol) const SizedBox(width: 10),
+                    if (!singleSymbol)
+                      Expanded(
+                        child: TextField(
+                          controller: pattern,
+                          onChanged: (_) => reset(),
+                          decoration: const InputDecoration(
+                            labelText: '文件范围',
+                            hintText: '**/*.dart',
+                          ),
                         ),
                       ),
-                    ),
                   ],
                 ),
               Wrap(
                 alignment: WrapAlignment.spaceBetween,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
+                  if (widget.location == null && !pairedSymbols)
+                    DropdownButton<String>(
+                      key: const ValueKey('repo-language'),
+                      value: mode,
+                      items: [
+                        for (final item in _symbolModes.entries)
+                          DropdownMenuItem(
+                            value: item.key,
+                            child: Text(item.value),
+                          ),
+                      ],
+                      onChanged: busy
+                          ? null
+                          : (value) {
+                              if (value != null) {
+                                mode = value;
+                                reset();
+                              }
+                            },
+                    ),
                   if (widget.location == null)
                     FilterChip(
                       key: const ValueKey('repo-symbol-mode'),
@@ -473,7 +565,7 @@ class _StudioSearchDialogState extends State<StudioSearchDialog>
                         reset();
                       },
                     ),
-                  if (!pairedSymbols)
+                  if (!pairedSymbols && !singleSymbol)
                     FilterChip(
                       selected: sensitive,
                       onSelected: (v) {
@@ -534,17 +626,33 @@ class _StudioSearchDialogState extends State<StudioSearchDialog>
               Text(
                 '读取 ${response.files} 个文件 · ${response.bytes} 字节 · ${response.hits.length} 处匹配',
               ),
-              if (pairedSymbols)
+              if (pairedSymbols || singleSymbol)
                 Wrap(
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Text('复用 $reused 个文件的索引'),
+                    if (tests.isNotEmpty)
+                      TextButton(
+                        key: const ValueKey('repo-switch-tests'),
+                        onPressed: busy
+                            ? null
+                            : () => setState(() {
+                                showImports = false;
+                                testsOnly = !testsOnly;
+                              }),
+                        child: Text(
+                          testsOnly ? '返回符号' : '测试文件命中（${tests.length}）',
+                        ),
+                      ),
                     if (dependencies.isNotEmpty)
                       TextButton(
                         key: const ValueKey('repo-switch-imports'),
                         onPressed: busy
                             ? null
-                            : () => setState(() => showImports = !showImports),
+                            : () => setState(() {
+                                testsOnly = false;
+                                showImports = !showImports;
+                              }),
                         child: Text(
                           showImports
                               ? '返回符号'
@@ -557,12 +665,12 @@ class _StudioSearchDialogState extends State<StudioSearchDialog>
                 const Text('部分文件被跳过或结果已截断，请缩小搜索目录或文件范围。'),
               Expanded(
                 child: ListView.builder(
-                  key: ValueKey(showImports),
+                  key: ValueKey((showImports, testsOnly)),
                   itemCount: locations.length,
                   itemBuilder: (context, i) {
                     final row = locations[i];
                     final name = symbol == null
-                        ? query.text
+                        ? query.text.trim()
                         : row.path.endsWith('.rs')
                         ? symbol.rust
                         : symbol.dart;
@@ -589,7 +697,15 @@ class _StudioSearchDialogState extends State<StudioSearchDialog>
                   },
                 ),
               ),
-            ] else if (pairedSymbols)
+            ] else if (singleSymbol)
+              const Expanded(
+                child: SingleChildScrollView(
+                  child: Text(
+                    '区分大小写，按符号名查找声明、引用和测试文件，可查看命中文件的导入。仅在本机读取 .rs、.dart、.py 或 .ts 中所选的一种，不运行代码。最多 2048 个文件、32 MiB，显示最多 60 个匹配行。结果是定位线索，需核对实际调用。',
+                  ),
+                ),
+              )
+            else if (pairedSymbols)
               Expanded(
                 child: SingleChildScrollView(
                   child: Text(

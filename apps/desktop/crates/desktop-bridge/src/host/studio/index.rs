@@ -21,6 +21,7 @@ pub(crate) struct Cache {
     workspace: String,
     token: String,
     languages: HashMap<String, Entries>,
+    recent: VecDeque<String>,
     dart_hits: BTreeMap<String, (String, usize)>,
     dart_symbols: std::collections::BTreeSet<String>,
 }
@@ -35,6 +36,19 @@ struct Index {
 }
 
 impl Cache {
+    // Retain at most the original two language indexes. Scope-only Git
+    // comparisons can still re-inventory the other authorized directories.
+    fn store(&mut self, lang: String, directory: String, next: Entries) {
+        self.recent.retain(|key| key != &lang);
+        self.recent.push_back(lang.clone());
+        if self.recent.len() > 2
+            && let Some(old) = self.recent.pop_front()
+        {
+            self.languages.remove(&old);
+        }
+        self.roots.insert(lang.clone(), directory);
+        self.languages.insert(lang, next);
+    }
     fn clear(&mut self) {
         *self = Self {
             generation: self.generation.wrapping_add(1),
@@ -80,11 +94,108 @@ pub(super) fn identifier(word: &str) -> bool {
         && word.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Language {
+    Rust,
+    Dart,
+    Python,
+    TypeScript,
+}
+
+impl Language {
+    fn from_key(key: &str) -> Result<Self> {
+        match key {
+            "rust" => Ok(Self::Rust),
+            "dart" => Ok(Self::Dart),
+            "python" => Ok(Self::Python),
+            "typescript" => Ok(Self::TypeScript),
+            _ => Err(invalid()),
+        }
+    }
+
+    fn extension(self) -> &'static str {
+        match self {
+            Self::Rust => ".rs",
+            Self::Dart => ".dart",
+            Self::Python => ".py",
+            Self::TypeScript => ".ts",
+        }
+    }
+
+    fn comment(self, line: &str) -> bool {
+        if self == Self::Python {
+            line.starts_with('#')
+        } else {
+            line.starts_with("//")
+        }
+    }
+
+    fn dependency(self, line: &str) -> bool {
+        match self {
+            Self::Rust => {
+                let decl = line
+                    .strip_prefix("pub ")
+                    .or_else(|| line.strip_prefix("pub(crate) "))
+                    .unwrap_or(line);
+                decl.starts_with("use ")
+                    || decl.starts_with("extern crate ")
+                    || decl.starts_with("mod ") && decl.contains(';')
+            }
+            Self::Dart => ["import ", "export ", "part "]
+                .iter()
+                .any(|s| line.starts_with(s)),
+            Self::Python => {
+                line.starts_with("import ")
+                    || line.starts_with("from ") && line.contains(" import ")
+            }
+            Self::TypeScript => {
+                line.starts_with("import ")
+                    || line.starts_with("import{")
+                    || line.starts_with("export ")
+                        && line.contains(" from ")
+                        && ["export {", "export *", "export type {", "export type *"]
+                            .iter()
+                            .any(|key| line.starts_with(key))
+            }
+        }
+    }
+}
+
 // Deliberately conservative declaration hints. Only the language-specific
 // spelling and line number survive the scan. A hit is never an edit target.
-fn declaration(line: &str, rust: bool) -> Option<&str> {
+fn declaration(line: &str, language: Language) -> Option<&str> {
+    if language == Language::Python {
+        let tail = line
+            .strip_prefix("async def ")
+            .or_else(|| line.strip_prefix("def "))
+            .or_else(|| line.strip_prefix("class "))?;
+        let name = tail.split(['(', ':', '[']).next()?.trim();
+        return identifier(name).then_some(name);
+    }
+    if language == Language::TypeScript {
+        let mut item = line;
+        for modifier in ["export ", "default ", "declare ", "abstract ", "async "] {
+            item = item.strip_prefix(modifier).unwrap_or(item).trim_start();
+        }
+        let tail = [
+            "function ",
+            "class ",
+            "interface ",
+            "enum ",
+            "type ",
+            "const ",
+            "let ",
+        ]
+        .iter()
+        .find_map(|prefix| item.strip_prefix(prefix))?;
+        let name = tail
+            .trim_start()
+            .split(|c: char| c.is_whitespace() || matches!(c, '<' | '(' | ':' | '=' | '{'))
+            .next()?;
+        return identifier(name).then_some(name);
+    }
     let leading = line.split_once('(').map(|(left, _)| left).unwrap_or(line);
-    let name = if rust {
+    let name = if language == Language::Rust {
         let (_, tail) = line.split_once("fn ")?;
         if !line.starts_with("fn ") && !line.starts_with("pub") && !line.starts_with("async fn ") {
             return None;
@@ -199,7 +310,7 @@ async fn candidates(
 }
 
 impl Index {
-    fn parse(digest: String, text: &str, rust: bool, budget: usize) -> Option<Self> {
+    fn parse(digest: String, text: &str, language: Language, budget: usize) -> Option<Self> {
         let mut index = Self {
             digest,
             ..Self::default()
@@ -207,26 +318,13 @@ impl Index {
         for (i, line) in text.lines().enumerate() {
             let number = u32::try_from(i + 1).ok()?;
             let trimmed = line.trim_start();
-            if trimmed.starts_with("//") {
+            if language.comment(trimmed) {
                 continue;
             }
-            if let Some(name) = declaration(trimmed, rust) {
+            if let Some(name) = declaration(trimmed, language) {
                 index.declarations.push((name.to_owned(), number));
             }
-            let dependency = if rust {
-                let decl = trimmed
-                    .strip_prefix("pub ")
-                    .or_else(|| trimmed.strip_prefix("pub(crate) "))
-                    .unwrap_or(trimmed);
-                decl.starts_with("use ")
-                    || decl.starts_with("extern crate ")
-                    || decl.starts_with("mod ") && decl.contains(';')
-            } else {
-                ["import ", "export ", "part "]
-                    .iter()
-                    .any(|s| trimmed.starts_with(s))
-            };
-            if dependency {
+            if language.dependency(trimmed) {
                 index.imports.push(number);
             }
             for word in line
@@ -311,7 +409,7 @@ async fn inventory(
                 if name.starts_with('.')
                     || matches!(
                         name.as_str(),
-                        "target" | "build" | "node_modules" | "vendor"
+                        "target" | "build" | "node_modules" | "vendor" | "__pycache__" | "venv"
                     )
                 {
                     continue;
@@ -474,11 +572,8 @@ pub(super) async fn search(
 ) -> Result<(StudioSymbolIndex, MatchKind)> {
     let literals = quoted(question.as_deref().unwrap_or_default());
     let mut literal_hits = Vec::new();
-    let extension = match lang.as_str() {
-        "rust" => ".rs",
-        "dart" => ".dart",
-        _ => return Err(invalid()),
-    };
+    let language = Language::from_key(&lang)?;
+    let extension = language.extension();
     if !identifier(&symbol) || !source::search_path(&directory) {
         return Err(invalid());
     }
@@ -528,7 +623,7 @@ pub(super) async fn search(
             let Some(file) = Index::parse(
                 sha,
                 text.as_deref().ok_or_else(stale)?,
-                lang == "rust",
+                language,
                 MAX_WORDS - words,
             ) else {
                 result.matches.incomplete = true;
@@ -543,7 +638,7 @@ pub(super) async fn search(
                     break;
                 }
                 if literals.iter().any(|s| line.contains(*s))
-                    && !line.trim_start().starts_with("//")
+                    && !language.comment(line.trim_start())
                 {
                     let hit = location(&path, &item.digest, (i + 1) as u32, line);
                     if literals.iter().any(|s| hit.excerpt.contains(*s)) {
@@ -618,7 +713,7 @@ pub(super) async fn search(
             for (rank, hit) in result.matches.hits.iter().enumerate() {
                 if crate::host::project_schema::scope::editable(&hit.path) {
                     if kind != MatchKind::Exact {
-                        if let Some(name) = declaration(hit.excerpt.trim_start(), false) {
+                        if let Some(name) = declaration(hit.excerpt.trim_start(), Language::Dart) {
                             cache.dart_symbols.insert(name.to_owned());
                         }
                     } else {
@@ -631,8 +726,7 @@ pub(super) async fn search(
                 }
             }
         }
-        cache.roots.insert(lang.clone(), directory);
-        cache.languages.insert(lang, next);
+        cache.store(lang, directory, next);
         Ok((result, kind))
     })
     .await
@@ -835,10 +929,12 @@ pub(in crate::host) async fn files_for_git(
     .await?;
     let grant = linked(handle, project, scope).await?;
     let mut files = BTreeMap::new();
+    let mut bytes = 0;
     for (lang, root) in roots {
-        let ext = if lang == "rust" { ".rs" } else { ".dart" };
+        let ext = Language::from_key(&lang)?.extension();
         let list = inventory(&grant, root, ext).await?;
-        if list.incomplete {
+        bytes += list.bytes;
+        if list.incomplete || files.len() + list.files.len() > 4096 || bytes > 64 * 1024 * 1024 {
             return Err(failure("DESK_INDEX_PARTIAL"));
         }
         for (path, bytes) in list.files {
@@ -886,14 +982,14 @@ mod tests {
         assert!(similarity(&query, "widget_name").is_some());
         assert!(similarity(&query, "load_other").is_none());
         assert!(similarity(&query, "widgetNames").is_some());
-        assert!(declaration("return widgetName();", false).is_none());
-        assert!(declaration("let call = run();", true).is_none());
+        assert!(declaration("return widgetName();", Language::Dart).is_none());
+        assert!(declaration("let call = run();", Language::Rust).is_none());
         assert_eq!(
-            declaration("pub(crate) async fn run() {}", true),
+            declaration("pub(crate) async fn run() {}", Language::Rust),
             Some("run")
         );
         assert_eq!(
-            declaration("Future<List<Row>> listRows() {", false),
+            declaration("Future<List<Row>> listRows() {", Language::Dart),
             Some("listRows")
         );
     }
@@ -917,7 +1013,7 @@ mod tests {
         let rust = Index::parse(
             "r".into(),
             "pub use a::foo;\n// foo\nfn foo(){foo();food();}\nmod other;",
-            true,
+            Language::Rust,
             20,
         )
         .unwrap();
@@ -926,12 +1022,37 @@ mod tests {
         let dart = Index::parse(
             "d".into(),
             "import 'a.dart';\nexport 'b.dart';\nFuture<void> b() {}",
-            false,
+            Language::Dart,
             20,
         )
         .unwrap();
         assert_eq!(dart.imports, [1, 2]);
-        assert!(Index::parse("x".into(), "one two", true, 1).is_none());
+        assert!(Index::parse("x".into(), "one two", Language::Rust, 1).is_none());
+    }
+    #[test]
+    fn script_symbols_filter_comment_lines_and_separate_exports_from_dependencies() {
+        let py = Index::parse(
+            "p".into(),
+            "from .tax import rate\nimport math\n # net\nasync def net(x):\n  return rate(x)\n",
+            Language::Python,
+            20,
+        )
+        .unwrap();
+        assert_eq!(py.imports, [1, 2]);
+        assert_eq!(py.terms["net"], [4]);
+        assert_eq!(py.declarations, [("net".into(), 4)]);
+        let ts=Index::parse("s".into(),"import type { Cost } from './cost';\nexport { rate } from './tax';\nexport async function net(x: Cost) {return rate(x)}\n// net()\nexport const total = (x: Cost) => net(x);",Language::TypeScript,50).unwrap();
+        assert_eq!(ts.imports, [1, 2]);
+        assert_eq!(ts.terms["net"], [3, 5]);
+        assert_eq!(ts.declarations, [("net".into(), 3), ("total".into(), 5)]);
+        assert!(Language::from_key("js").is_err());
+        let mut cache = Cache::default();
+        for lang in ["rust", "python", "rust", "typescript"] {
+            cache.store(lang.into(), "src".into(), Entries::new());
+        }
+        assert_eq!(cache.languages.len(), 2);
+        assert!(!cache.languages.contains_key("python"));
+        assert_eq!(cache.roots.len(), 3);
     }
     #[test]
     fn cache_does_not_cross_project_or_grant() {

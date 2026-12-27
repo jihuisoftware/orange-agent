@@ -93,7 +93,7 @@ fn operate(
     let state = changes::State::open(root)?;
     let last = previous.take();
     let report = match req {
-        Request::CompareHead | Request::IndexedHead | Request::Assess { .. } => {
+        Request::CompareHead | Request::IndexedSourceHead | Request::Assess { .. } => {
             return Err("review must be read-only".into());
         }
         Request::FlutterSet {
@@ -288,7 +288,7 @@ fn respond(
     last: &mut Option<(String, String)>,
     coder: bool,
 ) -> Result<Reply<Report>> {
-    if req == Request::IndexedHead {
+    if req == Request::IndexedSourceHead {
         if owner().is_some() {
             return Err("not a goal action".into());
         }
@@ -366,7 +366,10 @@ fn run(root: &Path, lang: &str, coder: bool) -> Result<()> {
                 active.goal = request.goal;
             }
         });
-        let reading = matches!(request.request, Request::CompareHead | Request::IndexedHead);
+        let reading = matches!(
+            request.request,
+            Request::CompareHead | Request::IndexedSourceHead
+        );
         let answer = match respond(root, lang, request.request, &mut last, coder) {
             Ok(done) => done,
             Err(e) => {

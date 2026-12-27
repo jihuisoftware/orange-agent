@@ -294,7 +294,10 @@ pub(super) fn indexed(root: &Path, keys: &[String]) -> Result<(String, Vec<Optio
     for row in raw.split(|b| *b == 0).filter(|r| !r.is_empty()) {
         let split = row.iter().position(|b| *b == b'\t').ok_or("bad Git tree")?;
         let path = &row[split + 1..];
-        if !(path.ends_with(b".rs") || path.ends_with(b".dart")) {
+        if ![b".rs".as_slice(), b".dart", b".py", b".ts"]
+            .iter()
+            .any(|extension| path.ends_with(extension))
+        {
             continue;
         }
         let Some(&i) = wanted.get(digest(path).as_str()) else {
@@ -441,6 +444,38 @@ mod tests {
         assert_eq!(index, fs::read(root.join(".git/index"))?);
         git(root, &["checkout", "--detach", "-q", "HEAD"])?;
         assert_eq!(compare(root, "dart")?.patch, changed.patch);
+        Ok(())
+    }
+    #[test]
+    fn compare_four_index_languages_without_treating_script_files_as_additions() -> Result<()> {
+        let tmp = fixture()?;
+        let root = tmp.path();
+        let inputs = [
+            ("price.py", "def price(): return 7"),
+            ("total.ts", "export const total = 9;"),
+            ("lib/main.dart", "int value = 1;\n"),
+            ("tax.rs", "fn tax() {}"),
+        ];
+        for (file, text) in inputs {
+            fs::write(root.join(file), text)?;
+        }
+        git(root, &["add", "price.py", "total.ts", "tax.rs"])?;
+        git(root, &["commit", "-qm", "local index fixture"])?;
+        let index = fs::read(root.join(".git/index"))?;
+        fs::write(root.join("price.py"), "def price(): return 42")?;
+        let mut keys = inputs
+            .iter()
+            .map(|(path, _)| digest(path))
+            .collect::<Vec<_>>();
+        keys.push(digest("new.ts"));
+        let (_, versions) = indexed(root, &keys)?;
+        let mut expected = inputs
+            .iter()
+            .map(|(_, text)| Some(digest(text)))
+            .collect::<Vec<_>>();
+        expected.push(None);
+        assert_eq!(versions, expected);
+        assert_eq!(index, fs::read(root.join(".git/index"))?);
         Ok(())
     }
     #[test]

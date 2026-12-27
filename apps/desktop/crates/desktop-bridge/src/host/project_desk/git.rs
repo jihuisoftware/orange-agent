@@ -88,7 +88,7 @@ fn receive_index(
         return Err(lost());
     }
     wire.send(&Envelope {
-        request: Request::IndexedHead,
+        request: Request::IndexedSourceHead,
         goal: None,
     })
     .map_err(|_| lost())?;

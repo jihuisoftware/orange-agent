@@ -41,7 +41,7 @@ pub enum Request {
     },
     // Only hashes of paths from the authorized index. No project paths,
     // executable names, source text or external Git arguments.
-    IndexedHead,
+    IndexedSourceHead,
     Assess {
         fingerprint: String,
         request: String,

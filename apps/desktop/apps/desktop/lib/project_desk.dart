@@ -1633,9 +1633,9 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
         final code = e is BridgeError ? e.code : '';
         switch (code) {
           case 'DESK_INDEX_REQUIRED':
-            gitError = '请先在此项目的“搜索项目源码”中使用 Rust ↔ Dart 查找，再比较索引范围。';
+            gitError = '请先在“搜索项目源码”中选择语言查找符号，再比较索引范围。';
           case 'DESK_INDEX_PARTIAL':
-            gitError = '索引范围过大或包含不支持的文件，请缩小两个源码目录后重新查找。';
+            gitError = '索引范围过大或包含不支持的文件，请缩小范围后重新查找。';
           case 'DESK_GIT_LIMIT':
             gitError = '差异超过预览上限。请在本机 Git 工具中核对。';
           case 'DESK_GIT_UNAVAILABLE':
