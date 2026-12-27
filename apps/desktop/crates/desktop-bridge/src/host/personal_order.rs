@@ -540,6 +540,7 @@ async fn catalog(access: &Access) -> Result<MarketModelList> {
     if market.data.len() > 100
         || market.data.iter().any(|v| {
             !valid(&v.model_version)
+                || !selection::reviewed_model(v)
                 || !valid_digest(&v.model_sha256)
                 || v.repository.len() > 256
                 || v.repository.chars().any(char::is_control)

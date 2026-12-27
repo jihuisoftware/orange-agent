@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:orange_desktop/owned_model.dart' show LocalWeights;
 import 'package:orange_desktop/personal_identity.dart';
 import 'package:orange_desktop/personal_order_panel.dart';
 import 'package:orange_desktop/src/rust/api/account.dart';
@@ -439,13 +440,14 @@ class Orders implements RustLibApi {
   }) async => [
     OrderModel(
       networkEnabled: directory,
-      modelVersion: 'qwen-05b',
-      modelSha256: 'e' * 64,
-      repository: 'Qwen',
+      modelVersion: nine ? 'qwen35-9b-q4km-text-v1' : 'qwen-05b',
+      modelSha256: nine ? LocalWeights.nine : 'e' * 64,
+      repository: nine ? 'registry.ollama.ai/library/qwen3.5:9b' : 'Qwen',
       contextTokens: 4096,
     ),
   ];
   bool directory = false;
+  bool nine = false;
   bool free = false;
   String? requestedScope;
   List<String>? additional;
@@ -480,6 +482,10 @@ class Orders implements RustLibApi {
   }) async {
     expect(draft.consentToUpload, isFalse);
     expect(draft.selectionId, isNull);
+    if (nine) {
+      expect(draft.modelVersion, 'qwen35-9b-q4km-text-v1');
+      expect(draft.modelSha256, LocalWeights.nine);
+    }
     if (continuation) expect(draft.prompt, expectedPrompt);
     requestedScope = draft.networkScope;
     additional = draft.additionalRegions;
@@ -497,7 +503,7 @@ class Orders implements RustLibApi {
       inputPrice: free ? '0' : '2000',
       outputPrice: free ? '0' : '1500',
       outputLimit: '512',
-      feeBps: 2000,
+      feeBps: nine ? 500 : 2000,
       minimumHold: free ? '0' : '194',
     );
     if (requestedScope == 'public') return [entry('second')];
@@ -707,6 +713,7 @@ void main() {
     bool wrong = false,
     bool conflict = false,
     bool directory = false,
+    bool nine = false,
     bool fresh = false,
     bool previousPending = false,
     SharedTaskSource? source,
@@ -718,6 +725,7 @@ void main() {
       ..previousPending = previousPending
       ..fresh = fresh
       ..directory = directory
+      ..nine = nine
       ..wrongOrigin = wrong
       ..queued = queued
       ..completed = completed;
@@ -833,6 +841,24 @@ void main() {
     expect([api.probes, api.uploads, api.submits], [0, 0, 0]);
     await finish(t);
   });
+  testWidgets(
+    '9B market preview preserves the model pin without upload or spend',
+    (t) async {
+      final api = await start(
+        t,
+        directory: true,
+        nine: true,
+        source: SharedTaskSource.public,
+      );
+      await fill(t);
+      expect(find.textContaining('Qwen3.5 9B · 文本 · Q4_K_M'), findsWidgets);
+      expect(find.textContaining(LocalWeights.nine), findsWidgets);
+      expect(api.requestedScope, 'public');
+      expect((api.probes, api.uploads, api.submits), (1, 0, 0));
+      await finish(t);
+    },
+  );
+
   testWidgets('Codex shared model discovery never uploads or submits', (
     t,
   ) async {

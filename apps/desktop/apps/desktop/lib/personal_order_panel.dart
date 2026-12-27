@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'studio_routing.dart';
+import 'owned_model.dart' show LocalWeights;
 
 import 'personal_identity.dart';
 import 'personal_inference.dart';
@@ -24,6 +25,11 @@ import 'src/rust/api/personal_result.dart';
 import 'src/rust/api/personal_stream.dart';
 
 enum _Mode { order, answer, cancellation, stream }
+
+String _marketModelName(String version, String digest) =>
+    version == 'qwen35-9b-q4km-text-v1' && digest == LocalWeights.nine
+    ? 'Qwen3.5 9B · 文本 · Q4_K_M'
+    : version;
 
 class PersonalOrderPanel extends StatefulWidget {
   const PersonalOrderPanel({
@@ -2177,7 +2183,10 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         'model',
         '模型版本',
         _model,
-        {for (final m in _models) m: '${m.modelVersion} · ${m.repository}'},
+        {
+          for (final m in _models)
+            m: '${_marketModelName(m.modelVersion, m.modelSha256)} · ${m.repository}',
+        },
         (m) {
           _model = m;
           _codex = false;
@@ -2364,8 +2373,12 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     OrderQuote? q,
   ) => _block(q == null ? '第一步 · 确认上传询价' : '第二步 · 确认费用和下单', [
     Text(
-      '${d.modelVersion}  ·  ${_regions[q?.region ?? _choice?.region] ?? [d.region, ...?d.additionalRegions].map((r) => _regions[r]).join('、')}  ·  最多输出 ${d.outputLimit} 个 token',
+      '${_marketModelName(d.modelVersion, d.modelSha256)}  ·  ${_regions[q?.region ?? _choice?.region] ?? [d.region, ...?d.additionalRegions].map((r) => _regions[r]).join('、')}  ·  最多输出 ${d.outputLimit} 个 token',
     ),
+    if (d.modelSha256 == LocalWeights.nine)
+      SelectableText(
+        '市场版本 ${d.modelVersion} · 4096 上下文 · 仅文本，不上传图片\n权重 SHA-256 ${d.modelSha256}',
+      ),
     SelectableText('预算 ${d.budgetId}'),
     SelectableText(d.prompt, key: const ValueKey('order-exact-input')),
     if (q == null) ...[

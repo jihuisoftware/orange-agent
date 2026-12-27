@@ -22,7 +22,25 @@ fn unavailable() -> BridgeError {
     failure("ORDER_NO_CAPACITY")
 }
 
+// The public 9B model is not interchangeable with an owner's private 9B
+// pairing. The meter policy, exact layer and published manifest must match
+// both when browsing and when resolving a particular regional selection.
+pub(super) fn reviewed_model(model: &ReviewedTextModel) -> bool {
+    use orange_model_runtime::market_text as nine;
+    if model.model_version != nine::VERSION && model.model_sha256 != nine::SHA256 {
+        return true;
+    }
+    nine::matches(
+        &model.model_version,
+        &model.model_sha256,
+        model.context_tokens,
+    ) && model.repository == "registry.ollama.ai/library/qwen3.5:9b"
+        && model.revision == "85879493124988ce76ff36a6ac583504cc8d893727db6a0c4f9992a079e6ca49"
+        && model.license == "Apache-2.0"
+}
+
 pub(super) fn placement(d: &OrderDraft) -> Result<TextPlacement> {
+    use orange_model_runtime::market_text as nine;
     let max_amount =
         Money::try_from(d.ceiling.clone()).map_err(|_| failure("ORDER_INPUT_INVALID"))?;
     let p = TextPlacement {
@@ -41,6 +59,8 @@ pub(super) fn placement(d: &OrderDraft) -> Result<TextPlacement> {
         || !(1..=4096).contains(&d.output_limit)
         || !valid(&d.budget_id)
         || !valid_digest(&d.model_sha256)
+        || (d.model_version == nine::VERSION) != (d.model_sha256 == nine::SHA256)
+        || (d.model_version == nine::VERSION && d.output_limit >= nine::CONTEXT)
         || d.prompt.trim().is_empty()
         || d.prompt.len() > 65536
         || d.prompt.contains('\0')
@@ -277,6 +297,7 @@ fn matched(
     if !regions
         .iter()
         .eq(std::iter::once(&d.region).chain(d.additional_regions.iter().flatten()))
+        || !reviewed_model(&model)
         || model.model_version != d.model_version
         || model.model_sha256 != d.model_sha256
         || model.context_tokens <= d.output_limit
@@ -566,6 +587,35 @@ mod tests {
             consent_to_upload: true,
             selection_id: Some("chosen".into()),
         }
+    }
+    #[test]
+    fn personal_market_nine_never_accepts_a_different_profile_or_manifest() {
+        use orange_model_runtime::market_text as nine;
+        use orange_protocol::pricing::CatalogueModality;
+        let mut d = draft();
+        d.model_version = nine::VERSION.into();
+        assert!(placement(&d).is_err());
+        d.model_sha256 = nine::SHA256.into();
+        assert!(placement(&d).is_ok());
+        d.model_version = "orange-private-qwen35-9b".into();
+        assert!(placement(&d).is_err());
+        let mut model = ReviewedTextModel {
+            modality: CatalogueModality::Text,
+            model_version: nine::VERSION.into(),
+            model_sha256: nine::SHA256.into(),
+            repository: "registry.ollama.ai/library/qwen3.5:9b".into(),
+            revision: "85879493124988ce76ff36a6ac583504cc8d893727db6a0c4f9992a079e6ca49".into(),
+            license: "Apache-2.0".into(),
+            context_tokens: nine::CONTEXT,
+            max_request_bytes: 65536,
+            offers: Vec::new(),
+        };
+        assert!(reviewed_model(&model));
+        model.context_tokens = 8192;
+        assert!(!reviewed_model(&model));
+        model.context_tokens = nine::CONTEXT;
+        model.revision = "0".repeat(64);
+        assert!(!reviewed_model(&model));
     }
     #[test]
     fn outbound_guard_denies_paid_discovery_and_upload_before_spending() {
