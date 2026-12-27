@@ -5,6 +5,8 @@ import 'src/rust/api/personal_order.dart';
 
 import 'token_cost.dart';
 
+part 'network_routes.dart';
+
 bool freeOrder(OrderQuote q) =>
     q.maximum == '0' && q.inputPrice == '0' && q.outputPrice == '0';
 
@@ -98,14 +100,15 @@ class OfferComparison {
     int? fastest;
     var count = 0, measured = 0;
     for (final o in offers) {
-      if (input <= 0 ||
-          output <= 0 ||
-          input + output > contextTokens ||
-          output > (int.tryParse(o.outputLimit) ?? 0)) {
-        continue;
-      }
-      final price = estimateOrder(o, input, output);
-      if (price > ceiling || price > remaining) continue;
+      final price = _sampleCost(
+        o,
+        input,
+        output,
+        contextTokens,
+        ceiling,
+        remaining,
+      );
+      if (price == null) continue;
       count++;
       if (min == null || price < min) min = price;
       final ms = o.estimatedMs;
@@ -192,6 +195,12 @@ class OrderOffers extends StatefulWidget {
 
 class _Offers extends State<OrderOffers> {
   int sample = 128;
+  late NetworkPriority priority = switch (widget.draft.preference) {
+    'speed' => NetworkPriority.speed,
+    'balanced' when widget.draft.networkScope != 'public' =>
+      NetworkPriority.friend,
+    _ => NetworkPriority.cost,
+  };
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
@@ -305,6 +314,13 @@ class _Offers extends State<OrderOffers> {
               key: const ValueKey('offer-comparison'),
             ),
           ),
+        if (widget.draft.networkScope != null && sorted.length > 1)
+          _routeAdvice(
+            widget,
+            sample,
+            priority,
+            (value) => setState(() => priority = value),
+          ),
         for (final o in sorted)
           Card(
             color: widget.selected == o
@@ -318,9 +334,7 @@ class _Offers extends State<OrderOffers> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    o.source == null
-                        ? providerLabel(o)
-                        : '${providerLabel(o)} · ${const {"jp": "日本", "us": "美国", "hk": "中国香港", "cn": "中国内地"}[o.region]}',
+                    _location(o),
                     style: Theme.of(context).textTheme.titleSmall,
                   ),
                   Text(

@@ -987,6 +987,41 @@ void main() {
       await finish(t);
     },
   );
+  testWidgets(
+    '9B discovery compares approved offers without another probe or upload',
+    (t) async {
+      final api = await start(t, directory: true, nine: true)
+        ..multiple = true;
+      await tap(t, find.text('仅好友授权'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('好友授权与公共算力').last);
+      await t.pumpAndSettle();
+      await fill(t);
+      expect(api.requestedScope, 'both');
+      expect(t.widget<FilledButton>(key('upload')).onPressed, isNull);
+      await tap(t, find.byKey(const ValueKey('route-speed')));
+      expect(find.byKey(const ValueKey('route-unavailable')), findsOneWidget);
+      await tap(t, find.byKey(const ValueKey('route-friend')));
+      await tap(t, find.byKey(const ValueKey('order-sample')));
+      await t.pumpAndSettle();
+      await t.tap(find.text('1 tokens').last);
+      await t.pumpAndSettle();
+      await tap(t, find.byKey(const ValueKey('route-pick')));
+      await t.pumpAndSettle();
+      expect(find.textContaining('将按 好友授权 · 提供者 cccccccccc'), findsOneWidget);
+      expect(t.widget<FilledButton>(key('upload')).onPressed, isNotNull);
+      await tap(t, find.byKey(const ValueKey('route-free')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const ValueKey('route-unavailable')), findsOneWidget);
+      expect(
+        find.textContaining('仍选中 · 好友授权 · 提供者 cccccccccc · 日本 · 付费'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('将按 好友授权 · 提供者 cccccccccc'), findsOneWidget);
+      expect((api.probes, api.uploads, api.submits), (1, 0, 0));
+      await finish(t);
+    },
+  );
   testWidgets('recommended candidate still waits for both consents', (t) async {
     final api = await start(t, directory: true)
       ..multiple = true;

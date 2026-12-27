@@ -1499,24 +1499,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         codex: _codex,
       ).run(widget.handle);
       if (!_current(epoch)) return;
-      if (!_compatible() ||
-          offers.isEmpty ||
-          offers.any(
-            (o) =>
-                !withinScope(o, draft.networkScope) ||
-                o.modelVersion != draft.modelVersion ||
-                (o.region != draft.region &&
-                    !(draft.additionalRegions?.contains(o.region) ?? false)),
-          ) ||
-          offers.map((o) => o.selectionId).toSet().length != offers.length ||
-          offers
-                  .map(
-                    (o) =>
-                        draft.networkScope == null ? o.priceVersion : o.nodeId,
-                  )
-                  .toSet()
-                  .length !=
-              offers.length) {
+      if (!_compatible() || !validOfferSnapshot(offers, draft)) {
         setState(() => _reset(message: '无法核实设备与报价，请重新登录。'));
         return;
       }
@@ -2384,12 +2367,26 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     if (q == null) ...[
       if (_offers.isNotEmpty)
         OrderOffers(
+          key: ObjectKey(d),
           rows: _offers,
           selected: _choice,
           draft: d,
           remaining: BigInt.parse(_budget!.remaining),
           contextTokens: _model!.contextTokens,
-          onChoose: _busy ? null : (v) => setState(() => _choice = v),
+          onChoose: _busy
+              ? null
+              : (v) {
+                  if (_busy ||
+                      !identical(d, _draft) ||
+                      _quote != null ||
+                      !_compatible() ||
+                      !_draftIsCurrent() ||
+                      !_offers.any((o) => identical(o, v)) ||
+                      !_fits(d, v)) {
+                    return;
+                  }
+                  setState(() => _choice = v);
+                },
           onReduce: (offer, output) =>
               unawaited(_reduceOutput(d, offer, output)),
         ),
