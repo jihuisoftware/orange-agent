@@ -16,6 +16,8 @@ class TextGoal extends ChangeNotifier {
   GoalCheckpoint? _record;
   String? get savedId => _record?.id;
   GoalOrigin? get origin => _record?.origin;
+  GoalCheckpoint? get acceptedCheckpoint =>
+      phase == GoalPhase.accepted && _record?.accepted == true ? _record : null;
   String? get savedRevision => _record?.revision;
   GoalCheckpoint? get planningSource =>
       phase == GoalPhase.review && !syncing ? _record : null;

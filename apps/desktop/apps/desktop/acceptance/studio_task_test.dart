@@ -193,6 +193,17 @@ void main() {
       );
       expect(input('studio-input'), goal.objective);
       expect(workbench.currentState!.c.room!.turns, isEmpty);
+      await tap('studio-linked-goal');
+      await wait(
+        () => key('goal-proposal').evaluate().isNotEmpty,
+        'in-chat progress',
+      );
+      expect(input('goal-proposal'), TaskIntent.writing.outline.join('\n'));
+      await tap('goal-back-studio');
+      await wait(
+        () => key('studio-input').evaluate().isNotEmpty,
+        'return after progress',
+      );
       await tap('studio-preview-task');
       await tap('task-open-linked');
       await wait(

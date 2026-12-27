@@ -4,6 +4,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 
 import 'src/rust/api/collaboration.dart';
+import 'src/rust/api/goals.dart' show GoalCheckpoint;
 
 enum FinalExport {
   saved,
@@ -32,6 +33,58 @@ enum FinalExport {
     required Future<Mission> Function() reload,
   }) async {
     final text = _finalText(shown);
+    return _saveText(
+      text: text,
+      extension: extension,
+      current: current,
+      verified: () async {
+        final stored = await reload();
+        return stored.id == shown.id &&
+            stored.revision == shown.revision &&
+            stored.resolution?.digest == shown.resolution?.digest &&
+            _finalText(stored) == text;
+      },
+    );
+  }
+
+  static String? _acceptedGoal(GoalCheckpoint g) {
+    if (!g.accepted ||
+        g.pending != null ||
+        g.steps.isEmpty ||
+        g.outputs.length != g.steps.length ||
+        !g.outputs.last.contains(g.criterion)) {
+      return null;
+    }
+    return g.outputs.last;
+  }
+
+  static Future<FinalExport> saveGoal({
+    required GoalCheckpoint shown,
+    required String extension,
+    required bool Function() current,
+    required Future<GoalCheckpoint> Function() reload,
+  }) {
+    final text = _acceptedGoal(shown);
+    return _saveText(
+      text: text,
+      extension: extension,
+      current: current,
+      verified: () async {
+        final stored = await reload();
+        return stored.id == shown.id &&
+            stored.revision == shown.revision &&
+            stored.origin == shown.origin &&
+            _acceptedGoal(stored) == text;
+      },
+    );
+  }
+
+  static Future<FinalExport> _saveText({
+    required String? text,
+    required String extension,
+    required bool Function() current,
+    required Future<bool> Function() verified,
+  }) async {
     if (!formats.contains(extension) || text == null || !current()) {
       return stale;
     }
@@ -43,16 +96,6 @@ enum FinalExport {
         ).hasMatch(text)) {
       throw const FormatException('定稿为空、超过 16 KiB 或含不可安全显示的字符，请重新核对。');
     }
-    Future<bool> verified() async {
-      if (!current()) return false;
-      final stored = await reload();
-      return current() &&
-          stored.id == shown.id &&
-          stored.revision == shown.revision &&
-          stored.resolution?.digest == shown.resolution?.digest &&
-          _finalText(stored) == text;
-    }
-
     if (!await verified() || !current()) return stale;
     final token = await _channel.invokeMethod<String>(
       'chooseMissionDestination',
@@ -61,7 +104,7 @@ enum FinalExport {
     if (token == null) return cancelled;
     var submitted = false;
     try {
-      if (!await verified() || !current()) return stale;
+      if (!current() || !await verified() || !current()) return stale;
       submitted = true;
       final ok = await _channel.invokeMethod<bool>('savePersonalAttachment', {
         'token': token,

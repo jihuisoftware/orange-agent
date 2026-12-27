@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 
 import 'personal_navigation.dart';
 import 'personal_task.dart';
@@ -13,8 +14,10 @@ import 'goal_journal.dart';
 import 'goal_device_picker.dart';
 import 'goal_device_planner.dart';
 import 'mission_driver.dart';
+import 'mission_export.dart';
 import 'mission_panel.dart';
 import 'src/rust/api/goals.dart' show GoalSummary, GoalOrigin;
+import 'src/rust/api/host.dart' show BridgeError;
 
 class TextGoalPanel extends StatelessWidget {
   const TextGoalPanel({
@@ -59,7 +62,7 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
   bool opened = false, fromStudio = false, edited = false;
   String? studioInput;
   GoalOrigin? source;
-  bool returning = false;
+  bool returning = false, delivering = false;
   TextGoalSession? get session {
     final s = widget.panel.session;
     final handle = widget.panel.gateway.handle;
@@ -435,6 +438,7 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
   void clear() {
     studioInput = null;
     source = null;
+    delivering = false;
     closeTransfer();
     hideList();
     collaborating = false;
@@ -454,8 +458,80 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
     if (state != AppLifecycleState.resumed) setState(clear);
   }
 
+  Future<void> deliver({String? extension}) async {
+    if (delivering ||
+        returning ||
+        goal.phase != GoalPhase.accepted ||
+        !goal.verified) {
+      return;
+    }
+    final accepted = goal.acceptedCheckpoint;
+    final journal = widget.panel.journal;
+    final finalText = goal.outputs.last;
+    final ticket = epoch;
+    bool current() =>
+        mounted &&
+        ticket == epoch &&
+        goal.phase == GoalPhase.accepted &&
+        identical(goal.acceptedCheckpoint, accepted);
+    setState(() => delivering = true);
+    String? notice;
+    var stale = false;
+    try {
+      if (extension != null) {
+        if (accepted == null || journal == null) return;
+        final outcome = await FinalExport.saveGoal(
+          shown: accepted,
+          extension: extension,
+          current: current,
+          reload: () => journal.selected(accepted.id, accepted.revision),
+        );
+        stale = outcome == FinalExport.stale;
+        notice = switch (outcome) {
+          FinalExport.saved => '已保存 ${extension.toUpperCase()} 定稿。',
+          FinalExport.cancelled => null,
+          FinalExport.stale => '定稿已变化或不可用，未保存。',
+          FinalExport.unknown => '保存结果未确认，请检查选定位置。不会自动重试。',
+        };
+      } else {
+        if (accepted != null) {
+          final fresh = await journal!.selected(accepted.id, accepted.revision);
+          stale =
+              !fresh.accepted ||
+              fresh.origin != accepted.origin ||
+              fresh.outputs.isEmpty ||
+              fresh.outputs.last != finalText;
+        }
+        if (!current()) return;
+        if (stale) {
+          notice = '定稿已变化，未复制。';
+        } else if (widget.panel.toWorkspaceDraft?.call(finalText) != true) {
+          notice = '任务页已有草稿或正在执行，请先处理原任务。';
+        }
+      }
+    } on FormatException catch (e) {
+      notice = e.message;
+    } on BridgeError {
+      stale = true;
+      notice = '无法确认原目标或项目权限，已停止交付。';
+    } catch (_) {
+      notice = '无法确认操作结果，请核对原记录。不会自动重试。';
+    } finally {
+      if (mounted && current()) {
+        setState(() {
+          delivering = false;
+          if (stale) clear();
+        });
+        if (notice != null) {
+          ScaffoldMessenger.maybeOf(context)
+              ?.showSnackBar(SnackBar(content: Text(notice)));
+        }
+      }
+    }
+  }
+
   Future<void> returnToStudio() async {
-    if (returning || goal.busy || goal.syncing) return;
+    if (returning || delivering || goal.busy || goal.syncing) return;
     final origin = goal.origin ?? (opened ? null : source);
     final reveal = widget.panel.revealOrigin;
     if (origin != null && reveal != null) {
@@ -521,7 +597,8 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
                   if (fromStudio || goal.origin != null)
                     TextButton.icon(
                       key: const ValueKey('goal-back-studio'),
-                      onPressed: goal.syncing || goal.busy || returning
+                      onPressed:
+                          goal.syncing || goal.busy || returning || delivering
                           ? null
                           : returnToStudio,
                       icon: const Icon(Icons.arrow_back),
@@ -789,18 +866,31 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
               ],
               if (phase == GoalPhase.accepted) ...[
                 const Text('已确认完成'),
+                if (defaultTargetPlatform == TargetPlatform.macOS &&
+                    goal.acceptedCheckpoint != null) ...[
+                  const Text('导出定稿只保存最后一步的正文，不附带计划和中间结果。'),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      for (final ext in FinalExport.formats)
+                        OutlinedButton.icon(
+                          key: ValueKey('goal-export-$ext'),
+                          onPressed: delivering || returning
+                              ? null
+                              : () => deliver(extension: ext),
+                          icon: const Icon(
+                            Icons.file_download_outlined,
+                            size: 16,
+                          ),
+                          label: Text(ext.toUpperCase()),
+                        ),
+                    ],
+                  ),
+                ],
                 if (widget.panel.toWorkspaceDraft != null) ...[
                   const Text('只将最终文本复制到空白任务草稿。不会启动任务、读取文件或继承工作区权限。'),
                   OutlinedButton.icon(
-                    onPressed: () {
-                      if (!widget.panel.toWorkspaceDraft!(outputs.last)) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('任务页已有草稿或正在执行，请先处理原任务。'),
-                          ),
-                        );
-                      }
-                    },
+                    onPressed: delivering || returning ? null : () => deliver(),
                     icon: const Icon(Icons.drive_file_move_outline),
                     label: const Text('复制为本机任务草稿'),
                   ),
@@ -808,7 +898,7 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
               ],
               if (!goal.busy && !goal.syncing && phase != GoalPhase.draft)
                 TextButton(
-                  onPressed: backToDraft,
+                  onPressed: delivering || returning ? null : backToDraft,
                   child: Text(goal.savedId != null ? '返回新建页' : '清空并新建目标'),
                 ),
             ],

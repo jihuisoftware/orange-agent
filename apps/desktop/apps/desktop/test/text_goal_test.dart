@@ -1,9 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/chat_gateway.dart';
 import 'package:orange_desktop/goal_journal.dart';
+import 'package:orange_desktop/mission_export.dart';
 import 'package:orange_desktop/src/rust/api/goals.dart' show GoalCheckpoint;
 import 'package:orange_desktop/src/rust/api/host.dart';
 import 'package:orange_desktop/text_goal.dart';
@@ -62,6 +65,68 @@ class ReceiptJournal extends GoalJournal {
 }
 
 void main() {
+  testWidgets(
+    'only the accepted final step can leave a current goal and an expired destination is discarded',
+    (t) async {
+      GoalCheckpoint item({bool accepted = true, String text = 'final'}) =>
+          GoalCheckpoint(
+            id: 'g',
+            revision: 'shown',
+            objective: 'private',
+            criterion: '',
+            proposal: 'steps',
+            steps: const ['write', 'review'],
+            outputs: ['draft', text],
+            accepted: accepted,
+          );
+      final calls = <String>[];
+      var revoke = false;
+      const channel = MethodChannel('orange_agent/platform');
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        calls.add(call.method);
+        if (call.method == 'chooseMissionDestination') return 'selected';
+        expect((call.arguments as Map)['token'], 'selected');
+        if (call.method == 'savePersonalAttachment') {
+          expect(
+            utf8.decode((call.arguments as Map)['content'] as Uint8List),
+            'final',
+          );
+          return true;
+        }
+        expect(call.method, 'discardPersonalAttachmentDestination');
+        return null;
+      });
+      addTearDown(
+        () => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        ),
+      );
+      Future<FinalExport> save(GoalCheckpoint g) {
+        var reads = 0;
+        return FinalExport.saveGoal(
+          shown: g,
+          extension: 'docx',
+          current: () => true,
+          reload: () async => ++reads > 1 && revoke ? item(accepted: false) : g,
+        );
+      }
+
+      expect(await save(item(accepted: false)), FinalExport.stale);
+      expect(calls, isEmpty);
+      expect(await save(item()), FinalExport.saved);
+      revoke = true;
+      expect(await save(item()), FinalExport.stale);
+      expect(calls, [
+        'chooseMissionDestination',
+        'savePersonalAttachment',
+        'chooseMissionDestination',
+        'discardPersonalAttachmentDestination',
+      ]);
+    },
+  );
   test('an unresolved step reads its own receipt without allocating a second request', () async {
     final journal = ReceiptJournal();
     final api = TestGateway();

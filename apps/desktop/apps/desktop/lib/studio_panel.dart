@@ -19,6 +19,7 @@ import 'src/rust/api/owned_node.dart';
 import 'model_controller.dart';
 import 'agent_controller.dart';
 import 'studio_activity.dart';
+import 'studio_goal_strip.dart';
 import 'studio_lookup.dart';
 import 'text_goal_session.dart';
 import 'mission_driver.dart';
@@ -2343,6 +2344,30 @@ class StudioPanelState extends State<StudioPanel> {
           ),
         ),
         const Divider(height: 1),
+        if (!activity &&
+            !c.hidden &&
+            !locked &&
+            !c.sending &&
+            h != null &&
+            !h.archived &&
+            c.project != null &&
+            widget.goalSession != null &&
+            PersonalNavigation.current(context) == PersonalSection.studio)
+          StudioGoalStrip(
+            key: ValueKey((
+              c.handle,
+              c.projectId,
+              c.project!.revision,
+              h.id,
+              h.revision,
+              widget.goalSession,
+            )),
+            host: c.handle,
+            project: c.project!,
+            head: h,
+            session: widget.goalSession!,
+            enabled: !c.busy && !_dispatching && !_pickingFolder,
+          ),
         if (!activity && linked != null && !locked && widget.agent != null)
           ListenableBuilder(
             listenable: widget.agent!,
