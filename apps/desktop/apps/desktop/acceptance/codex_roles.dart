@@ -130,7 +130,7 @@ class RoleFixture {
     current = (await studioProjects(handle: handle))
         .singleWhere((v) => v.id == project);
     Future<mem.GoalMemoryTarget> card(bool all) async =>
-        (await mem.listGoalMemoryCardsV2(
+        (await mem.listGoalMemoryCardsV3(
           handle: handle,
           projectId: project,
           projectRevision: current.revision,
@@ -146,7 +146,7 @@ class RoleFixture {
         objective: objective,
         criterion: 'Dart',
       );
-      await mem.bindGoalMemoryV2(
+      await mem.bindGoalMemoryV3(
         handle: handle,
         target: await card(true),
         selection: memory.selection!,

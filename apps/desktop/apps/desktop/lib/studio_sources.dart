@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'chat_gateway.dart';
 import 'chat_reference.dart';
 import 'goal_memory_panel.dart';
+import 'memory_purpose.dart';
 import 'project_finder.dart';
 import 'project_recall.dart';
 import 'src/rust/api/memory.dart' show MemorySelection;
@@ -323,6 +324,7 @@ class _StudioSourcesState extends State<StudioSources>
     if (!live(n)) return;
     setState(() {
       loading = false;
+      notice = null;
       for (final source in additions) {
         final ref = source.ref;
         final previous = items.indexWhere(
@@ -337,10 +339,15 @@ class _StudioSourcesState extends State<StudioSources>
         } else {
           items[previous] = source;
         }
-        selected.add(previous < 0 ? items.length - 1 : previous);
+        if (chooseMemorySource(
+          selected,
+          previous < 0 ? items.length - 1 : previous,
+          (index) => items[index].ref.memoryPurpose,
+        )) {
+          notice = '本次摘要已改用刚选择的同类偏好。';
+        }
       }
       if (focusSelection) selectedOnly = true;
-      notice = null;
       answer = null;
     });
     watch(n);
@@ -539,14 +546,20 @@ class _StudioSourcesState extends State<StudioSources>
                         onChanged: busy
                             ? null
                             : (on) => setState(() {
+                                notice = null;
                                 if (on == true) {
-                                  selected.add(i);
+                                  if (chooseMemorySource(
+                                    selected,
+                                    i,
+                                    (index) => items[index].ref.memoryPurpose,
+                                  )) {
+                                    notice = '本次摘要已改用刚选择的同类偏好。';
+                                  }
                                 } else {
                                   selected.remove(i);
                                   if (selected.isEmpty) selectedOnly = false;
                                 }
                                 answer = null;
-                                notice = null;
                               }),
                       ),
                       Padding(

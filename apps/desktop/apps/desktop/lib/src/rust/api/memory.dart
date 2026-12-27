@@ -321,19 +321,19 @@ Future<RemovalReview> approveRemoval({
   digest: digest,
 );
 
-Future<List<GoalMemoryCard>> listGoalMemoryCardsV2({
+Future<List<GoalMemoryCard>> listGoalMemoryCardsV3({
   required String handle,
   required String projectId,
   required String projectRevision,
   required bool includeUnbound,
-}) => RustLib.instance.api.crateApiMemoryListGoalMemoryCardsV2(
+}) => RustLib.instance.api.crateApiMemoryListGoalMemoryCardsV3(
   handle: handle,
   projectId: projectId,
   projectRevision: projectRevision,
   includeUnbound: includeUnbound,
 );
 
-Future<String> bindGoalMemoryV2({
+Future<String> bindGoalMemoryV3({
   required String handle,
   required GoalMemoryTarget target,
   required MemorySelection selection,
@@ -341,7 +341,8 @@ Future<String> bindGoalMemoryV2({
   required bool confirmed,
   bool? pinned,
   String? expiresUnix,
-}) => RustLib.instance.api.crateApiMemoryBindGoalMemoryV2(
+  String? purpose,
+}) => RustLib.instance.api.crateApiMemoryBindGoalMemoryV3(
   handle: handle,
   target: target,
   selection: selection,
@@ -349,6 +350,7 @@ Future<String> bindGoalMemoryV2({
   confirmed: confirmed,
   pinned: pinned,
   expiresUnix: expiresUnix,
+  purpose: purpose,
 );
 
 Future<MemoryExcerpt> readGoalMemory({
@@ -371,10 +373,10 @@ Future<void> unlinkGoalMemory({
   confirmed: confirmed,
 );
 
-Future<List<ProjectRecallHit>> recallProjectMemories({
+Future<List<ProjectRecallHit>> recallProjectMemoriesV2({
   required String handle,
   required ProjectRecallQuery query,
-}) => RustLib.instance.api.crateApiMemoryRecallProjectMemories(
+}) => RustLib.instance.api.crateApiMemoryRecallProjectMemoriesV2(
   handle: handle,
   query: query,
 );
@@ -398,6 +400,8 @@ Future<TextReceipt> askCodexWithRecall({
 );
 
 class GoalMemoryCard {
+  /// User-selected project binding type, never inferred from private text.
+  final String? purpose;
   final GoalMemoryTarget target;
   final String title;
   final int finished;
@@ -410,6 +414,7 @@ class GoalMemoryCard {
   final bool changed;
 
   const GoalMemoryCard({
+    this.purpose,
     required this.target,
     required this.title,
     required this.finished,
@@ -424,6 +429,7 @@ class GoalMemoryCard {
 
   @override
   int get hashCode =>
+      purpose.hashCode ^
       target.hashCode ^
       title.hashCode ^
       finished.hashCode ^
@@ -440,6 +446,7 @@ class GoalMemoryCard {
       identical(this, other) ||
       other is GoalMemoryCard &&
           runtimeType == other.runtimeType &&
+          purpose == other.purpose &&
           target == other.target &&
           title == other.title &&
           finished == other.finished &&
@@ -1016,6 +1023,10 @@ class OwnerEntry {
 }
 
 class ProjectRecallHit {
+  final String? purpose;
+
+  /// Other distinct, live alternatives. Counts include those outside the display budget.
+  final int? alternatives;
   final GoalMemoryTarget target;
   final String goalTitle;
   final MemoryExcerpt excerpt;
@@ -1024,6 +1035,8 @@ class ProjectRecallHit {
   final String receipt;
 
   const ProjectRecallHit({
+    this.purpose,
+    this.alternatives,
     required this.target,
     required this.goalTitle,
     required this.excerpt,
@@ -1034,6 +1047,8 @@ class ProjectRecallHit {
 
   @override
   int get hashCode =>
+      purpose.hashCode ^
+      alternatives.hashCode ^
       target.hashCode ^
       goalTitle.hashCode ^
       excerpt.hashCode ^
@@ -1046,6 +1061,8 @@ class ProjectRecallHit {
       identical(this, other) ||
       other is ProjectRecallHit &&
           runtimeType == other.runtimeType &&
+          purpose == other.purpose &&
+          alternatives == other.alternatives &&
           target == other.target &&
           goalTitle == other.goalTitle &&
           excerpt == other.excerpt &&

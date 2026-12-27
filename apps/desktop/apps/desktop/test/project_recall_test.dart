@@ -12,12 +12,13 @@ import 'chat_gateway_test.dart' show Fixture;
 
 class _Store implements RustLibApi {
   bool revoked = false;
+  bool competing = false;
   int reads = 0;
   late final reply = Completer<TextReceipt>();
   final turns = <List<String>>[];
 
   @override
-  Future<List<ProjectRecallHit>> crateApiMemoryRecallProjectMemories({
+  Future<List<ProjectRecallHit>> crateApiMemoryRecallProjectMemoriesV2({
     required String handle,
     required ProjectRecallQuery query,
   }) async {
@@ -29,6 +30,8 @@ class _Store implements RustLibApi {
     return [
       for (final n in [1, 2])
         ProjectRecallHit(
+          purpose: competing ? 'language' : null,
+          alternatives: competing ? 1 : null,
           target: GoalMemoryTarget(
             projectId: project.id,
             projectRevision: project.revision,
@@ -141,6 +144,31 @@ void main() {
     expect(gateway.sent, 0);
     await t.pumpWidget(const SizedBox());
   });
+  testWidgets(
+    'competing preferences start unselected and only the chosen one is used',
+    (t) async {
+      store.competing = true;
+      await open(t);
+      final rows = find.byType(CheckboxListTile);
+      List<bool?> values() =>
+          t.widgetList<CheckboxListTile>(rows).map((c) => c.value).toList();
+      expect(values(), [false, false]);
+      expect(find.textContaining('同类偏好有不同内容'), findsOneWidget);
+      for (final row in [rows.first, rows.last]) {
+        await t.ensureVisible(row);
+        await t.pumpAndSettle();
+        await t.tap(row);
+        await t.pump();
+      }
+      expect(values(), [false, true]);
+      await t.tap(find.byKey(const ValueKey('recall-ask')));
+      await t.pump();
+      expect(store.turns, [
+        ['周报-2'],
+      ]);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
   testWidgets('editing and losing focus clear previews and pending lookups', (
     t,
   ) async {

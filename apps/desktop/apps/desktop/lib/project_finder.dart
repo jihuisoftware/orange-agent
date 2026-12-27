@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
 import 'chat_reference.dart';
+import 'memory_purpose.dart';
 import 'src/rust/api/host.dart' show HostWorkspaceRef;
 import 'src/rust/api/knowledge.dart';
 import 'src/rust/api/memory.dart';
@@ -140,7 +141,7 @@ class _Search {
       selection: selected,
       question: text,
     );
-    final hits = await recallProjectMemories(handle: handle, query: query);
+    final hits = await recallProjectMemoriesV2(handle: handle, query: query);
     if (!scopeCurrent ||
         hits.length > 5 ||
         hits.map((h) => h.receipt).toSet().length != hits.length ||
@@ -153,7 +154,7 @@ class _Search {
       bool valid() =>
           owner.current() && _sameMemory(selected, owner.memoryAccess?.call());
       if (!valid()) return false;
-      final fresh = await recallProjectMemories(handle: handle, query: query);
+      final fresh = await recallProjectMemoriesV2(handle: handle, query: query);
       return valid() &&
           listEquals(receipts, fresh.map((h) => h.receipt).toList());
     }
@@ -168,10 +169,11 @@ class _Search {
       }
       return SourceItem(
         ChatReference(
-          '${hit.pinned ? "置顶 · " : ""}${hit.goalTitle} · 记忆 v${hit.excerpt.version}${hit.clipped ? " · 摘录" : ""}',
+          '${hit.pinned ? "置顶 · " : ""}${hit.goalTitle} · ${memoryLabel(hit.purpose)} v${hit.excerpt.version}${hit.clipped ? " · 摘录" : ""}${(hit.alternatives ?? 0) > 0 ? " · 同类偏好单选" : ""}',
           hit.excerpt.text,
           validMemories,
           binding: link.binding,
+          memoryPurpose: hit.purpose,
           excerpt: hit.excerpt,
         ),
       );
@@ -521,7 +523,11 @@ class _FinderState extends State<ProjectFinder> with WidgetsBindingObserver {
                         ? null
                         : (on) => setState(() {
                             if (on == true) {
-                              selected.add(row);
+                              chooseMemorySource(
+                                selected,
+                                row,
+                                (item) => item.ref.memoryPurpose,
+                              );
                             } else {
                               selected.remove(row);
                             }

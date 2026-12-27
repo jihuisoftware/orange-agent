@@ -1,6 +1,7 @@
 //! One explicit personal memory excerpt per saved text goal. The association
 //! is project-local. A new session must supply fresh memory/source grants.
 use super::*;
+mod purpose;
 pub(crate) mod recall;
 use crate::host::runs::now;
 use api::{
@@ -36,7 +37,10 @@ fn database(host: &Host) -> Result<Connection> {
         CREATE TABLE IF NOT EXISTS studio_goal_preferences_v1(
         goal TEXT PRIMARY KEY REFERENCES studio_goal_memory_v1(goal) ON DELETE CASCADE,
         pinned INTEGER NOT NULL CHECK(pinned IN (0,1)),
-        confirmed INTEGER NOT NULL, expires INTEGER CHECK(expires>confirmed)) WITHOUT ROWID;").map_err(storage)?;
+        confirmed INTEGER NOT NULL, expires INTEGER CHECK(expires>confirmed)) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS studio_memory_purpose_v1(
+          goal TEXT PRIMARY KEY REFERENCES studio_goal_memory_v1(goal) ON DELETE CASCADE,
+          purpose TEXT NOT NULL) WITHOUT ROWID;").map_err(storage)?;
     Ok(db)
 }
 
@@ -89,6 +93,7 @@ fn intent(goal: &crate::api::goals::GoalCheckpoint) -> Result<String> {
 }
 
 struct Link {
+    purpose: Option<String>,
     id: String,
     intent: String,
     scope: String,
@@ -114,8 +119,9 @@ fn ensure_live(expires: Option<i64>) -> Result<()> {
 fn lookup(c: &Connection, t: &Target) -> Result<Option<Link>> {
     c.query_row(
         "SELECT binding,intent,scope,scope_revision,entry,version,start,size,digest,
-            coalesce(p.pinned,0),p.expires FROM studio_goal_memory_v1 m
-            LEFT JOIN studio_goal_preferences_v1 p USING(goal) WHERE m.project=? AND m.goal=?",
+            coalesce(p.pinned,0),p.expires,k.purpose FROM studio_goal_memory_v1 m
+            LEFT JOIN studio_goal_preferences_v1 p USING(goal)
+            LEFT JOIN studio_memory_purpose_v1 k USING(goal) WHERE m.project=? AND m.goal=?",
         params![t.project_id, t.goal_id],
         |r| {
             Ok(Link {
@@ -130,11 +136,21 @@ fn lookup(c: &Connection, t: &Target) -> Result<Option<Link>> {
                 digest: r.get(8)?,
                 pinned: r.get(9)?,
                 expires: r.get(10)?,
+                purpose: r.get(11)?,
             })
         },
     )
     .optional()
     .map_err(storage)
+    .and_then(|link| {
+        if link
+            .as_ref()
+            .is_some_and(|l| !purpose::valid(l.purpose.as_deref()))
+        {
+            return Err(stale());
+        }
+        Ok(link)
+    })
 }
 fn target(
     host: &Host,
@@ -226,7 +242,7 @@ pub(crate) async fn cards(
             let link=lookup(&c,&t)?;
             let current=intent(&goal)?;
             t.binding=link.as_ref().map(|v|v.id.clone());
-            out.push(Card{target:t,title:goal.objective.chars().take(48).collect(),finished:goal.outputs.len() as u32,total:goal.steps.len() as u32,
+            out.push(Card{target:t,purpose:link.as_ref().and_then(|l|l.purpose.clone()),title:goal.objective.chars().take(48).collect(),finished:goal.outputs.len() as u32,total:goal.steps.len() as u32,
                 uncertain:goal.pending.is_some(),changed:link.as_ref().is_some_and(|l|l.intent!=current),
                 pinned:link.as_ref().is_some_and(|l|l.pinned),
                 expires_unix:link.as_ref().and_then(|l|l.expires).map(|v|v.to_string()),
@@ -246,11 +262,16 @@ pub(crate) async fn bind(
     confirmed: bool,
     pinned: bool,
     expires_unix: Option<String>,
+    purpose: Option<String>,
 ) -> Result<String> {
     let expires = expires_unix
         .map(|s| s.parse::<i64>().map_err(|_| stale()))
         .transpose()?;
-    if !confirmed || e.text.trim().is_empty() || e.text.len() > MAX_BYTES {
+    if !confirmed
+        || !purpose::valid(purpose.as_deref())
+        || e.text.trim().is_empty()
+        || e.text.len() > MAX_BYTES
+    {
         return Err(failure("INVALID_MEMORY_REQUEST"));
     }
     let delivery = crate::actor::memory::capture(&handle, &s)?;
@@ -261,14 +282,14 @@ pub(crate) async fn bind(
         let (grant,intent,prior)=target(host,&c,&t)?;
         let at=now()?;
         if expires.is_some_and(|v|v <= at || v > at + 366*86400){ return Err(stale()); }
-        let l=Link{pinned,expires,id:Uuid::new_v4().to_string(),intent,scope:s.scope_id.clone(),
+        let l=Link{purpose,pinned,expires,id:Uuid::new_v4().to_string(),intent,scope:s.scope_id.clone(),
             scope_revision:host.journal.memory_scope(LOCAL_OWNER,&s.scope_id).map_err(|_|denied())?.revision,
             entry:e.entry_id,version:e.version,start:e.start_byte,size:e.text.len() as u32,digest:hash(&e.text)};
         excerpt(host,rt,&s,&l)?;
         delivery.check()?;
         live(&grant)?;
         if let Some(old)=&prior{
-            if old.intent==l.intent && old.scope==l.scope && old.scope_revision==l.scope_revision && old.entry==l.entry
+            if old.purpose==l.purpose && old.intent==l.intent && old.scope==l.scope && old.scope_revision==l.scope_revision && old.entry==l.entry
                 && old.version==l.version && old.start==l.start && old.size==l.size && old.digest==l.digest && old.pinned==pinned && old.expires==expires{
                 return Ok(old.id.clone());
             }
@@ -285,6 +306,12 @@ pub(crate) async fn bind(
           VALUES(?,?,?,?) ON CONFLICT(goal) DO UPDATE SET pinned=excluded.pinned,
           confirmed=excluded.confirmed,expires=excluded.expires",
           params![t.goal_id,pinned,at,expires]).map_err(storage)?;
+        if let Some(kind)=&l.purpose{
+            c.execute("INSERT INTO studio_memory_purpose_v1(goal,purpose) VALUES(?,?)
+                ON CONFLICT(goal) DO UPDATE SET purpose=excluded.purpose",params![t.goal_id,kind]).map_err(storage)?;
+        }else{
+            c.execute("DELETE FROM studio_memory_purpose_v1 WHERE goal=?",[&t.goal_id]).map_err(storage)?;
+        }
         ensure_live(expires)?;
         delivery.check()?;
         live(&grant)?;

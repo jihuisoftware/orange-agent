@@ -12,9 +12,11 @@ class ChatReference {
     this.revalidate, {
     this.excerpt,
     this.binding,
+    this.memoryPurpose,
   });
   final MemoryExcerpt? excerpt;
   final String? binding;
+  final String? memoryPurpose;
   final String title, text;
   final Future<bool> Function() revalidate;
 

@@ -95,7 +95,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -2111592071;
+  int get rustContentHash => -1570506984;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -487,7 +487,7 @@ abstract class RustLibApi extends BaseApi {
     String? localCertificatePem,
   });
 
-  Future<String> crateApiMemoryBindGoalMemoryV2({
+  Future<String> crateApiMemoryBindGoalMemoryV3({
     required String handle,
     required GoalMemoryTarget target,
     required MemorySelection selection,
@@ -495,6 +495,7 @@ abstract class RustLibApi extends BaseApi {
     required bool confirmed,
     bool? pinned,
     String? expiresUnix,
+    String? purpose,
   });
 
   Future<OrderHistoryPage> crateApiPersonalOrderBrowseOrderHistory({
@@ -1540,7 +1541,7 @@ abstract class RustLibApi extends BaseApi {
     required String handle,
   });
 
-  Future<List<GoalMemoryCard>> crateApiMemoryListGoalMemoryCardsV2({
+  Future<List<GoalMemoryCard>> crateApiMemoryListGoalMemoryCardsV3({
     required String handle,
     required String projectId,
     required String projectRevision,
@@ -2100,7 +2101,7 @@ abstract class RustLibApi extends BaseApi {
     String? after,
   });
 
-  Future<List<ProjectRecallHit>> crateApiMemoryRecallProjectMemories({
+  Future<List<ProjectRecallHit>> crateApiMemoryRecallProjectMemoriesV2({
     required String handle,
     required ProjectRecallQuery query,
   });
@@ -5329,7 +5330,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<String> crateApiMemoryBindGoalMemoryV2({
+  Future<String> crateApiMemoryBindGoalMemoryV3({
     required String handle,
     required GoalMemoryTarget target,
     required MemorySelection selection,
@@ -5337,6 +5338,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required bool confirmed,
     bool? pinned,
     String? expiresUnix,
+    String? purpose,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -5349,6 +5351,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_bool(confirmed, serializer);
           sse_encode_opt_box_autoadd_bool(pinned, serializer);
           sse_encode_opt_String(expiresUnix, serializer);
+          sse_encode_opt_String(purpose, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -5360,7 +5363,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_String,
           decodeErrorData: sse_decode_bridge_error,
         ),
-        constMeta: kCrateApiMemoryBindGoalMemoryV2ConstMeta,
+        constMeta: kCrateApiMemoryBindGoalMemoryV3ConstMeta,
         argValues: [
           handle,
           target,
@@ -5369,15 +5372,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           confirmed,
           pinned,
           expiresUnix,
+          purpose,
         ],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiMemoryBindGoalMemoryV2ConstMeta =>
+  TaskConstMeta get kCrateApiMemoryBindGoalMemoryV3ConstMeta =>
       const TaskConstMeta(
-        debugName: "bind_goal_memory_v2",
+        debugName: "bind_goal_memory_v3",
         argNames: [
           "handle",
           "target",
@@ -5386,6 +5390,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           "confirmed",
           "pinned",
           "expiresUnix",
+          "purpose",
         ],
       );
 
@@ -11980,7 +11985,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "list_extensions", argNames: ["handle"]);
 
   @override
-  Future<List<GoalMemoryCard>> crateApiMemoryListGoalMemoryCardsV2({
+  Future<List<GoalMemoryCard>> crateApiMemoryListGoalMemoryCardsV3({
     required String handle,
     required String projectId,
     required String projectRevision,
@@ -12005,16 +12010,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_list_goal_memory_card,
           decodeErrorData: sse_decode_bridge_error,
         ),
-        constMeta: kCrateApiMemoryListGoalMemoryCardsV2ConstMeta,
+        constMeta: kCrateApiMemoryListGoalMemoryCardsV3ConstMeta,
         argValues: [handle, projectId, projectRevision, includeUnbound],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiMemoryListGoalMemoryCardsV2ConstMeta =>
+  TaskConstMeta get kCrateApiMemoryListGoalMemoryCardsV3ConstMeta =>
       const TaskConstMeta(
-        debugName: "list_goal_memory_cards_v2",
+        debugName: "list_goal_memory_cards_v3",
         argNames: ["handle", "projectId", "projectRevision", "includeUnbound"],
       );
 
@@ -15413,7 +15418,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<List<ProjectRecallHit>> crateApiMemoryRecallProjectMemories({
+  Future<List<ProjectRecallHit>> crateApiMemoryRecallProjectMemoriesV2({
     required String handle,
     required ProjectRecallQuery query,
   }) {
@@ -15434,16 +15439,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_list_project_recall_hit,
           decodeErrorData: sse_decode_bridge_error,
         ),
-        constMeta: kCrateApiMemoryRecallProjectMemoriesConstMeta,
+        constMeta: kCrateApiMemoryRecallProjectMemoriesV2ConstMeta,
         argValues: [handle, query],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiMemoryRecallProjectMemoriesConstMeta =>
+  TaskConstMeta get kCrateApiMemoryRecallProjectMemoriesV2ConstMeta =>
       const TaskConstMeta(
-        debugName: "recall_project_memories",
+        debugName: "recall_project_memories_v2",
         argNames: ["handle", "query"],
       );
 
@@ -22628,19 +22633,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   GoalMemoryCard dco_decode_goal_memory_card(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 10)
-      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    if (arr.length != 11)
+      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
     return GoalMemoryCard(
-      target: dco_decode_goal_memory_target(arr[0]),
-      title: dco_decode_String(arr[1]),
-      finished: dco_decode_u_32(arr[2]),
-      total: dco_decode_u_32(arr[3]),
-      uncertain: dco_decode_bool(arr[4]),
-      memoryVersion: dco_decode_opt_String(arr[5]),
-      pinned: dco_decode_bool(arr[6]),
-      expiresUnix: dco_decode_opt_String(arr[7]),
-      expired: dco_decode_bool(arr[8]),
-      changed: dco_decode_bool(arr[9]),
+      purpose: dco_decode_opt_String(arr[0]),
+      target: dco_decode_goal_memory_target(arr[1]),
+      title: dco_decode_String(arr[2]),
+      finished: dco_decode_u_32(arr[3]),
+      total: dco_decode_u_32(arr[4]),
+      uncertain: dco_decode_bool(arr[5]),
+      memoryVersion: dco_decode_opt_String(arr[6]),
+      pinned: dco_decode_bool(arr[7]),
+      expiresUnix: dco_decode_opt_String(arr[8]),
+      expired: dco_decode_bool(arr[9]),
+      changed: dco_decode_bool(arr[10]),
     );
   }
 
@@ -25173,15 +25179,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ProjectRecallHit dco_decode_project_recall_hit(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6)
-      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return ProjectRecallHit(
-      target: dco_decode_goal_memory_target(arr[0]),
-      goalTitle: dco_decode_String(arr[1]),
-      excerpt: dco_decode_memory_excerpt(arr[2]),
-      pinned: dco_decode_bool(arr[3]),
-      clipped: dco_decode_bool(arr[4]),
-      receipt: dco_decode_String(arr[5]),
+      purpose: dco_decode_opt_String(arr[0]),
+      alternatives: dco_decode_opt_box_autoadd_u_32(arr[1]),
+      target: dco_decode_goal_memory_target(arr[2]),
+      goalTitle: dco_decode_String(arr[3]),
+      excerpt: dco_decode_memory_excerpt(arr[4]),
+      pinned: dco_decode_bool(arr[5]),
+      clipped: dco_decode_bool(arr[6]),
+      receipt: dco_decode_String(arr[7]),
     );
   }
 
@@ -29080,6 +29088,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   GoalMemoryCard sse_decode_goal_memory_card(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_purpose = sse_decode_opt_String(deserializer);
     var var_target = sse_decode_goal_memory_target(deserializer);
     var var_title = sse_decode_String(deserializer);
     var var_finished = sse_decode_u_32(deserializer);
@@ -29091,6 +29100,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_expired = sse_decode_bool(deserializer);
     var var_changed = sse_decode_bool(deserializer);
     return GoalMemoryCard(
+      purpose: var_purpose,
       target: var_target,
       title: var_title,
       finished: var_finished,
@@ -32933,6 +32943,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   ProjectRecallHit sse_decode_project_recall_hit(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_purpose = sse_decode_opt_String(deserializer);
+    var var_alternatives = sse_decode_opt_box_autoadd_u_32(deserializer);
     var var_target = sse_decode_goal_memory_target(deserializer);
     var var_goalTitle = sse_decode_String(deserializer);
     var var_excerpt = sse_decode_memory_excerpt(deserializer);
@@ -32940,6 +32952,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_clipped = sse_decode_bool(deserializer);
     var var_receipt = sse_decode_String(deserializer);
     return ProjectRecallHit(
+      purpose: var_purpose,
+      alternatives: var_alternatives,
       target: var_target,
       goalTitle: var_goalTitle,
       excerpt: var_excerpt,
@@ -36964,6 +36978,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     SseSerializer serializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_String(self.purpose, serializer);
     sse_encode_goal_memory_target(self.target, serializer);
     sse_encode_String(self.title, serializer);
     sse_encode_u_32(self.finished, serializer);
@@ -40042,6 +40057,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     SseSerializer serializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_String(self.purpose, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.alternatives, serializer);
     sse_encode_goal_memory_target(self.target, serializer);
     sse_encode_String(self.goalTitle, serializer);
     sse_encode_memory_excerpt(self.excerpt, serializer);

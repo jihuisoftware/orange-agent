@@ -128,6 +128,54 @@ void main() {
   );
 
   testWidgets(
+    'a second preference replaces the first without changing other references',
+    (t) async {
+      RustLib.initMock(api: Fixture());
+      addTearDown(RustLib.dispose);
+      var number = 0;
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StudioSources(
+              gateway: const ChatGateway('private'),
+              project: project,
+              isCurrent: () => true,
+              localIdentity: null,
+              protocol: 'chat_completions',
+              memory: () => ChatReference(
+                'rule $number',
+                'text $number',
+                () async => true,
+                binding: 'id-$number',
+                memoryPurpose: number == 0 ? 'experience' : 'language',
+              ),
+            ),
+          ),
+        ),
+      );
+      Future<void> tap(Finder f) async {
+        await t.ensureVisible(f);
+        await t.pumpAndSettle();
+        await t.tap(f);
+        await t.pumpAndSettle();
+      }
+
+      await t.pumpAndSettle();
+      for (number = 0; number < 3; number++) {
+        await tap(find.text('引用已打开的个人记忆'));
+      }
+      Finder row(int n) => find.byKey(ValueKey('source-pick-$n'));
+      List<bool?> values() => [
+        for (var i = 0; i < 3; i++) t.widget<CheckboxListTile>(row(i)).value,
+      ];
+      expect(values(), [true, false, true]);
+      await tap(row(1));
+      expect(values(), [true, true, false]);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
     'revocation during inference drops the answer before the next timer tick',
     (t) async {
       RustLib.initMock(api: Fixture());

@@ -27,11 +27,12 @@ const excerpt = MemoryExcerpt(
 );
 
 class Store implements RustLibApi {
+  String? purpose;
   bool bound = false;
   bool allowed = true;
   int reads = 0;
   @override
-  Future<List<GoalMemoryCard>> crateApiMemoryListGoalMemoryCardsV2({
+  Future<List<GoalMemoryCard>> crateApiMemoryListGoalMemoryCardsV3({
     required String handle,
     required String projectId,
     required String projectRevision,
@@ -42,6 +43,7 @@ class Store implements RustLibApi {
     return [
       if (includeUnbound || bound)
         GoalMemoryCard(
+          purpose: purpose,
           target: GoalMemoryTarget(
             projectId: project.id,
             projectRevision: project.revision,
@@ -62,7 +64,7 @@ class Store implements RustLibApi {
   }
 
   @override
-  Future<String> crateApiMemoryBindGoalMemoryV2({
+  Future<String> crateApiMemoryBindGoalMemoryV3({
     required String handle,
     required GoalMemoryTarget target,
     required MemorySelection selection,
@@ -70,6 +72,7 @@ class Store implements RustLibApi {
     required bool confirmed,
     bool? pinned,
     String? expiresUnix,
+    String? purpose,
   }) async {
     expect(confirmed, isTrue);
     expect(pinned, isTrue);
@@ -79,6 +82,7 @@ class Store implements RustLibApi {
     );
     expect(excerpt.startByte, 7);
     expect(target.goalId, 'goal');
+    this.purpose = purpose;
     bound = true;
     return 'link';
   }
@@ -151,13 +155,17 @@ void main() {
       await tap(t, find.text('选择'));
       expect(find.text(excerpt.text), findsOneWidget);
       expect(api.bound, isFalse);
+      await tap(t, find.byKey(const ValueKey('task-memory-purpose')));
+      await tap(t, find.text('偏好 · 输出格式').last);
       await tap(t, find.text('在本项目的任务记忆中置顶'));
       await tap(t, find.text('7 天后到期'));
       await tap(t, find.text('确认绑定到此任务'));
       expect(api.bound, isTrue);
+      expect(api.purpose, 'format');
       await t.pumpWidget(const SizedBox.shrink());
       await show(t);
       await tap(t, find.byKey(const ValueKey('task-memory-list')));
+      expect(find.textContaining('偏好 · 输出格式'), findsOneWidget);
       expect(api.reads, 0);
       expect(seen, isNull);
       await tap(t, find.text('引用'));

@@ -133,6 +133,7 @@ fn candidates(host: &Host, rt: &Runtime, q: &Query) -> Result<Context> {
         })
         .map_err(storage)?;
     let mut ranked = vec![];
+    let mut groups = std::collections::BTreeMap::new();
     for row in rows {
         let goal = goals::read(&c, &row.map_err(storage)?)?;
         if goal
@@ -163,11 +164,13 @@ fn candidates(host: &Host, rt: &Runtime, q: &Query) -> Result<Context> {
         };
         let body = value.text.to_ascii_lowercase();
         let title = goal.objective.to_ascii_lowercase();
+        let label = link.purpose.as_deref().and_then(purpose::keywords);
+        let purpose_match =
+            label.is_some_and(|text| terms.iter().any(|term| locate(text, term).is_some()));
         let weight = 2 * relevance(&terms, &concepts, &vector, &body)
-            + relevance(&terms, &concepts, &vector, &title);
-        if !link.pinned && weight == 0 {
-            continue;
-        }
+            + relevance(&terms, &concepts, &vector, &title)
+            + 32 * usize::from(purpose_match);
+        purpose::observe(&mut groups, &link, weight);
         target.binding = Some(link.id.clone());
         ranked.push((
             link.pinned,
@@ -178,9 +181,15 @@ fn candidates(host: &Host, rt: &Runtime, q: &Query) -> Result<Context> {
             value,
         ));
     }
-    ranked.sort_by_key(|(p, w, ..)| std::cmp::Reverse((*p, *w)));
+    // Matching one preference must not silently hide its alternatives.
+    // Group before truncation and bind even off-screen alternatives to the
+    // receipt. Rank a specifically requested value first within the group.
+    let group_for = |link: &Link| link.purpose.as_ref().and_then(|key| groups.get(key));
+    let rank = |p: bool, w: usize, l: &Link| group_for(l).map_or((p, w), |g| g.rank);
+    ranked.retain(|(p, w, _, _, l, _)| rank(*p, *w, l) != (false, 0));
+    ranked.sort_by_key(|(p, w, _, _, l, _)| std::cmp::Reverse((rank(*p, *w, l), *w, *p)));
     let mut seen = BTreeSet::new();
-    ranked.retain(|(_, _, _, _, l, _)| seen.insert(l.digest.clone()));
+    ranked.retain(|(_, _, _, _, l, _)| seen.insert((l.purpose.clone(), l.digest.clone())));
     ranked.truncate(COUNT);
     let mut hits = vec![];
     let mut expires = None;
@@ -197,12 +206,17 @@ fn candidates(host: &Host, rt: &Runtime, q: &Query) -> Result<Context> {
         value.text = segment.to_string();
         left -= value.text.len();
         count -= 1;
-        if let Some(end) = link.expires {
+        let group = group_for(&link);
+        let alternatives = group.map(purpose::Group::alternatives);
+        let membership = group.map(purpose::Group::proof).transpose()?;
+        if let Some(end) = group.and_then(|g| g.earliest).or(link.expires) {
             expires = Some(expires.map_or(end, |n: i64| n.min(end)));
         }
         let receipt = hash(
             serde_json::to_vec(&(
-                "recall-v2",
+                "recall-v3",
+                &link.purpose,
+                membership,
                 &q.project_id,
                 &q.project_revision,
                 &q.selection.session_token,
@@ -218,6 +232,8 @@ fn candidates(host: &Host, rt: &Runtime, q: &Query) -> Result<Context> {
             .map_err(storage)?,
         );
         hits.push(Hit {
+            purpose: link.purpose,
+            alternatives,
             target,
             goal_title,
             excerpt: value,
@@ -254,8 +270,14 @@ fn selected_prompt(hits: &[Hit], receipts: &[String], question: &str) -> Result<
         return Err(stale());
     }
     let mut lines = Vec::new();
+    let mut chosen = BTreeSet::new();
     for (i, id) in receipts.iter().enumerate() {
         let hit = hits.iter().find(|h| &h.receipt == id).ok_or_else(stale)?;
+        if let Some(key) = purpose::preference(hit.purpose.as_deref())
+            && !chosen.insert(key)
+        {
+            return Err(failure("MEMORY_PREFERENCE_CONFLICT"));
+        }
         lines.push(format!("[{}] {}", i + 1, hit.excerpt.text));
     }
     let quoted = serde_json::to_string(&lines).map_err(storage)?;
@@ -314,6 +336,56 @@ pub(crate) async fn ask(
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn choice(id: &str, kind: &str) -> Hit {
+        Hit {
+            purpose: Some(kind.into()),
+            alternatives: Some(1),
+            target: Target {
+                project_id: "p".into(),
+                project_revision: "v".into(),
+                goal_id: id.into(),
+                goal_revision: "r".into(),
+                binding: Some(id.into()),
+            },
+            goal_title: "goal".into(),
+            excerpt: Excerpt {
+                entry_id: id.into(),
+                version: "1".into(),
+                start_byte: 0,
+                text: format!("item-{id}"),
+            },
+            pinned: true,
+            clipped: false,
+            receipt: id.into(),
+        }
+    }
+    #[test]
+    fn a_prompt_accepts_only_one_value_per_preference_and_independent_experience() {
+        let hits = [
+            choice("a", "language"),
+            choice("b", "language"),
+            choice("c", "experience"),
+            choice("d", "experience"),
+        ];
+        assert_eq!(
+            selected_prompt(&hits, &["b".into(), "a".into()], "which language")
+                .unwrap_err()
+                .code,
+            "MEMORY_PREFERENCE_CONFLICT"
+        );
+        let prompt = selected_prompt(
+            &hits,
+            &["b".into(), "c".into(), "d".into()],
+            "which language",
+        )
+        .unwrap();
+        assert!(
+            prompt.contains("item-b")
+                && !prompt.contains("item-a")
+                && prompt.contains("item-c")
+                && prompt.contains("item-d")
+        );
+    }
     #[test]
     fn authorized_memory_ranking_uses_normalized_terms_without_substring_matches() {
         let rank = |q: &str, t: &str| {

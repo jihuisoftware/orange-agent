@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import 'chat_reference.dart';
+import 'memory_purpose.dart';
 import 'src/rust/api/memory.dart';
 import 'src/rust/api/studio.dart' show StudioProject;
 
@@ -38,6 +39,7 @@ class _GoalMemoryState extends State<GoalMemoryPanel> {
   String query = '';
   bool showAll = false;
   bool pinned = false;
+  String purpose = 'reference';
   String? expires;
   String date(String seconds) =>
       DateTime.fromMillisecondsSinceEpoch(int.parse(seconds) * 1000)
@@ -48,6 +50,7 @@ class _GoalMemoryState extends State<GoalMemoryPanel> {
   void choose(GoalMemoryCard row) => setState(() {
     target = row;
     pinned = row.pinned;
+    purpose = row.purpose ?? 'reference';
     expires = row.expiresUnix;
   });
   Timer? guard;
@@ -111,7 +114,7 @@ class _GoalMemoryState extends State<GoalMemoryPanel> {
       setState(() => notice = '请在个人记忆中选择不超过 1200 字节的片段。');
       return;
     }
-    final rows = await listGoalMemoryCardsV2(
+    final rows = await listGoalMemoryCardsV3(
       handle: widget.handle,
       projectId: widget.project.id,
       projectRevision: widget.project.revision,
@@ -144,11 +147,12 @@ class _GoalMemoryState extends State<GoalMemoryPanel> {
       if (access == null || !await source.valid() || !active) {
         throw StateError('access changed');
       }
-      await bindGoalMemoryV2(
+      await bindGoalMemoryV3(
         handle: widget.handle,
         target: row.target,
         selection: access,
         excerpt: source.excerpt!,
+        purpose: purpose == 'reference' ? null : purpose,
         pinned: pinned,
         expiresUnix: expires,
         confirmed: true,
@@ -180,7 +184,7 @@ class _GoalMemoryState extends State<GoalMemoryPanel> {
     final value = await read();
     if (!active || widget.busy) return;
     final ref = ChatReference(
-      '任务记忆 · ${row.title} · v${value.version}',
+      '${row.purpose == null ? "任务记忆" : memoryLabel(row.purpose)} · ${row.title} · v${value.version}',
       value.text,
       () async {
         if (!current() || access()?.sessionToken != selection.sessionToken) {
@@ -192,6 +196,7 @@ class _GoalMemoryState extends State<GoalMemoryPanel> {
             fresh == value;
       },
       binding: row.target.binding,
+      memoryPurpose: row.purpose,
     );
     await widget.attach(ref);
   }
@@ -209,7 +214,11 @@ class _GoalMemoryState extends State<GoalMemoryPanel> {
   @override
   Widget build(BuildContext context) {
     final filtered = cards
-        .where((row) => row.title.toLowerCase().contains(query))
+        .where(
+          (row) =>
+              row.title.toLowerCase().contains(query) ||
+              memoryLabel(row.purpose).contains(query),
+        )
         .toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -238,6 +247,26 @@ class _GoalMemoryState extends State<GoalMemoryPanel> {
             if (pending case final source?) ...[
               Text('${source.title} · v${source.excerpt!.version}'),
               SelectableText(source.text),
+              DropdownButtonFormField<String>(
+                key: const ValueKey('task-memory-purpose'),
+                decoration: const InputDecoration(labelText: '此片段在本项目中的用途'),
+                initialValue: purpose,
+                isExpanded: true,
+                items: [
+                  for (final option in memoryPurposes.entries)
+                    DropdownMenuItem(
+                      value: option.key,
+                      child: Text(option.value),
+                    ),
+                ],
+                onChanged: locked
+                    ? null
+                    : (v) {
+                        if (v != null) setState(() => purpose = v);
+                      },
+              ),
+              if (isPreference(purpose))
+                const Text('询问项目记忆时，若同类偏好有不同内容，需手动选择本次使用哪一条。'),
               CheckboxListTile(
                 title: const Text('在本项目的任务记忆中置顶'),
                 contentPadding: EdgeInsets.zero,
@@ -293,7 +322,7 @@ class _GoalMemoryState extends State<GoalMemoryPanel> {
                 enabled: !locked,
                 autocorrect: false,
                 enableSuggestions: false,
-                decoration: const InputDecoration(labelText: '按任务名筛选'),
+                decoration: const InputDecoration(labelText: '按任务名或用途筛选'),
                 onChanged: (text) => setState(() {
                   query = text.trim().toLowerCase();
                   showAll = false;
@@ -309,7 +338,7 @@ class _GoalMemoryState extends State<GoalMemoryPanel> {
                       ? '引用已过期，请重新绑定'
                       : row.changed
                       ? '目标已修改，请重新绑定'
-                      : '进度 ${row.finished}/${row.total}${row.uncertain ? " · 待核对" : ""}${row.memoryVersion == null ? "" : " · 记忆 v${row.memoryVersion}"}${row.expiresUnix == null ? "" : " · ${date(row.expiresUnix!)} 到期"}',
+                      : '${row.purpose == null ? "" : "${memoryLabel(row.purpose)} · "}进度 ${row.finished}/${row.total}${row.uncertain ? " · 待核对" : ""}${row.memoryVersion == null ? "" : " · 记忆 v${row.memoryVersion}"}${row.expiresUnix == null ? "" : " · ${date(row.expiresUnix!)} 到期"}',
                 ),
                 trailing: pending != null
                     ? TextButton(

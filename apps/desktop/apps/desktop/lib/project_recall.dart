@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import 'chat_gateway.dart';
+import 'memory_purpose.dart';
 import 'src/rust/api/host.dart' show BridgeError;
 import 'src/rust/api/memory.dart';
 import 'src/rust/api/studio.dart' show StudioProject;
@@ -131,7 +132,7 @@ class _RecallState extends State<ProjectRecallDialog>
   }
 
   Future<List<ProjectRecallHit>> read(ProjectRecallQuery q) =>
-      recallProjectMemories(handle: widget.gateway.handle, query: q);
+      recallProjectMemoriesV2(handle: widget.gateway.handle, query: q);
 
   Future<void> load(int n, ProjectRecallQuery q) async {
     if (!live(n)) return;
@@ -145,6 +146,8 @@ class _RecallState extends State<ProjectRecallDialog>
             (h) =>
                 h.target.projectId != q.projectId ||
                 h.target.projectRevision != q.projectRevision ||
+                h.purpose != null && !memoryPurposes.containsKey(h.purpose) ||
+                isPreference(h.purpose) != (h.alternatives != null) ||
                 h.target.binding == null,
           ) ||
           hits.map((h) => h.receipt).toSet().length != hits.length ||
@@ -154,7 +157,9 @@ class _RecallState extends State<ProjectRecallDialog>
       }
       setState(() {
         matches = hits;
-        selected.addAll(hits.map((h) => h.receipt));
+        selected.addAll(
+          hits.where((h) => (h.alternatives ?? 0) == 0).map((h) => h.receipt),
+        );
         loading = false;
         if (hits.isEmpty) notice = '没有匹配的已授权记忆。可更换关键词或先绑定任务记忆。';
       });
@@ -244,6 +249,7 @@ class _RecallState extends State<ProjectRecallDialog>
       stale(n, switch (e) {
         BridgeError(code: 'CODEX_UNAVAILABLE') => '本机 Codex 当前不可用。没有切换引擎。',
         BridgeError(code: 'CHAT_LIMIT') => '上下文过长。请减少来源或缩短问题后再试。',
+        BridgeError(code: 'MEMORY_PREFERENCE_CONFLICT') => '同类偏好只能选择一条，请重新核对。',
         _ => '无法核对本机回答或来源，已清空临时内容。',
       });
     }
@@ -280,24 +286,36 @@ class _RecallState extends State<ProjectRecallDialog>
               ),
               if (loading || asking) const LinearProgressIndicator(),
               if (notice != null) Text(notice!),
+              if (matches.any((h) => (h.alternatives ?? 0) > 0))
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 8),
+                  child: Text('同类偏好有不同内容，已取消该类的默认选择。每类可选一条，仅用于本次提问。'),
+                ),
               for (final hit in matches)
                 Card(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       CheckboxListTile(
+                        key: ValueKey('recall-source-${hit.target.goalId}'),
                         title: Text(
                           '${selected.contains(hit.receipt) ? "[${chosen.indexOf(hit) + 1}] " : ""}${hit.goalTitle}',
                         ),
                         subtitle: Text(
-                          '${hit.pinned ? "置顶 · " : ""}记忆 v${hit.excerpt.version} · 字节 ${hit.excerpt.startByte}–${hit.excerpt.startByte + utf8.encode(hit.excerpt.text).length - 1}${hit.clipped ? " · 摘录" : ""}',
+                          '${memoryLabel(hit.purpose)}${(hit.alternatives ?? 0) > 0 ? "（共 ${hit.alternatives! + 1} 种）" : ""} · ${hit.pinned ? "置顶 · " : ""}记忆 v${hit.excerpt.version} · 字节 ${hit.excerpt.startByte}–${hit.excerpt.startByte + utf8.encode(hit.excerpt.text).length - 1}${hit.clipped ? " · 摘录" : ""}',
                         ),
                         value: selected.contains(hit.receipt),
                         onChanged: asking
                             ? null
                             : (on) => setState(() {
                                 if (on == true) {
-                                  selected.add(hit.receipt);
+                                  chooseMemorySource(
+                                    selected,
+                                    hit.receipt,
+                                    (id) => matches
+                                        .firstWhere((m) => m.receipt == id)
+                                        .purpose,
+                                  );
                                 } else {
                                   selected.remove(hit.receipt);
                                 }

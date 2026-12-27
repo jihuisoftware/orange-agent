@@ -27,7 +27,7 @@ void registerPersonalMemory(String stage, ChatGateway Function() get) {
     Future<List<mem.GoalMemoryCard>> cards(
       StudioProject p, {
       bool all = false,
-    }) => mem.listGoalMemoryCardsV2(
+    }) => mem.listGoalMemoryCardsV3(
       handle: api.handle,
       projectId: p.id,
       projectRevision: p.revision,
@@ -89,7 +89,7 @@ void registerPersonalMemory(String stage, ChatGateway Function() get) {
         mem.GoalMemoryTarget task,
         mem.MemoryExcerpt e,
         bool confirmed,
-      ) => mem.bindGoalMemoryV2(
+      ) => mem.bindGoalMemoryV3(
         handle: api.handle,
         target: task,
         selection: c.selection!,
@@ -112,7 +112,7 @@ void registerPersonalMemory(String stage, ChatGateway Function() get) {
       );
       expect(await cards(first), isEmpty);
       final deadline = DateTime.now().millisecondsSinceEpoch ~/ 1000 + 2;
-      final temporary = await mem.bindGoalMemoryV2(
+      final temporary = await mem.bindGoalMemoryV3(
         handle: api.handle,
         target: target,
         selection: c.selection!,
@@ -228,7 +228,7 @@ void registerPersonalMemory(String stage, ChatGateway Function() get) {
           question: ask,
         );
     Future<List<mem.ProjectRecallHit>> find(mem.ProjectRecallQuery q) =>
-        mem.recallProjectMemories(handle: api.handle, query: q);
+        mem.recallProjectMemoriesV2(handle: api.handle, query: q);
     final approved = query(current, question);
     final hits = await find(approved);
     expect(hits.single.excerpt, recalled);
@@ -322,7 +322,7 @@ void registerPersonalMemory(String stage, ChatGateway Function() get) {
     expect(await find(query(current, question)), isEmpty);
     await c.readEntry(c.entries.single);
     final beforeDelete = c.chatReference()!;
-    final newBinding = await mem.bindGoalMemoryV2(
+    final newBinding = await mem.bindGoalMemoryV3(
       handle: api.handle,
       target: target,
       selection: c.selection!,

@@ -458,6 +458,8 @@ pub struct GoalMemoryTarget {
     pub binding: Option<String>,
 }
 pub struct GoalMemoryCard {
+    /// User-selected project binding type, never inferred from private text.
+    pub purpose: Option<String>,
     pub target: GoalMemoryTarget,
     pub title: String,
     pub finished: u32,
@@ -477,7 +479,7 @@ pub struct MemoryExcerpt {
     pub text: String,
 }
 
-pub async fn list_goal_memory_cards_v2(
+pub async fn list_goal_memory_cards_v3(
     handle: String,
     project_id: String,
     project_revision: String,
@@ -485,7 +487,7 @@ pub async fn list_goal_memory_cards_v2(
 ) -> Result<Vec<GoalMemoryCard>, BridgeError> {
     crate::host::memory::links::cards(handle, project_id, project_revision, include_unbound).await
 }
-pub async fn bind_goal_memory_v2(
+pub async fn bind_goal_memory_v3(
     handle: String,
     target: GoalMemoryTarget,
     selection: MemorySelection,
@@ -493,6 +495,7 @@ pub async fn bind_goal_memory_v2(
     confirmed: bool,
     pinned: Option<bool>,
     expires_unix: Option<String>,
+    purpose: Option<String>,
 ) -> Result<String, BridgeError> {
     crate::host::memory::links::bind(
         handle,
@@ -502,6 +505,7 @@ pub async fn bind_goal_memory_v2(
         confirmed,
         pinned.unwrap_or(false),
         expires_unix,
+        purpose,
     )
     .await
 }
@@ -531,6 +535,9 @@ pub struct ProjectRecallQuery {
 }
 
 pub struct ProjectRecallHit {
+    pub purpose: Option<String>,
+    /// Other distinct, live alternatives. Counts include those outside the display budget.
+    pub alternatives: Option<u32>,
     pub target: GoalMemoryTarget,
     pub goal_title: String,
     pub excerpt: MemoryExcerpt,
@@ -539,7 +546,7 @@ pub struct ProjectRecallHit {
     pub receipt: String,
 }
 
-pub async fn recall_project_memories(
+pub async fn recall_project_memories_v2(
     handle: String,
     query: ProjectRecallQuery,
 ) -> Result<Vec<ProjectRecallHit>, BridgeError> {

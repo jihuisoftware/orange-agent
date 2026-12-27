@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -2111592071;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1570506984;
 
 // Section: executor
 
@@ -2542,7 +2542,7 @@ fn wire__crate__api__personal_supply__begin_supply_login_impl(
         },
     )
 }
-fn wire__crate__api__memory__bind_goal_memory_v2_impl(
+fn wire__crate__api__memory__bind_goal_memory_v3_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -2550,7 +2550,7 @@ fn wire__crate__api__memory__bind_goal_memory_v2_impl(
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "bind_goal_memory_v2",
+            debug_name: "bind_goal_memory_v3",
             port: Some(port_),
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
@@ -2572,11 +2572,12 @@ fn wire__crate__api__memory__bind_goal_memory_v2_impl(
             let api_confirmed = <bool>::sse_decode(&mut deserializer);
             let api_pinned = <Option<bool>>::sse_decode(&mut deserializer);
             let api_expires_unix = <Option<String>>::sse_decode(&mut deserializer);
+            let api_purpose = <Option<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, crate::api::host::BridgeError>(
                     (move || async move {
-                        let output_ok = crate::api::memory::bind_goal_memory_v2(
+                        let output_ok = crate::api::memory::bind_goal_memory_v3(
                             api_handle,
                             api_target,
                             api_selection,
@@ -2584,6 +2585,7 @@ fn wire__crate__api__memory__bind_goal_memory_v2_impl(
                             api_confirmed,
                             api_pinned,
                             api_expires_unix,
+                            api_purpose,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)
@@ -9990,7 +9992,7 @@ fn wire__crate__api__extensions__list_extensions_impl(
         },
     )
 }
-fn wire__crate__api__memory__list_goal_memory_cards_v2_impl(
+fn wire__crate__api__memory__list_goal_memory_cards_v3_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -9998,7 +10000,7 @@ fn wire__crate__api__memory__list_goal_memory_cards_v2_impl(
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "list_goal_memory_cards_v2",
+            debug_name: "list_goal_memory_cards_v3",
             port: Some(port_),
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
@@ -10020,7 +10022,7 @@ fn wire__crate__api__memory__list_goal_memory_cards_v2_impl(
             move |context| async move {
                 transform_result_sse::<_, crate::api::host::BridgeError>(
                     (move || async move {
-                        let output_ok = crate::api::memory::list_goal_memory_cards_v2(
+                        let output_ok = crate::api::memory::list_goal_memory_cards_v3(
                             api_handle,
                             api_project_id,
                             api_project_revision,
@@ -13847,7 +13849,7 @@ fn wire__crate__api__personal_wallet__read_wallet_activity_impl(
         },
     )
 }
-fn wire__crate__api__memory__recall_project_memories_impl(
+fn wire__crate__api__memory__recall_project_memories_v2_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -13855,7 +13857,7 @@ fn wire__crate__api__memory__recall_project_memories_impl(
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "recall_project_memories",
+            debug_name: "recall_project_memories_v2",
             port: Some(port_),
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
@@ -13876,7 +13878,7 @@ fn wire__crate__api__memory__recall_project_memories_impl(
                 transform_result_sse::<_, crate::api::host::BridgeError>(
                     (move || async move {
                         let output_ok =
-                            crate::api::memory::recall_project_memories(api_handle, api_query)
+                            crate::api::memory::recall_project_memories_v2(api_handle, api_query)
                                 .await?;
                         std::result::Result::Ok(output_ok)
                     })()
@@ -21325,6 +21327,7 @@ impl SseDecode for crate::api::goals::GoalExecution {
 impl SseDecode for crate::api::memory::GoalMemoryCard {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_purpose = <Option<String>>::sse_decode(deserializer);
         let mut var_target = <crate::api::memory::GoalMemoryTarget>::sse_decode(deserializer);
         let mut var_title = <String>::sse_decode(deserializer);
         let mut var_finished = <u32>::sse_decode(deserializer);
@@ -21336,6 +21339,7 @@ impl SseDecode for crate::api::memory::GoalMemoryCard {
         let mut var_expired = <bool>::sse_decode(deserializer);
         let mut var_changed = <bool>::sse_decode(deserializer);
         return crate::api::memory::GoalMemoryCard {
+            purpose: var_purpose,
             target: var_target,
             title: var_title,
             finished: var_finished,
@@ -25291,6 +25295,8 @@ impl SseDecode for crate::api::checks::ProjectModelIssue {
 impl SseDecode for crate::api::memory::ProjectRecallHit {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_purpose = <Option<String>>::sse_decode(deserializer);
+        let mut var_alternatives = <Option<u32>>::sse_decode(deserializer);
         let mut var_target = <crate::api::memory::GoalMemoryTarget>::sse_decode(deserializer);
         let mut var_goalTitle = <String>::sse_decode(deserializer);
         let mut var_excerpt = <crate::api::memory::MemoryExcerpt>::sse_decode(deserializer);
@@ -25298,6 +25304,8 @@ impl SseDecode for crate::api::memory::ProjectRecallHit {
         let mut var_clipped = <bool>::sse_decode(deserializer);
         let mut var_receipt = <String>::sse_decode(deserializer);
         return crate::api::memory::ProjectRecallHit {
+            purpose: var_purpose,
+            alternatives: var_alternatives,
             target: var_target,
             goal_title: var_goalTitle,
             excerpt: var_excerpt,
@@ -27946,7 +27954,7 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        57 => wire__crate__api__memory__bind_goal_memory_v2_impl(port, ptr, rust_vec_len, data_len),
+        57 => wire__crate__api__memory__bind_goal_memory_v3_impl(port, ptr, rust_vec_len, data_len),
         58 => wire__crate__api__personal_order__browse_order_history_impl(
             port,
             ptr,
@@ -28631,7 +28639,7 @@ fn pde_ffi_dispatcher_primary_impl(
         233 => {
             wire__crate__api__extensions__list_extensions_impl(port, ptr, rust_vec_len, data_len)
         }
-        234 => wire__crate__api__memory__list_goal_memory_cards_v2_impl(
+        234 => wire__crate__api__memory__list_goal_memory_cards_v3_impl(
             port,
             ptr,
             rust_vec_len,
@@ -28984,7 +28992,7 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        324 => wire__crate__api__memory__recall_project_memories_impl(
+        324 => wire__crate__api__memory__recall_project_memories_v2_impl(
             port,
             ptr,
             rust_vec_len,
@@ -31149,6 +31157,7 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::goals::GoalExecution>
 impl flutter_rust_bridge::IntoDart for crate::api::memory::GoalMemoryCard {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.purpose.into_into_dart().into_dart(),
             self.target.into_into_dart().into_dart(),
             self.title.into_into_dart().into_dart(),
             self.finished.into_into_dart().into_dart(),
@@ -33526,6 +33535,8 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::checks::ProjectModelIssue>
 impl flutter_rust_bridge::IntoDart for crate::api::memory::ProjectRecallHit {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.purpose.into_into_dart().into_dart(),
+            self.alternatives.into_into_dart().into_dart(),
             self.target.into_into_dart().into_dart(),
             self.goal_title.into_into_dart().into_dart(),
             self.excerpt.into_into_dart().into_dart(),
@@ -37273,6 +37284,7 @@ impl SseEncode for crate::api::goals::GoalExecution {
 impl SseEncode for crate::api::memory::GoalMemoryCard {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<String>>::sse_encode(self.purpose, serializer);
         <crate::api::memory::GoalMemoryTarget>::sse_encode(self.target, serializer);
         <String>::sse_encode(self.title, serializer);
         <u32>::sse_encode(self.finished, serializer);
@@ -39952,6 +39964,8 @@ impl SseEncode for crate::api::checks::ProjectModelIssue {
 impl SseEncode for crate::api::memory::ProjectRecallHit {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<String>>::sse_encode(self.purpose, serializer);
+        <Option<u32>>::sse_encode(self.alternatives, serializer);
         <crate::api::memory::GoalMemoryTarget>::sse_encode(self.target, serializer);
         <String>::sse_encode(self.goal_title, serializer);
         <crate::api::memory::MemoryExcerpt>::sse_encode(self.excerpt, serializer);
