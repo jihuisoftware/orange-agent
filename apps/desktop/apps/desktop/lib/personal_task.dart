@@ -1,0 +1,156 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
+
+import 'src/rust/api/collaboration.dart';
+import 'src/rust/api/goals.dart';
+import 'src/rust/api/host.dart' show RunSummary;
+import 'src/rust/api/studio.dart';
+
+/// A read-only projection. Commands still use the full native source, id,
+/// revision and live grant. A label can never address a task or authorize it.
+enum TaskSource {
+  thread('S'),
+  queue('Q'),
+  service('D'),
+  goal('G'),
+  mission('M'),
+  workspace('W'),
+  repairRevision('R');
+
+  const TaskSource(this.prefix);
+  final String prefix;
+}
+
+enum TaskStage {
+  uncertain('待核对', true),
+  approval('待批准', true),
+  blocked('需处理', true),
+  review('待验收', true),
+  paused('已暂停', true),
+  running('执行中'),
+  enabled('已启用'),
+  manual('待继续', true),
+  stopping('正在停止'),
+  queued('排队中'),
+  draft('草稿'),
+  completed('已完成'),
+  cancelled('已取消');
+
+  const TaskStage(this.label, [this.needsAttention = false]);
+  final String label;
+  final bool needsAttention;
+
+  static TaskStage dispatch(String phase, {bool expired = false}) =>
+      switch (phase) {
+        'paused' when expired => approval,
+        'paused' => paused,
+        'queued' => queued,
+        'running' => running,
+        'stopping' => stopping,
+        'done' => completed,
+        'failed' => blocked,
+        'cancelled' => cancelled,
+        _ => uncertain,
+      };
+}
+
+class PersonalTask {
+  const PersonalTask._(
+    this.source,
+    this.nativeId,
+    this.stage, {
+    this.scope = '',
+  });
+  final TaskSource source;
+  final String nativeId, scope;
+  final TaskStage stage;
+
+  String get label {
+    final bytes = utf8.encode(jsonEncode([source.name, scope, nativeId]));
+    return '${source.prefix}-${sha256.convert(bytes).toString().substring(0, 10)}';
+  }
+
+  factory PersonalTask.queue(StudioJob job) => PersonalTask._(
+    TaskSource.queue,
+    job.id,
+    TaskStage.dispatch(job.phase, expired: job.issue == 'APPROVAL_EXPIRED'),
+    scope: job.project,
+  );
+
+  factory PersonalTask.daemon({
+    required String profile,
+    required String id,
+    required String phase,
+    String? issue,
+  }) => PersonalTask._(
+    TaskSource.service,
+    id,
+    TaskStage.dispatch(phase, expired: issue == 'APPROVAL_EXPIRED'),
+    scope: profile,
+  );
+
+  factory PersonalTask.session(SessionRecovery row) => PersonalTask._(
+    row.jobId == null ? TaskSource.thread : TaskSource.queue,
+    row.jobId ?? row.head.id,
+    switch (row.state) {
+      'draft' => TaskStage.draft,
+      'review' => TaskStage.approval,
+      'device_pending' => TaskStage.uncertain,
+      _ => TaskStage.dispatch(row.state),
+    },
+    scope: row.head.projectId,
+  );
+
+  factory PersonalTask.goal(GoalSummary row) => PersonalTask._(
+    TaskSource.goal,
+    row.id,
+    row.uncertain
+        ? TaskStage.uncertain
+        : row.accepted
+        ? TaskStage.completed
+        : row.total == 0
+        ? TaskStage.draft
+        : row.completed == row.total
+        ? TaskStage.review
+        : TaskStage.paused,
+  );
+
+  factory PersonalTask.mission(MissionSummary row) =>
+      PersonalTask._(TaskSource.mission, row.id, switch (row.state) {
+        'draft' => TaskStage.approval,
+        'active'
+            when row.issue == 'budget' ||
+                row.issue == 'repair' && !row.automatic =>
+          TaskStage.blocked,
+        'active' when !row.automatic => TaskStage.manual,
+        'active' => TaskStage.enabled,
+        'paused' => TaskStage.paused,
+        'review' => TaskStage.review,
+        'failed' || 'expired' => TaskStage.blocked,
+        'accepted' => TaskStage.completed,
+        'cancelled' => TaskStage.cancelled,
+        _ => TaskStage.uncertain,
+      });
+
+  factory PersonalTask.run(RunSummary row) =>
+      PersonalTask._(TaskSource.workspace, row.runId, switch (row.phase) {
+        'tools_pending' || 'awaiting_user' => TaskStage.approval,
+        'paused' || 'ready' => TaskStage.paused,
+        'pause_pending' => TaskStage.stopping,
+        'model_pending' => TaskStage.running,
+        'completed' => TaskStage.completed,
+        'cancelled' => TaskStage.cancelled,
+        'failed' || 'limited' => TaskStage.blocked,
+        _ => TaskStage.uncertain,
+      }, scope: row.workspaceId ?? '');
+
+  // The native repair store exposes only a revision, not a durable run id.
+  factory PersonalTask.repair(String project, RepairProgress progress) =>
+      PersonalTask._(
+        TaskSource.repairRevision,
+        progress.revision,
+        progress.uncertain ? TaskStage.uncertain : TaskStage.review,
+        scope: project,
+      );
+}

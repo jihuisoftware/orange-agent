@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'daemon_client.dart';
 import 'application_data.dart';
 import 'personal_identity.dart' show PersonalExcerpt;
+import 'personal_task.dart';
 
 import 'owned_model.dart';
 import 'queue_renewal.dart';
@@ -46,16 +47,14 @@ Future<void> reviewPausedJob(
   }
 }
 
-String jobPhase(StudioJob job) => switch (job.phase) {
-  'queued' => job.after == null ? '排队中' : '等待调度',
-  'running' => '执行中',
-  'stopping' => '正在停止',
-  'paused' => job.issue == 'APPROVAL_EXPIRED' ? '需重新确认' : '已暂停',
-  'done' => '回答已保存',
-  'cancelled' => '已取消',
-  'failed' when job.issue == 'STUDIO_ROUTE_CHANGED' => '路径变化，未发送',
-  'failed' => job.issue == 'DEPENDENCY_FAILED' ? '前置任务未完成' : '执行失败',
-  _ => '结果待核对',
+String jobPhase(StudioJob job) => switch (PersonalTask.queue(job).stage) {
+  TaskStage.queued when job.after != null => '等待调度',
+  TaskStage.approval => '需重新确认',
+  TaskStage.completed => '回答已保存',
+  TaskStage.blocked when job.issue == 'STUDIO_ROUTE_CHANGED' => '路径变化，未发送',
+  TaskStage.blocked => job.issue == 'DEPENDENCY_FAILED' ? '前置任务未完成' : '执行失败',
+  TaskStage.uncertain => '结果待核对',
+  final stage => stage.label,
 };
 
 /// This view follows host events. A lost cursor reloads authorized snapshots;
@@ -313,6 +312,7 @@ class _StudioQueueDialogState extends State<StudioQueueDialog> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              const Text('此队列由桌面应用执行。完全退出后，只有已交给独立后台的任务能继续。'),
               Wrap(
                 spacing: 8,
                 children: [
@@ -395,7 +395,7 @@ class _StudioQueueDialogState extends State<StudioQueueDialog> {
                         ),
                         subtitle: Text(
                           [
-                            '${jobPhase(j)} · ${j.codex ? "Codex · " : ""}$source · 上限 ${j.outputLimit} tokens',
+                            '${PersonalTask.queue(j).label} · ${jobPhase(j)} · ${j.codex ? "Codex · " : ""}$source · 上限 ${j.outputLimit} tokens',
                             if (j.after case final parent?)
                               '前置任务 · ${queue.jobs.where((v) => v.id == parent).firstOrNull?.title ?? "已移除"}',
                             if (expired) '授权已失效，点此核对原内容和当前路径。',
@@ -511,7 +511,7 @@ class _ReviewQueuedTurnState extends State<ReviewQueuedTurn> {
               value: priority,
               onChanged: (v) => setState(() => priority = v == true),
             ),
-            const Text('允许应用在 15 分钟内开始本次请求。只等待前置任务完成，不传递它的内容。'),
+            const Text('允许桌面应用在 15 分钟内开始本次请求。完全退出会中断执行。只等待前置任务完成，不传递它的内容。'),
           ],
         ),
       ),

@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import 'studio_routing.dart';
 import 'daemon_receipts.dart';
+import 'personal_task.dart';
 import 'personal_identity.dart' show PersonalExcerpt;
 
 import 'src/rust/api/host.dart';
@@ -647,18 +648,12 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
         : '$label · ${name.substring(0, name.length - digest.length)}${digest.substring(0, 8)}';
   }
 
-  String phase(String state) =>
-      const {
-        'queued': '排队中',
-        'running': '执行中',
-        'paused': '已暂停',
-        'stopping': '正在停止',
-        'done': '已完成',
-        'failed': '失败',
-        'cancelled': '已取消',
-        'unknown': '结果待核对',
-      }[state] ??
-      '状态待核对';
+  PersonalTask task(Map job) => PersonalTask.daemon(
+    profile: widget.profile,
+    id: job['id'] as String,
+    phase: job['phase'] as String,
+    issue: job['issue'] as String?,
+  );
 
   Future<void> leave() async {
     if (busy) return;
@@ -979,13 +974,13 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
                       for (final j in jobs)
                         ListTile(
                           title: Text(
-                            '${phase(j["phase"] as String)} · ${j["device"] == true ? ownedModelLabel(j["model"] as String) : "本机"}',
+                            '${task(j).stage.label} · ${j["device"] == true ? ownedModelLabel(j["model"] as String) : "本机"}',
                           ),
                           subtitle: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                '${j["codex"] == true ? "Codex" : "Orange"} · ${j["id"]}',
+                                '${task(j).label} · ${j["codex"] == true ? "Codex" : "Orange"} · ${j["id"]}',
                                 overflow: TextOverflow.ellipsis,
                               ),
                               if (expired(j)) ...[

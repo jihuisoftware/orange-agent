@@ -4,6 +4,24 @@ import 'package:orange_desktop/src/rust/api/host.dart';
 import 'package:orange_desktop/src/rust/api/studio.dart';
 import 'package:orange_desktop/src/rust/frb_generated.dart';
 import 'package:orange_desktop/recovery_index.dart';
+import 'package:orange_desktop/personal_task.dart';
+
+const draft = SessionRecovery(
+  head: SessionHead(
+    id: 'session',
+    projectId: 'p',
+    revision: 'one',
+    title: '保留草稿',
+    pinned: false,
+    archived: false,
+    updatedUnix: '10',
+    turnCount: 1,
+    hasDraft: true,
+    unconfirmed: false,
+  ),
+  state: 'draft',
+  device: false,
+);
 
 class Journal implements RustLibApi {
   bool changed = false;
@@ -20,7 +38,7 @@ class Journal implements RustLibApi {
     expect(revision, 'r');
     if (locked) throw StateError('revoked');
     return StudioRecovery(
-      sessions: const [],
+      sessions: const [draft],
       goals: const [],
       missions: const [],
       runs: const [
@@ -50,6 +68,48 @@ class Journal implements RustLibApi {
 }
 
 void main() {
+  test(
+    'same queue reservation, isolated source scopes, unknown stays unresolved',
+    () {
+      final job = PersonalTask.queue(
+        const StudioJob(
+          codex: false,
+          id: 'reservation',
+          session: 'session',
+          project: 'p',
+          title: 'title',
+          phase: 'paused',
+          issue: 'APPROVAL_EXPIRED',
+          priority: false,
+          model: 'x',
+          device: false,
+          ordinal: 1,
+          outputLimit: 256,
+        ),
+      );
+      final row = PersonalTask.session(
+        SessionRecovery(
+          head: draft.head,
+          state: 'review',
+          jobId: 'reservation',
+          device: false,
+        ),
+      );
+      expect(row.label, job.label);
+      expect(job.stage, TaskStage.approval);
+      expect(row.stage, job.stage);
+      PersonalTask daemon(String profile) => PersonalTask.daemon(
+        profile: profile,
+        id: 'reservation',
+        phase: 'unknown',
+      );
+      expect(daemon('profile-1').label, isNot(row.label));
+      expect(daemon('profile-1').label, isNot(daemon('profile-2').label));
+      expect(daemon('profile-1').stage, TaskStage.uncertain);
+      expect(TaskStage.dispatch('unrecognised'), TaskStage.uncertain);
+      expect(TaskStage.dispatch('unrecognised').needsAttention, isTrue);
+    },
+  );
   testWidgets(
     'read-only recovery index refreshes changed rows and hides revoked projects',
     (t) async {
@@ -83,6 +143,11 @@ void main() {
       await t.tap(find.byKey(const ValueKey('resume-index')));
       await t.pumpAndSettle();
       expect(find.textContaining('结果未确认'), findsOneWidget);
+      expect(find.textContaining('保留草稿'), findsOneWidget);
+      await t.tap(find.byKey(const ValueKey('task-attention')));
+      await t.pumpAndSettle();
+      expect(find.textContaining('保留草稿'), findsNothing);
+      expect(find.text('工作区 · run'), findsOneWidget);
       expect(api.reads, 1);
       api.changed = true;
       await t.tap(find.text('项目修复 · 1/2 步'));

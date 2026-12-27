@@ -8,6 +8,7 @@ import 'src/rust/api/studio.dart';
 import 'src/rust/api/host.dart' show RunSummary;
 import 'src/rust/api/goals.dart';
 import 'src/rust/api/collaboration.dart';
+import 'personal_task.dart';
 import 'run_phase.dart';
 import 'mission_panel.dart' as mission show phaseLabel;
 
@@ -42,7 +43,7 @@ class _IndexState extends State<RecoveryIndex> with WidgetsBindingObserver {
   bool loading = false;
   Timer? expiry;
   int epoch = 0;
-  bool showAllSessions = false;
+  bool expanded = false, attentionOnly = false;
   @override
   void initState() {
     super.initState();
@@ -61,7 +62,7 @@ class _IndexState extends State<RecoveryIndex> with WidgetsBindingObserver {
     expiry?.cancel();
     ++epoch;
     rows = null;
-    showAllSessions = false;
+    expanded = attentionOnly = false;
     loading = false;
     notice = null;
   }
@@ -142,26 +143,77 @@ class _IndexState extends State<RecoveryIndex> with WidgetsBindingObserver {
     return '第 ${entry.head.turnCount + 1} 轮 · ${entry.device ? "自有设备 · " : ""}$state';
   }
 
-  Widget row(
-    String title,
-    String status,
-    bool Function(StudioRecovery) matches,
-    VoidCallback? open,
-  ) {
+  // Native progress rows are always looked up again on open. Only their
+  // projection is sorted, never the underlying execution queue.
+  Widget tile(_Entry entry) {
+    final task = entry.task;
     return ListTile(
+      key: ValueKey((task.source, task.scope, task.nativeId)),
       contentPadding: EdgeInsets.zero,
-      title: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis),
-      subtitle: Text(status),
-      trailing: open == null ? null : const Icon(Icons.chevron_right),
-      onTap: loading || open == null
+      title: Text(entry.title, maxLines: 2, overflow: TextOverflow.ellipsis),
+      subtitle: Text(
+        '${task.stage.label} · ${task.source == TaskSource.repairRevision ? "版本 " : ""}${task.label}\n${entry.status}',
+      ),
+      trailing: entry.open == null ? null : const Icon(Icons.chevron_right),
+      onTap: loading || entry.open == null
           ? null
-          : () => inspect(matches: matches, open: open),
+          : () => inspect(matches: entry.matches, open: entry.open),
     );
   }
+
+  List<_Entry> collect(StudioRecovery data) => [
+    for (final item in data.sessions)
+      _Entry(
+        PersonalTask.session(item),
+        '会话 · ${item.head.title}',
+        sessionStatus(item),
+        (r) => r.sessions.contains(item),
+        widget.session == null ? null : () => widget.session!(item),
+      ),
+    if (data.batch case final b?)
+      _Entry(
+        PersonalTask.repair(widget.project.id, b),
+        '项目修复 · ${b.completed}/${b.total} 步',
+        '${b.uncertain ? "结果未确认，先核对调用" : "重新连接并运行原测试，核对文件后恢复"} · ${b.used}/${b.budget} 次',
+        (r) => r.batch == b,
+        widget.batch,
+      ),
+    for (final g in data.goals)
+      _Entry(
+        PersonalTask.goal(g),
+        '任务记忆 · ${g.title}',
+        g.uncertain ? '结果未确认，先核对原任务' : '${g.completed}/${g.total} 步 · 记忆需另行授权',
+        (r) => r.goals.contains(g),
+        widget.goal == null ? null : () => widget.goal!(g),
+      ),
+    for (final run in data.runs)
+      _Entry(
+        PersonalTask.run(run),
+        '工作区 · ${run.runId}',
+        '${phaseLabel(run.phase)} · ${run.steps} 步 · ${run.invocations} 次调用',
+        (r) => r.runs.contains(run),
+        widget.run == null ? null : () => widget.run!(run),
+      ),
+    for (final m in data.missions)
+      _Entry(
+        PersonalTask.mission(m),
+        '个人协作 · ${m.title}',
+        '${mission.phaseLabel(m.state)} · ${m.completed}/${m.total} 步 · ${m.spent}/${m.budget} tokens',
+        (r) => r.missions.contains(m),
+        widget.mission == null ? null : () => widget.mission!(m),
+      ),
+  ];
 
   @override
   Widget build(BuildContext context) {
     final data = rows;
+    final entries = data == null ? <_Entry>[] : collect(data);
+    final pending = entries.where((e) => e.task.stage.needsAttention).toList();
+    final visible = [
+      ...pending.where((e) => e.task.stage == TaskStage.uncertain),
+      ...pending.where((e) => e.task.stage != TaskStage.uncertain),
+      if (!attentionOnly) ...entries.where((e) => !e.task.stage.needsAttention),
+    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -179,58 +231,42 @@ class _IndexState extends State<RecoveryIndex> with WidgetsBindingObserver {
         if (notice != null) Text(notice!),
         if (data != null) ...[
           const Text('只核对进度。打开后仍需确认权限与下一步，不会重发请求。'),
-          for (final item in data.sessions.take(
-            showAllSessions ? data.sessions.length : 5,
-          ))
-            row(
-              '会话 · ${item.head.title}',
-              sessionStatus(item),
-              (r) => r.sessions.contains(item),
-              widget.session == null ? null : () => widget.session!(item),
+          if (entries.isNotEmpty) ...[
+            Wrap(
+              spacing: 6,
+              children: [
+                ChoiceChip(
+                  label: Text('全部 ${entries.length}'),
+                  selected: !attentionOnly,
+                  onSelected: (_) => setState(() {
+                    attentionOnly = false;
+                    expanded = false;
+                  }),
+                ),
+                ChoiceChip(
+                  key: const ValueKey('task-attention'),
+                  label: Text('待处理 ${pending.length}'),
+                  selected: attentionOnly,
+                  onSelected: (_) => setState(() {
+                    attentionOnly = true;
+                    expanded = false;
+                  }),
+                ),
+              ],
             ),
-          if (data.sessions.length > 5)
-            TextButton(
-              onPressed: loading
-                  ? null
-                  : () => setState(() => showAllSessions = !showAllSessions),
-              child: Text(
-                showAllSessions ? '收起会话' : '显示全部 ${data.sessions.length} 个会话',
+            if (visible.isEmpty) const Text('暂无需要你处理的任务。'),
+            for (final entry in visible.take(expanded ? visible.length : 6))
+              tile(entry),
+            if (visible.length > 6)
+              TextButton(
+                onPressed: () => setState(() => expanded = !expanded),
+                child: Text(expanded ? '收起列表' : '查看全部 ${visible.length} 项'),
               ),
-            ),
-          if (data.batch case final b?)
-            row(
-              '项目修复 · ${b.completed}/${b.total} 步',
-              '${b.uncertain ? "结果未确认，先核对调用" : "重新连接并运行原测试，核对文件后恢复"} · ${b.used}/${b.budget} 次',
-              (r) => r.batch == b,
-              widget.batch,
-            ),
-          for (final g in data.goals)
-            row(
-              '任务记忆 · ${g.title}',
-              g.uncertain
-                  ? '结果未确认，先核对原任务'
-                  : '${g.completed}/${g.total} 步 · 记忆需另行授权',
-              (r) => r.goals.contains(g),
-              widget.goal == null ? null : () => widget.goal!(g),
-            ),
+          ],
           if (data.goals.isNotEmpty && widget.sources != null)
             TextButton(
               onPressed: loading ? null : widget.sources,
               child: const Text('预览任务记忆'),
-            ),
-          for (final run in data.runs)
-            row(
-              '工作区 · ${run.runId}',
-              '${phaseLabel(run.phase)} · ${run.steps} 步',
-              (r) => r.runs.contains(run),
-              widget.run == null ? null : () => widget.run!(run),
-            ),
-          for (final m in data.missions)
-            row(
-              '个人协作 · ${m.title}',
-              '${mission.phaseLabel(m.state)} · ${m.completed}/${m.total} 步 · ${m.spent}/${m.budget} tokens',
-              (r) => r.missions.contains(m),
-              widget.mission == null ? null : () => widget.mission!(m),
             ),
           if (data.sessions.isEmpty &&
               data.goals.isEmpty &&
@@ -242,4 +278,12 @@ class _IndexState extends State<RecoveryIndex> with WidgetsBindingObserver {
       ],
     );
   }
+}
+
+class _Entry {
+  const _Entry(this.task, this.title, this.status, this.matches, this.open);
+  final PersonalTask task;
+  final String title, status;
+  final bool Function(StudioRecovery) matches;
+  final VoidCallback? open;
 }
