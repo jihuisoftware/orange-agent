@@ -261,6 +261,7 @@ class _StudioActivityState extends State<StudioActivity> {
           MissionActivity(
             key: ValueKey((widget.missions, widget.goalSession)),
             driver: widget.missions!,
+            projectId: c.projectId,
             session: widget.goalSession!,
             modelReady: widget.ready && !widget.coder,
             open: () => go(PersonalSection.goal),

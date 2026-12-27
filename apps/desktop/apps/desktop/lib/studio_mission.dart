@@ -1,0 +1,167 @@
+import 'package:flutter/material.dart';
+
+import 'mission_driver.dart';
+import 'mission_editor.dart' show roles;
+import 'mission_panel.dart' show phaseLabel;
+import 'personal_navigation.dart';
+import 'src/rust/api/collaboration.dart';
+import 'src/rust/api/studio.dart' show SessionHead;
+import 'text_goal_session.dart';
+
+/// A plan is a proposal, never approval to contact a device or load a model.
+class StudioMissionPreview extends StatelessWidget {
+  const StudioMissionPreview({
+    super.key,
+    required this.plan,
+    required this.save,
+    required this.back,
+  });
+  final MissionPlan plan;
+  final VoidCallback save, back;
+
+  @override
+  Widget build(BuildContext context) {
+    final numbers = {
+      for (final (i, row) in plan.assignments.indexed) row.slot: i + 1,
+    };
+    final reserved = plan.assignments.fold<int>(0, (n, s) => n + s.limit);
+    final theme = Theme.of(context);
+    return AlertDialog(
+      title: const Text('多 Agent 分工预览'),
+      scrollable: true,
+      content: SizedBox(
+        width: 550,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(plan.objective, style: theme.textTheme.titleMedium),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                Chip(label: Text('${plan.assignments.length} 步')),
+                Chip(
+                  label: Text(plan.parallel == true ? '本机最多 2 路并行' : '顺序执行'),
+                ),
+                Chip(label: Text('首次最多 $reserved / ${plan.budget} tokens')),
+              ],
+            ),
+            const SizedBox(height: 8),
+            const Text('每个角色只读目标、本步指令及列出的上游结果。保存不会启动模型、发送内容或授予文件权限。'),
+            const Divider(height: 24),
+            for (final (i, step) in plan.assignments.indexed)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 14),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    CircleAvatar(
+                      radius: 14,
+                      child: Text(
+                        '${i + 1}',
+                        style: theme.textTheme.labelMedium,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${roles[step.role]} · ${step.limit} tokens · ${step.inputs.isEmpty ? "无上游" : "读取第 ${step.inputs.map((s) => numbers[s]).join("、")} 步"}',
+                            style: theme.textTheme.labelLarge,
+                          ),
+                          const SizedBox(height: 3),
+                          Text(step.instruction),
+                          if (step.requiredText.isNotEmpty)
+                            Text('验收需包含「${step.requiredText}」'),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            const Text('保留原聊天草稿。协作记录随原会话归档或删除。保存后可编辑分工和预算，再选择模型并批准。'),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('取消'),
+        ),
+        TextButton(onPressed: back, child: const Text('其他任务方式')),
+        FilledButton(
+          key: const ValueKey('mission-save-studio'),
+          onPressed: save,
+          child: const Text('保存协作草稿'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Mission summaries are refreshed by the profile driver. Opening the detail
+/// requires the original session grant and an exact mission revision in Rust.
+class StudioMissionStrip extends StatelessWidget {
+  const StudioMissionStrip({
+    super.key,
+    required this.session,
+    required this.driver,
+    required this.head,
+    required this.enabled,
+  });
+  final TextGoalSession session;
+  final MissionDriver driver;
+  final SessionHead head;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: driver,
+    builder: (context, _) {
+      if (!driver.visible || !session.matches(driver.handle)) {
+        return const SizedBox.shrink();
+      }
+      final entries = driver.rows.where(
+        (e) =>
+            e.origin?.projectId == head.projectId &&
+            e.origin?.sessionId == head.id,
+      );
+      final entry =
+          entries
+              .where((e) => e.origin!.sessionRevision == head.revision)
+              .firstOrNull ??
+          entries.where((e) => e.state == 'uncertain').firstOrNull ??
+          entries.firstOrNull;
+      if (entry == null) return const SizedBox.shrink();
+      return Material(
+        color: Theme.of(context).colorScheme.surfaceContainerLow,
+        child: ListTile(
+          key: const ValueKey('studio-linked-mission'),
+          dense: true,
+          leading: const Icon(Icons.groups_outlined),
+          title: Text(
+            '协作 · ${phaseLabel(entry.state)} · ${entry.completed}/${entry.total} 步 · ${entry.spent}/${entry.budget} tokens',
+          ),
+          subtitle: Text(
+            entry.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: !enabled
+              ? null
+              : () {
+                  if (PersonalNavigation.current(context) ==
+                          PersonalSection.studio &&
+                      session.selectMission(driver.handle, entry)) {
+                    PersonalNavigation.jumpTo(context, PersonalSection.goal);
+                  }
+                },
+        ),
+      );
+    },
+  );
+}

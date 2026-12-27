@@ -17,12 +17,14 @@ class MissionActivity extends StatefulWidget {
     required this.session,
     required this.open,
     required this.modelReady,
+    this.projectId,
   });
 
   final MissionDriver driver;
   final TextGoalSession session;
   final VoidCallback open;
   final bool modelReady;
+  final String? projectId;
 
   @override
   State<MissionActivity> createState() => _MissionActivityState();
@@ -138,7 +140,7 @@ class _MissionActivityState extends State<MissionActivity> {
         final blocked = driver.blockedReason(row.id, row.revision);
         if (blocked != null) return blocked;
         if (row.issue == 'budget') return '剩余预算不足';
-        if (!widget.modelReady) return '等待本机通用模型';
+        if (row.automatic && !widget.modelReady) return '等待本机通用模型';
         if (driver.busy) return '等待本机执行槽';
         if (row.issue == 'repair') {
           return row.automatic ? '下一步自动纠正' : '等待手动执行纠正步骤';
@@ -240,7 +242,10 @@ class _MissionActivityState extends State<MissionActivity> {
 
   @override
   Widget build(BuildContext context) {
-    final rows = driver.rows.where((row) => done(row) == finished).toList();
+    final visible = driver.rows.where(
+      (row) => row.origin == null || row.origin!.projectId == widget.projectId,
+    );
+    final rows = visible.where((row) => done(row) == finished).toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -270,7 +275,7 @@ class _MissionActivityState extends State<MissionActivity> {
         else if (issue != null)
           Text(issue!)
         else ...[
-          if (finished || driver.rows.any(done))
+          if (finished || visible.any(done))
             Wrap(
               spacing: 5,
               children: [

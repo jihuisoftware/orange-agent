@@ -1,5 +1,5 @@
 //! Versioned local text-only collaboration, with explicit dependency sharing.
-use super::host::BridgeError;
+use super::{goals::GoalOrigin, host::BridgeError};
 use crate::host::collaboration as engine;
 use serde::{Deserialize, Serialize};
 
@@ -84,6 +84,11 @@ pub struct MissionBaseline {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Mission {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<GoalOrigin>,
+    /// Derived every time from the same selector used for dispatch.
+    #[serde(skip)]
+    pub next_slots: Option<Vec<String>>,
     pub id: String,
     pub revision: String,
     pub plan: MissionPlan,
@@ -108,6 +113,7 @@ pub struct Mission {
 }
 #[derive(Debug, Clone)]
 pub struct MissionSummary {
+    pub origin: Option<GoalOrigin>,
     pub budget: u32,
     pub spent: u32,
     pub ready: u32,
@@ -125,6 +131,34 @@ pub struct MissionSummary {
     pub start_unix: String,
     pub expires_unix: String,
 }
+/// Local planning only. A fresh studio draft has no inference destination.
+pub async fn save_studio_mission(
+    handle: String,
+    origin: GoalOrigin,
+    plan: MissionPlan,
+) -> Result<MissionSummary, BridgeError> {
+    engine::origin::create(handle, origin, plan).await
+}
+
+pub async fn list_studio_missions(
+    handle: String,
+    project_id: String,
+    project_revision: String,
+    session_id: String,
+) -> Result<Vec<MissionSummary>, BridgeError> {
+    engine::origin::list(handle, project_id, project_revision, session_id).await
+}
+
+/// Select a model for an unapproved draft. This changes the approval digest.
+pub async fn assign_mission_target(
+    handle: String,
+    id: String,
+    revision: String,
+    peer: Option<String>,
+) -> Result<Mission, BridgeError> {
+    engine::origin::assign(handle, id, revision, peer).await
+}
+
 pub async fn create_mission(handle: String, plan: MissionPlan) -> Result<Mission, BridgeError> {
     engine::create(handle, plan).await
 }

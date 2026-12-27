@@ -765,7 +765,7 @@ async fn confirm_impl(
                 super::gateway::allow_outbound(&q.text)?;
                 match pending.purpose {
                     Purpose::Direct|Purpose::Reading=>(),
-                    Purpose::Mission(link)=>link.reserve(&db,&v)?,
+                    Purpose::Mission(link)=>link.reserve_checked(h,&db,&v)?,
                     Purpose::GoalPlan(link)=>link.reserve_checked(h,&db,&v)?,
                     Purpose::Chat(link)=>super::studio::device::reserve_turn(h,&db,*link,&v)?,
                     #[cfg(target_os="macos")]

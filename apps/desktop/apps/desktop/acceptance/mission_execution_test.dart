@@ -6,6 +6,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show ExternalLibrary;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/owned_model.dart';
+import 'package:orange_desktop/src/rust/api/studio.dart' as studio;
+import 'package:orange_desktop/src/rust/api/goals.dart' show GoalOrigin;
 import 'package:orange_desktop/src/rust/api/host.dart' as host;
 import 'package:orange_desktop/src/rust/api/owned_node.dart' as node;
 import 'package:orange_desktop/src/rust/api/collaboration.dart' as agents;
@@ -16,6 +18,7 @@ void main() {
   test(
     'three explicitly reviewed device steps resume by receipt and merge',
     () async {
+      final linked = Platform.environment['ORANGE_MISSION_STUDIO'] == '1';
       final folder = Platform.environment['ORANGE_OWNED_FIXTURE']!;
       expect(folder, matches(RegExp(r'^/private/tmp/oa-own-[a-zA-Z0-9_-]+$')));
       final offer = File('$folder/pair.json').readAsStringSync();
@@ -71,17 +74,91 @@ void main() {
               inputs: ['first', 'second'],
             ),
           ],
+          parallel: linked ? true : null,
           budget: 384,
           automatic: false,
           delaySeconds: 0,
           windowSeconds: 900,
         );
         stage = 'draft';
-        var m = await agents.createDeviceMission(
-          handle: handle,
-          plan: plan,
-          peer: peer,
-        );
+        late agents.Mission m;
+        final denied = throwsA(isA<host.BridgeError>());
+        Future<void> parent(String action) async {
+          final head = (await studio.openStudioSession(
+            handle: handle,
+            id: m.origin!.sessionId,
+          )).head;
+          await studio.changeStudioSession(
+            handle: handle,
+            id: head.id,
+            revision: head.revision,
+            action: action,
+            value: '',
+          );
+        }
+
+        if (linked) {
+          final room = await studio.checkpointStudioEditor(
+            handle: handle,
+            projectId: 'personal',
+            draft: plan.objective,
+            preferences: const studio.StudioPreferences(
+              localProfile: 'current',
+              protocol: 'chat_completions',
+              outputLimit: 256,
+              recentDevice: false,
+            ),
+          );
+          final project = (await studio.studioProjects(handle: handle)).single;
+          final source = GoalOrigin(
+            projectId: project.id,
+            projectRevision: project.revision,
+            sessionId: room.head.id,
+            sessionRevision: room.head.revision,
+          );
+          final row = await agents.saveStudioMission(
+            handle: handle,
+            origin: source,
+            plan: plan,
+          );
+          final draft = await agents.loadMissionRevision(
+            handle: handle,
+            id: row.id,
+            revision: row.revision,
+          );
+          expect(draft.nextSlots, ['first', 'second']);
+          expect(draft.modelId, 'unassigned');
+          m = await agents.assignMissionTarget(
+            handle: handle,
+            id: draft.id,
+            revision: draft.revision,
+            peer: peer,
+          );
+          expect(m.nextSlots, ['first']);
+          expect(m.origin, source);
+          expect(m.plan.parallel, isNot(true));
+          expect(m.plan.automatic, isFalse);
+          expect(m.approval, isNot(draft.approval));
+          await expectLater(
+            agents.approveMission(
+              handle: handle,
+              id: m.id,
+              revision: m.revision,
+              approval: draft.approval,
+            ),
+            denied,
+          );
+          expect(
+            await node.listOwnedTasks(handle: handle, peer: peer),
+            isEmpty,
+          );
+        } else {
+          m = await agents.createDeviceMission(
+            handle: handle,
+            plan: plan,
+            peer: peer,
+          );
+        }
         expect(m.modelId, 'owned-9b:$peer');
         stage = 'approve';
         m = await agents.approveMission(
@@ -100,7 +177,6 @@ void main() {
           reviewId: p.reviewId,
           digest: p.digest,
         );
-        final denied = throwsA(isA<host.BridgeError>());
         await expectLater(
           agents.advanceMission(
             handle: handle,
@@ -134,9 +210,34 @@ void main() {
         );
         expect(m.spent, 0);
         expect(await node.listOwnedTasks(handle: handle, peer: peer), isEmpty);
+        if (linked) {
+          stage = 'archive';
+          final approved = await preview();
+          await parent('archive');
+          await expectLater(send(approved), denied);
+          await expectLater(
+            agents.loadMission(handle: handle, id: m.id),
+            denied,
+          );
+          await parent('restore');
+          m = await agents.loadMission(handle: handle, id: m.id);
+          expect(m.state, 'paused');
+          await expectLater(send(approved), denied);
+          m = await agents.controlMission(
+            handle: handle,
+            id: m.id,
+            revision: m.revision,
+            action: 'resume',
+          );
+          expect(
+            await node.listOwnedTasks(handle: handle, peer: peer),
+            isEmpty,
+          );
+        }
         final submitted = <String>{};
         for (var i = 0; i < 3; i++) {
           stage = 'review-$i';
+          if (linked) expect(m.nextSlots, [plan.assignments[i].slot]);
           final request = await preview();
           expect(request.modelSha256, LocalWeights.nine);
           expect(request.outputLimit, 128);
@@ -223,6 +324,33 @@ void main() {
         for (final task in tasks) {
           stage = 'forget';
           await node.forgetOwnedTask(handle: handle, peer: peer, id: task.id);
+        }
+        if (linked) {
+          stage = 'delivery';
+          final source = m.origin!;
+          final original = await studio.openStudioSession(
+            handle: handle,
+            id: source.sessionId,
+          );
+          expect(original.draft, plan.objective);
+          final project = (await studio.studioProjects(handle: handle)).single;
+          final results = await agents.listStudioMissions(
+            handle: handle,
+            projectId: project.id,
+            projectRevision: project.revision,
+            sessionId: original.head.id,
+          );
+          expect(results.single.state, 'accepted');
+          expect(results.single.spent, 384);
+          await parent('delete');
+          await expectLater(
+            agents.loadMission(handle: handle, id: m.id),
+            denied,
+          );
+          expect(await agents.listMissions(handle: handle), isEmpty);
+          debugPrint(
+            'STUDIO_DEVICE_MISSION assign=explicit stale=denied archive=paused budget=384 accepted=true delete=hidden',
+          );
         }
         stage = 'revoke';
         await node.revokeOwnedDevice(handle: handle, peer: peer);

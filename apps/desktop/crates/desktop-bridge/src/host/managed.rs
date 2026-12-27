@@ -460,7 +460,7 @@ pub(crate) async fn release_idle_model(
             use orange_agent_runtime::engine::Phase;
             if matches!(run.phase,Phase::Ready|Phase::ModelPending|Phase::ToolsPending|Phase::AwaitingUser){return Ok(false)}
         }
-        if collaboration::expects_local_model(&h.root)?{return Ok(false)}
+        if collaboration::expects_local_model(h)?{return Ok(false)}
         let db=studio::db(&h.root)?;
         let pending:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM studio_jobs_v1 WHERE lane='local' AND phase IN ('queued','running','stopping','unknown'))",[],|r|r.get(0))
             .map_err(|_|failure("STUDIO_STORAGE"))?;

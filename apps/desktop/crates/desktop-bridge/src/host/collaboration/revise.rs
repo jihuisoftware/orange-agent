@@ -117,7 +117,7 @@ pub(crate) async fn branch(
     instruction: String,
     approval: Option<String>,
 ) -> Result<Mission> {
-    local(handle, move |h, c| {
+    origin::scoped(handle, id.clone(), move |h, c| {
         let source = read_at(c, &id, Some(&revision))?;
         let next = proposal(&source, &slot, &instruction, runs::now()?)?;
         let Some(proof) = approval else {
@@ -162,7 +162,7 @@ fn baseline(c: &Connection, current: &Mission) -> Result<Mission> {
 }
 
 pub(crate) async fn prior(handle: String, id: String, revision: String) -> Result<Mission> {
-    local(handle, move |_, c| {
+    origin::scoped(handle, id.clone(), move |_, c| {
         baseline(c, &read_at(c, &id, Some(&revision))?)
     })
     .await
@@ -229,7 +229,10 @@ pub(crate) async fn restore(
     revision: String,
     proof: String,
 ) -> Result<Mission> {
-    local(handle, move |_, c| restore_in(c, &id, &revision, &proof)).await
+    origin::scoped(handle, id.clone(), move |_, c| {
+        restore_in(c, &id, &revision, &proof)
+    })
+    .await
 }
 
 #[cfg(test)]

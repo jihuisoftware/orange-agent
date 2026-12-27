@@ -201,7 +201,7 @@ class _IndexState extends State<RecoveryIndex> with WidgetsBindingObserver {
     for (final m in data.missions)
       _Entry(
         PersonalTask.mission(m),
-        '个人协作 · ${m.title}',
+        '${m.origin == null ? "个人协作" : "会话协作"} · ${m.title}',
         '${mission.phaseLabel(m.state)} · ${m.completed}/${m.total} 步 · ${m.spent}/${m.budget} tokens',
         (r) => r.missions.contains(m),
         widget.mission == null ? null : () => widget.mission!(m),

@@ -4,7 +4,10 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform, listEquals;
 import 'package:flutter/material.dart';
 
 import 'owned_path.dart';
+import 'personal_navigation.dart';
 import 'mission_driver.dart';
+import 'mission_target.dart';
+import 'src/rust/api/goals.dart' show GoalOrigin;
 import 'chat_gateway.dart';
 import 'text_goal_session.dart';
 import 'src/rust/api/host.dart' show BridgeError;
@@ -118,6 +121,7 @@ class MissionPanel extends StatefulWidget {
     required this.close,
     this.initial,
     this.returnToStudio,
+    this.revealOrigin,
     this.objective = '',
     this.requiredText = '',
     this.instructions = const [],
@@ -127,6 +131,7 @@ class MissionPanel extends StatefulWidget {
   final VoidCallback close;
   final GoalLink? initial;
   final VoidCallback? returnToStudio;
+  final Future<bool> Function(GoalOrigin)? revealOrigin;
   final String objective, requiredText;
   final List<String> instructions;
   final bool Function(String)? toWorkspaceDraft;
@@ -149,6 +154,83 @@ class _PanelState extends State<MissionPanel> {
   late int observed;
   final top = GlobalKey();
   DialogRoute<bool>? deviceDialog;
+  Timer? sourceWatch;
+  bool checkingSource = false;
+
+  Future<void> refreshSource() async {
+    final m = selected ?? revising;
+    if (m?.origin == null ||
+        working ||
+        checkingSource ||
+        !driver.visible ||
+        driver.running == m!.id) {
+      return;
+    }
+    checkingSource = true;
+    try {
+      await browse();
+    } finally {
+      checkingSource = false;
+    }
+  }
+
+  Future<void> returnToOrigin(Mission current) async {
+    final origin = current.origin;
+    if (working || !driver.visible || origin == null) return;
+    final n = epoch;
+    if (widget.revealOrigin != null && !await widget.revealOrigin!(origin)) {
+      if (mounted && n == epoch) setState(() => note = '原会话不可用，或工作台还有未保存的输入。');
+      return;
+    }
+    if (!mounted || n != epoch || !driver.visible) return;
+    if (widget.returnToStudio != null) {
+      widget.returnToStudio!();
+    } else {
+      PersonalNavigation.jumpTo(context, PersonalSection.studio);
+    }
+  }
+
+  Future<void> assign(Mission original, String? peer) async {
+    if (working || !driver.visible || original.state != 'draft') return;
+    final n = ++epoch;
+    setState(() {
+      note = null;
+      confirmation = null;
+      working = true;
+    });
+    try {
+      final updated = await assignMissionTarget(
+        handle: handle,
+        id: original.id,
+        revision: original.revision,
+        peer: peer,
+      );
+      if (!current(n)) return;
+      if (updated.id != original.id ||
+          updated.origin != original.origin ||
+          updated.revision == original.revision ||
+          updated.approval == original.approval ||
+          updated.state != 'draft' ||
+          updated.spent != 0 ||
+          (peer == null
+              ? !updated.modelId.startsWith('local-')
+              : updated.modelId != 'owned-9b:$peer')) {
+        throw StateError('unexpected mission target');
+      }
+      setState(() {
+        selected = updated;
+        changes = draftChanges(original.plan, updated.plan);
+      });
+    } catch (error) {
+      if (current(n)) setState(() => note = missionMessage(error));
+    } finally {
+      if (current(n)) {
+        setState(() => working = false);
+        await browse();
+      }
+    }
+  }
+
   void hidePreview() {
     final dialog = deviceDialog;
     deviceDialog = null;
@@ -163,6 +245,10 @@ class _PanelState extends State<MissionPanel> {
     super.initState();
     observed = driver.snapshot;
     driver.addListener(changed);
+    sourceWatch = Timer.periodic(
+      const Duration(seconds: 2),
+      (_) => unawaited(refreshSource()),
+    );
     final link = widget.initial;
     if (link == null) {
       unawaited(browse());
@@ -175,6 +261,7 @@ class _PanelState extends State<MissionPanel> {
   void dispose() {
     hidePreview();
     ++epoch;
+    sourceWatch?.cancel();
     driver.removeListener(changed);
     super.dispose();
   }
@@ -187,7 +274,7 @@ class _PanelState extends State<MissionPanel> {
       epoch++;
       selected = null;
       // Keep unsaved editor input on a desktop focus change only.
-      if (!driver.foreground) {
+      if (!driver.foreground || revising?.origin != null) {
         editing = false;
         copy = null;
         revising = null;
@@ -226,9 +313,11 @@ class _PanelState extends State<MissionPanel> {
           !driver.rows.any(
             (row) => row.id == shown.id && row.revision == shown.revision,
           )) {
+        hidePreview();
         selected = null;
+        proposed = null;
         confirmation = null;
-        note = '协作记录已变化，请重新核对。';
+        note = '协作记录或原会话已变化，请重新核对。';
       }
     }
     setState(() {});
@@ -719,12 +808,18 @@ class _PanelState extends State<MissionPanel> {
                     '多 Agent 协作',
                     style: Theme.of(context).textTheme.titleLarge,
                   ),
-                  if (!editing && widget.returnToStudio != null)
+                  if (!editing &&
+                      (widget.returnToStudio != null ||
+                          (m?.origin != null && widget.revealOrigin != null)))
                     TextButton.icon(
                       key: const ValueKey('mission-back-studio'),
-                      onPressed: working ? null : widget.returnToStudio,
+                      onPressed: working
+                          ? null
+                          : m?.origin == null
+                          ? widget.returnToStudio
+                          : () => returnToOrigin(m!),
                       icon: const Icon(Icons.space_dashboard_outlined),
-                      label: const Text('返回工作台'),
+                      label: Text(m?.origin == null ? '返回工作台' : '返回原会话'),
                     ),
                   if (!editing)
                     TextButton.icon(
@@ -749,7 +844,9 @@ class _PanelState extends State<MissionPanel> {
               if (working || driver.busy) const LinearProgressIndicator(),
               if (editing)
                 MissionEditor(
-                  planningGateway: ChatGateway(handle),
+                  planningGateway: revising?.origin == null
+                      ? ChatGateway(handle)
+                      : null,
                   canPlan: () =>
                       mounted && driver.visible && !driver.busy && !working,
                   objective: widget.objective,
@@ -865,6 +962,18 @@ class _PanelState extends State<MissionPanel> {
       style: Theme.of(context).textTheme.bodySmall,
     );
     yield Text(p.objective, style: Theme.of(context).textTheme.titleMedium);
+    if (m.origin != null) {
+      yield const Text('已关联原会话 · 归档后暂停并隐藏，删除会话会删除本机协作记录。');
+    }
+    if (m.state == 'draft' && m.origin != null) {
+      yield MissionTarget(
+        key: ValueKey(m.revision),
+        handle: handle,
+        draft: m,
+        locked: locked,
+        assign: (peer) => assign(m, peer),
+      );
+    }
     yield const SizedBox(height: 10);
     if (m.state == 'draft') {
       yield Align(
@@ -949,6 +1058,15 @@ class _PanelState extends State<MissionPanel> {
           child: const Text('查询设备原任务'),
         );
       }
+    }
+    if ((m.nextSlots ?? const <String>[]).isNotEmpty) {
+      final slots = m.nextSlots!;
+      final wave = p.assignments.where((a) => slots.contains(a.slot));
+      final amount = wave.fold<int>(0, (v, a) => v + a.limit);
+      yield Text(
+        '${slots.length > 1 ? "下一组并行" : "下一步"} · ${slots.join("、")} · 最多 $amount tokens',
+        key: const ValueKey('mission-next-slots'),
+      );
     }
     if (p.parallel == true) {
       yield const Text(
@@ -1269,7 +1387,8 @@ class _PanelState extends State<MissionPanel> {
         style: Theme.of(context).textTheme.bodySmall,
       );
       yield FilledButton(
-        onPressed: locked
+        key: const ValueKey('mission-approve'),
+        onPressed: locked || m.modelId == 'unassigned'
             ? null
             : () => action(
                 () => approveMission(
@@ -1392,19 +1511,20 @@ class _PanelState extends State<MissionPanel> {
     yield Wrap(
       spacing: 8,
       children: [
-        OutlinedButton(
-          onPressed: locked
-              ? null
-              : () => setState(() {
-                  copy = p;
-                  revising = null;
-                  editing = true;
-                  note = null;
-                  confirmation = null;
-                  scrollTop();
-                }),
-          child: const Text('复制为新计划'),
-        ),
+        if (m.origin == null)
+          OutlinedButton(
+            onPressed: locked
+                ? null
+                : () => setState(() {
+                    copy = p;
+                    revising = null;
+                    editing = true;
+                    note = null;
+                    confirmation = null;
+                    scrollTop();
+                  }),
+            child: const Text('复制为新计划'),
+          ),
         if (m.state != 'active')
           confirm(
             'remove',

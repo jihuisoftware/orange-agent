@@ -224,7 +224,7 @@ fn reviewable(m: &Mission) -> Result<()> {
     Ok(())
 }
 pub(crate) async fn fields(handle: String, id: String, rev: String) -> Result<Vec<MissionField>> {
-    local(handle, move |_, c| {
+    origin::scoped(handle, id.clone(), move |_, c| {
         let m = read_at(c, &id, Some(&rev))?;
         reviewable(&m)?;
         choices(&m)
@@ -237,7 +237,7 @@ pub(crate) async fn preview(
     rev: String,
     picks: Vec<MissionPick>,
 ) -> Result<MissionResolution> {
-    local(handle, move |_, c| {
+    origin::scoped(handle, id.clone(), move |_, c| {
         let m = read_at(c, &id, Some(&rev))?;
         reviewable(&m)?;
         resolve(&m, &rev, &picks)
@@ -251,7 +251,7 @@ pub(crate) async fn accept(
     picks: Vec<MissionPick>,
     approval: String,
 ) -> Result<Mission> {
-    local(handle, move |_, c| {
+    origin::scoped(handle, id.clone(), move |_, c| {
         change(c, &id, &rev, |m| {
             reviewable(m)?;
             let resolution = resolve(m, &rev, &picks)?;

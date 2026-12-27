@@ -635,6 +635,9 @@
         "MissionSummary"
       ],
       "functions": [
+        "saveStudioMission",
+        "listStudioMissions",
+        "assignMissionTarget",
         "createMission",
         "reviseMissionBranch",
         "readMissionBaseline",

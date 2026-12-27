@@ -4,7 +4,7 @@ use super::*;
 use crate::api::owned_node::{OwnedReview, OwnedTask};
 use crate::host::owned_node::{self, QWEN35_9B};
 
-const DEVICE: &str = "owned-9b:";
+pub(super) const DEVICE: &str = "owned-9b:";
 const GPU: &str = "nvidia-llama.cpp";
 
 pub(super) fn peer(m: &Mission) -> Option<&str> {
@@ -12,6 +12,9 @@ pub(super) fn peer(m: &Mission) -> Option<&str> {
 }
 
 pub(super) fn valid_target(m: &Mission) -> bool {
+    if m.model_id == origin::UNASSIGNED {
+        return m.state == "draft";
+    }
     match peer(m) {
         None => m
             .model_id
@@ -26,13 +29,16 @@ pub(super) fn valid_target(m: &Mission) -> bool {
     }
 }
 
-fn paired(c: &Connection, key: &str) -> Result<String> {
+pub(super) fn paired(c: &Connection, key: &str) -> Result<String> {
     c.query_row("SELECT endpoint FROM owned_peers WHERE peer=? AND state='ready' AND backend=? AND model_sha256=?",
         params![key, GPU, QWEN35_9B], |row| row.get(0)).optional().map_err(storage)?
         .ok_or_else(|| failure("MISSION_DEVICE_CHANGED"))
 }
 
 pub(super) fn check_target(h: &Host, c: &Connection, m: &Mission) -> Result<()> {
+    if m.model_id == origin::UNASSIGNED {
+        return Err(failure("MISSION_TARGET_REQUIRED"));
+    }
     if let Some(key) = peer(m) {
         paired(c, key)?;
     } else if model(h)?.0 != m.model_id {
@@ -86,7 +92,7 @@ pub(super) fn simulate(m: &mut Mission, now: i64) -> Result<(Work, String)> {
 }
 
 pub(crate) async fn preview(handle: String, id: String, revision: String) -> Result<OwnedReview> {
-    let (key, message, limit, link) = local(handle.clone(), move |_, c| {
+    let (key, message, limit, link) = origin::scoped(handle.clone(), id.clone(), move |_, c| {
         let mut m = read_at(c, &id, Some(&revision))?;
         let key = peer(&m).ok_or_else(conflict)?.to_owned();
         paired(c, &key)?;
@@ -98,11 +104,17 @@ pub(crate) async fn preview(handle: String, id: String, revision: String) -> Res
 }
 
 impl Link {
-    pub(crate) fn reserve(
+    pub(in crate::host) fn reserve_checked(
         self,
+        h: &Host,
         tx: &rusqlite::Transaction<'_>,
         review: &OwnedReview,
     ) -> Result<()> {
+        let guard = origin::authorize(h, tx, &read_at(tx, &self.id, Some(&self.revision))?)?;
+        self.reserve(tx, review)?;
+        origin::live(&guard)
+    }
+    fn reserve(self, tx: &rusqlite::Transaction<'_>, review: &OwnedReview) -> Result<()> {
         crate::host::resources::before_dispatch(tx)?;
         change_in(tx, &self.id, &self.revision, |m| {
             if peer(m) != Some(&review.peer)
@@ -206,7 +218,7 @@ pub(crate) async fn sync(handle: String, id: String, revision: String) -> Result
     let m = selected(handle.clone(), id.clone(), revision.clone()).await?;
     let (_, key, request) = pending(&m)?;
     let row = owned_node::task(handle.clone(), key, request, owned_node::Action::Read).await?;
-    local(handle, move |_, c| {
+    origin::scoped(handle, id.clone(), move |_, c| {
         reconcile(c, &id, &revision, row, runs::now()?)
     })
     .await

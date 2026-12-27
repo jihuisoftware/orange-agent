@@ -94,19 +94,22 @@ def main():
     mode=parser.add_mutually_exclusive_group()
     mode.add_argument('--linked-goal',action='store_true',help='One isolated chat goal, two approved steps on the same 9B device')
     parser.add_argument('--check-delivery',action='store_true',help='Require a structured sales record and verify the receipt after reopening')
-    parser.add_argument('--claim',type=Path,help='Fresh no-replay marker required for --linked-goal or --source-repair')
+    parser.add_argument('--claim',type=Path,help='Fresh no-replay marker required for --linked-goal, --source-repair or --from-studio')
     mode.add_argument('--source-repair',action='store_true',help='Two source files, one approved Codex turn and a fresh client for verification')
     mode.add_argument('--batch',action='store_true',help='Recover a two-file device repair on 9B, without write permission')
     mode.add_argument('--routing',action='store_true',help='Check native text privacy fences and one 9B-only recommendation')
+    parser.add_argument('--from-studio',action='store_true',help='Exercise an origin-bound mission with one-use dispatch tracking')
     mode.add_argument('--mission',action='store_true',help='Three approved 9B-only text assignments with read-only recovery')
     mode.add_argument('--plan',action='store_true',help='One 9B-only proposal, no local inference or delegated execution')
     mode.add_argument('--repair',action='store_true',help='Use only two synthetic Dart statements in a temporary project')
     parser.add_argument('--node-sha256',required=True)
     args=parser.parse_args()
+    if args.from_studio and not args.mission:
+        parser.error('--from-studio requires --mission')
     if args.check_delivery and not args.linked_goal:
         parser.error('--check-delivery requires --linked-goal')
     device_only=args.source_repair or args.batch or args.plan or args.mission or args.repair or args.routing or args.linked_goal
-    if (args.linked_goal or args.source_repair) and (args.claim is None or args.claim.exists() or args.claim.is_symlink()):
+    if (args.linked_goal or args.source_repair or args.from_studio) and (args.claim is None or args.claim.exists() or args.claim.is_symlink()):
         parser.error('A fresh --claim path is required. Never resubmit a marked execution.')
     if not device_only and not (args.runtime and args.model_host):
         parser.error('Choose --batch, --routing, --mission, --plan or --repair for an isolated 9B-only run or explicitly supply both local fixture paths')
@@ -124,7 +127,7 @@ def main():
     binary=args.node.read_bytes()
     assert binary.startswith(b'\x7fELF') and hashlib.sha256(binary).hexdigest()==args.node_sha256
     count=2 if args.linked_goal else 3 if args.mission or args.batch else 1
-    if args.linked_goal or args.source_repair:
+    if args.linked_goal or args.source_repair or args.from_studio:
         ssh.append('-oProxyCommand=false')
     program=shlex.join(['python3','-IBu','-c',REMOTE,str(len(binary)),args.node_sha256,lab['NINE'],str(count)])
     def test(root,_args):
@@ -182,6 +185,10 @@ def main():
                         suite=['acceptance/mission_device_test.dart']
                     if args.mission:
                         suite=['acceptance/mission_execution_test.dart']
+                        env['ORANGE_MISSION_STUDIO']='1' if args.from_studio else '0'
+                        if args.from_studio:
+                            with args.claim.open('x') as marker:
+                                json.dump(dict(node=args.node_sha256,model=lab['NINE'],tasks=count,budget=384,studio=True),marker)
                     if args.routing:
                         suite=['acceptance/device_routing_test.dart']
                     if args.batch:
@@ -229,6 +236,10 @@ def main():
                                 assert receipt==b'GPU_QUEUE 9B=true tasks=1 slot=idle grant=released peers=unchanged scratch=removed'
                                 print(receipt.decode(),flush=True)
                             raise RuntimeError('Isolated GPU turn not verified')
+                        if args.from_studio:
+                            check='STUDIO_DEVICE_MISSION assign=explicit stale=denied archive=paused budget=384 accepted=true delete=hidden'
+                            assert check in result.stdout
+                            print(check,flush=True)
                         if args.check_delivery and phase=='resume':
                             check='DELIVERY json=passed fields=2 extra_calls=0'
                             assert check in result.stdout

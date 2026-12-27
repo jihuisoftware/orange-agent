@@ -26,6 +26,8 @@ import 'studio_service_strip.dart';
 import 'studio_lookup.dart';
 import 'text_goal_session.dart';
 import 'mission_driver.dart';
+import 'studio_mission.dart';
+import 'src/rust/api/collaboration.dart' as coop;
 import 'personal_navigation.dart';
 import 'personal_identity.dart'
     show PersonalDraft, PersonalExcerpt, SharedTaskSource;
@@ -2483,6 +2485,22 @@ class StudioPanelState extends State<StudioPanel> {
             session: widget.goalSession!,
             enabled: !c.busy && !_dispatching && !_pickingFolder,
           ),
+        if (!activity &&
+            !c.hidden &&
+            !locked &&
+            !c.sending &&
+            h != null &&
+            !h.archived &&
+            widget.goalSession != null &&
+            widget.missions != null &&
+            widget.missions!.handle == c.handle &&
+            PersonalNavigation.current(context) == PersonalSection.studio)
+          StudioMissionStrip(
+            session: widget.goalSession!,
+            driver: widget.missions!,
+            head: h,
+            enabled: !c.busy && !_dispatching && !_pickingFolder,
+          ),
         if (!activity && linked != null && !locked && widget.agent != null)
           ListenableBuilder(
             listenable: widget.agent!,
@@ -3105,6 +3123,8 @@ class StudioPanelState extends State<StudioPanel> {
           !modelNeed(text).localOnly;
       if (!current()) return;
       GoalSummary? linked;
+      coop.MissionSummary? collaboration;
+      coop.MissionPlan? proposal;
       StudioServiceLink? service;
       try {
         final goals = await listStudioTextGoals(
@@ -3134,11 +3154,44 @@ class StudioPanelState extends State<StudioPanel> {
           PersonalNavigation.current(context) != PersonalSection.studio) {
         return;
       }
+      final driver = widget.missions;
+      if (driver != null &&
+          driver.handle == handle &&
+          driver.visible &&
+          utf8.encode(text.trim()).length <= 600) {
+        try {
+          final records = await coop.listStudioMissions(
+            handle: handle,
+            projectId: project.id,
+            projectRevision: project.revision,
+            sessionId: head.id,
+          );
+          collaboration = records
+              .where((m) => m.origin?.sessionRevision == head.revision)
+              .firstOrNull;
+          if (collaboration == null && current()) {
+            proposal = await coop.suggestMissionGraph(
+              objective: text.trim(),
+              requiredText: '结论',
+              codex: false,
+            );
+          }
+        } catch (_) {
+          notify('暂时无法核对协作分工，其余任务入口仍可使用。');
+        }
+      }
+      if (!mounted ||
+          !current() ||
+          PersonalNavigation.current(context) != PersonalSection.studio) {
+        return;
+      }
       final route = DialogRoute<TaskDestinationChoice>(
         context: context,
         builder: (_) => TaskPreview(
           text: text,
           linked: linked != null,
+          mission: proposal,
+          missionLinked: collaboration != null,
           serviceLinked: service != null,
           occupied: session.draft != null,
           canUseService: defaultTargetPlatform == TargetPlatform.macOS,
@@ -3198,6 +3251,38 @@ class StudioPanelState extends State<StudioPanel> {
         return;
       }
       switch (choice) {
+        case TaskDestinationChoice.mission:
+          if (driver == null || driver != widget.missions || !driver.visible) {
+            return;
+          }
+          try {
+            final entry =
+                collaboration ??
+                await coop.saveStudioMission(
+                  handle: handle,
+                  origin: GoalOrigin(
+                    projectId: project.id,
+                    projectRevision: project.revision,
+                    sessionId: head.id,
+                    sessionRevision: head.revision,
+                  ),
+                  plan: proposal!,
+                );
+            if (entry.origin?.sessionId != head.id ||
+                entry.origin?.sessionRevision != head.revision ||
+                entry.origin?.projectId != project.id) {
+              throw StateError('mission origin changed');
+            }
+            await driver.browse();
+            if (mounted &&
+                current() &&
+                PersonalNavigation.current(context) == PersonalSection.studio &&
+                session.selectMission(handle, entry)) {
+              PersonalNavigation.jumpTo(context, PersonalSection.goal);
+            }
+          } catch (e) {
+            notify('未能打开协作，请重新预览以核对已有草稿。没有启动模型。');
+          }
         case TaskDestinationChoice.tools:
           setState(() => _dispatching = false);
           await projectTools();

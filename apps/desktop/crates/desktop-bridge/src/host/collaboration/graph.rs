@@ -22,13 +22,18 @@ pub(crate) fn suggest(objective: String, required: String, codex: bool) -> Resul
     }
     let ordered = [
         "然后",
+        "最后",
+        "接着",
         "再将",
         "之后",
         "依次",
         "根据上",
         "随后",
         "先把",
-        " then ",
+        "then ",
+        "finally ",
+        "next ",
+        "sequentially",
         "after ",
     ]
     .iter()
@@ -56,6 +61,13 @@ pub(crate) fn suggest(objective: String, required: String, codex: bool) -> Resul
             "独立检查约束、风险和缺失的证据，提出替代方案。".into(),
         ]
     };
+    // A stage boundary after independent items joins the previous stage.
+    // Inputs always include the plan, leaving at most three branch slots.
+    // Keep the conservative chain if a complete join would not fit.
+    let stages = stage_inputs(&parts, jobs.len());
+    let parallel = stages
+        .as_ref()
+        .map_or(!ordered, |deps| deps.windows(2).any(|w| w[0] == w[1]));
     let mut tasks = vec![task(
         "plan",
         "planner",
@@ -66,7 +78,9 @@ pub(crate) fn suggest(objective: String, required: String, codex: bool) -> Resul
     let branches = &names[..jobs.len()];
     for (i, job) in jobs.iter().enumerate() {
         let mut inputs = vec!["plan"];
-        if ordered && i > 0 {
+        if let Some(deps) = &stages {
+            inputs.extend(deps[i].iter().map(|&j| branches[j]));
+        } else if ordered && i > 0 {
             inputs.push(branches[i - 1]);
         }
         tasks.push(task(branches[i], "writer", job, &inputs));
@@ -110,7 +124,7 @@ pub(crate) fn suggest(objective: String, required: String, codex: bool) -> Resul
     let plan = MissionPlan {
         objective,
         engine: codex.then(|| Engine::Codex.text_profile()),
-        parallel: (!ordered).then_some(true),
+        parallel: parallel.then_some(true),
         assignments: tasks,
         budget: 2048,
         automatic: false,
@@ -125,4 +139,51 @@ pub(crate) fn suggest(objective: String, required: String, codex: bool) -> Resul
 // remain the responsibility of the critic and the human reviewing the merge.
 pub(super) fn conflicts(m: &Mission) -> Vec<String> {
     merge::summaries(m)
+}
+
+fn stage_inputs(parts: &[&str], jobs: usize) -> Option<Vec<Vec<usize>>> {
+    if parts.len() != jobs
+        || parts.len() < 2
+        || parts
+            .iter()
+            .any(|s| s.contains("依次") || s.to_ascii_lowercase().contains("sequentially"))
+    {
+        return None;
+    }
+    let mut groups: Vec<Vec<usize>> = vec![vec![]];
+    for (index, part) in parts.iter().enumerate() {
+        let folded = part.to_ascii_lowercase();
+        if index > 0
+            && [
+                "然后",
+                "接着",
+                "随后",
+                "最后",
+                "再",
+                "根据上",
+                "then ",
+                "finally ",
+                "next ",
+                "after ",
+            ]
+            .iter()
+            .any(|s| folded.starts_with(s))
+        {
+            if groups.last()?.len() > 3 {
+                return None;
+            }
+            groups.push(vec![]);
+        }
+        groups.last_mut()?.push(index);
+    }
+    if groups.len() == 1 {
+        return None;
+    }
+    let mut deps = vec![vec![]; jobs];
+    for pair in groups.windows(2) {
+        for &idx in &pair[1] {
+            deps[idx] = pair[0].clone();
+        }
+    }
+    Some(deps)
 }

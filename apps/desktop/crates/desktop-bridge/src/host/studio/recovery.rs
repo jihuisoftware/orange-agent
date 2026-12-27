@@ -91,8 +91,8 @@ pub(crate) async fn inspect(handle: String, id: String, rev: String) -> Result<S
                 targets.push(goals::origin::summary(goal, row.get(1).map_err(storage)?));
             }
         }
-        // Personal text missions are profile-wide and labelled separately
-        // from project-local tasks. Project review roles use another store.
+        // Standalone personal missions are profile-wide. A chat-bound
+        // mission may appear only inside its still-authorized project.
         let mut missions = Vec::new();
         if exists(&c, "missions_v1")? {
             let mut stmt = c
@@ -104,6 +104,11 @@ pub(crate) async fn inspect(handle: String, id: String, rev: String) -> Result<S
                     &c,
                     row.get_ref(0).map_err(storage)?.as_str().map_err(storage)?,
                 )?;
+                if m.origin.as_ref().is_some_and(|o| o.project_id != id)
+                    || !collaboration::origin::visible(host, &c, &m)?
+                {
+                    continue;
+                }
                 if !matches!(m.state.as_str(), "accepted" | "expired" | "cancelled") {
                     missions.push(collaboration::summary(m));
                 }

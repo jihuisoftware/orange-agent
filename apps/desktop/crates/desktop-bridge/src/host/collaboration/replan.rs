@@ -112,7 +112,7 @@ pub(crate) async fn review(
     slot: String,
     approval: Option<String>,
 ) -> Result<Mission> {
-    local(handle, move |h, c| {
+    origin::scoped(handle, id.clone(), move |h, c| {
         if let Some(proof) = approval {
             device::check_target(h, c, &read_at(c, &id, Some(&revision))?)?;
             change(c, &id, &revision, |m| {
@@ -222,7 +222,7 @@ pub(crate) async fn review_set(
     revision: String,
     approval: Option<String>,
 ) -> Result<Mission> {
-    local(handle, move |h, c| {
+    origin::scoped(handle, id.clone(), move |h, c| {
         if let Some(proof) = approval {
             device::check_target(h, c, &read_at(c, &id, Some(&revision))?)?;
             change(c, &id, &revision, |m| {

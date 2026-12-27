@@ -4,12 +4,49 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
+import 'goals.dart';
 import 'host.dart';
 import 'owned_node.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+
+/// Local planning only. A fresh studio draft has no inference destination.
+Future<MissionSummary> saveStudioMission({
+  required String handle,
+  required GoalOrigin origin,
+  required MissionPlan plan,
+}) => RustLib.instance.api.crateApiCollaborationSaveStudioMission(
+  handle: handle,
+  origin: origin,
+  plan: plan,
+);
+
+Future<List<MissionSummary>> listStudioMissions({
+  required String handle,
+  required String projectId,
+  required String projectRevision,
+  required String sessionId,
+}) => RustLib.instance.api.crateApiCollaborationListStudioMissions(
+  handle: handle,
+  projectId: projectId,
+  projectRevision: projectRevision,
+  sessionId: sessionId,
+);
+
+/// Select a model for an unapproved draft. This changes the approval digest.
+Future<Mission> assignMissionTarget({
+  required String handle,
+  required String id,
+  required String revision,
+  String? peer,
+}) => RustLib.instance.api.crateApiCollaborationAssignMissionTarget(
+  handle: handle,
+  id: id,
+  revision: revision,
+  peer: peer,
+);
 
 Future<Mission> createMission({
   required String handle,
@@ -354,6 +391,10 @@ class AgentProgress {
 }
 
 class Mission {
+  final GoalOrigin? origin;
+
+  /// Derived every time from the same selector used for dispatch.
+  final List<String>? nextSlots;
   final String id;
   final String revision;
   final MissionPlan plan;
@@ -375,6 +416,8 @@ class Mission {
   final int spent;
 
   const Mission({
+    this.origin,
+    this.nextSlots,
     required this.id,
     required this.revision,
     required this.plan,
@@ -394,6 +437,8 @@ class Mission {
 
   @override
   int get hashCode =>
+      origin.hashCode ^
+      nextSlots.hashCode ^
       id.hashCode ^
       revision.hashCode ^
       plan.hashCode ^
@@ -415,6 +460,8 @@ class Mission {
       identical(this, other) ||
       other is Mission &&
           runtimeType == other.runtimeType &&
+          origin == other.origin &&
+          nextSlots == other.nextSlots &&
           id == other.id &&
           revision == other.revision &&
           plan == other.plan &&
@@ -605,6 +652,7 @@ class MissionResolution {
 }
 
 class MissionSummary {
+  final GoalOrigin? origin;
   final int budget;
   final int spent;
   final int ready;
@@ -623,6 +671,7 @@ class MissionSummary {
   final String expiresUnix;
 
   const MissionSummary({
+    this.origin,
     required this.budget,
     required this.spent,
     required this.ready,
@@ -643,6 +692,7 @@ class MissionSummary {
 
   @override
   int get hashCode =>
+      origin.hashCode ^
       budget.hashCode ^
       spent.hashCode ^
       ready.hashCode ^
@@ -665,6 +715,7 @@ class MissionSummary {
       identical(this, other) ||
       other is MissionSummary &&
           runtimeType == other.runtimeType &&
+          origin == other.origin &&
           budget == other.budget &&
           spent == other.spent &&
           ready == other.ready &&

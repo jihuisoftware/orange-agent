@@ -474,6 +474,7 @@ pub(crate) async fn change_session(
         let room=load(h,c,&id)?;
         if room.head.revision!=revision{return Err(changed());}
         queue::before_edit(c,&id,&action)?;
+        if action=="archive"{super::collaboration::origin::pause_session(c,&id)?;}
         match action.as_str(){
             "delete"=>{ensure(c.execute("DELETE FROM studio_sessions_v1 WHERE id=? AND revision=?",params![id,revision]).map_err(storage)?)?;}
             "pin"|"unpin"|"archive"|"restore"|"rename"|"draft"|"clear_pending"=>{

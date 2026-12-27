@@ -1,10 +1,11 @@
 //! Durable, private DAG runner. Each role receives only its declared inputs.
 //! One write transaction precedes inference; only its matching claim may finish.
-use super::{BridgeError, Host, chat, failure, gateway, local_txt, personal_jobs, runs};
+use super::{BridgeError, Host, chat, failure, gateway, local_txt, runs, studio};
 use crate::api::collaboration::*;
 pub(crate) mod device;
 pub(crate) mod graph;
 pub(crate) mod merge;
+pub(crate) mod origin;
 pub(crate) mod replan;
 pub(crate) mod revise;
 use orange_agent_adapter::Engine;
@@ -130,6 +131,16 @@ fn validate_plan(p: &MissionPlan) -> Result<()> {
     Ok(())
 }
 fn digest(m: &Mission) -> Result<String> {
+    let proof = plan_digest(m)?;
+    match &m.origin {
+        None => Ok(proof),
+        Some(origin) => {
+            orange_protocol::request_digest("studio-collaboration-v1", &(origin, proof))
+                .map_err(storage)
+        }
+    }
+}
+fn plan_digest(m: &Mission) -> Result<String> {
     if let Some(prior) = &m.baseline {
         let version = m.approval_revision.as_ref().ok_or_else(invalid)?;
         if m.state == "draft"
@@ -352,6 +363,8 @@ pub(super) fn draft(plan: MissionPlan, model_id: String, model_label: String) ->
     validate_plan(&plan)?;
     let revision = key();
     let mut m = Mission {
+        origin: None,
+        next_slots: None,
         id: key(),
         approval_revision: Some(revision.clone()),
         revision,
@@ -369,11 +382,12 @@ pub(super) fn draft(plan: MissionPlan, model_id: String, model_label: String) ->
         expires_unix: "0".into(),
     };
     m.approval = digest(&m)?;
+    populate(&mut m);
     validate(&m)?;
     Ok(m)
 }
 fn db(root: &Path) -> Result<Connection> {
-    let c = personal_jobs::open(root).map_err(storage)?;
+    let c = studio::db(root).map_err(storage)?;
     c.execute_batch("PRAGMA synchronous=FULL;
       CREATE TABLE IF NOT EXISTS missions_v1(id TEXT PRIMARY KEY,revision TEXT NOT NULL,updated INTEGER NOT NULL,
         body TEXT NOT NULL CHECK(length(CAST(body AS BLOB))<=1200000));
@@ -382,6 +396,7 @@ fn db(root: &Path) -> Result<Connection> {
         body TEXT NOT NULL CHECK(length(CAST(body AS BLOB))<=1200000)) WITHOUT ROWID;
       CREATE TRIGGER IF NOT EXISTS forget_mission_baseline AFTER DELETE ON missions_v1
         BEGIN DELETE FROM mission_baselines_v1 WHERE id=OLD.id; END;").map_err(storage)?;
+    origin::install(&c)?;
     Ok(c)
 }
 pub(super) fn read(c: &Connection, id: &str) -> Result<Mission> {
@@ -402,7 +417,7 @@ fn read_at(c: &Connection, id: &str, expected: Option<&str>) -> Result<Mission> 
         return Err(conflict());
     }
     validate(&m)?;
-    m.merge_conflicts = graph::conflicts(&m);
+    populate(&mut m);
     Ok(m)
 }
 fn insert(c: &Connection, m: &Mission) -> Result<()> {
@@ -426,7 +441,7 @@ fn change(
     Ok(m)
 }
 fn change_in(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &Connection,
     id: &str,
     rev: &str,
     edit: impl FnOnce(&mut Mission) -> Result<()>,
@@ -436,7 +451,7 @@ fn change_in(
         return Err(conflict());
     }
     edit(&mut m)?;
-    m.merge_conflicts = graph::conflicts(&m);
+    populate(&mut m);
     m.revision = key();
     if m.state == "draft" {
         m.approval_revision = Some(m.revision.clone());
@@ -511,16 +526,19 @@ pub(crate) async fn edit_draft(
     revision: String,
     plan: MissionPlan,
 ) -> Result<Mission> {
-    local(handle, move |_, conn| {
+    origin::scoped(handle, id.clone(), move |_, conn| {
         replace_draft(conn, &id, &revision, plan)
     })
     .await
 }
 pub(crate) async fn load(handle: String, id: String) -> Result<Mission> {
-    local(handle, move |_, c| read(c, &id)).await
+    origin::scoped(handle, id.clone(), move |_, c| read(c, &id)).await
 }
 pub(crate) async fn selected(handle: String, id: String, revision: String) -> Result<Mission> {
-    local(handle, move |_, c| read_at(c, &id, Some(&revision))).await
+    origin::scoped(handle, id.clone(), move |_, c| {
+        read_at(c, &id, Some(&revision))
+    })
+    .await
 }
 
 // A summary does not include prompts, results, approval tokens or request IDs.
@@ -568,6 +586,7 @@ pub(super) fn summary(m: Mission) -> MissionSummary {
         issue,
         completed: count("passed"),
         total: m.progress.len() as u32,
+        origin: m.origin,
         id: m.id,
         revision: m.revision,
         title: m.plan.objective.chars().take(50).collect(),
@@ -578,15 +597,19 @@ pub(super) fn summary(m: Mission) -> MissionSummary {
     }
 }
 
-pub(super) fn expects_local_model(root: &Path) -> Result<bool> {
-    let c = db(root)?;
+pub(super) fn expects_local_model(h: &Host) -> Result<bool> {
+    let c = db(&h.root)?;
     let mut q = c.prepare("SELECT id FROM missions_v1").map_err(storage)?;
     for id in q
         .query_map([], |r| r.get::<_, String>(0))
         .map_err(storage)?
     {
         let m = read(&c, &id.map_err(storage)?)?;
-        if m.state == "active" && m.plan.automatic && !expired(&m, runs::now()?)? {
+        if m.state == "active"
+            && m.plan.automatic
+            && !expired(&m, runs::now()?)?
+            && origin::visible(h, &c, &m)?
+        {
             return Ok(true);
         }
     }
@@ -594,7 +617,7 @@ pub(super) fn expects_local_model(root: &Path) -> Result<bool> {
 }
 
 pub(crate) async fn list(handle: String) -> Result<Vec<MissionSummary>> {
-    local(handle, move |_, c| {
+    local(handle, move |host, c| {
         let mut query = c
             .prepare("SELECT id FROM missions_v1 ORDER BY updated DESC,rowid DESC")
             .map_err(storage)?;
@@ -603,12 +626,19 @@ pub(crate) async fn list(handle: String) -> Result<Vec<MissionSummary>> {
             .map_err(storage)?
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(storage)?;
-        ids.iter().map(|id| read(c, id).map(summary)).collect()
+        let mut out = Vec::new();
+        for id in ids {
+            let m = read(c, &id)?;
+            if origin::visible(host, c, &m)? {
+                out.push(summary(m));
+            }
+        }
+        Ok(out)
     })
     .await
 }
 pub(super) fn authorize(m: &mut Mission, approval: &str, at: i64) -> Result<()> {
-    if m.state != "draft" || m.approval != approval {
+    if m.model_id == origin::UNASSIGNED || m.state != "draft" || m.approval != approval {
         return Err(conflict());
     }
     let start = at + i64::from(m.plan.delay_seconds);
@@ -623,7 +653,7 @@ pub(crate) async fn approve(
     rev: String,
     approval: String,
 ) -> Result<Mission> {
-    local(handle, move |h, c| {
+    origin::scoped(handle, id.clone(), move |h, c| {
         device::check_target(h, c, &read_at(c, &id, Some(&rev))?)?;
         change(c, &id, &rev, |m| {
             ready_engine(&m.plan)?;
@@ -656,13 +686,13 @@ pub(crate) async fn control(
     } else {
         rev
     };
-    local(handle, move |_, c| {
+    origin::scoped(handle, id.clone(), move |_, c| {
         change(c, &id, &rev, |m| command(m, &action, runs::now()?))
     })
     .await
 }
 pub(crate) async fn delete(handle: String, id: String, rev: String) -> Result<()> {
-    local(handle, move |_, c| {
+    origin::scoped(handle, id.clone(), move |_, c| {
         if c.execute(
             "DELETE FROM missions_v1 WHERE id=? AND revision=?",
             params![id, rev],
@@ -742,7 +772,7 @@ pub(crate) async fn retry(
     rev: String,
     slot: String,
 ) -> Result<Mission> {
-    local(handle, move |_, c| {
+    origin::scoped(handle, id.clone(), move |_, c| {
         change(c, &id, &rev, |m| retry_step(m, &slot, runs::now()?))
     })
     .await
@@ -816,6 +846,19 @@ fn prompt(m: &Mission, i: usize) -> Result<String> {
 // The native host recomputes priorities at each claim. Only the relative
 // order of independent, explicitly parallel writers can change. Preserve
 // plan order for ties, serial work and non-writer approval boundaries.
+fn populate(m: &mut Mission) {
+    m.merge_conflicts = graph::conflicts(m);
+    m.next_slots = if matches!(m.state.as_str(), "draft" | "active" | "paused") {
+        Some(
+            next_group(m)
+                .into_iter()
+                .map(|i| m.plan.assignments[i].slot.clone())
+                .collect(),
+        )
+    } else {
+        None
+    };
+}
 fn next_group(m: &Mission) -> Vec<usize> {
     let Some(first) = m
         .progress
@@ -976,6 +1019,7 @@ pub(crate) async fn advance(
         let signals = registry.signals.clone();
         let host = registry.current(&handle)?;
         let mut c = db(&host.root)?;
+        let guard = origin::authorize(host, &c, &read_at(&c, &id, Some(&rev))?)?;
         super::resources::before_dispatch(&c)?;
         let mut work = vec![];
         let mut engine = Engine::Orange;
@@ -998,9 +1042,11 @@ pub(crate) async fn advance(
                     return Err(failure("MISSION_BUSY"));
                 }
             }
+            origin::live(&guard)?;
             work = reserve_group(m, automatic, at)?;
             Ok(())
         })?;
+        origin::live(&guard)?;
         let Some(first) = work.first() else {
             return Ok(claimed);
         };
@@ -1021,12 +1067,15 @@ pub(crate) async fn advance(
                 if r.request_id != w.request || r.route.identity != claimed.model_id {
                     return Err(conflict());
                 }
+                origin::live(&guard)?;
+                origin::authorize(host, &c, &read_at(&c, &id, Some(current))?)?;
                 let next = change(&mut c, &id, current, |m| {
                     finish(m, w, &r.text, r.output_tokens, runs::now()?)
                 })?;
                 Ok(next.revision)
             },
         )?;
+        origin::live(&guard)?;
         read(&c, &id)
     })
     .await

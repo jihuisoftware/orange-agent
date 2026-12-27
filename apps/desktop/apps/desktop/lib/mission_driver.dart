@@ -7,6 +7,10 @@ import 'src/rust/api/host.dart'
     show BridgeError, controlHostDispatch, watchHostActivity;
 
 String missionMessage(Object e) => switch (e) {
+  BridgeError(code: 'MISSION_TARGET_REQUIRED') => '请先选择执行模型，再批准这份协作计划。',
+  BridgeError(code: 'STUDIO_CHANGED' || 'STUDIO_LOCKED') =>
+    '原会话或项目授权已变化，请返回工作台核对。',
+  BridgeError(code: 'TEXT_LOCAL_ONLY') => '此计划含仅本机内容或疑似凭据，不能选择设备。',
   BridgeError(code: 'MISSION_REVISION_INPUT') => '请修改该步的指令，最多 600 个 UTF-8 字节。',
   BridgeError(code: 'MISSION_REVISION_GRAPH') => '步骤或用量已变化，不能恢复旧版。请对照原文。',
   BridgeError(code: 'MISSION_MERGE_RULE') => '合并后不再满足定稿的文字、引用或长度要求。请重新选择。',

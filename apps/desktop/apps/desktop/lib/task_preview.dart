@@ -2,12 +2,16 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import 'src/rust/api/collaboration.dart';
+import 'studio_mission.dart';
+
 /// Local suggestions only. Neither the classification nor a suggested step
 /// grants access to a model, a tool or an active workspace.
 enum TaskIntent {
   writing('写作与整理', Icons.edit_note_outlined),
   engineering('工程开发', Icons.code_outlined),
   tools('工具与扩展', Icons.handyman_outlined),
+  collaboration('协作规划', Icons.groups_outlined),
   sales('销售分析', Icons.insights_outlined),
   research('文档与网页', Icons.travel_explore),
   recurring('定期任务', Icons.event_repeat),
@@ -42,12 +46,18 @@ enum TaskIntent {
     caseSensitive: false,
   );
 
+  static final _collaboration = RegExp(
+    r'多\s*agent|协作|分工|并行|分别分析|multi[- ]agent|in parallel',
+    caseSensitive: false,
+  );
+
   static TaskIntent infer(String text) {
     if (_repeat.hasMatch(text)) return recurring;
     if (_code.hasMatch(text)) return engineering;
     if (_tools.hasMatch(text)) return tools;
     if (_sales.hasMatch(text)) return sales;
     if (_read.hasMatch(text)) return research;
+    if (_collaboration.hasMatch(text)) return collaboration;
     if (_write.hasMatch(text)) return writing;
     return general;
   }
@@ -55,6 +65,11 @@ enum TaskIntent {
   /// These are editable *text* assignments. Never direct a text-only run to
   /// fabricate a file, an executed test, a source, or an active schedule.
   List<String> get outline => switch (this) {
+    collaboration => const [
+      '列出并行工作项、依赖与各项交付要求。',
+      '拟定分工方案和各分支的复核标准。',
+      '整理合并方案，列出待确认的分歧，不声称已经执行。',
+    ],
     writing => const [
       '从目标中提取读者、要点和格式要求，列出大纲。',
       '按大纲写出初稿，缺失的信息标成待补充。',
@@ -102,9 +117,10 @@ enum TaskDestinationChoice {
   service,
   sales,
   tools,
+  mission,
 }
 
-class TaskPreview extends StatelessWidget {
+class TaskPreview extends StatefulWidget {
   const TaskPreview({
     super.key,
     required this.text,
@@ -114,14 +130,31 @@ class TaskPreview extends StatelessWidget {
     this.serviceLinked = false,
     this.canUseService = false,
     this.canAnalyzeSales = false,
+    this.mission,
+    this.missionLinked = false,
   });
 
   final String text;
-  final bool serviceLinked;
+  final bool serviceLinked, missionLinked;
+  final MissionPlan? mission;
   final bool occupied, canUseProject, canUseService, linked, canAnalyzeSales;
 
   @override
+  State<TaskPreview> createState() => _TaskPreviewState();
+}
+
+class _TaskPreviewState extends State<TaskPreview> {
+  late bool collaboration = TaskIntent._collaboration.hasMatch(widget.text);
+
+  @override
   Widget build(BuildContext context) {
+    final text = widget.text,
+        occupied = widget.occupied,
+        canUseProject = widget.canUseProject,
+        canUseService = widget.canUseService,
+        linked = widget.linked,
+        canAnalyzeSales = widget.canAnalyzeSales,
+        serviceLinked = widget.serviceLinked;
     final intent = TaskIntent.infer(text);
     final size = utf8.encode(text).length;
     final project = intent == TaskIntent.engineering && canUseProject;
@@ -130,6 +163,13 @@ class TaskPreview extends StatelessWidget {
     final tools = intent == TaskIntent.tools;
     void choose(TaskDestinationChoice value) =>
         Navigator.of(context).pop(value);
+    if (collaboration && widget.mission != null) {
+      return StudioMissionPreview(
+        plan: widget.mission!,
+        back: () => setState(() => collaboration = false),
+        save: () => choose(TaskDestinationChoice.mission),
+      );
+    }
     return AlertDialog(
       title: Row(
         children: [
@@ -225,6 +265,15 @@ class TaskPreview extends StatelessWidget {
             key: const ValueKey('task-to-goal'),
             onPressed: () => choose(TaskDestinationChoice.text),
             child: Text(sales || tools ? '只起草文本' : '带入文本目标'),
+          ),
+        if (widget.missionLinked || widget.mission != null)
+          OutlinedButton.icon(
+            key: const ValueKey('task-to-mission'),
+            onPressed: () => widget.missionLinked
+                ? choose(TaskDestinationChoice.mission)
+                : setState(() => collaboration = true),
+            icon: const Icon(Icons.groups_outlined),
+            label: Text(widget.missionLinked ? '打开已关联协作' : '预览多 Agent 分工'),
           ),
         if (canUseService && !sales && !tools)
           OutlinedButton(

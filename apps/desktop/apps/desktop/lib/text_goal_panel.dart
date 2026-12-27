@@ -681,6 +681,7 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
         return MissionPanel(
           driver: widget.panel.missions!,
           initial: missionLink,
+          revealOrigin: widget.panel.revealOrigin,
           close: () => setState(() {
             collaborating = false;
             missionLink = null;
