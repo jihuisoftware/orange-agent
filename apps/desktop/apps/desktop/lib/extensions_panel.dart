@@ -12,6 +12,7 @@ import 'chat_reference.dart';
 import 'extension_selection.dart';
 import 'repository_reader.dart';
 import 'personal_identity.dart';
+import 'personal_task.dart';
 import 'personal_order_panel.dart';
 import 'owned_pool.dart';
 import 'personal_media_panel.dart' show mediaPreview;

@@ -34,7 +34,7 @@ fn missing() -> BridgeError {
 fn total(run: &ExtensionFlow) -> usize {
     run.steps.len() + usize::from(run.skill_digest.is_some())
 }
-fn decode(id: String, state: String, record: String) -> Result<ExtensionFlow> {
+pub(in crate::host) fn decode(id: String, state: String, record: String) -> Result<ExtensionFlow> {
     let flow: ExtensionFlow = serde_json::from_str(&record).map_err(storage)?;
     let count = flow.completed as usize;
     let valid = match state.as_str() {

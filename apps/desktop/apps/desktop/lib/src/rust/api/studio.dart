@@ -214,11 +214,11 @@ Future<StudioDeviceProgress> syncStudioDevice({
   cancel: cancel,
 );
 
-Future<StudioRecovery> studioRecovery({
+Future<StudioRecovery> studioTaskRecovery({
   required String handle,
   required String projectId,
   required String revision,
-}) => RustLib.instance.api.crateApiStudioStudioRecovery(
+}) => RustLib.instance.api.crateApiStudioStudioTaskRecovery(
   handle: handle,
   projectId: projectId,
   revision: revision,
@@ -1230,6 +1230,7 @@ class StudioProject {
 /// generated answer, approval or grant. Never claims or dispatches work.
 class StudioRecovery {
   final List<SessionRecovery> sessions;
+  final List<ToolRecovery> tools;
   final List<GoalSummary> goals;
   final List<MissionSummary> missions;
   final List<RunSummary> runs;
@@ -1237,6 +1238,7 @@ class StudioRecovery {
 
   const StudioRecovery({
     required this.sessions,
+    required this.tools,
     required this.goals,
     required this.missions,
     required this.runs,
@@ -1246,6 +1248,7 @@ class StudioRecovery {
   @override
   int get hashCode =>
       sessions.hashCode ^
+      tools.hashCode ^
       goals.hashCode ^
       missions.hashCode ^
       runs.hashCode ^
@@ -1257,6 +1260,7 @@ class StudioRecovery {
       other is StudioRecovery &&
           runtimeType == other.runtimeType &&
           sessions == other.sessions &&
+          tools == other.tools &&
           goals == other.goals &&
           missions == other.missions &&
           runs == other.runs &&
@@ -1640,4 +1644,49 @@ class StudioUsage {
           inputTokens == other.inputTokens &&
           outputTokens == other.outputTokens &&
           elapsedMs == other.elapsedMs;
+}
+
+/// A pointer to a scoped unresolved outcome or unfinished workflow. No
+/// parameters, answers, permits, filesystem paths or plugin descriptors.
+class ToolRecovery {
+  final String kind;
+  final String id;
+  final SessionHead? head;
+  final String state;
+  final int completed;
+  final int total;
+  final String? pendingCall;
+
+  const ToolRecovery({
+    required this.kind,
+    required this.id,
+    this.head,
+    required this.state,
+    required this.completed,
+    required this.total,
+    this.pendingCall,
+  });
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^
+      id.hashCode ^
+      head.hashCode ^
+      state.hashCode ^
+      completed.hashCode ^
+      total.hashCode ^
+      pendingCall.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ToolRecovery &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          id == other.id &&
+          head == other.head &&
+          state == other.state &&
+          completed == other.completed &&
+          total == other.total &&
+          pendingCall == other.pendingCall;
 }

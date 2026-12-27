@@ -15,14 +15,18 @@ from extensions_fixture import companion, serve
 def verify_flow_journal(root):
     db, = (root / 'client').rglob('personal-jobs.sqlite')
     with closing(sqlite3.connect(db.as_uri() + '?mode=ro', uri=True)) as conn:
-        # The previous test deleted its own session. Only the workbench's two
-        # approved steps and their parent should remain.
+        # The previous test deleted its own session. Only the workbench's
+        # completed workflow and unapproved copy should remain.
         row, = conn.execute(
-            'SELECT project,session,source,state,record FROM studio_extension_flows_v1')
+            "SELECT project,session,source,state,record FROM studio_extension_flows_v1 WHERE state='completed'")
+        copy, = conn.execute(
+            "SELECT session,state,record FROM studio_extension_flows_v1 WHERE state!='completed'")
         project, session, source, state, record = row
         data = json.loads(record)
         if not session or not project or len(source) != 64 or state != 'completed':
             raise RuntimeError('flow receipt is not scoped and complete')
+        if (copy[:2] != (session, 'ready') or json.loads(copy[2])['calls'] or 'temporary copy' in copy[2]):
+            raise RuntimeError('copy exposed content or carried over authority')
         calls = list(conn.execute(
             'SELECT id,project,session,state,pin FROM extension_calls_v1 ORDER BY rowid'))
         if (len(calls) != 2 or data['completed'] != 2 or
@@ -35,7 +39,7 @@ def verify_flow_journal(root):
                 any(set(step) != {'name', 'field', 'revision', 'pin'} for step in data['steps']) or
                 any(word in record for word in ('item,qty', 'orange,42', '第 2 列缺', 'UTF-8 共'))):
             raise RuntimeError('unexpected stored material in flow')
-    print('FLOW_DB scoped=1 linked_calls=2 deleted_scope_rows=0 raw_arguments=0 raw_outputs=0')
+    print('FLOW_DB scoped=2 linked_calls=2 deleted_scope_rows=0 raw_arguments=0 raw_outputs=0')
 
 
 def main():

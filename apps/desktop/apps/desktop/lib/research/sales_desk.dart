@@ -13,11 +13,13 @@ class SalesDesk extends StatefulWidget {
     required this.project,
     required this.head,
     required this.current,
+    this.reportOnly,
   });
   final String handle;
   final StudioProject project;
   final SessionHead? head;
   final bool Function() current;
+  final String? reportOnly;
 
   @override
   State<SalesDesk> createState() => _SalesDesk();
@@ -34,6 +36,7 @@ class _SalesDesk extends State<SalesDesk> with WidgetsBindingObserver {
       handle: widget.handle,
       project: widget.project,
       head: widget.head,
+      reportOnly: widget.reportOnly,
       current: () => mounted && widget.current(),
     );
     guard = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -336,9 +339,12 @@ class _SalesDesk extends State<SalesDesk> with WidgetsBindingObserver {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Text(
-                  '选择 CSV、Excel 或一个目录。仅读取当前层，最多 8 张表，每张 2000 行。只计算可见数据，不运行公式。负金额计入冲减，未指定币种列时按美元计算。',
-                ),
+                if (widget.reportOnly != null)
+                  const Text('仅核对原报告。选择已保存的文件夹后读取两个文件，不生成或补写。')
+                else
+                  const Text(
+                    '选择 CSV、Excel 或一个目录。仅读取当前层，最多 8 张表，每张 2000 行。只计算可见数据，不运行公式。负金额计入冲减，未指定币种列时按美元计算。',
+                  ),
                 if (flow.history.isNotEmpty && flow.phase != SalesPhase.saved)
                   ExpansionTile(
                     initiallyExpanded: true,
@@ -403,7 +409,7 @@ class _SalesDesk extends State<SalesDesk> with WidgetsBindingObserver {
               onPressed: flow.busy ? null : () => Navigator.pop(ctx),
               child: const Text('关闭'),
             ),
-            if (!flow.finished) ...[
+            if (!flow.finished && widget.reportOnly == null) ...[
               TextButton.icon(
                 key: const ValueKey('sales-files'),
                 onPressed: flow.busy ? null : flow.select,

@@ -33,6 +33,7 @@ class SalesWorkflow extends ChangeNotifier {
     required this.project,
     required this.head,
     required this.current,
+    this.reportOnly,
     this.channel = const MethodChannel('orange_agent/platform'),
   });
 
@@ -41,6 +42,7 @@ class SalesWorkflow extends ChangeNotifier {
   final SessionHead? head;
   final bool Function() current;
   final MethodChannel channel;
+  final String? reportOnly;
   List<SalesTable> tables = const [];
   SalesPreview? preview;
   Map<String, String>? receipt;
@@ -56,13 +58,21 @@ class SalesWorkflow extends ChangeNotifier {
     try {
       final stored = await studioSalesDeliveries(handle: handle, scope: scope);
       if (!_live(n)) return;
-      history = stored;
+      history = filter(stored);
+      if (reportOnly != null && history.length != 1) {
+        revoke();
+        return;
+      }
       _state(SalesPhase.empty);
-      if (stored.isEmpty) await select();
+      if (reportOnly == null && stored.isEmpty) await select();
     } catch (_) {
       if (_live(n)) revoke();
     }
   }
+
+  List<SalesDelivery> filter(List<SalesDelivery> rows) => reportOnly == null
+      ? rows
+      : rows.where((r) => r.output.report == reportOnly).toList();
 
   SalesPhase phase = SalesPhase.empty;
   String? problem;
@@ -163,6 +173,7 @@ class SalesWorkflow extends ChangeNotifier {
   }
 
   Future<void> select() async {
+    if (reportOnly != null) return;
     if (busy || finished || _disposed || !current()) return;
     final n = ++_epoch;
     _release();
@@ -233,6 +244,7 @@ class SalesWorkflow extends ChangeNotifier {
   }
 
   Future<void> calculate() async {
+    if (reportOnly != null) return;
     if (busy || finished || _disposed || !current() || _source == null) return;
     final n = ++_epoch;
     preview = null;
@@ -274,6 +286,7 @@ class SalesWorkflow extends ChangeNotifier {
   }
 
   Future<void> verify(SalesDelivery item) async {
+    if (reportOnly != null && item.output.report != reportOnly) return;
     if (_disposed ||
         busy ||
         !current() ||
@@ -297,7 +310,7 @@ class SalesWorkflow extends ChangeNotifier {
       await _confirm(item.output, data);
       final records = await studioSalesDeliveries(handle: handle, scope: scope);
       if (!_live(n)) return;
-      history = records;
+      history = filter(records);
       if (item.output.report == preview?.digest) {
         receipt = Map.unmodifiable(data);
         _release();
@@ -317,6 +330,7 @@ class SalesWorkflow extends ChangeNotifier {
   }
 
   Future<void> save() async {
+    if (reportOnly != null) return;
     final source = _source, approved = preview;
     if (phase != SalesPhase.review ||
         _disposed ||

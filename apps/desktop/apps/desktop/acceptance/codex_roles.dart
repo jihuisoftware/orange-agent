@@ -102,7 +102,7 @@ class RoleFixture {
   late mem.GoalMemoryTarget binding;
   final denied = throwsA(isA<BridgeError>());
 
-  Future<StudioRecovery> index() => studioRecovery(
+  Future<StudioRecovery> index() => studioTaskRecovery(
     handle: handle,
     projectId: project,
     revision: current.revision,

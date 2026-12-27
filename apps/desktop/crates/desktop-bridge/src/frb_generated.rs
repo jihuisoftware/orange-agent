@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 885347349;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 77866079;
 
 // Section: executor
 
@@ -18225,49 +18225,6 @@ fn wire__crate__api__studio__studio_projects_impl(
         },
     )
 }
-fn wire__crate__api__studio__studio_recovery_impl(
-    port_: flutter_rust_bridge::for_generated::MessagePort,
-    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
-    rust_vec_len_: i32,
-    data_len_: i32,
-) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
-        flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "studio_recovery",
-            port: Some(port_),
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
-        },
-        move || {
-            let message = unsafe {
-                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
-                    ptr_,
-                    rust_vec_len_,
-                    data_len_,
-                )
-            };
-            let mut deserializer =
-                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_handle = <String>::sse_decode(&mut deserializer);
-            let api_project_id = <String>::sse_decode(&mut deserializer);
-            let api_revision = <String>::sse_decode(&mut deserializer);
-            deserializer.end();
-            move |context| async move {
-                transform_result_sse::<_, crate::api::host::BridgeError>(
-                    (move || async move {
-                        let output_ok = crate::api::studio::studio_recovery(
-                            api_handle,
-                            api_project_id,
-                            api_revision,
-                        )
-                        .await?;
-                        std::result::Result::Ok(output_ok)
-                    })()
-                    .await,
-                )
-            }
-        },
-    )
-}
 fn wire__crate__api__studio__studio_references_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -18482,6 +18439,49 @@ fn wire__crate__api__studio__studio_sessions_impl(
                             api_project_id,
                             api_query,
                             api_archived,
+                        )
+                        .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__studio__studio_task_recovery_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "studio_task_recovery",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_handle = <String>::sse_decode(&mut deserializer);
+            let api_project_id = <String>::sse_decode(&mut deserializer);
+            let api_revision = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::host::BridgeError>(
+                    (move || async move {
+                        let output_ok = crate::api::studio::studio_task_recovery(
+                            api_handle,
+                            api_project_id,
+                            api_revision,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)
@@ -23321,6 +23321,18 @@ impl SseDecode for Vec<crate::api::host::ToolApprovalView> {
     }
 }
 
+impl SseDecode for Vec<crate::api::studio::ToolRecovery> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::studio::ToolRecovery>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::memory::UncertainMemoryWrite> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -24801,6 +24813,17 @@ impl SseDecode for Option<crate::api::studio::SalesOutput> {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<crate::api::studio::SalesOutput>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<crate::api::studio::SessionHead> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::studio::SessionHead>::sse_decode(deserializer));
         } else {
             return None;
         }
@@ -27129,6 +27152,7 @@ impl SseDecode for crate::api::studio::StudioRecovery {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_sessions = <Vec<crate::api::studio::SessionRecovery>>::sse_decode(deserializer);
+        let mut var_tools = <Vec<crate::api::studio::ToolRecovery>>::sse_decode(deserializer);
         let mut var_goals = <Vec<crate::api::goals::GoalSummary>>::sse_decode(deserializer);
         let mut var_missions =
             <Vec<crate::api::collaboration::MissionSummary>>::sse_decode(deserializer);
@@ -27136,6 +27160,7 @@ impl SseDecode for crate::api::studio::StudioRecovery {
         let mut var_batch = <Option<crate::api::studio::RepairProgress>>::sse_decode(deserializer);
         return crate::api::studio::StudioRecovery {
             sessions: var_sessions,
+            tools: var_tools,
             goals: var_goals,
             missions: var_missions,
             runs: var_runs,
@@ -27809,6 +27834,28 @@ impl SseDecode for crate::api::host::ToolApprovalView {
             tool_name: var_toolName,
             arguments_json: var_argumentsJson,
             argument_digest: var_argumentDigest,
+        };
+    }
+}
+
+impl SseDecode for crate::api::studio::ToolRecovery {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_kind = <String>::sse_decode(deserializer);
+        let mut var_id = <String>::sse_decode(deserializer);
+        let mut var_head = <Option<crate::api::studio::SessionHead>>::sse_decode(deserializer);
+        let mut var_state = <String>::sse_decode(deserializer);
+        let mut var_completed = <u32>::sse_decode(deserializer);
+        let mut var_total = <u32>::sse_decode(deserializer);
+        let mut var_pendingCall = <Option<String>>::sse_decode(deserializer);
+        return crate::api::studio::ToolRecovery {
+            kind: var_kind,
+            id: var_id,
+            head: var_head,
+            state: var_state,
+            completed: var_completed,
+            total: var_total,
+            pending_call: var_pendingCall,
         };
     }
 }
@@ -29818,21 +29865,23 @@ fn pde_ffi_dispatcher_primary_impl(
         ),
         420 => wire__crate__api__studio__studio_preview_impl(port, ptr, rust_vec_len, data_len),
         421 => wire__crate__api__studio__studio_projects_impl(port, ptr, rust_vec_len, data_len),
-        422 => wire__crate__api__studio__studio_recovery_impl(port, ptr, rust_vec_len, data_len),
-        423 => wire__crate__api__studio__studio_references_impl(port, ptr, rust_vec_len, data_len),
-        424 => wire__crate__api__studio__studio_sales_deliveries_impl(
+        422 => wire__crate__api__studio__studio_references_impl(port, ptr, rust_vec_len, data_len),
+        423 => wire__crate__api__studio__studio_sales_deliveries_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        425 => {
+        424 => {
             wire__crate__api__studio__studio_service_jobs_impl(port, ptr, rust_vec_len, data_len)
         }
-        426 => {
+        425 => {
             wire__crate__api__studio__studio_service_request_impl(port, ptr, rust_vec_len, data_len)
         }
-        427 => wire__crate__api__studio__studio_sessions_impl(port, ptr, rust_vec_len, data_len),
+        426 => wire__crate__api__studio__studio_sessions_impl(port, ptr, rust_vec_len, data_len),
+        427 => {
+            wire__crate__api__studio__studio_task_recovery_impl(port, ptr, rust_vec_len, data_len)
+        }
         428 => {
             wire__crate__api__studio__studio_tool_history_impl(port, ptr, rust_vec_len, data_len)
         }
@@ -35722,6 +35771,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::studio::StudioRecovery {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
             self.sessions.into_into_dart().into_dart(),
+            self.tools.into_into_dart().into_dart(),
             self.goals.into_into_dart().into_dart(),
             self.missions.into_into_dart().into_dart(),
             self.runs.into_into_dart().into_dart(),
@@ -36582,6 +36632,32 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::host::ToolApprovalView>
     for crate::api::host::ToolApprovalView
 {
     fn into_into_dart(self) -> crate::api::host::ToolApprovalView {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::studio::ToolRecovery {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.kind.into_into_dart().into_dart(),
+            self.id.into_into_dart().into_dart(),
+            self.head.into_into_dart().into_dart(),
+            self.state.into_into_dart().into_dart(),
+            self.completed.into_into_dart().into_dart(),
+            self.total.into_into_dart().into_dart(),
+            self.pending_call.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::studio::ToolRecovery
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::studio::ToolRecovery>
+    for crate::api::studio::ToolRecovery
+{
+    fn into_into_dart(self) -> crate::api::studio::ToolRecovery {
         self
     }
 }
@@ -38985,6 +39061,16 @@ impl SseEncode for Vec<crate::api::host::ToolApprovalView> {
     }
 }
 
+impl SseEncode for Vec<crate::api::studio::ToolRecovery> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::studio::ToolRecovery>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::memory::UncertainMemoryWrite> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -39982,6 +40068,16 @@ impl SseEncode for Option<crate::api::studio::SalesOutput> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <crate::api::studio::SalesOutput>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<crate::api::studio::SessionHead> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::studio::SessionHead>::sse_encode(value, serializer);
         }
     }
 }
@@ -41386,6 +41482,7 @@ impl SseEncode for crate::api::studio::StudioRecovery {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <Vec<crate::api::studio::SessionRecovery>>::sse_encode(self.sessions, serializer);
+        <Vec<crate::api::studio::ToolRecovery>>::sse_encode(self.tools, serializer);
         <Vec<crate::api::goals::GoalSummary>>::sse_encode(self.goals, serializer);
         <Vec<crate::api::collaboration::MissionSummary>>::sse_encode(self.missions, serializer);
         <Vec<crate::api::host::RunSummary>>::sse_encode(self.runs, serializer);
@@ -41803,6 +41900,19 @@ impl SseEncode for crate::api::host::ToolApprovalView {
         <String>::sse_encode(self.tool_name, serializer);
         <String>::sse_encode(self.arguments_json, serializer);
         <String>::sse_encode(self.argument_digest, serializer);
+    }
+}
+
+impl SseEncode for crate::api::studio::ToolRecovery {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.kind, serializer);
+        <String>::sse_encode(self.id, serializer);
+        <Option<crate::api::studio::SessionHead>>::sse_encode(self.head, serializer);
+        <String>::sse_encode(self.state, serializer);
+        <u32>::sse_encode(self.completed, serializer);
+        <u32>::sse_encode(self.total, serializer);
+        <Option<String>>::sse_encode(self.pending_call, serializer);
     }
 }
 

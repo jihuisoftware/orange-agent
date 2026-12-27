@@ -893,6 +893,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ToolApprovalView> dco_decode_list_tool_approval_view(dynamic raw);
 
   @protected
+  List<ToolRecovery> dco_decode_list_tool_recovery(dynamic raw);
+
+  @protected
   List<UncertainMemoryWrite> dco_decode_list_uncertain_memory_write(
     dynamic raw,
   );
@@ -1187,6 +1190,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SalesOutput? dco_decode_opt_box_autoadd_sales_output(dynamic raw);
+
+  @protected
+  SessionHead? dco_decode_opt_box_autoadd_session_head(dynamic raw);
 
   @protected
   SharingRate? dco_decode_opt_box_autoadd_sharing_rate(dynamic raw);
@@ -1633,6 +1639,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ToolApprovalView dco_decode_tool_approval_view(dynamic raw);
+
+  @protected
+  ToolRecovery dco_decode_tool_recovery(dynamic raw);
 
   @protected
   int dco_decode_u_16(dynamic raw);
@@ -2815,6 +2824,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<ToolRecovery> sse_decode_list_tool_recovery(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<UncertainMemoryWrite> sse_decode_list_uncertain_memory_write(
     SseDeserializer deserializer,
   );
@@ -3185,6 +3199,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SalesOutput? sse_decode_opt_box_autoadd_sales_output(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  SessionHead? sse_decode_opt_box_autoadd_session_head(
     SseDeserializer deserializer,
   );
 
@@ -3733,6 +3752,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ToolApprovalView sse_decode_tool_approval_view(SseDeserializer deserializer);
+
+  @protected
+  ToolRecovery sse_decode_tool_recovery(SseDeserializer deserializer);
 
   @protected
   int sse_decode_u_16(SseDeserializer deserializer);
@@ -5289,6 +5311,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_tool_recovery(
+    List<ToolRecovery> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_uncertain_memory_write(
     List<UncertainMemoryWrite> self,
     SseSerializer serializer,
@@ -5762,6 +5790,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_sales_output(
     SalesOutput? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_session_head(
+    SessionHead? self,
     SseSerializer serializer,
   );
 
@@ -6463,6 +6497,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     ToolApprovalView self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_tool_recovery(ToolRecovery self, SseSerializer serializer);
 
   @protected
   void sse_encode_u_16(int self, SseSerializer serializer);

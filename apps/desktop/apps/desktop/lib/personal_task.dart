@@ -13,6 +13,7 @@ enum TaskSource {
   thread('S'),
   queue('Q'),
   service('D'),
+  tool('T'),
   goal('G'),
   mission('M'),
   workspace('W'),
@@ -68,6 +69,20 @@ class PersonalTask {
 
   static String goalLabel(String id) =>
       PersonalTask._(TaskSource.goal, id, TaskStage.draft).label;
+
+  static PersonalTask tool(
+    StudioToolScope scope,
+    String kind,
+    String id,
+    String state,
+  ) => PersonalTask._(TaskSource.tool, id, switch (state) {
+    'ready' => TaskStage.approval,
+    'skill' => TaskStage.blocked,
+    'completed' => TaskStage.completed,
+    'cancelled' => TaskStage.cancelled,
+    'tool_error' => TaskStage.blocked,
+    _ => TaskStage.uncertain,
+  }, scope: jsonEncode([scope.projectId, scope.sessionId, kind]));
 
   static String serviceLabel(StudioServiceLink link) =>
       'D-${link.tag.substring(0, 10)}';

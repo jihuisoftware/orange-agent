@@ -9,6 +9,7 @@ import 'src/rust/api/host.dart' show RunSummary;
 import 'src/rust/api/goals.dart';
 import 'src/rust/api/collaboration.dart';
 import 'personal_task.dart';
+import 'studio_tools.dart' show toolScope;
 import 'run_phase.dart';
 import 'mission_panel.dart' as mission show phaseLabel;
 
@@ -19,6 +20,7 @@ class RecoveryIndex extends StatefulWidget {
     required this.project,
     required this.current,
     this.session,
+    this.tool,
     this.goal,
     this.mission,
     this.run,
@@ -29,6 +31,7 @@ class RecoveryIndex extends StatefulWidget {
   final StudioProject project;
   final bool Function() current;
   final ValueChanged<SessionRecovery>? session;
+  final ValueChanged<ToolRecovery>? tool;
   final ValueChanged<GoalSummary>? goal;
   final ValueChanged<MissionSummary>? mission;
   final ValueChanged<RunSummary>? run;
@@ -93,7 +96,7 @@ class _IndexState extends State<RecoveryIndex> with WidgetsBindingObserver {
       });
     }
     try {
-      final fresh = await studioRecovery(
+      final fresh = await studioTaskRecovery(
         handle: widget.handle,
         projectId: widget.project.id,
         revision: widget.project.revision,
@@ -151,8 +154,14 @@ class _IndexState extends State<RecoveryIndex> with WidgetsBindingObserver {
       key: ValueKey((task.source, task.scope, task.nativeId)),
       contentPadding: EdgeInsets.zero,
       title: Text(entry.title, maxLines: 2, overflow: TextOverflow.ellipsis),
-      subtitle: Text(
-        '${task.stage.label} · ${task.source == TaskSource.repairRevision ? "版本 " : ""}${task.label}\n${entry.status}',
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '${task.stage.label} · ${task.source == TaskSource.repairRevision ? "版本 " : ""}${task.label}\n${entry.status}',
+          ),
+          if (entry.receipt case final ref?) SelectableText(ref),
+        ],
       ),
       trailing: entry.open == null ? null : const Icon(Icons.chevron_right),
       onTap: loading || entry.open == null
@@ -162,6 +171,34 @@ class _IndexState extends State<RecoveryIndex> with WidgetsBindingObserver {
   }
 
   List<_Entry> collect(StudioRecovery data) => [
+    for (final item in data.tools)
+      _Entry(
+        PersonalTask.tool(
+          toolScope(widget.project, item.head),
+          item.kind,
+          item.id,
+          item.state,
+        ),
+        '${switch (item.kind) {
+          'flow' => '插件工作流',
+          'sales' => '销售报告',
+          _ => 'MCP 调用',
+        }} · ${item.head?.title ?? "项目"}',
+        switch ((item.kind, item.state)) {
+          ('sales', _) => '只读核对原目录中的 Excel 和 Word 文件',
+          ('flow', 'ready') =>
+            '${item.completed}/${item.total} 步 · 继续前需重新提供资料并批准',
+          ('flow', 'skill') => '模板需要原窗口的临时结果，可结束后续步骤',
+          _ => '结果未确认，按原编号核对，不重发',
+        },
+        (r) => r.tools.contains(item),
+        widget.tool == null ||
+                item.kind == 'mcp' ||
+                item.kind == 'flow' && item.state == 'unknown'
+            ? null
+            : () => widget.tool!(item),
+        receipt: item.state == 'unknown' ? item.pendingCall ?? item.id : null,
+      ),
     for (final item in data.sessions)
       _Entry(
         PersonalTask.session(item),
@@ -273,6 +310,7 @@ class _IndexState extends State<RecoveryIndex> with WidgetsBindingObserver {
               child: const Text('预览任务记忆'),
             ),
           if (data.sessions.isEmpty &&
+              data.tools.isEmpty &&
               data.goals.isEmpty &&
               data.batch == null &&
               data.missions.isEmpty &&
@@ -285,7 +323,15 @@ class _IndexState extends State<RecoveryIndex> with WidgetsBindingObserver {
 }
 
 class _Entry {
-  const _Entry(this.task, this.title, this.status, this.matches, this.open);
+  const _Entry(
+    this.task,
+    this.title,
+    this.status,
+    this.matches,
+    this.open, {
+    this.receipt,
+  });
+  final String? receipt;
   final PersonalTask task;
   final String title, status;
   final bool Function(StudioRecovery) matches;

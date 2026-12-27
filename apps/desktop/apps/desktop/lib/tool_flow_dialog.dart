@@ -7,11 +7,13 @@ class ToolFlowDialog extends StatefulWidget {
     required this.scope,
     required this.current,
     this.seed,
+    this.focus,
   });
   final ChatGateway gateway;
   final StudioToolScope scope;
   final bool Function() current;
   final ToolFlowIntent? seed;
+  final String? focus;
   @override
   State<ToolFlowDialog> createState() => _FlowState();
 }
@@ -175,7 +177,7 @@ class _FlowState extends State<ToolFlowDialog> with WidgetsBindingObserver {
       try {
         await verify(n);
         final rows = await extensionFlows(handle: handle, scope: scope);
-        if (live(n)) history = rows;
+        if (live(n)) history = scopedRows(rows);
       } catch (_) {
         if (mounted && epoch == n) hide();
       }
@@ -190,10 +192,15 @@ class _FlowState extends State<ToolFlowDialog> with WidgetsBindingObserver {
     }
   }
 
+  List<ExtensionFlow> scopedRows(List<ExtensionFlow> rows) =>
+      widget.focus == null
+      ? rows
+      : rows.where((row) => row.id == widget.focus).toList();
+
   Future<void> records(int n) async {
     final rows = await extensionFlows(handle: handle, scope: scope);
     await verify(n);
-    history = rows;
+    history = scopedRows(rows);
   }
 
   Future<void> reload({ToolFlowIntent? seed}) => perform((n) async {

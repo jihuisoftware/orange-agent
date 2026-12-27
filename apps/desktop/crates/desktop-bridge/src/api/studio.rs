@@ -354,10 +354,22 @@ pub async fn sync_studio_device(
 /// generated answer, approval or grant. Never claims or dispatches work.
 pub struct StudioRecovery {
     pub sessions: Vec<SessionRecovery>,
+    pub tools: Vec<ToolRecovery>,
     pub goals: Vec<super::goals::GoalSummary>,
     pub missions: Vec<super::collaboration::MissionSummary>,
     pub runs: Vec<super::host::RunSummary>,
     pub batch: Option<RepairProgress>,
+}
+/// A pointer to a scoped unresolved outcome or unfinished workflow. No
+/// parameters, answers, permits, filesystem paths or plugin descriptors.
+pub struct ToolRecovery {
+    pub kind: String,
+    pub id: String,
+    pub head: Option<SessionHead>,
+    pub state: String,
+    pub completed: u32,
+    pub total: u32,
+    pub pending_call: Option<String>,
 }
 #[derive(Debug, Clone)]
 pub struct SessionRecovery {
@@ -375,7 +387,7 @@ pub struct RepairProgress {
     pub budget: u32,
     pub uncertain: bool,
 }
-pub async fn studio_recovery(
+pub async fn studio_task_recovery(
     handle: String,
     project_id: String,
     revision: String,

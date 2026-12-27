@@ -48,6 +48,88 @@ fn sessions(host: &Host, c: &Connection, project: &str) -> Result<Vec<SessionRec
     rows.collect::<rusqlite::Result<Vec<_>>>().map_err(storage)
 }
 
+/// Keep each parent once. The child receipt remains addressable in the
+/// original journal, including while a lost reply is being investigated.
+fn tools(c: &Connection, project: &str) -> Result<Vec<ToolRecovery>> {
+    let mut visible = std::collections::HashMap::new();
+    let mut q = c
+        .prepare(&format!(
+            "{HEAD} WHERE project=? AND archived=0 AND pending IS NULL"
+        ))
+        .map_err(storage)?;
+    for row in q.query_map([project], head).map_err(storage)? {
+        let item = row.map_err(storage)?;
+        visible.insert(item.id.clone(), item);
+    }
+    let mut queries = Vec::new();
+    if exists(c, "studio_extension_flows_v1")? {
+        queries.push("SELECT 'flow' kind,id,session,state,record,created FROM studio_extension_flows_v1 WHERE project=?1 AND state IN ('unknown','ready')");
+    }
+    // The journal may predate scoped tools, or the user may never have
+    // opened that panel. Inspection must never install or migrate tables.
+    if c.query_row("SELECT count(*)=2 FROM pragma_table_info('extension_calls_v1') WHERE name IN ('project','session')",[],|r|r.get::<_,bool>(0)).map_err(storage)?{
+        queries.push("SELECT 'mcp' kind,id,session,state,NULL,issued AS created FROM extension_calls_v1 WHERE project=?1 AND state='unknown'");
+    }
+    if exists(c, "studio_sales_outputs_v1")? {
+        queries.push("SELECT 'sales' kind,report AS id,session,'unknown' state,NULL,created FROM studio_sales_outputs_v1 WHERE project=?1 AND confirmed=0");
+    }
+    if queries.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut result = vec![];
+    let mut grouped = std::collections::HashSet::new();
+    let mut q = c
+        .prepare(&format!(
+            "SELECT * FROM ({}) ORDER BY state='unknown' DESC,created DESC,id",
+            queries.join(" UNION ALL ")
+        ))
+        .map_err(storage)?;
+    let mut rows = q.query([project]).map_err(storage)?;
+    while let Some(row) = rows.next().map_err(storage)? {
+        let kind: String = row.get(0).map_err(storage)?;
+        let id: String = row.get(1).map_err(storage)?;
+        let session: Option<String> = row.get(2).map_err(storage)?;
+        let head = match session.as_ref() {
+            None => None,
+            Some(s) => match visible.get(s) {
+                Some(h) => Some(h.clone()),
+                None => continue,
+            },
+        };
+        let state: String = row.get(3).map_err(storage)?;
+        let mut item = ToolRecovery {
+            kind,
+            id,
+            head,
+            state,
+            completed: 0,
+            total: 1,
+            pending_call: None,
+        };
+        if item.kind == "flow" {
+            let run = crate::host::extensions::flows::decode(
+                item.id.clone(),
+                item.state.clone(),
+                row.get(4).map_err(storage)?,
+            )?;
+            item.completed = run.completed;
+            item.total = run.steps.len() as u32 + u32::from(run.skill_digest.is_some());
+            if item.state == "unknown" {
+                let call = run.calls.last().ok_or_else(changed)?.clone();
+                grouped.insert((session, call.clone()));
+                item.pending_call = Some(call);
+            } else if item.completed as usize == run.steps.len() {
+                item.state = "skill".into();
+            }
+        }
+        result.push(item);
+    }
+    result.retain(|t| {
+        t.kind != "mcp" || !grouped.contains(&(t.head.as_ref().map(|h| h.id.clone()), t.id.clone()))
+    });
+    Ok(result)
+}
+
 pub(crate) async fn inspect(handle: String, id: String, rev: String) -> Result<StudioRecovery> {
     crate::actor::call(handle.clone(), move |registry, _| {
         let host = registry.current(&handle)?;
@@ -116,6 +198,7 @@ pub(crate) async fn inspect(handle: String, id: String, rev: String) -> Result<S
         }
         let mut result = StudioRecovery {
             sessions: sessions(host, &c, &id)?,
+            tools: tools(&c, &id)?,
             goals: targets,
             missions,
             runs: vec![],

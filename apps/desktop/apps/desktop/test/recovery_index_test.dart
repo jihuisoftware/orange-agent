@@ -28,7 +28,7 @@ class Journal implements RustLibApi {
   bool locked = false;
   int reads = 0;
   @override
-  Future<StudioRecovery> crateApiStudioStudioRecovery({
+  Future<StudioRecovery> crateApiStudioStudioTaskRecovery({
     required String handle,
     required String projectId,
     required String revision,
@@ -39,6 +39,7 @@ class Journal implements RustLibApi {
     if (locked) throw StateError('revoked');
     return StudioRecovery(
       sessions: const [draft],
+      tools: const [],
       goals: const [],
       missions: const [],
       runs: const [

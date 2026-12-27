@@ -21,12 +21,14 @@ extension _FlowViews on _FlowState {
             else if (answers.isNotEmpty)
               ...resultWidgets()
             else ...[
-              ...editor(),
-              const Divider(height: 30),
+              if (widget.focus == null || runId != null) ...editor(),
+              if (widget.focus == null || runId != null)
+                const Divider(height: 30),
               Text(
                 '${scope.sessionId == null ? "当前项目" : "当前会话"}的工作流 · ${history.length}',
               ),
-              if (history.isEmpty) const Text('还没有工作流。'),
+              if (history.isEmpty && !busy)
+                Text(widget.focus == null ? '还没有工作流。' : '原工作流已不可用，请重新核对。'),
               for (final row in history) historyRow(row),
             ],
           ],
@@ -242,9 +244,10 @@ extension _FlowViews on _FlowState {
     ].join(' → ');
     return ExpansionTile(
       key: ValueKey('flow-history-${row.id}'),
+      initiallyExpanded: widget.focus == row.id,
       title: Text(text),
       subtitle: Text(
-        '${flowState(row)} · ${row.completed}/$count · ${row.id.substring(0, 8)}',
+        '${flowState(row)} · ${row.completed}/$count · ${PersonalTask.tool(scope, "flow", row.id, row.state).label}',
       ),
       children: [
         SelectableText('工作流 ${row.id}'),
@@ -266,7 +269,7 @@ extension _FlowViews on _FlowState {
               ),
             ],
           ),
-        if (row.state == 'completed')
+        if (row.state == 'completed' && widget.focus == null)
           TextButton(
             onPressed: busy ? null : () => restore(row, resume: false),
             child: const Text('复用步骤，处理新资料'),

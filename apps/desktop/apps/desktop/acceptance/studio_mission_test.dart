@@ -330,7 +330,7 @@ void main() {
     );
     final other = await project('personal');
     expect(
-      (await studioRecovery(
+      (await studioTaskRecovery(
         handle: h,
         projectId: other.id,
         revision: other.revision,
@@ -338,7 +338,7 @@ void main() {
       isEmpty,
     );
     expect(
-      (await studioRecovery(
+      (await studioTaskRecovery(
         handle: h,
         projectId: p,
         revision: src.projectRevision,

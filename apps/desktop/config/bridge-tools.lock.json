@@ -761,6 +761,7 @@
       "classes": [
         "StudioProject",
         "StudioRecovery",
+        "ToolRecovery",
         "SessionRecovery",
         "RepairProgress",
         "StudioSession",
@@ -805,7 +806,7 @@
         "advanceStudioQueue",
         "controlStudioJob",
         "studioProjects",
-        "studioRecovery",
+        "studioTaskRecovery",
         "createStudioProject",
         "changeStudioProject",
         "studioSessions",

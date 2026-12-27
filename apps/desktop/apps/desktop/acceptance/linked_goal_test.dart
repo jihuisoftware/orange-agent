@@ -115,7 +115,7 @@ void main() {
       revision: goal.revision,
       proposal: 'draft\nreview',
     );
-    Future<StudioRecovery> recover() async => studioRecovery(
+    Future<StudioRecovery> recover() async => studioTaskRecovery(
       handle: handle,
       projectId: project,
       revision: (await info(project)).revision,

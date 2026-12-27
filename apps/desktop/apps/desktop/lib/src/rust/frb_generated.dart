@@ -95,7 +95,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 885347349;
+  int get rustContentHash => 77866079;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -2784,12 +2784,6 @@ abstract class RustLibApi extends BaseApi {
     required String handle,
   });
 
-  Future<StudioRecovery> crateApiStudioStudioRecovery({
-    required String handle,
-    required String projectId,
-    required String revision,
-  });
-
   Future<StudioReferencePlan> crateApiStudioStudioReferences({
     required String handle,
     required String projectId,
@@ -2823,6 +2817,12 @@ abstract class RustLibApi extends BaseApi {
     required String projectId,
     required String query,
     required bool archived,
+  });
+
+  Future<StudioRecovery> crateApiStudioStudioTaskRecovery({
+    required String handle,
+    required String projectId,
+    required String revision,
   });
 
   Future<List<StudioToolEvent>> crateApiStudioStudioToolHistory({
@@ -19556,43 +19556,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "studio_projects", argNames: ["handle"]);
 
   @override
-  Future<StudioRecovery> crateApiStudioStudioRecovery({
-    required String handle,
-    required String projectId,
-    required String revision,
-  }) {
-    return handler.executeNormal(
-      NormalTask(
-        callFfi: (port_) {
-          final serializer = SseSerializer(generalizedFrbRustBinding);
-          sse_encode_String(handle, serializer);
-          sse_encode_String(projectId, serializer);
-          sse_encode_String(revision, serializer);
-          pdeCallFfi(
-            generalizedFrbRustBinding,
-            serializer,
-            funcId: 422,
-            port: port_,
-          );
-        },
-        codec: SseCodec(
-          decodeSuccessData: sse_decode_studio_recovery,
-          decodeErrorData: sse_decode_bridge_error,
-        ),
-        constMeta: kCrateApiStudioStudioRecoveryConstMeta,
-        argValues: [handle, projectId, revision],
-        apiImpl: this,
-      ),
-    );
-  }
-
-  TaskConstMeta get kCrateApiStudioStudioRecoveryConstMeta =>
-      const TaskConstMeta(
-        debugName: "studio_recovery",
-        argNames: ["handle", "projectId", "revision"],
-      );
-
-  @override
   Future<StudioReferencePlan> crateApiStudioStudioReferences({
     required String handle,
     required String projectId,
@@ -19610,7 +19573,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 423,
+            funcId: 422,
             port: port_,
           );
         },
@@ -19645,7 +19608,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 424,
+            funcId: 423,
             port: port_,
           );
         },
@@ -19684,7 +19647,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 425,
+            funcId: 424,
             port: port_,
           );
         },
@@ -19727,7 +19690,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 426,
+            funcId: 425,
             port: port_,
           );
         },
@@ -19773,7 +19736,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 427,
+            funcId: 426,
             port: port_,
           );
         },
@@ -19792,6 +19755,43 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(
         debugName: "studio_sessions",
         argNames: ["handle", "projectId", "query", "archived"],
+      );
+
+  @override
+  Future<StudioRecovery> crateApiStudioStudioTaskRecovery({
+    required String handle,
+    required String projectId,
+    required String revision,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(handle, serializer);
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(revision, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 427,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_studio_recovery,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiStudioStudioTaskRecoveryConstMeta,
+        argValues: [handle, projectId, revision],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiStudioStudioTaskRecoveryConstMeta =>
+      const TaskConstMeta(
+        debugName: "studio_task_recovery",
+        argNames: ["handle", "projectId", "revision"],
       );
 
   @override
@@ -23953,6 +23953,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<ToolRecovery> dco_decode_list_tool_recovery(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_tool_recovery).toList();
+  }
+
+  @protected
   List<UncertainMemoryWrite> dco_decode_list_uncertain_memory_write(
     dynamic raw,
   ) {
@@ -24955,6 +24961,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   SalesOutput? dco_decode_opt_box_autoadd_sales_output(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_sales_output(raw);
+  }
+
+  @protected
+  SessionHead? dco_decode_opt_box_autoadd_session_head(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_session_head(raw);
   }
 
   @protected
@@ -26716,14 +26728,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   StudioRecovery dco_decode_studio_recovery(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return StudioRecovery(
       sessions: dco_decode_list_session_recovery(arr[0]),
-      goals: dco_decode_list_goal_summary(arr[1]),
-      missions: dco_decode_list_mission_summary(arr[2]),
-      runs: dco_decode_list_run_summary(arr[3]),
-      batch: dco_decode_opt_box_autoadd_repair_progress(arr[4]),
+      tools: dco_decode_list_tool_recovery(arr[1]),
+      goals: dco_decode_list_goal_summary(arr[2]),
+      missions: dco_decode_list_mission_summary(arr[3]),
+      runs: dco_decode_list_run_summary(arr[4]),
+      batch: dco_decode_opt_box_autoadd_repair_progress(arr[5]),
     );
   }
 
@@ -27251,6 +27264,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       toolName: dco_decode_String(arr[1]),
       argumentsJson: dco_decode_String(arr[2]),
       argumentDigest: dco_decode_String(arr[3]),
+    );
+  }
+
+  @protected
+  ToolRecovery dco_decode_tool_recovery(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    return ToolRecovery(
+      kind: dco_decode_String(arr[0]),
+      id: dco_decode_String(arr[1]),
+      head: dco_decode_opt_box_autoadd_session_head(arr[2]),
+      state: dco_decode_String(arr[3]),
+      completed: dco_decode_u_32(arr[4]),
+      total: dco_decode_u_32(arr[5]),
+      pendingCall: dco_decode_opt_String(arr[6]),
     );
   }
 
@@ -31138,6 +31168,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<ToolRecovery> sse_decode_list_tool_recovery(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <ToolRecovery>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_tool_recovery(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<UncertainMemoryWrite> sse_decode_list_uncertain_memory_write(
     SseDeserializer deserializer,
   ) {
@@ -32593,6 +32637,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_box_autoadd_sales_output(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  SessionHead? sse_decode_opt_box_autoadd_session_head(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_session_head(deserializer));
     } else {
       return null;
     }
@@ -34861,12 +34918,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   StudioRecovery sse_decode_studio_recovery(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_sessions = sse_decode_list_session_recovery(deserializer);
+    var var_tools = sse_decode_list_tool_recovery(deserializer);
     var var_goals = sse_decode_list_goal_summary(deserializer);
     var var_missions = sse_decode_list_mission_summary(deserializer);
     var var_runs = sse_decode_list_run_summary(deserializer);
     var var_batch = sse_decode_opt_box_autoadd_repair_progress(deserializer);
     return StudioRecovery(
       sessions: var_sessions,
+      tools: var_tools,
       goals: var_goals,
       missions: var_missions,
       runs: var_runs,
@@ -35514,6 +35573,27 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       toolName: var_toolName,
       argumentsJson: var_argumentsJson,
       argumentDigest: var_argumentDigest,
+    );
+  }
+
+  @protected
+  ToolRecovery sse_decode_tool_recovery(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_kind = sse_decode_String(deserializer);
+    var var_id = sse_decode_String(deserializer);
+    var var_head = sse_decode_opt_box_autoadd_session_head(deserializer);
+    var var_state = sse_decode_String(deserializer);
+    var var_completed = sse_decode_u_32(deserializer);
+    var var_total = sse_decode_u_32(deserializer);
+    var var_pendingCall = sse_decode_opt_String(deserializer);
+    return ToolRecovery(
+      kind: var_kind,
+      id: var_id,
+      head: var_head,
+      state: var_state,
+      completed: var_completed,
+      total: var_total,
+      pendingCall: var_pendingCall,
     );
   }
 
@@ -38868,6 +38948,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_tool_recovery(
+    List<ToolRecovery> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_tool_recovery(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_uncertain_memory_write(
     List<UncertainMemoryWrite> self,
     SseSerializer serializer,
@@ -40027,6 +40119,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_box_autoadd_sales_output(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_session_head(
+    SessionHead? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_session_head(self, serializer);
     }
   }
 
@@ -41544,6 +41649,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_list_session_recovery(self.sessions, serializer);
+    sse_encode_list_tool_recovery(self.tools, serializer);
     sse_encode_list_goal_summary(self.goals, serializer);
     sse_encode_list_mission_summary(self.missions, serializer);
     sse_encode_list_run_summary(self.runs, serializer);
@@ -41973,6 +42079,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.toolName, serializer);
     sse_encode_String(self.argumentsJson, serializer);
     sse_encode_String(self.argumentDigest, serializer);
+  }
+
+  @protected
+  void sse_encode_tool_recovery(ToolRecovery self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.kind, serializer);
+    sse_encode_String(self.id, serializer);
+    sse_encode_opt_box_autoadd_session_head(self.head, serializer);
+    sse_encode_String(self.state, serializer);
+    sse_encode_u_32(self.completed, serializer);
+    sse_encode_u_32(self.total, serializer);
+    sse_encode_opt_String(self.pendingCall, serializer);
   }
 
   @protected

@@ -156,6 +156,24 @@ void main() {
     await connect();
     await expectLater(send(lost, first), denied('MCP_CHANGED'));
     final rows = await log(first);
+    final pendingIndex = await studioTaskRecovery(
+      handle: h,
+      projectId: id,
+      revision: (await project()).revision,
+    );
+    expect(
+      pendingIndex.tools.map((r) => r.id),
+      unorderedEquals([pending.id, lost.id]),
+    );
+    expect(
+      pendingIndex.tools.every(
+        (r) =>
+            r.kind == 'mcp' &&
+            r.state == 'unknown' &&
+            r.head?.id == one.head.id,
+      ),
+      isTrue,
+    );
     expect(
       rows.where((row) => row.state == 'unknown').map((e) => e.id),
       unorderedEquals([pending.id, lost.id]),

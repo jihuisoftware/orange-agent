@@ -183,9 +183,27 @@ void main() {
           await t.enterText(key('studio-input'), task);
         }
         await t.pump();
-        await tap('studio-preview-task');
-        expect(calls, isEmpty);
-        await tap('task-to-sales');
+        if (reopen && lost) {
+          await tap('studio-activity');
+          await tap('resume-index');
+          final row = find.textContaining('销售报告 ·');
+          await wait(() => row.evaluate().isNotEmpty, 'recovery index');
+          await t.ensureVisible(row);
+          await t.pump(const Duration(milliseconds: 360));
+          await t.tap(row.hitTestable());
+          await t.pump();
+          await wait(
+            () => find.textContaining('仅核对原报告').evaluate().isNotEmpty,
+            'read-only review',
+          );
+          expect(key('sales-files'), findsNothing);
+          expect(calls, isEmpty);
+          stdout.writeln('SALES_INDEX recovery=true write_controls=0');
+        } else {
+          await tap('studio-preview-task');
+          expect(calls, isEmpty);
+          await tap('task-to-sales');
+        }
         Future<SalesDelivery> record() async {
           final c = studio.currentState!.c;
           final scope = toolScope(c.project!, c.room!.head);
@@ -200,6 +218,18 @@ void main() {
           expect(event.id, entry.output.report);
           expect(event.kind, 'sales');
           expect(event.state, entry.confirmed ? 'completed' : 'unknown');
+          final index = await studioTaskRecovery(
+            handle: h,
+            projectId: c.project!.id,
+            revision: c.project!.revision,
+          );
+          if (entry.confirmed) {
+            expect(index.tools, isEmpty);
+          } else {
+            expect(index.tools.single.kind, 'sales');
+            expect(index.tools.single.id, entry.output.report);
+            expect(index.tools.single.head, c.room!.head);
+          }
           expect(
             await studioToolHistory(
               handle: h,

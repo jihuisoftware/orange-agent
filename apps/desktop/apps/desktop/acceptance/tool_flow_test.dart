@@ -106,6 +106,12 @@ void main() {
       scope: scope,
     )).singleWhere((r) => r.id == id);
     final id = freshFlowId();
+    Future<List<ToolRecovery>> pendingTools() async =>
+        (await studioTaskRecovery(
+          handle: h,
+          projectId: projectId,
+          revision: (await project()).revision,
+        )).tools;
     await expectLater(preview(id, '[仅本机] $data'), denied('TEXT_LOCAL_ONLY'));
     expect(await extensionFlows(handle: h, scope: scope), isEmpty);
     final steps = await preview(id, data);
@@ -118,6 +124,11 @@ void main() {
     final first = await send(batch.first);
     expect(jsonDecode(first.structured!)['characters'], data.length);
     expect((await flow(id)).calls, [first.id]);
+    final paused = (await pendingTools()).single;
+    expect(
+      (paused.head, paused.id, paused.completed, paused.total, paused.state),
+      (a.head, id, 1, 2, 'ready'),
+    );
     expect(count(), 1);
     await host.closeHost(handle: h);
     await connect();
@@ -132,6 +143,7 @@ void main() {
     expect(value['rows'], 2);
     expect(value['empty'], [0, 1]);
     expect((await flow(id)).state, 'completed');
+    expect(await pendingTools(), isEmpty);
     await expectLater(preview(id, data), denied('MCP_FLOW_CHANGED'));
     await expectLater(send(remaining), denied('MCP_CHANGED'));
     expect(count(), 2);
@@ -149,6 +161,11 @@ void main() {
     final unknown = await flow(lost);
     expect(unknown.state, 'unknown');
     expect(unknown.calls, [pending.first.id]);
+    final grouped = (await pendingTools()).single;
+    expect(
+      (grouped.kind, grouped.state, grouped.pendingCall),
+      ('flow', 'unknown', pending.first.id),
+    );
     await expectLater(preview(lost, '$data 3'), denied('MCP_FLOW_CHANGED'));
     await expectLater(
       preview(freshFlowId(), '$data 3'),
@@ -238,6 +255,7 @@ void main() {
       denied('MCP_SKILL'),
     );
     expect((await flow(last)).calls, [answer.id]);
+    expect((await pendingTools()).map((r) => r.state), ['unknown', 'skill']);
     expect(count(), 4);
     await changeStudioSession(
       handle: h,
@@ -250,6 +268,7 @@ void main() {
       extensionFlows(handle: h, scope: scope),
       denied('STUDIO_CHANGED'),
     );
+    expect(await pendingTools(), isEmpty);
     expect(
       await extensionFlows(handle: h, scope: toolScope(await project(), null)),
       isEmpty,
@@ -372,6 +391,25 @@ void main() {
           isEmpty,
         );
         await t.enterText(key('flow-material'), 'temporary copy');
+        await tap(key('flow-preview'));
+        await wait(key('flow-approve-0'));
+        await tap(key('flow-close'));
+        await t.pump(const Duration(milliseconds: 400));
+        await tap(key('studio-activity'));
+        await tap(key('resume-index'));
+        await tap(find.textContaining('插件工作流 ·'));
+        await tap(find.text('继续未派发的步骤'));
+        await wait(key('flow-material'));
+        expect(
+          t.widget<TextField>(key('flow-material')).controller!.text,
+          isEmpty,
+        );
+        expect(key('flow-approve-0'), findsNothing);
+        expect(count(), 6);
+        await t.enterText(key('flow-material'), 'temporary copy');
+        stdout.writeln(
+          'FLOW_INDEX reopened=true grouped_unknown=true carried_input=false dispatch=0',
+        );
         t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
         await t.pump();
         expect(key('flow-material'), findsNothing);

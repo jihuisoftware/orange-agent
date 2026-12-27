@@ -198,6 +198,90 @@ class StudioPanelState extends State<StudioPanel> {
     }
   }
 
+  Future<void> recoverTool(ToolRecovery item) async {
+    final project = c.project;
+    if (project == null ||
+        project.locked ||
+        _dispatching ||
+        c.hidden ||
+        c.busy) {
+      return;
+    }
+    final session = item.head;
+    final canCheck =
+        item.kind == 'sales' &&
+        item.state == 'unknown' &&
+        defaultTargetPlatform == TargetPlatform.macOS;
+    if (!canCheck &&
+        !(item.kind == 'flow' &&
+            const {'ready', 'skill'}.contains(item.state))) {
+      return;
+    }
+    if (session != null &&
+        (session.projectId != project.id ||
+            session.archived ||
+            session.unconfirmed)) {
+      return;
+    }
+    if (session != null && c.room?.head != session) {
+      await recoverSession(
+        SessionRecovery(head: session, state: 'draft', device: false),
+      );
+    }
+    if (!mounted ||
+        c.hidden ||
+        c.busy ||
+        c.project != project ||
+        (session != null && (c.room?.head != session || dirty))) {
+      return;
+    }
+    final generation = c.generation,
+        handle = c.handle,
+        workspace = linkedFolder;
+    bool current() =>
+        mounted &&
+        c.live(generation) &&
+        c.handle == handle &&
+        !c.hidden &&
+        !c.busy &&
+        c.project == project &&
+        (session == null || c.room?.head == session && !dirty) &&
+        workspace == linkedFolder &&
+        (project.workspaceId == null || workspace != null);
+    if (!current()) return;
+    try {
+      final rows = await studioTaskRecovery(
+        handle: handle,
+        projectId: project.id,
+        revision: project.revision,
+      );
+      if (!mounted || !current() || !rows.tools.contains(item)) return;
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => canCheck
+            ? SalesDesk(
+                handle: handle,
+                project: project,
+                head: session,
+                current: current,
+                reportOnly: item.id,
+              )
+            : ToolFlowDialog(
+                gateway: widget.gateway,
+                scope: toolScope(project, session),
+                current: current,
+                focus: item.id,
+              ),
+      );
+    } catch (_) {
+      if (mounted && current()) {
+        ScaffoldMessenger.maybeOf(context)
+            ?.showSnackBar(const SnackBar(content: Text('记录或项目权限已变化，请重新核对。')));
+      }
+    }
+  }
+
   /// Return to the live parent, never restore an old copy of its input.
   Future<bool> revealOrigin(GoalOrigin origin) async {
     final handle = c.handle;
@@ -1981,6 +2065,7 @@ class StudioPanelState extends State<StudioPanel> {
               : projectInputFor(c.projectId, c.room, draft.text);
           Widget details() => StudioActivity(
             onRecoverSession: (item) => unawaited(recoverSession(item)),
+            onRecoverTool: (item) => unawaited(recoverTool(item)),
             workspace: scopes
                 .where((w) => w.workspaceId == c.project?.workspaceId)
                 .firstOrNull,

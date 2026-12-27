@@ -37,7 +37,7 @@ Future<void> main(List<String> args) async {
     final personal = (await studioProjects(handle: handle)).single;
     check(personal.id == 'personal' && !personal.locked, 'project');
     final jobs = await studioJobs(handle: handle);
-    final recovery = await studioRecovery(
+    final recovery = await studioTaskRecovery(
       handle: handle,
       projectId: personal.id,
       revision: personal.revision,

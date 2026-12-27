@@ -434,7 +434,7 @@ void main() {
                   'units': 3,
                 });
               }
-              final recovered = await studio.studioRecovery(
+              final recovered = await studio.studioTaskRecovery(
                 handle: handle,
                 projectId: source.origin!.projectId,
                 revision: source.origin!.projectRevision,
