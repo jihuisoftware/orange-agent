@@ -1,0 +1,191 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
+    show ExternalLibrary;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orange_desktop/chat_gateway.dart';
+import 'package:orange_desktop/goal_journal.dart';
+import 'package:orange_desktop/personal_navigation.dart';
+import 'package:orange_desktop/src/rust/api/host.dart' as host;
+import 'package:orange_desktop/src/rust/api/studio.dart' as studio;
+import 'package:orange_desktop/src/rust/frb_generated.dart';
+import 'package:orange_desktop/studio_panel.dart';
+import 'package:orange_desktop/task_preview.dart';
+import 'package:orange_desktop/text_goal_panel.dart';
+import 'package:orange_desktop/text_goal_session.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets(
+    'preview, reject stale source, and stage exactly one editable text plan',
+    (t) async {
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(1280, 960);
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      final temp = await t.runAsync(
+        () => Directory.systemTemp.createTemp('oa-draft-'),
+      );
+      final handle = (await t.runAsync(() async {
+        await RustLib.init(
+          externalLibrary: ExternalLibrary.open(
+            Platform.environment['ORANGE_GOAL_BRIDGE']!,
+          ),
+        );
+        return (await host.initializeHost(
+          applicationDataDirectory: '${temp!.path}/profile',
+        )).handle;
+      }))!;
+      final session = TextGoalSession(handle);
+      addTearDown(() async {
+        session.dispose();
+        await host.closeHost(handle: handle);
+        RustLib.dispose();
+        await temp!.delete(recursive: true);
+      });
+      final gateway = ChatGateway(handle), journal = GoalJournal(handle);
+      final workbench = GlobalKey<StudioPanelState>();
+      Finder key(String id) => find.byKey(ValueKey(id));
+      Future<void> wait(bool Function() condition, String desc) async {
+        final watch = Stopwatch()..start();
+        while (!condition()) {
+          if (watch.elapsed > const Duration(seconds: 8)) {
+            fail('Timeout waiting for $desc');
+          }
+          await t.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 15)),
+          );
+          await t.pump(const Duration(milliseconds: 35));
+        }
+      }
+
+      Future<void> tap(String id) async {
+        await wait(() => key(id).hitTestable().evaluate().isNotEmpty, id);
+        await t.tap(key(id));
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 350));
+      }
+
+      String input(String id) => t.widget<TextField>(key(id)).controller!.text;
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: PersonalNavigation(
+              showModels: true,
+              workbench: true,
+              startInStudio: true,
+              child: SingleChildScrollView(
+                child: Column(
+                  children: [
+                    WorkbenchPage(
+                      PersonalSection.studio,
+                      child: SectionTarget(
+                        PersonalSection.studio,
+                        child: SizedBox(
+                          height: 760,
+                          child: StudioPanel(
+                            key: workbench,
+                            gateway: gateway,
+                            modelReady: false,
+                            workspaces: const [],
+                            goalSession: session,
+                          ),
+                        ),
+                      ),
+                    ),
+                    WorkbenchPage(
+                      PersonalSection.goal,
+                      child: SectionTarget(
+                        PersonalSection.goal,
+                        child: TextGoalPanel(
+                          gateway: gateway,
+                          journal: journal,
+                          session: session,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await wait(
+        () =>
+            key('studio-input').evaluate().isNotEmpty &&
+            workbench.currentState?.c.busy == false,
+        'studio',
+      );
+      Future<void> preview(String text) async {
+        await t.enterText(key('studio-input'), text);
+        await t.pump();
+        await tap('studio-preview-task');
+      }
+
+      const original = '起草一份本周工作简报';
+      await preview('[仅本机] $original');
+      expect(find.byType(TaskPreview), findsNothing);
+      session.remember('另一份草稿', '不覆盖');
+      await preview(original);
+      await wait(
+        () => find.byType(TaskPreview).evaluate().isNotEmpty,
+        'occupied',
+      );
+      expect(key('task-to-goal'), findsNothing);
+      expect(session.draft, ('另一份草稿', '不覆盖'));
+      await t.pump(const Duration(milliseconds: 400));
+      await t.tap(find.text('取消'));
+      await t.pumpAndSettle();
+      session.remember('', '');
+      await tap('studio-preview-task');
+      await wait(() => key('task-to-goal').evaluate().isNotEmpty, 'review');
+      final stale = workbench.currentState!.c.room!;
+      await t.runAsync(
+        () => studio.checkpointStudioEditor(
+          handle: handle,
+          projectId: stale.head.projectId,
+          id: stale.head.id,
+          revision: stale.head.revision,
+          draft: '起草一份新版简报',
+          preferences: stale.preferences!,
+        ),
+      );
+      await tap('task-to-goal');
+      await wait(
+        () => find.textContaining('原会话或项目已变化').evaluate().isNotEmpty,
+        'stale rejection',
+      );
+      expect(session.draft, isNull);
+      expect(key('goal-objective'), findsNothing);
+      await t.runAsync(() => workbench.currentState!.c.open(stale.head.id));
+      await t.pump();
+      await preview('起草一份新版简报');
+      await tap('task-to-goal');
+      await wait(
+        () => key('goal-objective').evaluate().isNotEmpty,
+        'draft handoff',
+      );
+      expect(input('goal-objective'), '起草一份新版简报');
+      expect(await t.runAsync(journal.list), isEmpty);
+      expect(session.draft, isNull);
+      await tap('goal-use-outline');
+      await wait(
+        () => key('goal-proposal').evaluate().isNotEmpty,
+        'local proposal',
+      );
+      expect(input('goal-proposal'), TaskIntent.writing.outline.join('\n'));
+      final row = (await t.runAsync(journal.list))!.single;
+      final goal = (await t.runAsync(() => journal.load(row.id)))!;
+      expect(goal.pending, isNull);
+      expect(goal.steps, isEmpty);
+      expect(goal.outputs, isEmpty);
+      expect(goal.modelId, isNull);
+      await tap('goal-back-studio');
+      expect(input('studio-input'), goal.objective);
+      expect(workbench.currentState!.c.room!.turns, isEmpty);
+      await t.pumpWidget(const SizedBox());
+    },
+  );
+}

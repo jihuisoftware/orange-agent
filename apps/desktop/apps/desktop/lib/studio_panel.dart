@@ -35,6 +35,7 @@ import 'research/desk.dart';
 import 'studio_model_picker.dart';
 import 'studio_routing.dart';
 import 'studio_queue.dart';
+import 'task_preview.dart';
 import 'session_lesson.dart';
 import 'personal_inference.dart';
 
@@ -2841,6 +2842,161 @@ class StudioPanelState extends State<StudioPanel> {
     );
   }
 
+  bool get _canPlan =>
+      widget.goalSession?.matches(c.handle) == true &&
+      c.project?.locked == false &&
+      c.room?.head.unconfirmed != true &&
+      c.room?.head.archived != true &&
+      activeJob == null &&
+      !c.hidden &&
+      !_dispatching &&
+      !c.busy &&
+      !_pickingFolder &&
+      (!draft.value.composing.isValid || draft.value.composing.isCollapsed);
+
+  Future<void> previewTask() async {
+    final session = widget.goalSession;
+    final text = draft.text;
+    if (session == null || text.trim().isEmpty) {
+      PersonalNavigation.jumpTo(context, PersonalSection.goal);
+      return;
+    }
+    if (!_canPlan) return;
+    void notify(String message) {
+      if (mounted && !c.hidden) {
+        ScaffoldMessenger.maybeOf(context)
+            ?.showSnackBar(SnackBar(content: Text(message)));
+      }
+    }
+
+    if (modelNeed(text).localOnly) {
+      notify('当前输入或关联历史受仅本机保护，已保留在原会话。');
+      return;
+    }
+    final origin = c.projectId;
+    final handle = c.handle;
+    setState(() => _dispatching = true);
+    try {
+      if (!await _saveEditor() ||
+          !mounted ||
+          c.hidden ||
+          c.busy ||
+          c.projectId != origin ||
+          c.room == null ||
+          c.project == null ||
+          draft.text != text ||
+          dirty ||
+          !session.matches(handle) ||
+          PersonalNavigation.current(context) != PersonalSection.studio) {
+        return;
+      }
+      final generation = c.generation,
+          project = c.project!,
+          head = c.room!.head;
+      final folder = linkedFolder;
+      bool current() =>
+          mounted &&
+          c.live(generation) &&
+          !c.busy &&
+          activeJob == null &&
+          session == widget.goalSession &&
+          session.matches(handle) &&
+          c.handle == handle &&
+          c.project == project &&
+          !project.locked &&
+          (project.workspaceId == null || folder != null) &&
+          folder == linkedFolder &&
+          c.room?.head == head &&
+          !head.unconfirmed &&
+          !head.archived &&
+          !dirty &&
+          draft.text == text &&
+          !modelNeed(text).localOnly;
+      if (!current()) return;
+      final route = DialogRoute<TaskDestinationChoice>(
+        context: context,
+        builder: (_) => TaskPreview(
+          text: text,
+          occupied: session.draft != null,
+          canUseProject:
+              folder != null &&
+              widget.onProjectDraft != null &&
+              validProjectInput(text),
+        ),
+      );
+      bool closed = false;
+      void close() {
+        closed = true;
+        scheduleMicrotask(() {
+          if (route.isActive) route.navigator?.removeRoute(route);
+        });
+      }
+
+      void onChange() {
+        if (!current()) close();
+      }
+
+      final lifecycle = AppLifecycleListener(onInactive: close, onHide: close);
+      c.addListener(onChange);
+      TaskDestinationChoice? choice;
+      try {
+        choice = await Navigator.of(context).push(route);
+      } finally {
+        c.removeListener(onChange);
+        lifecycle.dispose();
+      }
+      if (closed ||
+          choice == null ||
+          !mounted ||
+          !current() ||
+          PersonalNavigation.current(context) != PersonalSection.studio) {
+        return;
+      }
+      // Verify both native revisions again. A project can be revoked or a
+      // saved editor replaced without the foreground widget seeing a change.
+      try {
+        final saved = await openStudioSession(handle: handle, id: head.id);
+        final projects = await studioProjects(handle: handle);
+        if (saved.head != head ||
+            saved.draft != text ||
+            !projects.contains(project)) {
+          notify('原会话或项目已变化，请刷新后重新预览。');
+          return;
+        }
+      } catch (_) {
+        notify('未能核对原草稿，请重新打开会话。');
+        return;
+      }
+      if (!mounted ||
+          !current() ||
+          PersonalNavigation.current(context) != PersonalSection.studio) {
+        return;
+      }
+      switch (choice) {
+        case TaskDestinationChoice.text:
+          if (!session.offerStudioInput(
+            handle,
+            () => current() ? text : null,
+          )) {
+            notify('文本目标已有草稿，未覆盖。');
+            return;
+          }
+          PersonalNavigation.jumpTo(context, PersonalSection.goal);
+        case TaskDestinationChoice.existing:
+          PersonalNavigation.jumpTo(context, PersonalSection.goal);
+        case TaskDestinationChoice.project:
+          if (folder != null && validProjectInput(text)) {
+            await enterDesk(folder);
+          }
+        case TaskDestinationChoice.reader:
+          setState(() => _dispatching = false);
+          await extra('research');
+      }
+    } finally {
+      if (mounted && _dispatching) setState(() => _dispatching = false);
+    }
+  }
+
   Future<void> extra(String action) async {
     if (c.busy || c.hidden || !mounted || _dispatching) return;
     final folder = linkedFolder;
@@ -2902,7 +3058,7 @@ class StudioPanelState extends State<StudioPanel> {
       case 'tools':
         await projectTools();
       case 'goal':
-        PersonalNavigation.jumpTo(context, PersonalSection.goal);
+        await previewTask();
       case 'folder':
         await openFolder();
       case 'task':
@@ -2964,7 +3120,11 @@ class StudioPanelState extends State<StudioPanel> {
             ('research', '文档与网页', Icons.travel_explore),
           ('sources', '项目摘要与引用', Icons.library_books_outlined),
           ('task', '工作区任务', Icons.task_alt_outlined),
-          ('goal', '规划目标', Icons.flag_outlined),
+          (
+            'goal',
+            draft.text.trim().isEmpty ? '规划目标' : '预览任务',
+            Icons.flag_outlined,
+          ),
           ('tools', '工具与扩展', Icons.handyman_outlined),
         ])
           PopupMenuItem(
@@ -3061,6 +3221,15 @@ class StudioPanelState extends State<StudioPanel> {
                       child: modelPicker(),
                     ),
                   ),
+                  if (widget.goalSession != null &&
+                      draft.text.trim().isNotEmpty &&
+                      TaskIntent.infer(draft.text) != TaskIntent.general)
+                    IconButton(
+                      key: const ValueKey('studio-preview-task'),
+                      tooltip: '预览任务 · ${TaskIntent.infer(draft.text).title}',
+                      icon: const Icon(Icons.account_tree_outlined, size: 19),
+                      onPressed: _canPlan ? previewTask : null,
+                    ),
                   if (remote != null && linkedFolder != null)
                     Tooltip(
                       message: '预览需求后在本机查找源码',

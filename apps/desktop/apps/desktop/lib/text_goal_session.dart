@@ -15,6 +15,7 @@ class TextGoalSession with WidgetsBindingObserver {
   final String handle;
   bool _closed = false, _hidden = false;
   GoalTarget? _next;
+  String? Function()? _studioInput;
   (String, String)? _newDraft;
   final _edits = <String, ({String revision, String text})>{};
 
@@ -30,12 +31,37 @@ class TextGoalSession with WidgetsBindingObserver {
 
   bool _select(String owner, GoalTarget target) {
     if (!matches(owner)) return false;
+    _studioInput = null;
     _next = target;
     // Expire an unconsumed navigation request if the target was not mounted.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_next == target) _next = null;
     });
     return true;
+  }
+
+  /// Keep the editor as the only source until the target mounts. A failed
+  /// navigation must not inject content into the next project's goal editor.
+  bool offerStudioInput(String owner, String? Function() read) {
+    if (!matches(owner) ||
+        _next != null ||
+        _newDraft != null ||
+        _studioInput != null) {
+      return false;
+    }
+    _studioInput = read;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (identical(read, _studioInput)) _studioInput = null;
+    });
+    return true;
+  }
+
+  String? takeStudioInput(String owner) {
+    if (!matches(owner)) return null;
+    final read = _studioInput;
+    _studioInput = null;
+    if (_newDraft != null || _next != null) return null;
+    return read?.call();
   }
 
   GoalTarget? take(String owner) {
@@ -85,6 +111,7 @@ class TextGoalSession with WidgetsBindingObserver {
   }
 
   void _clear() {
+    _studioInput = null;
     _next = null;
     _newDraft = null;
     _edits.clear();

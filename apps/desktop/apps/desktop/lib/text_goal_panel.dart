@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'personal_navigation.dart';
+import 'task_preview.dart';
 import 'text_goal_session.dart';
 
 import 'chat_gateway.dart';
@@ -53,6 +54,7 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
   late bool save = widget.panel.journal != null;
   int epoch = 0;
   bool opened = false, fromStudio = false, edited = false;
+  String? studioInput;
   TextGoalSession? get session {
     final s = widget.panel.session;
     final handle = widget.panel.gateway.handle;
@@ -359,10 +361,10 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> begin({required bool manual}) async {
+  Future<void> begin({required bool manual, List<String>? outline}) async {
     opened = false;
     edited = false;
-    fromStudio = false;
+    fromStudio = studioInput != null;
     final description = task.text;
     final criterion = check.text;
     setState(hideList);
@@ -374,7 +376,8 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
       check.clear();
     }
     if (mounted && epoch == ticket && goal.phase == GoalPhase.review) {
-      plan.text = goal.proposal;
+      plan.text = outline?.join('\n') ?? goal.proposal;
+      if (outline != null) rememberPlan(plan.text);
     }
   }
 
@@ -386,6 +389,11 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
     if (previous != null) {
       task.text = previous.$1;
       check.text = previous.$2;
+    }
+    studioInput = session?.takeStudioInput(widget.panel.gateway.handle);
+    if (studioInput case final input?) {
+      task.text = input;
+      fromStudio = true;
     }
     final target = session?.take(widget.panel.gateway.handle);
     if (target != null) {
@@ -410,6 +418,7 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
   }
 
   void clear() {
+    studioInput = null;
     closeTransfer();
     hideList();
     collaborating = false;
@@ -541,7 +550,12 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
 
                   TextField(
                     key: const ValueKey('goal-objective'),
-                    onChanged: (_) => rememberDraft(),
+                    onChanged: (_) {
+                      rememberDraft();
+                      if (studioInput != null) {
+                        setState(() => studioInput = null);
+                      }
+                    },
                     controller: task,
                     minLines: 2,
                     maxLines: 6,
@@ -565,6 +579,15 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
                   Wrap(
                     spacing: 12,
                     children: [
+                      if (studioInput case final input?)
+                        FilledButton.tonal(
+                          key: const ValueKey('goal-use-outline'),
+                          onPressed: () => begin(
+                            manual: true,
+                            outline: TaskIntent.infer(input).outline,
+                          ),
+                          child: Text(save ? '保存目标并编辑建议步骤' : '编辑建议步骤'),
+                        ),
                       FilledButton(
                         onPressed: () => begin(manual: false),
                         child: const Text('生成计划'),
