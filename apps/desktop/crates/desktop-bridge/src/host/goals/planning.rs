@@ -58,7 +58,7 @@ fn question(g: &Goal) -> Result<String> {
     Ok(text)
 }
 
-fn paired(c: &Connection, peer: &str) -> Result<String> {
+pub(super) fn paired(c: &Connection, peer: &str) -> Result<String> {
     c.query_row(
         "SELECT endpoint FROM owned_peers WHERE peer=? AND state='ready'
         AND model_sha256=? AND backend=?",

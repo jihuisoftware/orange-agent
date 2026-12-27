@@ -68,6 +68,7 @@ enum Purpose {
     Reading,
     Mission(super::collaboration::device::Link),
     GoalPlan(super::goals::planning::Link),
+    GoalStep(Box<super::goals::guide::Link>),
     Chat(Box<super::studio::device::Link>),
     #[cfg(target_os = "macos")]
     Repair(Box<super::project_desk::repair::Pending>),
@@ -77,7 +78,9 @@ enum Purpose {
 impl Purpose {
     fn model(&self, default: &str) -> String {
         match self {
-            Self::Direct | Self::Mission(_) | Self::GoalPlan(_) => default.to_owned(),
+            Self::Direct | Self::Mission(_) | Self::GoalPlan(_) | Self::GoalStep(_) => {
+                default.to_owned()
+            }
             Self::Reading => QWEN35_9B.into(),
             Self::Chat(s) => s.model_sha256.clone(),
             #[cfg(target_os = "macos")]
@@ -688,6 +691,15 @@ pub(super) async fn review_goal_plan(
     prepare_review(handle, peer, text, 256, Purpose::GoalPlan(link)).await
 }
 
+pub(super) async fn review_goal_step(
+    handle: String,
+    peer: String,
+    text: String,
+    link: super::goals::guide::Link,
+) -> Result<OwnedReview> {
+    prepare_review(handle, peer, text, 256, Purpose::GoalStep(Box::new(link))).await
+}
+
 async fn prepare_review(
     handle: String,
     peer: String,
@@ -767,6 +779,7 @@ async fn confirm_impl(
                     Purpose::Direct|Purpose::Reading=>(),
                     Purpose::Mission(link)=>link.reserve_checked(h,&db,&v)?,
                     Purpose::GoalPlan(link)=>link.reserve_checked(h,&db,&v)?,
+                    Purpose::GoalStep(link)=>link.reserve_checked(h,&db,&v)?,
                     Purpose::Chat(link)=>super::studio::device::reserve_turn(h,&db,*link,&v)?,
                     #[cfg(target_os="macos")]
                     Purpose::Repair(link)=>link.reserve(h,_rt,&db,&v)?,

@@ -9,7 +9,85 @@ import 'owned_node.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+
+/// Freeze a per-step budget and target. Never dispatches.
+Future<GoalCheckpoint> startReviewedGoal({
+  required String handle,
+  required String id,
+  required String revision,
+  required List<String> steps,
+  String? peer,
+  required bool allowDeviceRepair,
+}) => RustLib.instance.api.crateApiGoalsStartReviewedGoal(
+  handle: handle,
+  id: id,
+  revision: revision,
+  steps: steps,
+  peer: peer,
+  allowDeviceRepair: allowDeviceRepair,
+);
+
+Future<GoalCheckpoint> reviseGuidedTail({
+  required String handle,
+  required String id,
+  required String revision,
+  required List<String> remaining,
+}) => RustLib.instance.api.crateApiGoalsReviseGuidedTail(
+  handle: handle,
+  id: id,
+  revision: revision,
+  remaining: remaining,
+);
+
+/// Builds a read-only preview. Pin text must occur verbatim in this goal's
+/// earlier outputs. No client-provided history, prompt or tool scope.
+Future<GoalInputPreview> previewGuidedInput({
+  required String handle,
+  required String id,
+  required String revision,
+  required String pin,
+  required bool replan,
+}) => RustLib.instance.api.crateApiGoalsPreviewGuidedInput(
+  handle: handle,
+  id: id,
+  revision: revision,
+  pin: pin,
+  replan: replan,
+);
+
+Future<GoalCheckpoint> runGuidedLocal({
+  required String handle,
+  required String id,
+  required String revision,
+  required String pin,
+  required bool replan,
+  required String digest,
+  required String requestId,
+  required String modelId,
+}) => RustLib.instance.api.crateApiGoalsRunGuidedLocal(
+  handle: handle,
+  id: id,
+  revision: revision,
+  pin: pin,
+  replan: replan,
+  digest: digest,
+  requestId: requestId,
+  modelId: modelId,
+);
+
+/// GET only. Cannot send a prompt to a peer.
+Future<GoalCheckpoint> checkGuidedReceipt({
+  required String handle,
+  required String id,
+  required String revision,
+  required String task,
+}) => RustLib.instance.api.crateApiGoalsCheckGuidedReceipt(
+  handle: handle,
+  id: id,
+  revision: revision,
+  task: task,
+);
 
 Future<GoalCheckpoint> createTextGoal({
   required String handle,
@@ -176,12 +254,74 @@ Future<void> deleteTextGoal({
   revision: revision,
 );
 
+class GoalAmendment {
+  final int completed;
+  final List<String> replaced;
+
+  const GoalAmendment({required this.completed, required this.replaced});
+
+  @override
+  int get hashCode => completed.hashCode ^ replaced.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GoalAmendment &&
+          runtimeType == other.runtimeType &&
+          completed == other.completed &&
+          replaced == other.replaced;
+}
+
+class GoalAttempt {
+  final String task;
+  final String? proof;
+  final String kind;
+  final int step;
+  final String inputDigest;
+  final List<GoalSpan> spans;
+  final String state;
+
+  const GoalAttempt({
+    required this.task,
+    this.proof,
+    required this.kind,
+    required this.step,
+    required this.inputDigest,
+    required this.spans,
+    required this.state,
+  });
+
+  @override
+  int get hashCode =>
+      task.hashCode ^
+      proof.hashCode ^
+      kind.hashCode ^
+      step.hashCode ^
+      inputDigest.hashCode ^
+      spans.hashCode ^
+      state.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GoalAttempt &&
+          runtimeType == other.runtimeType &&
+          task == other.task &&
+          proof == other.proof &&
+          kind == other.kind &&
+          step == other.step &&
+          inputDigest == other.inputDigest &&
+          spans == other.spans &&
+          state == other.state;
+}
+
 class GoalCheckpoint {
   final String id;
   final String revision;
   final GoalOrigin? origin;
   final GoalExecution? execution;
   final GoalDelivery? delivery;
+  final GoalGuide? guide;
   final String objective;
   final String criterion;
   final String proposal;
@@ -198,6 +338,7 @@ class GoalCheckpoint {
     this.origin,
     this.execution,
     this.delivery,
+    this.guide,
     required this.objective,
     required this.criterion,
     required this.proposal,
@@ -216,6 +357,7 @@ class GoalCheckpoint {
       origin.hashCode ^
       execution.hashCode ^
       delivery.hashCode ^
+      guide.hashCode ^
       objective.hashCode ^
       criterion.hashCode ^
       proposal.hashCode ^
@@ -236,6 +378,7 @@ class GoalCheckpoint {
           origin == other.origin &&
           execution == other.execution &&
           delivery == other.delivery &&
+          guide == other.guide &&
           objective == other.objective &&
           criterion == other.criterion &&
           proposal == other.proposal &&
@@ -329,6 +472,77 @@ class GoalExecution {
           completed == other.completed &&
           state == other.state &&
           validation == other.validation;
+}
+
+/// A guided task never changes execution location after the user freezes it.
+class GoalGuide {
+  final String? peer;
+  final int maximumSteps;
+  final List<GoalAttempt> attempts;
+  final List<GoalAmendment> amendments;
+  final String? suggestion;
+
+  const GoalGuide({
+    this.peer,
+    required this.maximumSteps,
+    required this.attempts,
+    required this.amendments,
+    this.suggestion,
+  });
+
+  @override
+  int get hashCode =>
+      peer.hashCode ^
+      maximumSteps.hashCode ^
+      attempts.hashCode ^
+      amendments.hashCode ^
+      suggestion.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GoalGuide &&
+          runtimeType == other.runtimeType &&
+          peer == other.peer &&
+          maximumSteps == other.maximumSteps &&
+          attempts == other.attempts &&
+          amendments == other.amendments &&
+          suggestion == other.suggestion;
+}
+
+class GoalInputPreview {
+  final String question;
+  final String digest;
+  final String kind;
+  final List<GoalSpan> spans;
+  final OwnedReview? deviceReview;
+
+  const GoalInputPreview({
+    required this.question,
+    required this.digest,
+    required this.kind,
+    required this.spans,
+    this.deviceReview,
+  });
+
+  @override
+  int get hashCode =>
+      question.hashCode ^
+      digest.hashCode ^
+      kind.hashCode ^
+      spans.hashCode ^
+      deviceReview.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GoalInputPreview &&
+          runtimeType == other.runtimeType &&
+          question == other.question &&
+          digest == other.digest &&
+          kind == other.kind &&
+          spans == other.spans &&
+          deviceReview == other.deviceReview;
 }
 
 /// The local checkpoint that was reviewed. No file grants or authorizations.
@@ -443,6 +657,42 @@ class GoalRules {
           forbidden == other.forbidden &&
           minimumChars == other.minimumChars &&
           repairOnce == other.repairOnce;
+}
+
+/// An exact half-open UTF-8 range into a retained output or the rejected draft.
+class GoalSpan {
+  final int step;
+  final bool rejected;
+  final int start;
+  final int end;
+  final bool pinned;
+
+  const GoalSpan({
+    required this.step,
+    required this.rejected,
+    required this.start,
+    required this.end,
+    required this.pinned,
+  });
+
+  @override
+  int get hashCode =>
+      step.hashCode ^
+      rejected.hashCode ^
+      start.hashCode ^
+      end.hashCode ^
+      pinned.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GoalSpan &&
+          runtimeType == other.runtimeType &&
+          step == other.step &&
+          rejected == other.rejected &&
+          start == other.start &&
+          end == other.end &&
+          pinned == other.pinned;
 }
 
 class GoalSummary {

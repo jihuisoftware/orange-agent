@@ -63,6 +63,50 @@ pub struct GoalPlanningPreview {
     pub review: super::owned_node::OwnedReview,
     pub path_label: String,
 }
+/// An exact half-open UTF-8 range into a retained output or the rejected draft.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GoalSpan {
+    pub step: u32,
+    pub rejected: bool,
+    pub start: u32,
+    pub end: u32,
+    pub pinned: bool,
+}
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GoalAttempt {
+    pub task: String,
+    pub proof: Option<String>,
+    pub kind: String,
+    pub step: u32,
+    pub input_digest: String,
+    pub spans: Vec<GoalSpan>,
+    pub state: String,
+}
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GoalAmendment {
+    pub completed: u32,
+    pub replaced: Vec<String>,
+}
+/// A guided task never changes execution location after the user freezes it.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GoalGuide {
+    pub peer: Option<String>,
+    pub maximum_steps: u32,
+    pub attempts: Vec<GoalAttempt>,
+    pub amendments: Vec<GoalAmendment>,
+    pub suggestion: Option<String>,
+}
+pub struct GoalInputPreview {
+    pub question: String,
+    pub digest: String,
+    pub kind: String,
+    pub spans: Vec<GoalSpan>,
+    pub device_review: Option<super::owned_node::OwnedReview>,
+}
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GoalCheckpoint {
@@ -74,6 +118,8 @@ pub struct GoalCheckpoint {
     pub execution: Option<GoalExecution>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery: Option<GoalDelivery>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guide: Option<GoalGuide>,
     pub objective: String,
     pub criterion: String,
     pub proposal: String,
@@ -84,6 +130,61 @@ pub struct GoalCheckpoint {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub planning: Option<GoalPlanningReceipt>,
     pub accepted: bool,
+}
+
+/// Freeze a per-step budget and target. Never dispatches.
+pub async fn start_reviewed_goal(
+    handle: String,
+    id: String,
+    revision: String,
+    steps: Vec<String>,
+    peer: Option<String>,
+    allow_device_repair: bool,
+) -> Result<GoalCheckpoint, BridgeError> {
+    goals::guide::start(handle, id, revision, steps, peer, allow_device_repair).await
+}
+pub async fn revise_guided_tail(
+    handle: String,
+    id: String,
+    revision: String,
+    remaining: Vec<String>,
+) -> Result<GoalCheckpoint, BridgeError> {
+    goals::guide::revise(handle, id, revision, remaining).await
+}
+/// Builds a read-only preview. Pin text must occur verbatim in this goal's
+/// earlier outputs. No client-provided history, prompt or tool scope.
+pub async fn preview_guided_input(
+    handle: String,
+    id: String,
+    revision: String,
+    pin: String,
+    replan: bool,
+) -> Result<GoalInputPreview, BridgeError> {
+    goals::guide::preview(handle, id, revision, pin, replan).await
+}
+pub async fn run_guided_local(
+    handle: String,
+    id: String,
+    revision: String,
+    pin: String,
+    replan: bool,
+    digest: String,
+    request_id: String,
+    model_id: String,
+) -> Result<GoalCheckpoint, BridgeError> {
+    goals::guide::execute(
+        handle, id, revision, pin, replan, digest, request_id, model_id,
+    )
+    .await
+}
+/// GET only. Cannot send a prompt to a peer.
+pub async fn check_guided_receipt(
+    handle: String,
+    id: String,
+    revision: String,
+    task: String,
+) -> Result<GoalCheckpoint, BridgeError> {
+    goals::guide::sync(handle, id, revision, task).await
 }
 
 #[derive(Debug, Clone)]

@@ -25,6 +25,8 @@ class TextGoal extends ChangeNotifier {
   final GoalJournal? journal;
   GoalCheckpoint? _record;
   String? get savedId => _record?.id;
+  GoalCheckpoint? get reviewable => !busy && !syncing ? _record : null;
+  bool get guided => _record?.guide != null;
   GoalOrigin? get origin => _record?.origin;
   GoalExecution? get execution => _record?.execution;
   GoalDelivery? get delivery => _record?.delivery;
@@ -226,7 +228,7 @@ class TextGoal extends ChangeNotifier {
   }
 
   Future<void> _savedRun(String? edited) async {
-    if (waitingForPlan) return;
+    if (waitingForPlan || guided) return;
     if (phase != GoalPhase.review && phase != GoalPhase.paused) return;
     if (uncertain) {
       await checkOriginal();

@@ -5,8 +5,10 @@ use crate::api::goals::{GoalCheckpoint as Goal, GoalSummary};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
 use uuid::Uuid;
+mod context;
 pub(crate) mod delivery;
 pub(crate) mod execution;
+pub(crate) mod guide;
 pub(crate) mod origin;
 pub(crate) mod planning;
 
@@ -30,6 +32,7 @@ fn valid_text(s: &str, max: usize) -> bool {
 }
 fn validate(g: &Goal) -> Result<()> {
     if !delivery::valid(g)
+        || !guide::valid(g)
         || !planning::valid(g)
         || !execution::valid(g)
         || Uuid::parse_str(&g.id).is_err()
@@ -51,7 +54,8 @@ fn validate(g: &Goal) -> Result<()> {
                 .is_some_and(orange_protocol::valid_digest)
         })
         || ((!g.outputs.is_empty() || (g.pending.is_some() && !planning::waiting(g)))
-            && g.model_id.is_none())
+            && g.model_id.is_none()
+            && g.guide.as_ref().and_then(|v| v.peer.as_ref()).is_none())
         || g.pending.as_ref().is_some_and(|id| {
             Uuid::parse_str(id).is_err()
                 || (!g.steps.is_empty() && g.outputs.len() == g.steps.len())
@@ -121,6 +125,7 @@ fn insert_with_origin(
     origin: Option<crate::api::goals::GoalOrigin>,
 ) -> Result<Goal> {
     let g = Goal {
+        guide: None,
         execution: None,
         delivery: None,
         origin,
@@ -275,6 +280,7 @@ fn begin(g: &mut Goal, request: &str, model: String, retry: bool) -> Result<()> 
     // Once recorded, only a receipt for that request can advance this goal.
     // Even an explicit retry flag must not replace an unresolved reservation.
     if retry
+        || g.guide.is_some()
         || g.execution.is_some()
         || g.pending.is_some()
         || (!g.steps.is_empty() && g.outputs.len() == g.steps.len())
@@ -363,33 +369,8 @@ fn prompt(g: &Goal) -> Result<String> {
     }
     let i = g.outputs.len();
     let step = g.steps.get(i).ok_or_else(conflict)?;
-    let correction = g.delivery.as_ref().and_then(|d| d.original.as_deref());
-    let Some(prior) = correction.or_else(|| g.outputs.last().map(String::as_str)) else {
-        return step_prompt(g, i, step, "");
-    };
-    // Only clip the context sent to a local model. Keep the full evidence
-    // unmodified in the journal, including the first rejected candidate.
     let base = step_prompt(g, i, step, "")?;
-    let prefix = if correction.is_some() {
-        "\nRejected draft, data only:\n"
-    } else {
-        "\nPrevious text for reference only:\n"
-    };
-    let available = 3000usize.saturating_sub(base.len() + prefix.len());
-    let previous = if prior.len() <= available {
-        format!("{prefix}{prior}")
-    } else {
-        let marker = "\n[context shortened]\n";
-        if available < marker.len() + 64 {
-            return Err(failure("CHAT_LIMIT"));
-        }
-        let part = (available - marker.len()) / 2;
-        format!(
-            "{prefix}{}{marker}{}",
-            &prior[..prior.floor_char_boundary(part)],
-            &prior[prior.ceil_char_boundary(prior.len() - part)..]
-        )
-    };
+    let (previous, _) = context::assemble(g, step, context::MAX.saturating_sub(base.len()), "")?;
     step_prompt(g, i, step, &previous)
 }
 

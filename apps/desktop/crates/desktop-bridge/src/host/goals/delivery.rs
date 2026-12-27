@@ -269,6 +269,13 @@ pub(in crate::host) fn device_report(g: &Goal, text: &str) -> Option<String> {
 }
 
 pub(super) fn status(g: &Goal) -> Option<String> {
+    if g.guide
+        .as_ref()
+        .and_then(|v| v.attempts.last())
+        .is_some_and(|a| !matches!(a.state.as_str(), "completed" | "pending"))
+    {
+        return Some("failed".into());
+    }
     let d = g.delivery.as_ref()?;
     if let Some(run) = &g.execution {
         return run.validation.as_ref().map(|v| {

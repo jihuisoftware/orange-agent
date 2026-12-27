@@ -22,12 +22,12 @@ String goalIssueLabel(String code, [GoalRules? rules]) {
   };
 }
 
-String goalRulesSummary(GoalRules r) => [
+String goalRulesSummary(GoalRules r, {bool guidedDevice = false}) => [
   if (r.format == 'json') 'JSON 非空字段 ${r.fields.join("、")}',
   if (r.format == 'markdown') 'Markdown 章节 ${r.fields.join("、")}',
   if (r.minimumChars > 0) '至少 ${r.minimumChars} 个非空白字符',
   if (r.forbidden.isNotEmpty) '禁用「${r.forbidden}」',
-  if (r.repairOnce) '本机允许纠正一次',
+  if (r.repairOnce) guidedDevice ? '自有设备纠正一次，需另行批准' : '本机允许纠正一次',
 ].join(' · ');
 
 class GoalRulesDialog extends StatefulWidget {
@@ -176,9 +176,7 @@ class _Rules extends State<GoalRulesDialog> {
             ),
             onChanged: (v) => setState(() => repair = v),
           ),
-          Text(
-            repair ? '启用后只能在本机执行。' : '交给设备时，格式和检查条件会随最后一步显示在发送预览中，不会自动追加调用。',
-          ),
+          Text(repair ? '启用后只能在本机执行。' : '设备计划不自动纠正。逐步执行时可另行选择并批准一次设备纠正。'),
           if (error != null)
             Text(
               error!,

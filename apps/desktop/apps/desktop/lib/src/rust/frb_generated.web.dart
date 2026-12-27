@@ -140,6 +140,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   GoalExecution dco_decode_box_autoadd_goal_execution(dynamic raw);
 
   @protected
+  GoalGuide dco_decode_box_autoadd_goal_guide(dynamic raw);
+
+  @protected
   GoalMemoryTarget dco_decode_box_autoadd_goal_memory_target(dynamic raw);
 
   @protected
@@ -201,6 +204,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OwnedGoalLink dco_decode_box_autoadd_owned_goal_link(dynamic raw);
+
+  @protected
+  OwnedReview dco_decode_box_autoadd_owned_review(dynamic raw);
 
   @protected
   OwnedRunWait dco_decode_box_autoadd_owned_run_wait(dynamic raw);
@@ -535,6 +541,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ForkRunRequest dco_decode_fork_run_request(dynamic raw);
 
   @protected
+  GoalAmendment dco_decode_goal_amendment(dynamic raw);
+
+  @protected
+  GoalAttempt dco_decode_goal_attempt(dynamic raw);
+
+  @protected
   GoalCheckpoint dco_decode_goal_checkpoint(dynamic raw);
 
   @protected
@@ -542,6 +554,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   GoalExecution dco_decode_goal_execution(dynamic raw);
+
+  @protected
+  GoalGuide dco_decode_goal_guide(dynamic raw);
+
+  @protected
+  GoalInputPreview dco_decode_goal_input_preview(dynamic raw);
 
   @protected
   GoalMemoryCard dco_decode_goal_memory_card(dynamic raw);
@@ -563,6 +581,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   GoalRules dco_decode_goal_rules(dynamic raw);
+
+  @protected
+  GoalSpan dco_decode_goal_span(dynamic raw);
 
   @protected
   GoalSummary dco_decode_goal_summary(dynamic raw);
@@ -684,7 +705,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<FlowBinding> dco_decode_list_flow_binding(dynamic raw);
 
   @protected
+  List<GoalAmendment> dco_decode_list_goal_amendment(dynamic raw);
+
+  @protected
+  List<GoalAttempt> dco_decode_list_goal_attempt(dynamic raw);
+
+  @protected
   List<GoalMemoryCard> dco_decode_list_goal_memory_card(dynamic raw);
+
+  @protected
+  List<GoalSpan> dco_decode_list_goal_span(dynamic raw);
 
   @protected
   List<GoalSummary> dco_decode_list_goal_summary(dynamic raw);
@@ -1083,6 +1113,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   GoalExecution? dco_decode_opt_box_autoadd_goal_execution(dynamic raw);
 
   @protected
+  GoalGuide? dco_decode_opt_box_autoadd_goal_guide(dynamic raw);
+
+  @protected
   GoalOrigin? dco_decode_opt_box_autoadd_goal_origin(dynamic raw);
 
   @protected
@@ -1124,6 +1157,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OwnedGoalLink? dco_decode_opt_box_autoadd_owned_goal_link(dynamic raw);
+
+  @protected
+  OwnedReview? dco_decode_opt_box_autoadd_owned_review(dynamic raw);
 
   @protected
   OwnedRunWait? dco_decode_opt_box_autoadd_owned_run_wait(dynamic raw);
@@ -1827,6 +1863,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  GoalGuide sse_decode_box_autoadd_goal_guide(SseDeserializer deserializer);
+
+  @protected
   GoalMemoryTarget sse_decode_box_autoadd_goal_memory_target(
     SseDeserializer deserializer,
   );
@@ -1914,6 +1953,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   OwnedGoalLink sse_decode_box_autoadd_owned_goal_link(
     SseDeserializer deserializer,
   );
+
+  @protected
+  OwnedReview sse_decode_box_autoadd_owned_review(SseDeserializer deserializer);
 
   @protected
   OwnedRunWait sse_decode_box_autoadd_owned_run_wait(
@@ -2342,6 +2384,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ForkRunRequest sse_decode_fork_run_request(SseDeserializer deserializer);
 
   @protected
+  GoalAmendment sse_decode_goal_amendment(SseDeserializer deserializer);
+
+  @protected
+  GoalAttempt sse_decode_goal_attempt(SseDeserializer deserializer);
+
+  @protected
   GoalCheckpoint sse_decode_goal_checkpoint(SseDeserializer deserializer);
 
   @protected
@@ -2349,6 +2397,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   GoalExecution sse_decode_goal_execution(SseDeserializer deserializer);
+
+  @protected
+  GoalGuide sse_decode_goal_guide(SseDeserializer deserializer);
+
+  @protected
+  GoalInputPreview sse_decode_goal_input_preview(SseDeserializer deserializer);
 
   @protected
   GoalMemoryCard sse_decode_goal_memory_card(SseDeserializer deserializer);
@@ -2374,6 +2428,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   GoalRules sse_decode_goal_rules(SseDeserializer deserializer);
+
+  @protected
+  GoalSpan sse_decode_goal_span(SseDeserializer deserializer);
 
   @protected
   GoalSummary sse_decode_goal_summary(SseDeserializer deserializer);
@@ -2539,9 +2596,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<FlowBinding> sse_decode_list_flow_binding(SseDeserializer deserializer);
 
   @protected
+  List<GoalAmendment> sse_decode_list_goal_amendment(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<GoalAttempt> sse_decode_list_goal_attempt(SseDeserializer deserializer);
+
+  @protected
   List<GoalMemoryCard> sse_decode_list_goal_memory_card(
     SseDeserializer deserializer,
   );
+
+  @protected
+  List<GoalSpan> sse_decode_list_goal_span(SseDeserializer deserializer);
 
   @protected
   List<GoalSummary> sse_decode_list_goal_summary(SseDeserializer deserializer);
@@ -3058,6 +3126,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  GoalGuide? sse_decode_opt_box_autoadd_goal_guide(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   GoalOrigin? sse_decode_opt_box_autoadd_goal_origin(
     SseDeserializer deserializer,
   );
@@ -3119,6 +3192,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OwnedGoalLink? sse_decode_opt_box_autoadd_owned_goal_link(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  OwnedReview? sse_decode_opt_box_autoadd_owned_review(
     SseDeserializer deserializer,
   );
 
@@ -3985,6 +4063,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_goal_guide(
+    GoalGuide self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_goal_memory_target(
     GoalMemoryTarget self,
     SseSerializer serializer,
@@ -4107,6 +4191,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_owned_goal_link(
     OwnedGoalLink self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_owned_review(
+    OwnedReview self,
     SseSerializer serializer,
   );
 
@@ -4672,6 +4762,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_goal_amendment(GoalAmendment self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_goal_attempt(GoalAttempt self, SseSerializer serializer);
+
+  @protected
   void sse_encode_goal_checkpoint(
     GoalCheckpoint self,
     SseSerializer serializer,
@@ -4682,6 +4778,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_goal_execution(GoalExecution self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_goal_guide(GoalGuide self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_goal_input_preview(
+    GoalInputPreview self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_goal_memory_card(
@@ -4718,6 +4823,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_goal_rules(GoalRules self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_goal_span(GoalSpan self, SseSerializer serializer);
 
   @protected
   void sse_encode_goal_summary(GoalSummary self, SseSerializer serializer);
@@ -4921,10 +5029,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_goal_amendment(
+    List<GoalAmendment> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_goal_attempt(
+    List<GoalAttempt> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_goal_memory_card(
     List<GoalMemoryCard> self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_list_goal_span(List<GoalSpan> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_goal_summary(
@@ -5620,6 +5743,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_goal_guide(
+    GoalGuide? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_goal_origin(
     GoalOrigin? self,
     SseSerializer serializer,
@@ -5694,6 +5823,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_owned_goal_link(
     OwnedGoalLink? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_owned_review(
+    OwnedReview? self,
     SseSerializer serializer,
   );
 

@@ -12,6 +12,7 @@ import 'chat_gateway.dart';
 import 'text_goal.dart';
 import 'goal_journal.dart';
 import 'goal_rules.dart';
+import 'guided_goal.dart';
 import 'goal_device_picker.dart';
 import 'goal_device_planner.dart';
 import 'owned_model.dart';
@@ -85,6 +86,51 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
     scheduleMicrotask(() {
       if (route.isActive) route.navigator?.removeRoute(route);
     });
+  }
+
+  Future<void> guidedPlan() async {
+    final source = goal.reviewable;
+    final service = widget.panel.gateway;
+    if (source == null ||
+        widget.panel.journal?.handle != service.handle ||
+        transfer != null ||
+        source.execution != null ||
+        goal.waitingForPlan ||
+        (source.guide == null && goal.uncertain)) {
+      return;
+    }
+    final ticket = epoch;
+    final text = plan.text;
+    bool current() =>
+        mounted &&
+        ticket == epoch &&
+        goal.savedRevision == source.revision &&
+        widget.panel.gateway.handle == service.handle &&
+        plan.text == text;
+    final route = DialogRoute<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => GuidedGoalDialog(
+        gateway: service,
+        original: source,
+        plan: text,
+        current: current,
+      ),
+    );
+    transfer = route;
+    try {
+      await Navigator.of(context).push(route);
+    } finally {
+      if (transfer == route) transfer = null;
+    }
+    if (!current()) return;
+    await goal.refreshExecution(source.id);
+    if (!mounted || ticket != epoch || goal.savedId != source.id) return;
+    if (goal.guided) {
+      plan.text = goal.proposal;
+      session?.forget(source.id);
+      setState(() => edited = false);
+    }
   }
 
   Future<void> devicePlan() async {
@@ -856,7 +902,9 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
                 if (goal.requiredText.isNotEmpty)
                   Text('必须包含「${goal.requiredText}」'),
                 if (goal.delivery case final checks?) ...[
-                  Text('定稿检查 · ${goalRulesSummary(checks.rules)}'),
+                  Text(
+                    '定稿检查 · ${goalRulesSummary(checks.rules, guidedDevice: goal.reviewable?.guide?.peer != null)}',
+                  ),
                   if (checks.original != null)
                     ExpansionTile(
                       key: const ValueKey('goal-prior-output'),
@@ -876,7 +924,21 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
               ],
               if (!goal.syncing && goal.execution != null)
                 progressOnDevice(goal.execution!)
-              else if (!goal.syncing && goal.waitingForPlan) ...[
+              else if (!goal.syncing && goal.guided) ...[
+                guideProgress(goal.reviewable!),
+                OutlinedButton.icon(
+                  key: const ValueKey('goal-guide-open'),
+                  onPressed: guidedPlan,
+                  icon: const Icon(Icons.fact_check_outlined),
+                  label: Text(
+                    goal.uncertain
+                        ? '核对逐步任务原记录'
+                        : phase == GoalPhase.paused
+                        ? '继续逐步任务'
+                        : '查看步骤与摘录依据',
+                  ),
+                ),
+              ] else if (!goal.syncing && goal.waitingForPlan) ...[
                 const Text('上次设备规划尚未取得结果。只能核对原任务，或结束等待后手动填写。'),
                 OutlinedButton(
                   key: const ValueKey('goal-9b-resume'),
@@ -983,9 +1045,17 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
                           count +
                           (goal.delivery?.rules.repairOnce == true ? 1 : 0);
                       return Text(
-                        '本机执行 $count 步，最多 $calls 次调用、${calls * 256} 个输出 tokens。长文本只带入首尾，原文保留在本机。',
+                        '本机依次执行 $count 步，最多 $calls 次调用、${calls * 256} 个输出 tokens。较长的上一步结果按当前步骤选取原文，完整结果保留在本机。',
                       );
                     },
+                  ),
+                if (goal.savedId != null &&
+                    widget.panel.journal?.handle == widget.panel.gateway.handle)
+                  OutlinedButton.icon(
+                    key: const ValueKey('goal-guide-start'),
+                    onPressed: guidedPlan,
+                    icon: const Icon(Icons.fact_check_outlined),
+                    label: const Text('逐步执行 · 本机或自有 9B'),
                   ),
                 FilledButton(
                   onPressed: () => goal.run(plan.text),
@@ -1016,7 +1086,10 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
                   child: Text(phase == GoalPhase.planning ? '停止生成计划' : '暂停执行'),
                 ),
               ],
-              if (!goal.syncing && phase == GoalPhase.paused && !goal.uncertain)
+              if (!goal.syncing &&
+                  phase == GoalPhase.paused &&
+                  !goal.uncertain &&
+                  !goal.guided)
                 FilledButton(
                   onPressed: () => goal.run(),
                   child: Text(
