@@ -3330,6 +3330,19 @@ class StudioPanelState extends State<StudioPanel> {
             return;
           }
           await extra('research', readingQuestion: source);
+        case TaskDestinationChoice.digest:
+          setState(() => _dispatching = false);
+          final draft = workbenchInput(false);
+          if (draft == null || draft.count != 0 || !current()) {
+            notify('原草稿已变化，请重新打开。');
+            return;
+          }
+          final issue = await openIndependentService(
+            context,
+            current: current,
+            digest: draft,
+          );
+          if (issue != null) notify(issue);
         case TaskDestinationChoice.service:
           setState(() => _dispatching = false);
           if (service != null) {

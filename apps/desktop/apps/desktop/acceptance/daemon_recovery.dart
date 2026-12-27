@@ -91,6 +91,26 @@ Future<void> main(List<String> args) async {
       peer.device == data['device'] && peer.modelSha256 == LocalWeights.nine,
       'exact peer',
     );
+    if (mode == 'digest-cleanup') {
+      final rows = await listOwnedTasks(handle: handle, peer: peer.peer);
+      check(
+        jobs.isEmpty &&
+            personal.sessions == 0 &&
+            rows.length == 2 &&
+            rows.every((t) => t.phase == 'completed'),
+        'exact digest tasks',
+      );
+      for (final task in rows) {
+        await forgetOwnedTask(handle: handle, peer: peer.peer, id: task.id);
+      }
+      await revokeOwnedDevice(handle: handle, peer: peer.peer);
+      check(
+        (await listOwnedDevices(handle: handle)).isEmpty,
+        'digest pairing removed',
+      );
+      stdout.writeln('DAEMON digests=2 deleted=true revoked=true');
+      return;
+    }
     final job = jobs.single;
     final id = File('$root/job').readAsStringSync();
     check(

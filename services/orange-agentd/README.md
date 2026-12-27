@@ -1,4 +1,4 @@
-# Orange Agent 独立个人服务 · V0.5 开发预览
+# Orange Agent 独立个人服务 · 个人开发预览
 
 用于把已批准的个人文本任务留给独立 Rust 进程。默认桌面仍使用进程内 Host。服务端复用同一份 Rust 桥接业务和 SQLite 日志，运行时不加载 Flutter。没有登录项、系统服务或网络监听器。直接关闭启动服务的终端可能停止执行。
 
@@ -46,6 +46,14 @@ export ORANGE_AGENTD_APP="$(pwd -P)"
 export ORANGE_CODEX_BIN="$ORANGE_AGENTD_APP/Contents/Helpers/codex"
 ./orange-agentd serve "$profile" --managed
 ```
+
+## 周期资料摘要
+
+通过独立后台面板或本机 IPC 的 `prepare_digest_inbox` 在本资料目录下创建私有的 `inbox`。用户自行放入文本、Markdown 或 CSV 文件，`digest_files` 只列可选项。服务不接收资料箱外的路径，也不会递归扫描。资料箱必须为本人独占目录。
+
+`preview_digest` 核对选中文件和执行位置。预览包含每期的实际输入，`approve_digest` 只接受本次实例中的一次性票据。日历是有限的 UTC 秒数列表，间隔至少 60 秒，每期最多延后 15 分钟且不跨入下一期。Orange 仅使用本机或已配对的自有模型。只有本机可跟踪文件变化。重启后，未开始的期次仍按原日历执行；已经提交的请求只核对原回执。
+
+`digests` 列出原计划和每期任务号，`control_digest` 按计划版本暂停后续期次、恢复、撤销或删除。撤销会取消尚未派发的队列任务。已发出的请求仍可按原任务号查看或取消。删除前需处理未结束的任务。上述操作均不对委托套接字开放。
 
 ## 受限委托
 

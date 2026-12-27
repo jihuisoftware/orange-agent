@@ -22,7 +22,7 @@ enum TaskIntent {
   final IconData icon;
 
   static final _repeat = RegExp(
-    r'每天|每日|每周|每月|每隔|定期|定时|\b(daily|weekly|monthly|every (day|week|month)|schedule)\b',
+    r'每天|每日|每周|每月|每隔|每个?工作日|每星期|每小时|每分钟|定期|定时|\b(daily|weekly|monthly|every (day|week|month)|schedule)\b',
     caseSensitive: false,
   );
   static final _code = RegExp(
@@ -115,6 +115,7 @@ enum TaskDestinationChoice {
   project,
   reader,
   service,
+  digest,
   sales,
   tools,
   mission,
@@ -234,7 +235,12 @@ class _TaskPreviewState extends State<TaskPreview> {
                     ? '工作台问题只带入第一份资料的提问框。请自行选择文件或输入网址，不会用草稿搜索网页。'
                     : '问题超过 600 字节，打开资料时不带入草稿。',
               ),
-            if (intent == TaskIntent.recurring) const Text('此处只拟定方案，不会创建定时任务。'),
+            if (intent == TaskIntent.recurring)
+              Text(
+                canUseService && size <= 600
+                    ? '可带着本条要求连接独立后台，选择资料箱文件并预览具体时刻。只有批准后才启用计划。'
+                    : '这里仅拟定方案，不会启动定时任务。',
+              ),
             if (linked)
               const Text('这份草稿已有目标。打开可继续核对原进度，不会再次创建。')
             else if (occupied)
@@ -275,7 +281,14 @@ class _TaskPreviewState extends State<TaskPreview> {
             icon: const Icon(Icons.groups_outlined),
             label: Text(widget.missionLinked ? '打开已关联协作' : '预览多 Agent 分工'),
           ),
-        if (canUseService && !sales && !tools)
+        if (canUseService && intent == TaskIntent.recurring && size <= 600)
+          FilledButton.icon(
+            key: const ValueKey('task-to-digest'),
+            onPressed: () => choose(TaskDestinationChoice.digest),
+            icon: const Icon(Icons.event_repeat),
+            label: const Text('安排周期摘要'),
+          ),
+        if (canUseService && !sales && !tools && intent != TaskIntent.recurring)
           OutlinedButton(
             key: const ValueKey('task-to-service'),
             onPressed: () => choose(TaskDestinationChoice.service),

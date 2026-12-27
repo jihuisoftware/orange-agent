@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'studio_routing.dart';
 import 'daemon_receipts.dart';
 import 'daemon_models.dart';
+import 'digest_panel.dart';
 import 'mission_export.dart';
 import 'personal_task.dart';
 import 'personal_identity.dart' show PersonalExcerpt;
@@ -956,6 +957,25 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
                           : '已连接 · ${jobs.where((j) => j["phase"] == "running").length} 执行中 · ${jobs.where((j) => j["phase"] == "queued").length} 排队中',
                     ),
                     const Text('退出窗口后，已提交任务继续执行。'),
+                    if (widget.focus == null && instance != null)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: OutlinedButton.icon(
+                          key: const ValueKey('daemon-digests'),
+                          icon: const Icon(Icons.event_repeat_outlined),
+                          onPressed: busy || review != null || pending != null
+                              ? null
+                              : () => Navigator.of(context).push<void>(
+                                  MaterialPageRoute(
+                                    builder: (_) => DigestPanel(
+                                      profile: widget.profile,
+                                      send: widget.call,
+                                    ),
+                                  ),
+                                ),
+                          label: const Text('周期资料摘要'),
+                        ),
+                      ),
                     if (imported != null && target == null)
                       const Text('已带入工作台草稿。请选择执行位置，核对正文后再批准。'),
                     if (notice != null) Text(notice!),

@@ -30,6 +30,7 @@ def ui(root, env, tools, phase):
         cmd = [tools['dart'], '--packages=.dart_tool/package_config.json',
                'acceptance/daemon_recovery.dart', phase]
         expected = {'probe':'DAEMON profile=fresh', 'pair':'DAEMON paired=temporary',
+                    'digest-cleanup':'DAEMON digests=2 deleted=true revoked=true',
                     'cleanup':'DAEMON done=1 cross_project_hits=0 stale_citation=denied revoked=true'}[phase]
     finished = sp.run(cmd, env=dict(env, ORANGE_LINK_CASE=phase), cwd=APP, timeout=125,
                       text=True, capture_output=True)
@@ -83,6 +84,7 @@ def check(root, env, tools, inputs, claim):
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--host',required=True)
+    parser.add_argument('--digests',action='store_true',help='Two different reviewed files, two timed 9B jobs and three independent service instances')
     for arg in ('socket','node','claim'):
         parser.add_argument('--'+arg,required=True,type=Path)
     parser.add_argument('--node-sha256',required=True)
@@ -100,10 +102,13 @@ def main():
     assert node.startswith(b'\x7fELF') and hashlib.sha256(node).hexdigest()==args.node_sha256
     inputs=dict(node=args.node_sha256,model=lab['NINE'],daemon=sha(ROOT/'target/debug/orange-agentd'),
                 bridge=sha(bridge),driver=sha(APP/'acceptance/linked_service_test.dart'),calls=1)
+    if args.digests:
+        inputs.update(driver=sha(APP/'acceptance/digest_service_test.dart'),calls=2,
+                      fixture=sha(ROOT/'scripts/check-digests.py'))
     ssh=['ssh','-F','/dev/null','-S',str(args.socket),'-T','-oBatchMode=yes','-oProxyCommand=false',
          '-oStrictHostKeyChecking=yes','-oForwardAgent=no']
     sp.run([*ssh,'-O','check',args.host],check=True,timeout=8)
-    command=shlex.join(['python3','-IBu','-c',remote,str(len(node)),inputs['node'],inputs['model'],'1'])
+    command=shlex.join(['python3','-IBu','-c',remote,str(len(node)),inputs['node'],inputs['model'],'digest-pair' if args.digests else '1'])
     with tempfile.TemporaryDirectory(prefix='oa-goal-',dir='/private/tmp') as temp:
         root=Path(temp)
         env.update(ORANGE_OWNED_FIXTURE=temp,ORANGE_OWNED_BRIDGE=str(bridge))
@@ -118,13 +123,18 @@ def main():
                 assert url.scheme=='https' and url.hostname=='127.0.0.1' and 1024<=url.port<65536
                 assert offer['model_sha256']==inputs['model']
                 (root/'pair.json').write_text(json.dumps(offer))
+                deferred=None
                 with lab['tunnel'](ssh,args.host,'-L',url.port,url.port):
-                    check(root,env,tools,inputs,args.claim)
+                    if args.digests:
+                        deferred=runpy.run_path(str(ROOT/'scripts/check-digests.py'))['verify_live'](root,env,tools,inputs,args.claim,ui)
+                    else:
+                        check(root,env,tools,inputs,args.claim)
                 p.stdin.write(b'finish\n')
                 p.stdin.flush()
                 final=lab['receive'](p,85).decode().strip()
-                assert final=='GPU_QUEUE 9B=true tasks=1 slot=idle grant=released peers=unchanged scratch=removed'
+                assert final==f'GPU_QUEUE 9B=true tasks={inputs["calls"]} slot=idle grant=released peers=unchanged scratch=removed'
                 print(final,flush=True)
+                if deferred is not None:raise deferred
             finally:
                 p.stdin.close()
                 result=p.wait(timeout=75)

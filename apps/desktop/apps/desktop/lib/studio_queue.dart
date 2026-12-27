@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'daemon_client.dart';
+import 'digest_panel.dart';
 import 'daemon_receipts.dart';
 import 'application_data.dart';
 import 'personal_identity.dart' show PersonalExcerpt;
@@ -221,6 +222,7 @@ Future<String?> openIndependentService(
   required bool Function() current,
   PersonalExcerpt? Function(bool includeSelection)? workbench,
   bool prepareDraft = false,
+  PersonalExcerpt? digest,
   String? studioHost,
   StudioServiceSource? Function(bool history)? source,
   StudioServiceLink? focus,
@@ -250,17 +252,19 @@ Future<String?> openIndependentService(
         issue = '来源已变化，请回到原会话重新核对。';
       } else {
         final route = MaterialPageRoute<void>(
-          builder: (_) => DaemonClient(
-            profile: profile,
-            receiptDirectory: applicationDataDirectory,
-            standalone: false,
-            workbench: workbench,
-            prepareDraft: prepareDraft,
-            studioHost: studioHost,
-            source: source,
-            focus: focus,
-            toWorkspaceDraft: toWorkspaceDraft,
-          ),
+          builder: (_) => digest != null
+              ? DigestPanel(profile: profile, initial: digest)
+              : DaemonClient(
+                  profile: profile,
+                  receiptDirectory: applicationDataDirectory,
+                  standalone: false,
+                  workbench: workbench,
+                  prepareDraft: prepareDraft,
+                  studioHost: studioHost,
+                  source: source,
+                  focus: focus,
+                  toWorkspaceDraft: toWorkspaceDraft,
+                ),
         );
         await Navigator.push(context, route);
         await route.completed;

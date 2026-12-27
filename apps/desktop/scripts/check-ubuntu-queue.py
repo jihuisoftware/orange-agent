@@ -21,7 +21,8 @@ from urllib.parse import urlsplit
 from pathlib import Path
 os.umask(0o077)
 size,digest,model=sys.argv[1:4]
-count=int(sys.argv[4]) if len(sys.argv)==5 else 1
+digest_pair=sys.argv[4:]==["digest-pair"]
+count=2 if digest_pair else int(sys.argv[4]) if len(sys.argv)==5 else 1
 assert count in (1,2,3,6)
 assert 0<int(size)<=268435456
 home=Path.home()/'.local/share/orange-personal'
@@ -57,7 +58,7 @@ with tempfile.TemporaryDirectory(prefix='oa-queue-',dir='/tmp') as name:
             if not select.select([sys.stdin],[],[],390)[0] or sys.stdin.buffer.readline(12)!=b'finish\n':
                 with sqlite3.connect((root/'node.sqlite').as_uri()+'?mode=ro',uri=True) as db:
                     print('REMOTE_TASKS',db.execute('SELECT count(*) FROM tasks').fetchone()[0],file=sys.stderr)
-                    if count==2:
+                    if count==2 and not digest_pair:
                         print('REMOTE_PLANS',db.execute('SELECT state,completed,total FROM scheduled_runs').fetchall(),file=sys.stderr)
                 raise RuntimeError('Trial ended before receipt')
         finally:
@@ -69,7 +70,7 @@ with tempfile.TemporaryDirectory(prefix='oa-queue-',dir='/tmp') as name:
                 raise
         assert p.returncode==0
     with sqlite3.connect((root/'node.sqlite').as_uri()+'?mode=ro',uri=True) as db:
-        if count==2:
+        if count==2 and not digest_pair:
             assert db.execute('SELECT count(*) FROM tasks').fetchone()==(0,)
             assert db.execute('SELECT state,completed,total,plan,answer,lease FROM scheduled_runs').fetchall()==[('deleted',2,2,None,None,None)]
             assert db.execute('SELECT count(*) FROM peers WHERE revoked=0').fetchone()==(0,)
