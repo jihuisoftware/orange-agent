@@ -47,9 +47,19 @@ test('empty stock', () => assert.equal(remaining(9, 9), 0));
         raise ValueError(lang)
 
 
-def coupled_example(root,lang):
+def coupled_example(root,lang,chain=False):
     """The same two assertions fail until BOTH files are corrected."""
-    if lang=='rust':
+    if lang=='dart':
+        (root/'lib').mkdir(parents=True)
+        (root/'test').mkdir()
+        (root/'pubspec.yaml').write_text("name: basket\nenvironment:\n  sdk: ^3.0.0\n")
+        (root/'lib/pricing.dart').write_text("int subtotal(int units, int cents) => units + cents;\n")
+        (root/'lib/limit.dart').write_text("import 'dart:math';\nint charge(int value) => max(value, 250);\n")
+        for name,n,cents,expected in [('small',2,18,36),('medium',3,20,60),('capped',20,50,250)]:
+            (root/f'test/{name}_test.dart').write_text(
+                "import 'package:basket/pricing.dart';\nimport 'package:basket/limit.dart';\n"
+                f"void main() {{ if (charge(subtotal({n}, {cents})) != {expected}) throw StateError('unexpected price'); }}\n")
+    elif lang=='rust':
         example(root,lang)
         (root/'src/product.rs').write_text('pub fn product(a:i32,b:i32)->i32 { a + b }\n')
         (root/'src/sum.rs').write_text('pub fn sum(value:i32)->i32 { value.max(250) }\n')
@@ -92,6 +102,21 @@ test('small', () => assert.equal(charge(subtotal(2, 18)), 36));
 test('medium', () => assert.equal(charge(subtotal(3, 20)), 60));
 test('capped', () => assert.equal(charge(subtotal(20, 50)), 250));
 """)
+    if chain and lang=='python':
+        (root/'src/floor.py').write_text('def floor_total(amount):\n    return min(amount, 0)\n')
+        (root/'tests/test_basket.py').write_text("""import unittest
+from pricing import subtotal
+from limit import charge
+from floor import floor_total
+
+class Basket(unittest.TestCase):
+    def test_small(self):
+        self.assertEqual(floor_total(charge(subtotal(2,18))), 36)
+    def test_empty(self):
+        self.assertEqual(floor_total(charge(subtotal(0,19))), 0)
+    def test_capped(self):
+        self.assertEqual(floor_total(charge(subtotal(20,50))), 250)
+""")
     def git(*args):
         subprocess.run(['/usr/bin/git','-c','core.hooksPath=/dev/null',*args],cwd=root,check=True,
                        env={'HOME':str(Path.home()),'PATH':'/usr/bin:/bin','GIT_TERMINAL_PROMPT':'0'},
@@ -110,7 +135,11 @@ def main():
     args.add_argument('--desktop',action='store_true')
     args.add_argument('--node',type=Path,required=True)
     args.add_argument('--coupled',action='store_true')
+    args.add_argument('--chain',action='store_true',help='Add a third interdependent Python source to the four-language check')
+    args.add_argument('--panel',action='store_true',help='Exercise the Python repair panel, including approval and rollback')
     a=args.parse_args()
+    if a.panel and not a.chain:args.error('--panel requires --chain')
+    if a.chain and not a.coupled:args.error('--chain requires --coupled')
     if a.coupled and not a.desktop: args.error('--coupled requires the complete desktop approval and Git check')
     os.umask(0o077)
     node=a.node.resolve(strict=True)
@@ -121,15 +150,18 @@ def main():
     with tempfile.TemporaryDirectory(dir='/private/tmp',prefix='oa-languages-') as name:
         folder=Path(name)
         files={}
-        for lang in ['python','typescript','rust']:
+        languages=['python'] if a.panel else ['python','typescript','rust']+(['dart'] if a.coupled else [])
+        for lang in languages:
             repo=folder/lang
-            (coupled_example if a.coupled else example)(repo,lang)
+            if a.coupled: coupled_example(repo,lang,a.chain)
+            else: example(repo,lang)
             files[lang]=snapshot(repo)
-        bind=dict(ORANGE_NODE=str(node),ORANGE_PYTHON=str(Path(sys.executable).resolve()),ORANGE_CARGO=str(tools['cargo']))
+        bind=dict(ORANGE_NODE=str(node),ORANGE_PYTHON=str(Path(sys.executable).resolve()),ORANGE_CARGO=str(tools['cargo']),
+                  ORANGE_DART=str((tools['flutter'].parent/'cache/dart-sdk/bin/dart').resolve(strict=True)))
         if a.desktop:
-            env.update(bind,OA_LANGUAGE_COUPLED='1' if a.coupled else '0',OA_LANGUAGE_ROOT=name,OA_LANGUAGE_RUNNER=str(exe),OA_LANGUAGE_BRIDGE=str(ROOT/'target/debug/liborange_desktop_bridge.dylib'))
+            env.update(bind,OA_LANGUAGE_CHAIN='1' if a.chain else '0',OA_LANGUAGE_COUPLED='1' if a.coupled else '0',OA_LANGUAGE_ROOT=name,OA_LANGUAGE_RUNNER=str(exe),OA_LANGUAGE_BRIDGE=str(ROOT/'target/debug/liborange_desktop_bridge.dylib'))
             subprocess.run([tools['flutter'],'--no-version-check','--suppress-analytics','test','--no-pub',
-                            '--reporter','expanded','acceptance/script_projects_test.dart'],cwd=APP,env=env,timeout=550,check=True)
+                            '--reporter','expanded','acceptance/source_patch_panel_test.dart' if a.panel else 'acceptance/script_projects_test.dart'],cwd=APP,env=env,timeout=550,check=True)
         else:
             home=folder/'home'
             home.mkdir()

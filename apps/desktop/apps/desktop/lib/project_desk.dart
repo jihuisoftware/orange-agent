@@ -104,6 +104,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
   int syncFailures = 0;
   ModalRoute<node.OwnedDevice>? devicePicker;
   ProjectReportView? result;
+  String? sourceRetry;
   String? note, busy;
   int epoch = 0;
   bool confirming = false;
@@ -259,6 +260,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     deleting = false;
     budget = 6;
     result = null;
+    sourceRetry = null;
     busy = null;
     note = null;
     confirming = false;
@@ -1001,7 +1003,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
             : coding
             ? goal.text.trim()
             : '',
-        declarations: op == 'patch_set'
+        declarations: op == 'patch_set' || op == 'patch_sources'
             ? patch!
             : op == 'create'
             ? declarations.text.trim()
@@ -1219,9 +1221,12 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     if (op == 'repair' &&
         (r == null ||
             r.phase != 'checked' ||
-            r.failed == 0 ||
-            !supportsTestRepair(r.language) ||
+            !_sourceRepair(r) ||
             plan != null)) {
+      return;
+    }
+    if (op == 'patch_sources' &&
+        (!_sourceRepair(r) || patch == null || plan != null)) {
       return;
     }
     if (op == 'patch_set' && (!_scoped(r) || patch == null || r!.failed == 0)) {
@@ -1252,9 +1257,11 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     timer?.cancel();
     expiry?.cancel();
     setState(() {
+      sourceRetry = null;
       busy = switch (scheduled?.next ?? op) {
         'check' || 'check_set' => '正在隔离副本中编译和测试',
         'patch_set' => '正在核对原失败并复测局部补丁',
+        'patch_sources' => '正在隔离副本中复测选定修改，测试清单保持不变',
         'repair' => '正在隔离副本中核对单文件和跨文件修改，运行原测试',
         'verify' => '正在独立复测并对照原测试清单',
         'review' => '正在核对本机记录与项目文件',
@@ -1270,7 +1277,11 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     try {
       final next = await issue(
         op,
-        hash: write || op == 'patch_set' || op == 'repair'
+        hash:
+            write ||
+                op == 'patch_set' ||
+                op == 'patch_sources' ||
+                op == 'repair'
             ? r!.fingerprint
             : scheduled?.confirmation ?? '',
         patch: patch,
@@ -1281,6 +1292,10 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
       setState(() {
         plan = saved;
         result = next;
+        if (op == 'patch_sources' && next.phase == 'unresolved') {
+          sourceRetry = patch;
+          note = '修改未通过原测试。已保留本次草稿，可调整后再验证。';
+        }
       });
       if (op == 'apply' &&
           saved?.stage == 'verify' &&
@@ -1293,6 +1308,23 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     } catch (e) {
       if (!live(ticket)) return;
       final reason = e is BridgeError ? e.code : 'DESK_DISCONNECTED';
+      if (reason == 'DESK_PATCH_INVALID' &&
+          op == 'patch_sources' &&
+          r != null) {
+        try {
+          final fresh = await issue('validate', hash: r.fingerprint);
+          if (!live(ticket)) return;
+          setState(() {
+            result = fresh;
+            sourceRetry = patch;
+          });
+          monitor(ticket, fresh.fingerprint);
+        } catch (_) {
+          if (!live(ticket)) return;
+          setState(() => note = '补丁或原始检查已失效，请先重新运行测试。');
+          return;
+        }
+      }
       if (plan != null && reason != 'DESK_DISCONNECTED') {
         try {
           final saved = await command('load');
@@ -1321,6 +1353,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
                 'DESK_NEED_EDIT' || 'DESK_NEED_CREATE' => '请在工作区重新授权对应的文件操作。',
                 'DESK_BUSY' => '此项目有任务运行中，请稍后核对记录。',
                 'DESK_INVALID' => '输入或审批已失效，请核对需求和最新提案。',
+                'DESK_PATCH_INVALID' => '请核对原文是否唯一，并保留测试、清单和导入。未写入源码。',
                 'DESK_FLUTTER_SDK' => '本机 Flutter 工具链或离线依赖与锁文件不匹配。',
                 'DESK_SCOPE_GOAL' => '局部补丁请先使用独立复测与逐文件审批。',
                 'DESK_TASK_FAILED'
@@ -1420,7 +1453,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
         '先补充可复现问题的测试，再重新运行。',
       'checked' when _scoped(report) => '可让自有设备分析失败原因，或手动预览修改。',
       'checked' when supportsTestRepair(link.language) =>
-        '可以在临时副本中尝试修改生产代码里的运算符。最多核对 24 个候选，不会改动测试和原件。',
+        '可自动尝试运算符修复，或手动修订多份源码。自动修复最多验证 24 个候选，所有修改先在临时副本中复测。',
       'checked' when !link.coder => '修复需要启用编程模型并重新配对。',
       'checked' => '可直接生成，也可先保存目标并设置模型调用上限。',
       'proposed' || 'applied' when missing => '需要在工作区授权文件操作。重新配对后可核对上次修改。',
@@ -2158,9 +2191,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
                   icon: const Icon(Icons.science_outlined),
                   label: const Text('运行测试'),
                 ),
-                if (result?.phase == 'checked' &&
-                    (result?.failed ?? 0) > 0 &&
-                    supportsTestRepair(link.language))
+                if (result?.phase == 'checked' && _sourceRepair(result))
                   FilledButton.tonalIcon(
                     key: const ValueKey('desk-repair'),
                     onPressed: () => run('repair'),
@@ -2222,6 +2253,19 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
                     child: const Text('运行选定测试'),
                   ),
                 ],
+              ),
+            if (_sourceRepair(result))
+              _ScopeEditor(
+                key: ValueKey(result!.fingerprint),
+                report: result!,
+                session: link.id,
+                project: linkedProject,
+                handle: widget.handle,
+                scope: scope,
+                onPreview: (payload) => run('patch_sources', patch: payload),
+                onAgent: null,
+                checkedDeviceBatch: null,
+                retry: sourceRetry,
               ),
             if (_scoped(result) &&
                 result!.failed > 0 &&
@@ -2317,8 +2361,10 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
                 icon: const Icon(Icons.auto_fix_high_outlined),
                 label: const Text('用本机 0.5B 生成并复测'),
               ),
-            ] else if (!link.coder && !_scoped(result))
-              const Text('未选择编程模型。可运行测试或核对已有修改。'),
+            ] else if (!link.coder &&
+                !_scoped(result) &&
+                !_sourceRepair(result))
+              const Text('无需编程模型即可运行测试、修复失败用例或核对已有修改。'),
           ],
           if (!deleting && result != null) review(result!),
         ],

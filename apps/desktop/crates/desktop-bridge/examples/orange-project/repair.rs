@@ -38,6 +38,9 @@ fn edits<'a>(files: &'a Files, failed: &BTreeSet<&str>) -> Vec<Edit<'a>> {
         if name.ends_with(".py") {
             rules.extend([&["min(", "max("][..], &[" and ", " or "][..]])
         }
+        if name.ends_with(".dart") {
+            rules.push(&["min(", "max("])
+        }
         if name.ends_with(".ts") {
             rules.extend([&["Math.min(", "Math.max("][..], &[" === ", " !== "][..]])
         }
@@ -132,26 +135,87 @@ fn edits<'a>(files: &'a Files, failed: &BTreeSet<&str>) -> Vec<Edit<'a>> {
     result
 }
 
-fn plans(items: &[Edit<'_>], remaining: usize) -> Vec<(usize, Option<usize>)> {
-    let mut pairs = vec![];
-    if remaining > 1 {
-        // Try coupled fixes even when neither change on its own fixes a test.
-        'outer: for right in 1..items.len() {
-            for left in 0..right {
-                if items[left].path != items[right].path {
-                    pairs.push((left, Some(right)));
-                    if pairs.len() == 8 {
-                        break 'outer;
-                    }
+/// A linked defect may need several changes before a single failing test
+/// turns green. Diagonal enumeration keeps the trial budget shared across
+/// file counts rather than spending it on one large source file.
+fn plans(items: &[Edit<'_>], remaining: usize) -> Vec<Vec<usize>> {
+    fn extend(
+        items: &[Edit<'_>],
+        ceil: usize,
+        current: &mut Vec<usize>,
+        groups: &mut [Vec<Vec<usize>>],
+    ) {
+        if current.len() >= groups.len() {
+            return;
+        }
+        for i in (0..ceil).rev() {
+            if current.iter().any(|&j| items[j].path == items[i].path) {
+                continue;
+            }
+            current.push(i);
+            let bucket = &mut groups[current.len() - 1];
+            if bucket.len() < TRIALS {
+                bucket.push(current.clone());
+            }
+            extend(items, i, current, groups);
+            current.pop();
+        }
+    }
+    let mut buckets = vec![vec![]; remaining.min(4)];
+    // Prefer the lowest-ranked (earliest) source and operator in each group.
+    if buckets.is_empty() {
+        return vec![];
+    }
+    for i in 0..items.len().min(TRIALS) {
+        buckets[0].push(vec![i]);
+        extend(items, i, &mut vec![i], &mut buckets);
+    }
+    let mut result = vec![];
+    let mut iterators: Vec<_> = buckets.into_iter().map(Vec::into_iter).collect();
+    while result.len() < TRIALS {
+        let mut added = false;
+        for &width in &[0, 0, 1, 2, 3, 1] {
+            if let Some(choice) = iterators.get_mut(width).and_then(Iterator::next) {
+                result.push(choice);
+                added = true;
+                if result.len() == TRIALS {
+                    return result;
                 }
             }
         }
+        if !added {
+            break;
+        }
     }
-    let singles = TRIALS - pairs.len();
-    (0..items.len().min(singles))
-        .map(|i| (i, None))
-        .chain(pairs)
-        .collect()
+    result
+}
+
+/// The owner has selected exact substitutions, not an approval to write.
+/// Recompute them here rather than accepting modified files from the client.
+pub(super) fn reviewed(
+    initial: &Files,
+    lang: &str,
+    suite: &str,
+    items: &[scope::Replacement],
+) -> Result<(Files, u32, Option<Outcome>)> {
+    let candidate = patch::replace(initial, lang, items).ok_or("unsupported source patch")?;
+    let production = coding::targets::production(initial);
+    for (path, old) in initial {
+        let new = &candidate[path];
+        if old != new && (!is_editable(path, old) || lang == "rust" && !production.contains(path)) {
+            return Err("unsupported source patch".into());
+        }
+    }
+    desk::guard()?;
+    let verified = match runner::verify(&candidate, lang) {
+        Ok(out) => out,
+        Err(e) if e.is::<runner::compiler::Failure>() => return Ok((candidate, 1, None)),
+        Err(e) => return Err(e),
+    };
+    if coding::suite(&verified)? != suite {
+        return Err("test selection changed".into());
+    }
+    Ok((candidate, 1, verified.success().then_some(verified)))
 }
 
 fn maintains_passing_tests(out: &Outcome, prior: &Outcome) -> bool {
@@ -183,14 +247,19 @@ pub(super) fn search(
             .collect();
         let options = edits(&files, &failed);
         let mut improvement = None;
-        for (i, other) in plans(&options, remaining) {
+        for plan in plans(&options, remaining) {
             if attempts >= TRIALS as u32 || start.elapsed().as_secs() >= 150 {
                 break;
             }
             let mut candidate = files.clone();
-            options[i].apply(&mut candidate)?;
-            if let Some(j) = other {
-                options[j].apply(&mut candidate)?
+            for &i in &plan {
+                options[i].apply(&mut candidate)?;
+            }
+            if plan.iter().any(|&i| {
+                let key = options[i].path;
+                !patch::allowed(lang, key, &files[key], &candidate[key])
+            }) {
+                continue;
             }
             if !seen.insert(hashes(&candidate)) {
                 continue;
@@ -203,7 +272,7 @@ pub(super) fn search(
             };
             eprintln!(
                 "trial {attempts} edits={} passed={} failed={}",
-                1 + usize::from(other.is_some()),
+                plan.len(),
                 verified.passed,
                 verified.failed
             );
@@ -214,7 +283,7 @@ pub(super) fn search(
                 return Ok((candidate, attempts, Some(verified)));
             }
             if verified.passed > best.passed {
-                remaining -= 1 + usize::from(other.is_some());
+                remaining -= plan.len();
                 improvement = Some((candidate, verified));
                 break;
             }
@@ -248,8 +317,25 @@ mod tests {
         let items = edits(&tree, &BTreeSet::from(["test_b"]));
         assert_eq!(items.len(), 4);
         assert_eq!(items[0].path, "src/b.py");
-        assert!(plans(&items, 2).iter().any(|v| v.1.is_some()));
-        assert!(plans(&items, 1).iter().all(|v| v.1.is_none()));
+        assert!(plans(&items, 2).iter().any(|v| v.len() == 2));
+        assert!(plans(&items, 1).iter().all(|v| v.len() == 1));
+    }
+    #[test]
+    fn coupled_choices_cover_four_files_and_keep_the_total_bounded() {
+        let entries = Files::from_iter((0..4).map(|i| {
+            (
+                format!("src/price{i}.py"),
+                "def f(a,b):\n    return a + b\n".into(),
+            )
+        }));
+        let items = edits(&entries, &BTreeSet::new());
+        let choices = plans(&items, 4);
+        assert!(choices.iter().any(|v| v.len() == 4));
+        assert_eq!(choices.len(), TRIALS);
+        for plan in choices {
+            let touched = plan.iter().map(|&i| items[i].path).collect::<BTreeSet<_>>();
+            assert_eq!(plan.len(), touched.len());
+        }
     }
     #[test]
     fn a_higher_count_cannot_hide_a_regression() {

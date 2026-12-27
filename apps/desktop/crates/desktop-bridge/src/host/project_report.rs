@@ -254,6 +254,14 @@ pub(super) async fn validate_files(
     language: &str,
     files: &std::collections::BTreeMap<String, String>,
 ) -> Result<()> {
+    checked_sources(g, language, files).await.map(|_| ())
+}
+
+pub(super) async fn checked_sources(
+    g: &WorkspaceGrant,
+    language: &str,
+    files: &std::collections::BTreeMap<String, String>,
+) -> Result<std::collections::BTreeMap<String, String>> {
     let mut expected = BTreeSet::new();
     let mut layout = None;
     match language {
@@ -296,7 +304,10 @@ pub(super) async fn validate_files(
     if let Some(ws) = layout {
         cargo_layout::validate(&ws, &contents).map_err(|_| changed())?;
     }
-    Ok(())
+    if g.is_revoked() {
+        return Err(changed());
+    }
+    Ok(contents)
 }
 pub(crate) async fn inspect(handle: String, scope: HostWorkspaceRef) -> Result<ProjectReportView> {
     crate::actor::call(handle.clone(), move |registry, rt| {

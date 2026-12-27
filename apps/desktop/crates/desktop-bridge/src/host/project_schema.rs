@@ -8,6 +8,10 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 pub const SCRIPT_REPORT: u8 = 7;
+/// Full project repair. All languages bind the same original test inventory.
+pub const SOURCE_REPORT: u8 = 8;
+#[path = "project_patch.rs"]
+pub mod patch;
 pub fn script_manifest(lang: &str) -> Option<&'static str> {
     match lang {
         "python" => Some("pyproject.toml"),
@@ -394,7 +398,9 @@ impl Report {
                 && o.cases.is_empty()
                 && o.diagnostics.len() <= 6000
         };
-        if matches!(self.version, scope::VERSION | SCRIPT_REPORT) != self.scoped_suite.is_some() {
+        if matches!(self.version, scope::VERSION | SCRIPT_REPORT | SOURCE_REPORT)
+            != self.scoped_suite.is_some()
+        {
             return false;
         }
         let schema = match (self.version, &self.coding) {
@@ -408,6 +414,27 @@ impl Report {
                         "proposed" | "applied" | "reverted" => {
                             self.attempts > 0
                                 && self.baseline.failed > 0
+                                && self
+                                    .verified
+                                    .as_ref()
+                                    .is_some_and(|v| v.passed + v.failed == self.required_passes())
+                        }
+                        _ => false,
+                    }
+            }
+            (SOURCE_REPORT, None) => {
+                let manifest = match self.language.as_str() {
+                    "rust" => Some("Cargo.toml"),
+                    "dart" => Some("pubspec.yaml"),
+                    other => script_manifest(other),
+                };
+                manifest.is_some_and(|p| self.files.contains_key(p))
+                    && self.scoped_suite.as_deref().is_some_and(hash)
+                    && self.baseline.failed > 0
+                    && match self.phase.as_str() {
+                        "unresolved" => true,
+                        "proposed" | "applied" | "reverted" => {
+                            self.attempts > 0
                                 && self
                                     .verified
                                     .as_ref()

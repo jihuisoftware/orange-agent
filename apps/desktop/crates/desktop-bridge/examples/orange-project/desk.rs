@@ -75,7 +75,10 @@ pub(super) fn compare_suite(out: &Outcome) -> Result<()> {
     })
 }
 fn completion(report: Report) -> Result<Reply<Report>> {
-    let suite = if report.phase == "checked" && !report.compilation_blocked() {
+    let suite = if (report.phase == "checked"
+        || report.version == SOURCE_REPORT && report.phase == "unresolved")
+        && !report.compilation_blocked()
+    {
         Some(coding::suite(&report.baseline)?)
     } else {
         None
@@ -112,8 +115,15 @@ fn operate(
                 None => workset::check_pinned(root, &before)?,
             }
         }
-        Request::Repair { snapshot, suite } => {
-            if !(lang == "rust" || script_manifest(lang).is_some())
+        Request::Repair {
+            snapshot,
+            suite,
+            passed,
+            failed,
+            edits,
+        } => {
+            if owner().is_some()
+                || !(matches!(lang, "rust" | "dart") || script_manifest(lang).is_some())
                 || !orange_protocol::valid_digest(&suite)
             {
                 return Err("unsupported repair scope".into());
@@ -125,14 +135,19 @@ fn operate(
             }
             before_test(&before)?;
             let baseline = runner::verify(&before, lang)?;
-            if baseline.failed == 0 || coding::suite(&baseline)? != suite {
+            if baseline.failed == 0
+                || (baseline.passed, baseline.failed) != (passed, failed)
+                || coding::suite(&baseline)? != suite
+            {
                 return Err("test selection changed".into());
             }
-            let (candidate, attempts, verified) = search(&before, lang, &baseline)?;
-            let script = script_manifest(lang).is_some();
+            let (candidate, attempts, verified) = match edits {
+                Some(items) => repair::reviewed(&before, lang, &suite, &items)?,
+                None => search(&before, lang, &baseline)?,
+            };
             let mut report = Report {
-                version: if script { SCRIPT_REPORT } else { 1 },
-                scoped_suite: script.then_some(suite),
+                version: SOURCE_REPORT,
+                scoped_suite: Some(suite),
                 language: lang.into(),
                 phase: "unresolved".into(),
                 files,
@@ -213,6 +228,7 @@ fn reason(error: &str) -> String {
     match error {
         "Git budget" | "no reviewable Git diff" => "LIMIT",
         "no active change" => "EMPTY",
+        "unsupported source patch" => "PATCH",
         "no model" => "MODEL",
         "model budget exhausted" => "BUDGET",
         "different goal" => "OTHER_GOAL",

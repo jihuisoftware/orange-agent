@@ -15,6 +15,7 @@ void main() {
   final env = Platform.environment;
   final root = env['OA_LANGUAGE_ROOT']!;
   final coupled = env['OA_LANGUAGE_COUPLED'] == '1';
+  final chain = env['OA_LANGUAGE_CHAIN'] == '1';
   late HostView host;
   setUpAll(() async {
     expect(root, matches(RegExp(r'^/private/tmp/oa-languages-[a-z0-9_]+$')));
@@ -28,7 +29,7 @@ void main() {
     await closeHost(handle: host.handle);
     RustLib.dispose();
   });
-  for (final lang in ['python', 'typescript', 'rust']) {
+  for (final lang in ['python', 'typescript', 'rust', if (coupled) 'dart']) {
     test('real $lang tool, stale evidence, separate edit consent and rollback', () async {
       final handle = host.handle;
       final dir = '$root/$lang';
@@ -52,7 +53,12 @@ void main() {
         environment: {
           'HOME': home.path,
           'PATH': '/usr/bin:/bin',
-          for (final name in ['ORANGE_PYTHON', 'ORANGE_NODE', 'ORANGE_CARGO'])
+          for (final name in [
+            'ORANGE_PYTHON',
+            'ORANGE_NODE',
+            'ORANGE_CARGO',
+            if (coupled) 'ORANGE_DART',
+          ])
             name: env[name]!,
         },
       );
@@ -65,7 +71,7 @@ void main() {
               code.complete(line);
             }
           });
-      process.stderr.drain<void>();
+      final errors = process.stderr.transform(utf8.decoder).join();
       await process.stdin.close();
       String? id;
       try {
@@ -80,6 +86,7 @@ void main() {
           String op, {
           String ref = '',
           String? edit,
+          String patch = '',
         }) => runProjectDesk(
           handle: handle,
           request: ProjectDeskRequest(
@@ -89,7 +96,7 @@ void main() {
             reviewed: ref,
             editingToken: edit,
             goal: '',
-            declarations: '',
+            declarations: patch,
           ),
         );
         Future<ProjectGitView> inspect() => inspectProjectHead(
@@ -106,6 +113,21 @@ void main() {
         );
         final denied = throwsA(isA<BridgeError>());
         await expectLater(run('repair', ref: '0' * 64), denied);
+        if (coupled) {
+          final protected = original.paths.firstWhere(
+            (path) => path.startsWith('tests/') || path.startsWith('test/'),
+          );
+          await expectLater(
+            run(
+              'patch_sources',
+              ref: original.fingerprint,
+              patch: jsonEncode([
+                {'key': protected, 'before': '36', 'after': '0'},
+              ]),
+            ),
+            denied,
+          );
+        }
         final candidate = await run('repair', ref: original.fingerprint);
         expect(
           [
@@ -126,8 +148,13 @@ void main() {
           expect(original.passed, 1);
           expect(adds, switch (lang) {
             'python' => [
+              if (chain) '+    return max(amount, 0)',
               '+    return min(value, 250)',
               '+    return units * cents',
+            ],
+            'dart' => [
+              '+int charge(int value) => min(value, 250);',
+              '+int subtotal(int units, int cents) => units * cents;',
             ],
             'typescript' => [
               '+  return Math.min(value, 250);',
@@ -183,14 +210,105 @@ void main() {
           expect(finalView.head, before!.head);
           expect(finalView.patch, isEmpty);
           expect(restored.recheckedPassed, 1);
+          final edits = switch (lang) {
+            'python' => [
+              {
+                'key': 'src/pricing.py',
+                'before': 'units + cents',
+                'after': 'units * cents',
+              },
+              {
+                'key': 'src/limit.py',
+                'before': 'max(value, 250)',
+                'after': 'min(value, 250)',
+              },
+              if (chain)
+                {
+                  'key': 'src/floor.py',
+                  'before': 'min(amount, 0)',
+                  'after': 'max(amount, 0)',
+                },
+            ],
+            'typescript' => [
+              {
+                'key': 'src/pricing.ts',
+                'before': 'units + cents',
+                'after': 'units * cents',
+              },
+              {
+                'key': 'src/limit.ts',
+                'before': 'Math.max',
+                'after': 'Math.min',
+              },
+            ],
+            'dart' => [
+              {
+                'key': 'lib/pricing.dart',
+                'before': 'units + cents',
+                'after': 'units * cents',
+              },
+              {
+                'key': 'lib/limit.dart',
+                'before': 'max(value, 250)',
+                'after': 'min(value, 250)',
+              },
+            ],
+            _ => [
+              {'key': 'src/product.rs', 'before': 'a + b', 'after': 'a * b'},
+              {
+                'key': 'src/sum.rs',
+                'before': 'value.max',
+                'after': 'value.min',
+              },
+            ],
+          };
+          final check = await run('check');
+          final incomplete = await run(
+            'patch_sources',
+            ref: check.fingerprint,
+            patch: jsonEncode([edits.first]),
+          );
+          expect(incomplete.phase, 'unresolved');
+          expect(incomplete.diff, isEmpty);
+          expect((await inspect()).patch, isEmpty);
+          await expectLater(
+            run(
+              'apply',
+              ref: incomplete.fingerprint,
+              edit: editing.sessionToken,
+            ),
+            denied,
+          );
+          final proposal = await run(
+            'patch_sources',
+            ref: incomplete.fingerprint,
+            patch: jsonEncode(edits),
+          );
+          expect(proposal.phase, 'proposed');
+          expect(proposal.diff, candidate.diff);
+          expect(proposal.recheckedPassed, 3);
+          expect(proposal.attempts, 1);
+          expect((await inspect()).patch, isEmpty);
+          stdout.writeln(
+            'SOURCE_PATCH $lang files=${edits.length} trials=${candidate.attempts} tests=3 invalid=denied partial=unresolved proposed=verified approval=separate',
+          );
         }
         stdout.writeln(
           'LANGUAGE_DESK $lang baseline=2 failed verified=${coupled ? 3 : 2} coupled=$coupled stale=denied unapproved=denied replay=denied rollback=true',
         );
+      } on BridgeError catch (e) {
+        stdout.writeln('BRIDGE_FAILED $lang ${e.code}');
+        rethrow;
       } finally {
         if (id != null) await closeProjectDesk(handle: handle, session: id);
         process.kill();
         await process.exitCode.timeout(const Duration(seconds: 5));
+        final log = await errors;
+        if (log.contains('未完成')) {
+          stdout.writeln(
+            log.substring(log.length > 650 ? log.length - 650 : 0),
+          );
+        }
         await revokeWorkspace(
           handle: handle,
           workspaceId: grant.workspaceId,

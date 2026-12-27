@@ -389,6 +389,7 @@ fn exchange(w: &mut Wire, req: &Envelope, permit: &mut Access) -> Result<Complet
                 return Ok(Err(failure(match code.as_str() {
                     "BUDGET" => "PROJECT_GOAL_BUDGET",
                     "OTHER_GOAL" => "PROJECT_GOAL_CHANGED",
+                    "PATCH" => "DESK_PATCH_INVALID",
                     "GREEN" => "DESK_GREEN",
                     "FLUTTER_SDK" => "DESK_FLUTTER_SDK",
                     "MODEL" => "DESK_MODEL",
@@ -442,11 +443,13 @@ pub(crate) async fn run(handle: String, mut q: ProjectDeskRequest) -> Result<Pro
             return Err(failure("DESK_MODEL"));
         }
         let s = session(host, &q.session, &q.scope)?;
-        let req = if q.operation == "repair" {
+        let req = if matches!(q.operation.as_str(), "repair" | "patch_sources") {
+            let manual = q.operation == "patch_sources";
             if ticket.is_some()
                 || q.goal_revision.is_some()
                 || !q.goal.is_empty()
-                || !q.declarations.is_empty()
+                || manual == q.declarations.is_empty()
+                || q.declarations.len() > 16_000
                 || q.editing_token.is_some()
                 || q.creation_token.is_some()
             {
@@ -456,20 +459,44 @@ pub(crate) async fn run(handle: String, mut q: ProjectDeskRequest) -> Result<Pro
                 .review
                 .as_ref()
                 .filter(|r| {
-                    r.phase == "checked"
+                    (r.phase == "checked" && matches!(r.version, 1 | project_schema::SCRIPT_REPORT)
+                        || manual
+                            && r.phase == "unresolved"
+                            && r.version == project_schema::SOURCE_REPORT)
                         && r.baseline.failed > 0
                         && r.language == language
-                        && matches!(language.as_str(), "python" | "typescript" | "rust")
-                        && matches!(r.version, 1 | project_schema::SCRIPT_REPORT)
+                        && matches!(language.as_str(), "python" | "typescript" | "rust" | "dart")
                 })
                 .ok_or_else(invalid)?;
             if fingerprint(report)? != q.reviewed {
                 return Err(invalid());
             }
-            rt.block_on(project_report::validate_tree(&read, report))?;
+            let files = rt.block_on(project_report::checked_sources(
+                &read,
+                &language,
+                &report.files,
+            ))?;
+            let edits = if manual {
+                let mut items: Vec<project_schema::scope::Replacement> =
+                    serde_json::from_str(&q.declarations).map_err(|_| invalid())?;
+                for item in &mut items {
+                    if !files.contains_key(&item.key) {
+                        return Err(invalid());
+                    }
+                    item.key = digest(&item.key);
+                }
+                project_schema::patch::replace(&files, &language, &items)
+                    .ok_or_else(|| failure("DESK_PATCH_INVALID"))?;
+                Some(items)
+            } else {
+                None
+            };
             Request::Repair {
                 snapshot: project_schema::scope::snapshot(&report.files),
                 suite: s.suite.clone().ok_or_else(invalid)?,
+                passed: report.baseline.passed,
+                failed: report.baseline.failed,
+                edits,
             }
         } else if matches!(q.operation.as_str(), "check_set" | "patch_set") {
             if ticket.is_some() {
@@ -538,10 +565,20 @@ pub(crate) async fn run(handle: String, mut q: ProjectDeskRequest) -> Result<Pro
                 return Err(e);
             }
         };
-        if let Request::Repair { snapshot, suite } = &req.request {
+        if let Request::Repair {
+            snapshot,
+            suite,
+            passed,
+            failed,
+            edits,
+        } = &req.request
+        {
             if project_schema::scope::snapshot(&report.files) != *snapshot
                 || !matches!(report.phase.as_str(), "proposed" | "unresolved")
-                || (report.language != "rust" && report.scoped_suite.as_ref() != Some(suite))
+                || report.version != project_schema::SOURCE_REPORT
+                || report.scoped_suite.as_ref() != Some(suite)
+                || (report.baseline.passed, report.baseline.failed) != (*passed, *failed)
+                || (edits.is_some() && report.attempts != 1)
             {
                 return Err(invalid());
             }

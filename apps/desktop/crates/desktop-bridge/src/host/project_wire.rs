@@ -53,6 +53,9 @@ pub enum Request {
     Repair {
         snapshot: String,
         suite: String,
+        passed: u32,
+        failed: u32,
+        edits: Option<Vec<super::project_schema::scope::Replacement>>,
     },
     Code {
         input: String,

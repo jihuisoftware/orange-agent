@@ -1,0 +1,236 @@
+// Driven only by scripts/check-script-projects.py --desktop --coupled --chain --panel.
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
+    show ExternalLibrary;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orange_desktop/project_report_panel.dart';
+import 'package:orange_desktop/src/rust/api/host.dart';
+import 'package:orange_desktop/src/rust/api/studio.dart';
+import 'package:orange_desktop/src/rust/frb_generated.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  final env = Platform.environment;
+  final root = env['OA_LANGUAGE_ROOT']!;
+  final dir = '$root/python';
+  late WorkspaceView w;
+  late EditingAccessView edit;
+  late StudioProject project;
+  late String handle, secret;
+  late Process tool;
+  const files = {
+    'src/pricing.py': ('units + cents', 'units * cents'),
+    'src/limit.py': ('max(value, 250)', 'min(value, 250)'),
+    'src/floor.py': ('min(amount, 0)', 'max(amount, 0)'),
+  };
+  Map<String, String> read() => {
+    for (final key in files.keys) key: File('$dir/$key').readAsStringSync(),
+  };
+  setUpAll(() async {
+    expect(root, matches(RegExp(r'^/private/tmp/oa-languages-[a-z0-9_]+$')));
+    expect(Directory(dir).resolveSymbolicLinksSync(), dir);
+    expect(env['OA_LANGUAGE_CHAIN'], '1');
+    await RustLib.init(
+      externalLibrary: ExternalLibrary.open(env['OA_LANGUAGE_BRIDGE']!),
+    );
+    handle = (await initializeHost(applicationDataDirectory: '$root/client'))
+        .handle;
+    w = await authorizeWorkspace(
+      handle: handle,
+      requestId: 'read-python',
+      selectedDirectory: dir,
+    );
+    final id = await createStudioProject(
+      handle: handle,
+      title: '核对计算',
+      workspace: HostWorkspaceRef(
+        workspaceId: w.workspaceId,
+        permissionVersion: w.permissionVersion,
+        sessionToken: w.sessionToken!,
+      ),
+    );
+    project = (await studioProjects(handle: handle))
+        .singleWhere((p) => p.id == id);
+    edit = await authorizeEditingAccess(
+      handle: handle,
+      workspaceId: w.workspaceId,
+      requestId: 'temporary-patch-python',
+      selectedDirectory: dir,
+    );
+    tool = await Process.start(
+      env['OA_LANGUAGE_RUNNER']!,
+      ['desk', dir],
+      workingDirectory: root,
+      includeParentEnvironment: false,
+      environment: {
+        'HOME': (Directory('$root/agent')..createSync()).path,
+        'PATH': '/usr/bin:/bin',
+        'ORANGE_PYTHON': env['ORANGE_PYTHON']!,
+      },
+    );
+    final ticket = Completer<String>();
+    tool.stdout.transform(utf8.decoder).transform(const LineSplitter()).listen((
+      line,
+    ) {
+      if (line.startsWith('OA1-') && !ticket.isCompleted) ticket.complete(line);
+    });
+    tool.stderr.drain<void>();
+    await tool.stdin.close();
+    secret = await ticket.future.timeout(const Duration(seconds: 12));
+  });
+  tearDownAll(() async {
+    tool.kill();
+    await tool.exitCode.timeout(const Duration(seconds: 5));
+    await revokeWorkspace(
+      handle: handle,
+      workspaceId: w.workspaceId,
+      expectedVersion: w.permissionVersion,
+    );
+    await closeHost(handle: handle);
+    RustLib.dispose();
+  });
+  testWidgets(
+    'manually refine the same failing 3-file patch, inspect every diff, cancel, approve, restore',
+    (t) async {
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(1120, 1180);
+      Finder key(String k) => find.byKey(ValueKey(k));
+      Future<void> wait(Finder f) async {
+        final start = Stopwatch()..start();
+        while (f.evaluate().isEmpty) {
+          if (start.elapsed > const Duration(seconds: 30)) {
+            final message = t
+                .widgetList<Text>(key('desk-notice'))
+                .firstOrNull
+                ?.data;
+            fail(
+              'missing $f ${t.widgetList<Text>(key("desk-phase")).firstOrNull?.data} $message',
+            );
+          }
+          await t.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 45)),
+          );
+          await t.pump(const Duration(milliseconds: 50));
+        }
+      }
+
+      Future<void> tap(Finder f) async {
+        await wait(f);
+        await t.pump(const Duration(milliseconds: 400));
+        await t.ensureVisible(f);
+        await t.pump(const Duration(milliseconds: 420));
+        await t.tap(f.hitTestable());
+        await t.pump();
+      }
+
+      Future<void> fill(String path, String from, String to) async {
+        await tap(key('scope-select-$path'));
+        await t.enterText(key('scope-from-$path'), from);
+        await t.enterText(key('scope-to-$path'), to);
+        await t.pump();
+      }
+
+      Future<void> review() async {
+        expect(t.widget<FilledButton>(key('desk-review')).onPressed, isNull);
+        for (final path in files.keys) {
+          if (key('desk-accept-$path').evaluate().isEmpty) {
+            await tap(key('desk-file-$path'));
+          }
+          await tap(key('desk-accept-$path'));
+        }
+        await tap(key('desk-review'));
+        await wait(key('desk-confirm'));
+      }
+
+      final original = read();
+      try {
+        await t.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: ProjectDeskPanel(
+                  handle: handle,
+                  workspace: w,
+                  editings: [edit],
+                  creations: const [],
+                  onExit: () {},
+                  takeDraft: () => (
+                    handle: handle,
+                    workspace: w,
+                    project: project.id,
+                    revision: project.revision,
+                    checkpoint: null,
+                    tests: <String>[],
+                    text: '',
+                    origin: null,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await t.enterText(key('desk-key'), secret);
+        await tap(key('desk-pair'));
+        await tap(key('desk-check'));
+        await wait(key('desk-repair'));
+        await tap(key('scope-editor'));
+        expect(key('scope-select-tests/test_basket.py'), findsNothing);
+        await fill('src/pricing.py', 'absent value', 'units * cents');
+        await tap(key('scope-preview'));
+        await wait(find.textContaining('请核对原文是否唯一'));
+        await wait(key('scope-from-src/pricing.py'));
+        await t.enterText(key('scope-from-src/pricing.py'), 'units + cents');
+        await t.pump();
+        await tap(key('scope-preview'));
+        await wait(find.text('仍有失败，未写入源码'));
+        expect(read(), original);
+        expect(key('desk-review'), findsNothing);
+        await wait(key('scope-to-src/pricing.py'));
+        expect(
+          t.widget<TextFormField>(key('scope-to-src/pricing.py')).initialValue,
+          'units * cents',
+        );
+        await tap(find.text('查看已核对的源码'));
+        await wait(
+          find.byWidgetPredicate(
+            (w) => w is SelectableText && w.data == original['src/pricing.py'],
+          ),
+        );
+        for (final e in files.entries.skip(1)) {
+          await fill(e.key, e.value.$1, e.value.$2);
+        }
+        await tap(key('scope-preview'));
+        await wait(find.text('复测通过 · 等待逐文件核对'));
+        expect(read(), original);
+        await review();
+        await tap(find.text('取消'));
+        expect(read(), original);
+        await tap(key('desk-review'));
+        await tap(key('desk-confirm'));
+        await wait(find.text('已写入并复测通过'));
+        for (final e in files.entries) {
+          expect(
+            read()[e.key],
+            original[e.key]!.replaceFirst(e.value.$1, e.value.$2),
+          );
+        }
+        await review();
+        await tap(key('desk-confirm'));
+        await wait(find.text('已回滚并复测原件'));
+        expect(read(), original);
+        debugPrint(
+          'PATCH_PANEL files=3 missing=blocked partial=retained cancel=clean explicit=applied rollback=verified',
+        );
+      } finally {
+        await t.pumpWidget(const SizedBox());
+        t.view.resetPhysicalSize();
+        t.view.resetDevicePixelRatio();
+      }
+    },
+    timeout: const Timeout(Duration(minutes: 3)),
+  );
+}

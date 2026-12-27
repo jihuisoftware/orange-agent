@@ -60,7 +60,7 @@ String projectLanguage(String id) => switch (id) {
 };
 
 bool supportsTestRepair(String? language) =>
-    const {'python', 'typescript', 'rust'}.contains(language);
+    const {'python', 'typescript', 'rust', 'dart'}.contains(language);
 
 String visibleDiagnostics(ProjectReportView report) {
   if (report.phase != 'unresolved' || report.language != 'dart') {
