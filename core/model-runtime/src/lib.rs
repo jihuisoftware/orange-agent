@@ -7,6 +7,7 @@ pub mod embeddings;
 pub mod image_artifact;
 pub mod llama;
 pub mod manifest;
+pub mod market_text;
 pub mod meter_service;
 pub mod metering;
 #[cfg(feature = "image-artifact")]

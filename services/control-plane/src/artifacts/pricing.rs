@@ -1,5 +1,6 @@
 use super::*;
 use orange_domain::{Budget, Credits, TextQuote};
+use orange_model_runtime::market_text;
 use orange_model_runtime::meter_service::{MeasuredOutput, MeterError, TrustedMeter};
 use orange_protocol::pricing::{ConstrainedTextQuote, CreateConstrainedTextQuote, TextPlacement};
 fn meter_error(error: MeterError) -> ArtifactError {
@@ -8,6 +9,77 @@ fn meter_error(error: MeterError) -> ArtifactError {
         MeterError::Busy => ArtifactError::Busy,
         MeterError::Unavailable => ArtifactError::PricingUnavailable,
     }
+}
+
+// Return catalogue metadata only for the exact licensed model behind the
+// running, server-owned counter. A listing still needs an independent
+// execution profile, authenticated heartbeat, price and provider approval.
+fn licensed_model(
+    version: &str,
+    sha: &str,
+    context: u32,
+) -> Result<Option<ReviewedTextModel>, ArtifactError> {
+    #[derive(serde::Deserialize)]
+    struct Pin {
+        model: Weight,
+    }
+    #[derive(serde::Deserialize)]
+    struct Weight {
+        repository: String,
+        revision: String,
+        license: String,
+        sha256: String,
+    }
+    let weight = if version == market_text::VERSION {
+        if !market_text::matches(version, sha, context) {
+            return Ok(None);
+        }
+        // Pinned Ollama manifest. The layer and license references are
+        // recorded in server/docs/personal-text-order.md.
+        Weight {
+            repository: "registry.ollama.ai/library/qwen3.5:9b".into(),
+            revision: "85879493124988ce76ff36a6ac583504cc8d893727db6a0c4f9992a079e6ca49".into(),
+            license: "Apache-2.0".into(),
+            sha256: market_text::SHA256.into(),
+        }
+    } else {
+        let pin: Pin = serde_json::from_str(include_str!(
+            "../../../../server/config/local-model.lock.json"
+        ))
+        .map_err(|_| ArtifactError::Integrity)?;
+        pin.model
+    };
+    Ok((sha == weight.sha256).then_some(ReviewedTextModel {
+        modality: CatalogueModality::Text,
+        model_version: version.to_owned(),
+        model_sha256: weight.sha256,
+        repository: weight.repository,
+        revision: weight.revision,
+        license: weight.license,
+        context_tokens: context,
+        max_request_bytes: MAX_QUOTE_REQUEST_BYTES as u32,
+        offers: Vec::new(),
+    }))
+}
+
+#[cfg(test)]
+#[test]
+fn market_profile_licenses_exact_bytes_but_creates_no_offer() {
+    use market_text::{CONTEXT, SHA256, VERSION};
+    let item = licensed_model(VERSION, SHA256, CONTEXT).unwrap().unwrap();
+    assert!(item.offers.is_empty());
+    assert_eq!(item.license, "Apache-2.0");
+    assert!(
+        licensed_model("orange-private-qwen35-9b", SHA256, CONTEXT)
+            .unwrap()
+            .is_none()
+    );
+    assert!(licensed_model(VERSION, SHA256, 8192).unwrap().is_none());
+    assert!(
+        licensed_model(VERSION, &"a".repeat(64), CONTEXT)
+            .unwrap()
+            .is_none()
+    );
 }
 use orange_protocol::{
     Money,
@@ -450,17 +522,6 @@ impl ArtifactStore {
 
     /// Expose a license only when the running meter and the pinned licensed bytes agree.
     fn reviewed_text_model(&self) -> Result<Option<ReviewedTextModel>, ArtifactError> {
-        #[derive(serde::Deserialize)]
-        struct Pin {
-            model: Weight,
-        }
-        #[derive(serde::Deserialize)]
-        struct Weight {
-            repository: String,
-            revision: String,
-            license: String,
-            sha256: String,
-        }
         let meter = self
             .inner
             .meter
@@ -470,22 +531,10 @@ impl ArtifactStore {
             return Err(ArtifactError::PricingUnavailable);
         }
         let descriptor = meter.descriptor();
-        let pin: Pin = serde_json::from_str(include_str!(
-            "../../../../server/config/local-model.lock.json"
-        ))
-        .map_err(|_| ArtifactError::Integrity)?;
-        Ok(
-            (descriptor.model_sha256 == pin.model.sha256).then_some(ReviewedTextModel {
-                modality: CatalogueModality::Text,
-                model_version: descriptor.model_version.clone(),
-                model_sha256: pin.model.sha256,
-                repository: pin.model.repository,
-                revision: pin.model.revision,
-                license: pin.model.license,
-                context_tokens: descriptor.context_tokens,
-                max_request_bytes: MAX_QUOTE_REQUEST_BYTES as u32,
-                offers: Vec::new(),
-            }),
+        licensed_model(
+            &descriptor.model_version,
+            &descriptor.model_sha256,
+            descriptor.context_tokens,
         )
     }
     pub async fn create_text_quote(

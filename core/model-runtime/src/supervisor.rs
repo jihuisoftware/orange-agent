@@ -54,9 +54,21 @@ pub struct CpuProfile {
     pub startup_timeout: Duration,
 }
 impl CpuProfile {
+    fn market_compatible(&self) -> bool {
+        crate::market_text::valid_profile(
+            &self.model_version,
+            &self.model_sha256,
+            self.model_bytes,
+            self.context_tokens,
+        )
+    }
+
     /// Reject an invalid backend or model before advertising a profile.
     /// Launch repeats the verification while holding the execution lease.
     pub fn verify_artifacts(&self) -> Result<(), ProcessError> {
+        if !self.market_compatible() {
+            return Err(ProcessError::Integrity);
+        }
         verify_file(
             &self.executable,
             &self.executable_sha256,
@@ -76,7 +88,7 @@ impl CpuProfile {
         self.execution_digest_with_threads(2)
     }
     pub fn execution_digest_with_threads(&self, threads: u16) -> Result<String, crate::ModelError> {
-        if !(1..=16).contains(&threads) {
+        if !(1..=16).contains(&threads) || !self.market_compatible() {
             return Err(crate::ModelError::Invalid);
         }
         orange_protocol::request_digest("orange-owned-cpu-v1",&serde_json::json!({"backend_sha256":self.executable_sha256,"model_sha256":self.model_sha256,"model_bytes":self.model_bytes.to_string(),"model_version":self.model_version,"context_tokens":self.context_tokens,"startup_timeout_ms":self.startup_timeout.as_millis().to_string(),"gpu_layers":0,"parallel":1,"threads":threads})).map_err(|_|crate::ModelError::Invalid)
@@ -225,6 +237,7 @@ impl ManagedCpuModel {
             || !profile.model.is_absolute()
             || root.is_symlink()
             || !valid_id(&profile.model_version)
+            || !profile.market_compatible()
             || !valid_digest(&profile.executable_sha256)
             || !valid_digest(&profile.model_sha256)
             || profile.model_bytes < 4
@@ -308,23 +321,31 @@ impl ManagedCpuModel {
                 .stdin(Stdio::from(lease.try_clone()?))
                 .stderr(Stdio::null());
         }
+        let market = profile.model_version == crate::market_text::VERSION;
         if let Some(id) = gpu {
             command.env("CUDA_VISIBLE_DEVICES", id);
-            // Personal tasks have a fixed total token budget. Never add an
-            // unapproved reasoning allowance or load a vision projector.
-            if matches!(
-                profile.model_version.as_str(),
-                "orange-private-qwen3-14b" | "orange-private-qwen35-9b"
-            ) {
-                command.args([
-                    "--offline",
-                    "--no-mmproj",
-                    "--reasoning-budget",
-                    "0",
-                    "--chat-template-kwargs",
-                    r#"{"enable_thinking":false}"#,
-                ]);
-            }
+        } else if market {
+            command
+                .env("CUDA_VISIBLE_DEVICES", "")
+                .args(["--device", "none"]);
+        }
+        // The trusted CPU counter and the GPU must render the same input.
+        // Keep the historical private GPU profiles unchanged.
+        if market
+            || (gpu.is_some()
+                && matches!(
+                    profile.model_version.as_str(),
+                    "orange-private-qwen3-14b" | "orange-private-qwen35-9b"
+                ))
+        {
+            command.args([
+                "--offline",
+                "--no-mmproj",
+                "--reasoning-budget",
+                "0",
+                "--chat-template-kwargs",
+                r#"{"enable_thinking":false}"#,
+            ]);
         }
         let child = command
             .args(["--model"])

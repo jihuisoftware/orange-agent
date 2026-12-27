@@ -20,6 +20,19 @@ use std::{
 type Result<T> = std::result::Result<T, BrokerError>;
 
 pub(crate) fn profile(p: &CpuProfile, policy: &GpuPolicy) -> Result<GpuProfile> {
+    use orange_model_runtime::market_text;
+    if !market_text::valid_profile(
+        &p.model_version,
+        &p.model_sha256,
+        p.model_bytes,
+        p.context_tokens,
+    ) || (p.model_version == market_text::VERSION
+        && (policy.minimum_free_mib < market_text::MINIMUM_FREE_MIB
+            || policy.reserve_mib < 1024
+            || u64::from(policy.maximum_model_mib) * 1024 * 1024 < p.model_bytes))
+    {
+        return Err(BrokerError::ProfileRejected);
+    }
     let g = GpuProfile {
         policy: policy.clone(),
         executable_sha256: p.executable_sha256.clone(),

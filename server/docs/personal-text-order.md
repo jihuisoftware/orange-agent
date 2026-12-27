@@ -59,3 +59,17 @@ python3.12 server/scripts/check-personal-order.py --first-order --settle-purchas
 ```
 
 验证 Ubuntu 时将 `--first-order` 换成 `--gpu`，另外指定 `--gpu-host`、`--gpu-socket`、`--gpu-binary` 和已核验的 `--gpu-sha256`。两种模式均使用一次性数据库、测试登录与回环商户，仅在该库内推进收益时钟，保留两个不同审批身份。供给收益入账后，买家会重新授权，申请[退回全部可退余额](personal-checkout.md#已消费订单的剩余额度)，再验证退款与对账。命令不会给日常账户充值。
+
+### 个人沙盒的 Qwen3.5 9B 配置
+
+运行方可选用 `qwen35-9b-q4km-text-v1`。它只接受 4096 上下文、5,629,109,120 字节的 [Ollama Q4_K_M 模型层](https://ollama.com/library/qwen3.5:9b/blobs/02d45dc1cf45)。本次核对的 [Ollama 发布清单](https://ollama.com/library/qwen3.5:9b) 与 [Qwen 发布者模型卡](https://huggingface.co/Qwen/Qwen3.5-9B) 均列 Apache-2.0。标签可能变化，部署时按摘要核对。发行物不含权重。
+
+| 已核对内容 | SHA-256 |
+| --- | --- |
+| 9B 清单 | `85879493124988ce76ff36a6ac583504cc8d893727db6a0c4f9992a079e6ca49` |
+| GGUF | `02d45dc1cf451ba2475ac33b301c2dd8f985abe4c182ce04a1f2f5bf0260278d` |
+| 许可文本 | `50cbab8a892c5f2993b8c7351a99182507472def3b1374558308605d99b86b32` |
+
+可信 CPU 计量器与 Linux GPU Worker 使用相同版本、权重和非思考文本模板，禁用视觉投影与自动下载。CPU 计量器禁用 GPU。Worker 至少要求 10,500 MiB 空闲显存，至少预留 1,024 MiB。单机开发试验使用 9,476 MiB 的驻留上限。版本或上下文不符时不提供该型号的报价。
+
+配置计量器不会发布算力。仍需独立核对执行器、设备、计量配置和费率，取得机主授权和有效心跳。自有设备配对不授予市场权限。不要复用配对凭据或把测试登记当成生产准入。
