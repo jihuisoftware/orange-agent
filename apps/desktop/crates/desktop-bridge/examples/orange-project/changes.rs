@@ -26,9 +26,14 @@ struct Record {
 impl Record {
     fn id(&self, root: &Path, undo: bool) -> Result<String> {
         let meta = root.metadata()?;
-        if matches!(self.report.version, scope::VERSION | SOURCE_REPORT) {
+        if matches!(
+            self.report.version,
+            scope::VERSION | SOURCE_REPORT | BUILD_REPORT
+        ) {
             return Ok(digest(serde_json::to_vec(&(
-                if self.report.version == SOURCE_REPORT {
+                if self.report.version == BUILD_REPORT {
+                    "orange-project-v9"
+                } else if self.report.version == SOURCE_REPORT {
                     "orange-project-v8"
                 } else {
                     "orange-project-v6"
@@ -227,8 +232,10 @@ impl State {
     fn load(&self) -> Result<Record> {
         let r: Record = serde_json::from_str(&read(&self.path, 4 * 1024 * 1024)?)?;
         if !r.report.valid()
-            || (matches!(r.report.version, scope::VERSION | SOURCE_REPORT)
-                && (!r.created.is_empty() || r.after.len() > scope::MAX_EDITS))
+            || (matches!(
+                r.report.version,
+                scope::VERSION | SOURCE_REPORT | BUILD_REPORT
+            ) && (!r.created.is_empty() || r.after.len() > scope::MAX_EDITS))
             || r.after.is_empty()
             || r.before.len() + r.created.len() != r.after.len()
             || r.before
@@ -393,8 +400,10 @@ impl State {
         {
             return Err("unbound creation or source budget".into());
         }
-        if matches!(report.version, scope::VERSION | SOURCE_REPORT)
-            && (!created.is_empty() || next.len() > scope::MAX_EDITS)
+        if matches!(
+            report.version,
+            scope::VERSION | SOURCE_REPORT | BUILD_REPORT
+        ) && (!created.is_empty() || next.len() > scope::MAX_EDITS)
         {
             return Err("scope change limit".into());
         }

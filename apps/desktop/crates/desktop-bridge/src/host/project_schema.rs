@@ -10,6 +10,9 @@ use std::collections::BTreeMap;
 pub const SCRIPT_REPORT: u8 = 7;
 /// Full project repair. All languages bind the same original test inventory.
 pub const SOURCE_REPORT: u8 = 8;
+/// The original package did not compile. The first green isolated build
+/// binds the actual suite, with the old diagnostics pinned for rollback.
+pub const BUILD_REPORT: u8 = 9;
 #[path = "project_patch.rs"]
 pub mod patch;
 pub fn script_manifest(lang: &str) -> Option<&'static str> {
@@ -184,7 +187,7 @@ impl Report {
     }
 
     pub fn compilation_blocked(&self) -> bool {
-        self.version == 3
+        matches!(self.version, 3 | BUILD_REPORT)
             || (matches!(self.version, 4 | 5)
                 && self.baseline.passed == 0
                 && self.baseline.failed == 0)
@@ -272,6 +275,9 @@ impl Report {
     }
 
     pub fn required_passes(&self) -> u32 {
+        if self.version == BUILD_REPORT {
+            return self.verified.as_ref().map_or(0, |v| v.passed);
+        }
         if self.compilation_blocked() {
             return self
                 .coding
@@ -360,7 +366,39 @@ impl Report {
             return false;
         }
         let blocked = |o: &Outcome| {
-            let diagnostic = if self.version == 5 {
+            let diagnostic = if self.version == BUILD_REPORT
+                && matches!(self.language.as_str(), "python" | "typescript")
+            {
+                let (prefix, ext) = if self.language == "python" {
+                    ("python compilation failed\n", ".py")
+                } else {
+                    ("typescript compilation failed\n", ".ts")
+                };
+                o.diagnostics.strip_prefix(prefix).is_some_and(|rest| {
+                    !rest.trim().is_empty()
+                        && rest.lines().all(|line| {
+                            let mut fields = line.splitn(4, ':');
+                            let Some(path) = fields.next() else {
+                                return false;
+                            };
+                            self.files.contains_key(path)
+                                && path.ends_with(ext)
+                                && safe_text(line)
+                                && (0..2).all(|_| {
+                                    fields
+                                        .next()
+                                        .is_some_and(|v| v.parse::<u32>().is_ok_and(|n| n > 0))
+                                })
+                                && fields.next().is_some_and(|msg| {
+                                    msg.trim_start().starts_with(if ext == ".py" {
+                                        "SyntaxError "
+                                    } else {
+                                        "TS"
+                                    })
+                                })
+                        })
+                })
+            } else if self.version == 5 || self.version == BUILD_REPORT && self.language == "dart" {
                 o.diagnostics
                     .strip_prefix("dart analysis or compilation failed\n")
                     .is_some_and(|rest| {
@@ -398,7 +436,9 @@ impl Report {
                 && o.cases.is_empty()
                 && o.diagnostics.len() <= 6000
         };
-        if matches!(self.version, scope::VERSION | SCRIPT_REPORT | SOURCE_REPORT)
+        if (matches!(self.version, scope::VERSION | SCRIPT_REPORT | SOURCE_REPORT)
+            || self.version == BUILD_REPORT
+                && matches!(self.phase.as_str(), "proposed" | "applied" | "reverted"))
             != self.scoped_suite.is_some()
         {
             return false;
@@ -418,6 +458,22 @@ impl Report {
                                     .verified
                                     .as_ref()
                                     .is_some_and(|v| v.passed + v.failed == self.required_passes())
+                        }
+                        _ => false,
+                    }
+            }
+            (BUILD_REPORT, None) => {
+                let manifest = match self.language.as_str() {
+                    "rust" => Some("Cargo.toml"),
+                    "dart" => Some("pubspec.yaml"),
+                    other => script_manifest(other),
+                };
+                manifest.is_some_and(|key| self.files.contains_key(key))
+                    && match self.phase.as_str() {
+                        "checked" => self.attempts == 0,
+                        "unresolved" => self.attempts == 1,
+                        "proposed" | "applied" | "reverted" => {
+                            self.attempts == 1 && self.scoped_suite.as_deref().is_some_and(hash)
                         }
                         _ => false,
                     }

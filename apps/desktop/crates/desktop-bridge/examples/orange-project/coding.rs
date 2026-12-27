@@ -25,7 +25,7 @@ const BACKEND: &str = match option_env!("ORANGE_PROJECT_DISTRIBUTION") {
 const ALIAS: &str = "orange-project-coder-v1";
 
 pub fn allows(report: &Report, path: &str, old: &str, new: &str) -> bool {
-    if report.version == SOURCE_REPORT {
+    if matches!(report.version, SOURCE_REPORT | BUILD_REPORT) {
         return is_editable(path, old) && patch::allowed(&report.language, path, old, new);
     }
     if report.version == scope::VERSION {

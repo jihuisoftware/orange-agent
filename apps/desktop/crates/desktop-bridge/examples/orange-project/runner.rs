@@ -3,6 +3,7 @@ mod dart;
 pub(super) mod flutter;
 mod registry;
 mod scripts;
+mod typescript;
 use super::*;
 use rustix::process::{Pid, Signal, kill_process_group};
 use std::{

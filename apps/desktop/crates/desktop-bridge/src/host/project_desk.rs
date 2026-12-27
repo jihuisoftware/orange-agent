@@ -390,6 +390,7 @@ fn exchange(w: &mut Wire, req: &Envelope, permit: &mut Access) -> Result<Complet
                     "BUDGET" => "PROJECT_GOAL_BUDGET",
                     "OTHER_GOAL" => "PROJECT_GOAL_CHANGED",
                     "PATCH" => "DESK_PATCH_INVALID",
+                    "TYPESCRIPT" => "DESK_TYPESCRIPT",
                     "GREEN" => "DESK_GREEN",
                     "FLUTTER_SDK" => "DESK_FLUTTER_SDK",
                     "MODEL" => "DESK_MODEL",
@@ -459,11 +460,18 @@ pub(crate) async fn run(handle: String, mut q: ProjectDeskRequest) -> Result<Pro
                 .review
                 .as_ref()
                 .filter(|r| {
-                    (r.phase == "checked" && matches!(r.version, 1 | project_schema::SCRIPT_REPORT)
-                        || manual
-                            && r.phase == "unresolved"
-                            && r.version == project_schema::SOURCE_REPORT)
-                        && r.baseline.failed > 0
+                    let from_build = manual
+                        && r.compilation_blocked()
+                        && r.coding.is_none()
+                        && matches!(r.version, 3 | 5 | project_schema::BUILD_REPORT)
+                        && matches!(r.phase.as_str(), "checked" | "unresolved");
+                    (from_build
+                        || r.baseline.failed > 0
+                            && (r.phase == "checked"
+                                && matches!(r.version, 1 | project_schema::SCRIPT_REPORT)
+                                || manual
+                                    && r.phase == "unresolved"
+                                    && r.version == project_schema::SOURCE_REPORT))
                         && r.language == language
                         && matches!(language.as_str(), "python" | "typescript" | "rust" | "dart")
                 })
@@ -491,12 +499,21 @@ pub(crate) async fn run(handle: String, mut q: ProjectDeskRequest) -> Result<Pro
             } else {
                 None
             };
-            Request::Repair {
-                snapshot: project_schema::scope::snapshot(&report.files),
-                suite: s.suite.clone().ok_or_else(invalid)?,
-                passed: report.baseline.passed,
-                failed: report.baseline.failed,
-                edits,
+            let snapshot = project_schema::scope::snapshot(&report.files);
+            if report.compilation_blocked() {
+                Request::CompilePatch {
+                    snapshot,
+                    diagnostic: digest(&report.baseline.diagnostics),
+                    edits: edits.ok_or_else(invalid)?,
+                }
+            } else {
+                Request::Repair {
+                    snapshot,
+                    suite: s.suite.clone().ok_or_else(invalid)?,
+                    passed: report.baseline.passed,
+                    failed: report.baseline.failed,
+                    edits,
+                }
             }
         } else if matches!(q.operation.as_str(), "check_set" | "patch_set") {
             if ticket.is_some() {
@@ -565,6 +582,19 @@ pub(crate) async fn run(handle: String, mut q: ProjectDeskRequest) -> Result<Pro
                 return Err(e);
             }
         };
+        if let Request::CompilePatch {
+            snapshot,
+            diagnostic,
+            ..
+        } = &req.request
+            && (project_schema::scope::snapshot(&report.files) != *snapshot
+                || report.version != project_schema::BUILD_REPORT
+                || digest(&report.baseline.diagnostics) != *diagnostic
+                || !matches!(report.phase.as_str(), "unresolved" | "proposed")
+                || report.attempts != 1)
+        {
+            return Err(invalid());
+        }
         if let Request::Repair {
             snapshot,
             suite,

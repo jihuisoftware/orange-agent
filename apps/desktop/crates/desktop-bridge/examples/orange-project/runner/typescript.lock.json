@@ -1,0 +1,39 @@
+[
+  {
+    "name": "typescript",
+    "version": "6.0.3",
+    "archive": "typescript-6.0.3.tgz",
+    "root": "package",
+    "license": "Apache-2.0",
+    "notices": [
+      "package/LICENSE.txt",
+      "package/ThirdPartyNoticeText.txt"
+    ],
+    "integrity": "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw==",
+    "sha256": "33cd0ee1beaa8c9e9d15a9da836c62ddea4c34a42d7c2d349dbc80d94165d22a"
+  },
+  {
+    "name": "@types/node",
+    "version": "22.20.7",
+    "archive": "types-node-22.20.7.tgz",
+    "root": "node v22.20",
+    "license": "MIT",
+    "notices": [
+      "node v22.20/LICENSE"
+    ],
+    "integrity": "sha512-F/Mcc4pD3YwXQCG50hb8BjB5RmrOere6hge7n2XHf0V8tpkZOVEjwYv9Ql7n0MpMn8Bv7+q12P9w6UHsBm0Sfw==",
+    "sha256": "6cde4865a145682fba762be59a5483d90d27cf86dac73f6aabb5c1c7e089f13e"
+  },
+  {
+    "name": "undici-types",
+    "version": "6.21.0",
+    "archive": "undici-types-6.21.0.tgz",
+    "root": "package",
+    "license": "MIT",
+    "notices": [
+      "package/LICENSE"
+    ],
+    "integrity": "sha512-iwDZqg0QAGrg9Rav5H4n0M64c3mkR59cJ6wQp+7C4nI0gsmExaedaYLNO44eT4AtBBwjbTiGPMlt2Md0T9H9JQ==",
+    "sha256": "cfa1a9a5e18988850e548f4f6b629c58da32dc32bebb116e58ea301e516fd16d"
+  }
+]

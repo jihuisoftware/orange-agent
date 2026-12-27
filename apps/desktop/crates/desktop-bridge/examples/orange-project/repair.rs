@@ -195,11 +195,12 @@ fn plans(items: &[Edit<'_>], remaining: usize) -> Vec<Vec<usize>> {
 pub(super) fn reviewed(
     initial: &Files,
     lang: &str,
-    suite: &str,
+    suite: Option<&str>,
     items: &[scope::Replacement],
 ) -> Result<(Files, u32, Option<Outcome>)> {
     let candidate = patch::replace(initial, lang, items).ok_or("unsupported source patch")?;
-    let production = coding::targets::production(initial);
+    let production =
+        coding::targets::production(if suite.is_none() { &candidate } else { initial });
     for (path, old) in initial {
         let new = &candidate[path];
         if old != new && (!is_editable(path, old) || lang == "rust" && !production.contains(path)) {
@@ -212,7 +213,7 @@ pub(super) fn reviewed(
         Err(e) if e.is::<runner::compiler::Failure>() => return Ok((candidate, 1, None)),
         Err(e) => return Err(e),
     };
-    if coding::suite(&verified)? != suite {
+    if suite.is_some_and(|expected| coding::suite(&verified).as_deref().ok() != Some(expected)) {
         return Err("test selection changed".into());
     }
     Ok((candidate, 1, verified.success().then_some(verified)))

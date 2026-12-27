@@ -26,6 +26,9 @@ if [[ -z "${ORANGE_NODE:-}" ]]; then
     if [[ -x "$exe" ]]; then export ORANGE_NODE="$exe"; break; fi
   done
 fi
+if [[ -d "$here/archives" ]]; then
+  export ORANGE_TYPESCRIPT_DIR="$here/archives"
+fi
 if [[ -f "$here/PROGRAMS.sha256" ]]; then
   (cd "$here" && /usr/bin/shasum -a 256 -c PROGRAMS.sha256 > /dev/null) || {
     echo "程序摘要不符。请停止使用并重新核对原始工具包。"; exit 1

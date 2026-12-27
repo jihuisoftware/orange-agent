@@ -1221,6 +1221,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     if (op == 'repair' &&
         (r == null ||
             r.phase != 'checked' ||
+            r.failed == 0 ||
             !_sourceRepair(r) ||
             plan != null)) {
       return;
@@ -1354,6 +1355,8 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
                 'DESK_BUSY' => '此项目有任务运行中，请稍后核对记录。',
                 'DESK_INVALID' => '输入或审批已失效，请核对需求和最新提案。',
                 'DESK_PATCH_INVALID' => '请核对原文是否唯一，并保留测试、清单和导入。未写入源码。',
+                'DESK_TYPESCRIPT' =>
+                  '未找到或无法核对离线 TypeScript 工具链。请使用本版完整项目工具包。未运行项目测试。',
                 'DESK_FLUTTER_SDK' => '本机 Flutter 工具链或离线依赖与锁文件不匹配。',
                 'DESK_SCOPE_GOAL' => '局部补丁请先使用独立复测与逐文件审批。',
                 'DESK_TASK_FAILED'
@@ -1452,6 +1455,8 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
       'checked' when report!.failed == 0 && report.passed > 0 =>
         '先补充可复现问题的测试，再重新运行。',
       'checked' when _scoped(report) => '可让自有设备分析失败原因，或手动预览修改。',
+      'checked' when report!.passed + report.failed == 0 =>
+        '原项目未编译通过。可按诊断手动修订，编译并通过全部测试后才能核对写入。',
       'checked' when supportsTestRepair(link.language) =>
         '可自动尝试运算符修复，或手动修订多份源码。自动修复最多验证 24 个候选，所有修改先在临时副本中复测。',
       'checked' when !link.coder => '修复需要启用编程模型并重新配对。',
@@ -2191,7 +2196,9 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
                   icon: const Icon(Icons.science_outlined),
                   label: const Text('运行测试'),
                 ),
-                if (result?.phase == 'checked' && _sourceRepair(result))
+                if (result?.phase == 'checked' &&
+                    result!.failed > 0 &&
+                    _sourceRepair(result))
                   FilledButton.tonalIcon(
                     key: const ValueKey('desk-repair'),
                     onPressed: () => run('repair'),
@@ -2208,8 +2215,8 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
             if (link.language == 'python' || link.language == 'typescript')
               Text(
                 link.language == 'python'
-                    ? '隔离终端 · Python 3.12 unittest · src/ 与 tests/test_*.py'
-                    : '隔离终端 · Node 22 · ES 模块与 tests/*.test.ts',
+                    ? 'Python 3.12 · 先检查语法，再用 unittest 运行 tests/test_*.py'
+                    : 'TypeScript 6.0.3 · 离线严格类型检查后用 Node 22 运行 tests/*.test.ts',
               ),
             if ((link.language == 'dart' || link.language == 'rust') &&
                 result?.phase != 'applied' &&

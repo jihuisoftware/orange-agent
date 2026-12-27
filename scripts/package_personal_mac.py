@@ -217,6 +217,8 @@ def project_kit(dest,desk,tree,epoch,previous=None):
         (dest/name).parent.mkdir(parents=True,exist_ok=True)
         (dest/name).write_bytes(data)
     atomic(dest/"licenses/inventory.json",dict(packages=inventory,development_only=True))
+    ts=runpy.run_path(str(desk/"scripts/project_typescript.py"))
+    ts["prepare"](dest)
     names=["orange-project","bin/llama-server"]+["archives/"+p.name for p in (dest/"archives").iterdir()]
     (dest/"PROGRAMS.sha256").write_text("".join(f"{digest(dest/n)}  {n}\n" for n in sorted(names)))
     pins={"OrangeProjectManifest":digest(dest/"PROGRAMS.sha256"),"OrangeProjectLauncher":digest(dest/"Orange-Project.command")}

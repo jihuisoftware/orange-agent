@@ -56,6 +56,7 @@ void main() {
           for (final name in [
             'ORANGE_PYTHON',
             'ORANGE_NODE',
+            'ORANGE_TYPESCRIPT_DIR',
             'ORANGE_CARGO',
             if (coupled) 'ORANGE_DART',
           ])
@@ -107,6 +108,96 @@ void main() {
         final before = coupled ? await inspect() : null;
         if (coupled) expect(before!.patch, isEmpty);
         final original = await run('check');
+        if (env['OA_LANGUAGE_COMPILER'] == '1') {
+          expect(
+            [original.phase, original.passed, original.failed],
+            ['checked', 0, 0],
+          );
+          expect(
+            original.diagnostics,
+            contains(switch (lang) {
+              'typescript' => 'TS2322',
+              'python' => 'SyntaxError',
+              'rust' => 'cargo compilation',
+              _ => 'dart analysis',
+            }),
+          );
+          final changes = switch (lang) {
+            'typescript' => [
+              for (final name in ['pricing', 'limit'])
+                {
+                  'key': 'src/$name.ts',
+                  'before': '): string {',
+                  'after': '): number {',
+                },
+            ],
+            'python' => [
+              {
+                'key': 'src/pricing.py',
+                'before': '(units * cents',
+                'after': '(units * cents)',
+              },
+              {
+                'key': 'src/limit.py',
+                'before': 'min(value, 250',
+                'after': 'min(value, 250)',
+              },
+            ],
+            'rust' => [
+              for (final name in ['sum', 'product'])
+                {'key': 'src/$name.rs', 'before': '->bool', 'after': '->i32'},
+            ],
+            _ => [
+              for (final name in ['pricing', 'limit'])
+                {'key': 'lib/$name.dart', 'before': 'String ', 'after': 'int '},
+            ],
+          };
+          final blocked = throwsA(isA<BridgeError>());
+          await expectLater(run('repair', ref: original.fingerprint), blocked);
+          final partial = await run(
+            'patch_sources',
+            ref: original.fingerprint,
+            patch: jsonEncode(changes.take(1).toList()),
+          );
+          expect(partial.phase, 'unresolved');
+          expect(partial.diff, isEmpty);
+          final plan = await run(
+            'patch_sources',
+            ref: partial.fingerprint,
+            patch: jsonEncode(changes),
+          );
+          expect(plan.phase, 'proposed');
+          expect([plan.recheckedPassed, plan.recheckedFailed], [3, 0]);
+          expect((await inspect()).patch, isEmpty);
+          await expectLater(run('apply', ref: plan.fingerprint), blocked);
+          final editing = await authorizeEditingAccess(
+            handle: handle,
+            workspaceId: grant.workspaceId,
+            requestId: 'compiler-$lang',
+            selectedDirectory: dir,
+          );
+          final written = await run(
+            'apply',
+            ref: plan.fingerprint,
+            edit: editing.sessionToken,
+          );
+          expect(written.phase, 'applied');
+          expect(written.recheckedPassed, 3);
+          expect((await inspect()).patch, plan.diff);
+          final reverted = await run(
+            'rollback',
+            ref: written.fingerprint,
+            edit: editing.sessionToken,
+          );
+          expect(reverted.phase, 'reverted');
+          expect([reverted.recheckedPassed, reverted.recheckedFailed], [0, 0]);
+          expect(reverted.diagnostics, original.diagnostics);
+          expect((await inspect()).patch, isEmpty);
+          stdout.writeln(
+            'COMPILE_PATCH $lang files=2 original=blocked partial=denied first_suite=3 post_write=3 rollback=original_diagnostics',
+          );
+          return;
+        }
         expect(
           [original.language, original.phase, original.failed],
           [lang, 'checked', 2],

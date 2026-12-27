@@ -343,17 +343,19 @@ fn preview(
     desk::before_test(&initial)?;
     let (baseline, issues) = runner::compiler::inspect(&initial, lang)?;
     let blocked = !issues.is_empty();
-    if script_manifest(lang).is_some() && (goal.is_some() || blocked) {
+    if script_manifest(lang).is_some() && goal.is_some() {
         return Err("unsupported script operation".into());
     }
     let blocked_version = if lang == "dart" { 5 } else { 3 };
     let mut report = Report {
-        scoped_suite: if script_manifest(lang).is_some() {
+        scoped_suite: if script_manifest(lang).is_some() && !blocked {
             Some(coding::suite(&baseline)?)
         } else {
             None
         },
-        version: if script_manifest(lang).is_some() {
+        version: if script_manifest(lang).is_some() && blocked {
+            BUILD_REPORT
+        } else if script_manifest(lang).is_some() {
             SCRIPT_REPORT
         } else if blocked {
             blocked_version

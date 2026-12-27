@@ -139,7 +139,7 @@ def cached_notice(dep,files):
 def payload(rev,node,program,packaging=None):
     def blob(path):return git('show',rev+':./'+path)
     files={'orange-project':program,'Orange-Project.command':git('show',(packaging or rev)+':./scripts/Orange-Project.command'),
-           'README.md':blob('docs/project-agent.md'),'Cargo.lock':blob('distribution/project-runner/Cargo.lock')}
+           'README.md':blob('docs/project-agent.md'),'portable-projects.md':blob('docs/portable-projects.md'),'Cargo.lock':blob('distribution/project-runner/Cargo.lock')}
     for src,dest in [('examples/project-application','application'),('examples/project-workspace','workspace'),('examples/project-create','create'),('examples/project-compile','compile'),('examples/project-coding','coding'),('examples/project-checks','examples')]:
         for name in git('ls-tree','-r','--name-only',rev,'--',src).decode().splitlines():
             files[dest+name[len(src):]]=blob(name)
@@ -191,6 +191,8 @@ def payload(rev,node,program,packaging=None):
             rows.append(row)
         assert any(p['name']=='itoa' and p['registry_checksum']==dependency['checksum'] for p in rows)
         files['licenses/inventory.json']=json.dumps({'source':rev,'packages':rows},indent=2,sort_keys=True).encode()
+    ts=runpy.run_path(str(ROOT/'scripts/project_typescript.py'))
+    files.update(ts['payload'](blob(ts['LOCK'])))
     def hashes(names):
         return ''.join(sha(files[n])+'  '+n+'\n' for n in sorted(names)).encode()
     files['PROGRAMS.sha256']=hashes(['orange-project','bin/llama-server',*[p for p in files if p.startswith('archives/')]])

@@ -58,7 +58,7 @@ bool _sourceRepair(ProjectReportView? r) =>
     !_scoped(r) &&
     supportsTestRepair(r.language) &&
     r.coding == null &&
-    r.failed > 0 &&
+    (r.failed > 0 || r.passed == 0) &&
     const {'checked', 'unresolved'}.contains(r.phase);
 
 /// The helper and host independently derive the immutable test/dependency set.

@@ -115,6 +115,43 @@ fn operate(
                 None => workset::check_pinned(root, &before)?,
             }
         }
+        Request::CompilePatch {
+            snapshot,
+            diagnostic,
+            edits,
+        } => {
+            if owner().is_some() {
+                return Err("not a goal action".into());
+            }
+            let before = read_tree(root, lang)?;
+            let files = hashes(&before);
+            if scope::snapshot(&files) != snapshot {
+                return Err("stale change".into());
+            }
+            before_test(&before)?;
+            let (baseline, issues) = runner::compiler::inspect(&before, lang)?;
+            if issues.is_empty() || digest(&baseline.diagnostics) != diagnostic {
+                return Err("stale change".into());
+            }
+            let (candidate, attempts, verified) = repair::reviewed(&before, lang, None, &edits)?;
+            let mut report = Report {
+                version: BUILD_REPORT,
+                language: lang.into(),
+                phase: "unresolved".into(),
+                files,
+                baseline,
+                scoped_suite: verified.as_ref().map(coding::suite).transpose()?,
+                verified,
+                attempts,
+                diff: String::new(),
+                receipt: None,
+                coding: None,
+            };
+            if report.verified.is_some() {
+                state.propose(root, &before, &candidate, &mut report)?;
+            }
+            report
+        }
         Request::Repair {
             snapshot,
             suite,
@@ -142,7 +179,7 @@ fn operate(
                 return Err("test selection changed".into());
             }
             let (candidate, attempts, verified) = match edits {
-                Some(items) => repair::reviewed(&before, lang, &suite, &items)?,
+                Some(items) => repair::reviewed(&before, lang, Some(&suite), &items)?,
                 None => search(&before, lang, &baseline)?,
             };
             let mut report = Report {
@@ -229,6 +266,7 @@ fn reason(error: &str) -> String {
         "Git budget" | "no reviewable Git diff" => "LIMIT",
         "no active change" => "EMPTY",
         "unsupported source patch" => "PATCH",
+        "missing TypeScript toolchain" | "unverified TypeScript toolchain" => "TYPESCRIPT",
         "no model" => "MODEL",
         "model budget exhausted" => "BUDGET",
         "different goal" => "OTHER_GOAL",

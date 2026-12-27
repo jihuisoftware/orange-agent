@@ -50,6 +50,11 @@ pub enum Request {
         prompt: String,
     },
     Check,
+    CompilePatch {
+        snapshot: String,
+        diagnostic: String,
+        edits: Vec<super::project_schema::scope::Replacement>,
+    },
     Repair {
         snapshot: String,
         suite: String,

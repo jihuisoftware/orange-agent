@@ -22,8 +22,67 @@ print(sys.argv[1],json.dumps([[name,name not in failed] for name in run.rows]))
 sys.exit(int(not run.wasSuccessful()))
 "#;
 
-fn python(work: &Path) -> Result<Outcome> {
+pub(super) fn diagnostic(
+    path: &str,
+    row: usize,
+    col: usize,
+    code: &str,
+    message: &str,
+    files: &Files,
+) -> Option<compiler::Issue> {
+    let text = files.get(path)?;
+    let line = text.split_inclusive('\n').nth(row.checked_sub(1)?)?;
+    let offset = (line.as_ptr() as usize).checked_sub(text.as_ptr() as usize)?;
+    if col == 0 {
+        return None;
+    }
+    let summary = format!(
+        "{path}:{row}:{col}: {code} {}",
+        compiler::text(message, 160)
+    );
+    Some(compiler::Issue {
+        path: path.into(),
+        span: offset..offset + line.len(),
+        summary,
+        suggestions: vec![],
+    })
+}
+
+// Compile exactly the selected files before allowing discovery or imports.
+// No bytecode caches and no application-controlled syntax diagnostics.
+const SYNTAX: &str = r#"
+import json,sys
+for path in sys.argv[1:]:
+    with open(path, "rb") as f:
+        try:
+            compile(f.read(),path,"exec",dont_inherit=True)
+        except SyntaxError as problem:
+            print(json.dumps([path,problem.lineno or 1,max(1,problem.offset or 1),problem.msg]))
+            sys.exit(3)
+"#;
+fn python(work: &Path, files: &Files) -> Result<Outcome> {
     let python = tool("ORANGE_PYTHON", "python3.12")?;
+    let mut args = vec!["-I", "-B", "-S", "-c", SYNTAX];
+    args.extend(
+        files
+            .keys()
+            .filter(|p| p.ends_with(".py"))
+            .map(String::as_str),
+    );
+    let syntax = run(work, &python, &args, false)?;
+    if syntax.status == Some(3) {
+        let (name, line, col, detail): (String, usize, usize, String) =
+            serde_json::from_str(&syntax.log)?;
+        let issue = diagnostic(&name, line, col, "SyntaxError", &detail, files)
+            .ok_or("invalid syntax error")?;
+        return Err(Box::new(compiler::Failure(
+            vec![issue],
+            "python compilation failed",
+        )));
+    }
+    if !syntax.ok {
+        return Err("python compiler unavailable".into());
+    }
     let tag = format!("oa-{}", uuid::Uuid::new_v4());
     let r = run(
         work,
@@ -44,6 +103,7 @@ fn python(work: &Path) -> Result<Outcome> {
 
 fn typescript(work: &Path, files: &Files) -> Result<Outcome> {
     let node = tool("ORANGE_NODE", "node")?;
+    super::typescript::check(work, &node, files)?;
     let mut args = vec![
         "--no-warnings",
         "--experimental-strip-types",
@@ -140,7 +200,7 @@ fn checked(cases: Vec<(String, bool)>, status: Option<i32>, log: &str) -> Result
 
 pub(super) fn test(work: &Path, files: &Files, lang: &str) -> Result<Outcome> {
     let result = match lang {
-        "python" => python(work)?,
+        "python" => python(work, files)?,
         "typescript" => typescript(work, files)?,
         _ => return Err("unsupported language".into()),
     };
