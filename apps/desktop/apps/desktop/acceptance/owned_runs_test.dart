@@ -9,6 +9,9 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/owned_node_panel.dart';
 import 'package:orange_desktop/goal_journal.dart';
+import 'package:orange_desktop/src/rust/api/goals.dart'
+    show GoalOrigin, goalExecutionDevice;
+import 'package:orange_desktop/src/rust/api/studio.dart' as studio;
 import 'package:orange_desktop/text_goal_panel.dart';
 import 'package:orange_desktop/chat_gateway.dart';
 import 'package:orange_desktop/agent_controller.dart';
@@ -60,6 +63,7 @@ void main() {
     device = (await listOwnedDevices(handle: handle)).single;
     expect(device.device, env['ORANGE_RUN_DEVICE']);
     expect(device.endpoint, endpoint);
+    if (transfer && planModel != null) expect(device.modelSha256, planModel);
   });
   tearDownAll(() async {
     await host.closeHost(handle: handle);
@@ -83,6 +87,52 @@ void main() {
   );
   Future<List<OwnedRun>> history() =>
       listOwnedRuns(handle: handle, peer: device.peer);
+  if (stage == 'linked-reopen') {
+    test('a fresh client queries the original receipt and blocks result reads after source deletion', () async {
+      final expected = jsonDecode(state.readAsStringSync()) as Map;
+      final j = GoalJournal(handle);
+      final stored = await j.load(expected['goal'] as String);
+      final linked = stored.execution!;
+      expect(linked.runId, expected['run']);
+      expect(linked.peer, device.peer);
+      expect(linked.modelSha256, planModel);
+      expect(linked.fingerprint, expected['fingerprint']);
+      expect(linked.completed, 2);
+      expect(linked.state, 'completed');
+      expect((await history()).single.id, linked.runId);
+      final answer = await syncOwnedRun(
+        handle: handle,
+        peer: linked.peer,
+        id: linked.runId,
+      );
+      expect(answer.result, contains('Orange'));
+      final source = stored.origin!;
+      await studio.changeStudioSession(
+        handle: handle,
+        id: source.sessionId,
+        revision: source.sessionRevision,
+        action: 'delete',
+        value: '',
+      );
+      await expectLater(j.load(stored.id), throwsA(isA<host.BridgeError>()));
+      await expectLater(
+        syncOwnedRun(handle: handle, peer: linked.peer, id: linked.runId),
+        throwsA(
+          isA<host.BridgeError>().having(
+            (e) => e.code,
+            'source deletion',
+            'GOAL_CHANGED',
+          ),
+        ),
+      );
+      await forgetOwnedRun(handle: handle, peer: linked.peer, id: linked.runId);
+      await revokeOwnedDevice(handle: handle, peer: device.peer);
+      debugPrint(
+        'DEVICE_LINK recovered=1 steps=2 reissued=0 source_deleted=denied revoked=true',
+      );
+    });
+    return;
+  }
   if (stage == 'unreachable') {
     test('offline inspection preserves the original queued plan', () async {
       final expected = jsonDecode(state.readAsStringSync());
@@ -115,177 +165,327 @@ void main() {
     return;
   }
   if (transfer) {
-    testWidgets('copy a saved goal to an independent device plan', (t) async {
-      t.view.devicePixelRatio = 1;
-      t.view.physicalSize = const Size(950, 1500);
-      addTearDown(t.view.resetPhysicalSize);
-      addTearDown(t.view.resetDevicePixelRatio);
-      final j = GoalJournal(handle);
-      final source = await t.runAsync(() async {
-        final blank = await j.create('Write the word Orange.', 'Orange');
-        final old = await j.edit(blank, 'Return Orange.');
-        final draft = await draftOwnedGoal(
-          handle: handle,
-          id: old.id,
-          revision: old.revision,
-        );
-        final review = await reviewOwnedRunV2(
-          handle: handle,
-          peer: device.peer,
-          steps: draft,
-          startDelay: 0,
-          windowSeconds: 600,
-          goal: OwnedGoalLink(id: old.id, revision: old.revision),
-        );
-        final next = await j.edit(
-          old,
-          '1. Write only Orange.\n2. Repeat Orange.',
-        );
-        await expectLater(
-          submitOwnedRun(
+    testWidgets(
+      'a chat goal keeps its original device execution after submission',
+      (t) async {
+        t.view.devicePixelRatio = 1;
+        t.view.physicalSize = const Size(950, 1500);
+        addTearDown(t.view.resetPhysicalSize);
+        addTearDown(t.view.resetDevicePixelRatio);
+        final j = GoalJournal(handle);
+        final source = await t.runAsync(() async {
+          const text = 'Write the word Orange.';
+          final session = await studio.checkpointStudioEditor(
             handle: handle,
-            id: review.id,
-            approvals: review.approvals,
-          ),
-          throwsA(
-            isA<host.BridgeError>().having(
-              (e) => e.code,
-              'code',
-              'GOAL_CHANGED',
+            projectId: 'personal',
+            draft: text,
+            preferences: const studio.StudioPreferences(
+              localProfile: 'current',
+              protocol: 'chat_completions',
+              outputLimit: 256,
+              recentDevice: false,
             ),
-          ),
-        );
-        expect(await history(), isEmpty);
-        return next;
-      });
-      expect(source, isNotNull);
-      final task = GlobalKey<AgentPanelState>();
-      final controller = AgentController(
-        NativeAgentCommands(handle),
-        serviceDirectory: () async => 'managed',
-      );
-      addTearDown(controller.dispose);
-      await t.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: Stack(
-              children: [
-                Offstage(
-                  child: AgentPanel(
-                    key: task,
-                    controller: controller,
-                    workspaces: const [],
-                  ),
-                ),
-                TextGoalPanel(
-                  gateway: ChatGateway(handle),
-                  journal: j,
-                  toWorkspaceDraft: (text) =>
-                      task.currentState!.stageReviewedText(text),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-      Future<void> tap(Finder f) async {
-        for (var i = 0; i < 150 && f.evaluate().isEmpty; i++) {
-          await t.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 25)),
           );
-          await t.pump(const Duration(milliseconds: 40));
-        }
-        expect(f, findsOneWidget);
-        await t.ensureVisible(f);
-        await t.pumpAndSettle();
-        await t.tap(f.hitTestable());
-        await t.pump();
-      }
-
-      await tap(find.text('查看已保存目标'));
-      await tap(find.byKey(ValueKey('saved-${source!.id}')));
-      await tap(find.text('复制为设备计划'));
-      await tap(find.byKey(ValueKey('goal-peer-${device.peer}')));
-      await tap(find.text('预览计划'));
-      await tap(find.byKey(const ValueKey('run-approve-0')));
-      final submit = find.byKey(const ValueKey('run-submit'));
-      expect(t.widget<FilledButton>(submit).onPressed, isNull);
-      expect(await t.runAsync(history), isEmpty);
-      await tap(find.byKey(const ValueKey('run-approve-1')));
-      await tap(submit);
-      for (
-        var i = 0;
-        i < 200 &&
-            (find.textContaining('节点已接收').evaluate().isEmpty ||
-                find.byType(LinearProgressIndicator).evaluate().isNotEmpty);
-        i++
-      ) {
-        await t.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 30)),
-        );
-        await t.pump(const Duration(milliseconds: 30));
-      }
-      expect(find.textContaining('节点已接收'), findsOneWidget);
-      expect(find.byType(LinearProgressIndicator), findsNothing);
-      final answer = await t.runAsync(() async {
-        final row = (await history()).single;
-        for (var i = 0; i < 60; i++) {
-          final status = await syncOwnedRun(
+          final project = (await studio.studioProjects(handle: handle)).single;
+          final blank = await j.create(
+            text,
+            'Orange',
+            origin: GoalOrigin(
+              projectId: project.id,
+              projectRevision: project.revision,
+              sessionId: session.head.id,
+              sessionRevision: session.head.revision,
+            ),
+          );
+          final old = await j.edit(blank, 'Return Orange.');
+          final draft = await draftOwnedGoal(
+            handle: handle,
+            id: old.id,
+            revision: old.revision,
+          );
+          final review = await reviewOwnedRunV2(
             handle: handle,
             peer: device.peer,
-            id: row.id,
+            steps: draft,
+            startDelay: 0,
+            windowSeconds: 600,
+            goal: OwnedGoalLink(id: old.id, revision: old.revision),
           );
-          if (status.state == 'completed') {
-            expect(status.completed, 2);
-            expect(status.result, contains('Orange'));
-            final original = await j.selected(source.id, source.revision);
-            expect(original.proposal, source.proposal);
-            expect(original.steps, isEmpty);
-            expect(original.outputs, isEmpty);
-            return status;
-          }
-          expect(status.state, anyOf('queued', 'running', 'waiting'));
-          await Future<void>.delayed(const Duration(milliseconds: 500));
-        }
-        fail('Device did not finish the copied goal');
-      });
-      expect(answer, isNotNull);
-      expect(task.currentState!.prompt.text, isEmpty);
-      await tap(find.text('同步结果'));
-      await tap(find.byKey(const ValueKey('run-to-draft')));
-      for (var i = 0; i < 100 && task.currentState!.prompt.text.isEmpty; i++) {
-        await t.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 30)),
+          final next = await j.edit(
+            old,
+            '1. Write only Orange.\n2. Repeat Orange.',
+          );
+          await expectLater(
+            submitOwnedRun(
+              handle: handle,
+              id: review.id,
+              approvals: review.approvals,
+            ),
+            throwsA(
+              isA<host.BridgeError>().having(
+                (e) => e.code,
+                'code',
+                'GOAL_CHANGED',
+              ),
+            ),
+          );
+          expect(await history(), isEmpty);
+          return next;
+        });
+        expect(source, isNotNull);
+        final task = GlobalKey<AgentPanelState>();
+        final controller = AgentController(
+          NativeAgentCommands(handle),
+          serviceDirectory: () async => 'managed',
         );
-        await t.pump(const Duration(milliseconds: 30));
-      }
-      await t.pumpAndSettle();
-      expect(find.text('复制为设备计划'), findsOneWidget);
-      final state = task.currentState!;
-      expect(state.prompt.text, endsWith(jsonEncode(answer!.result)));
-      expect(state.selected, isNull);
-      expect(
-        state.allowCreation ||
-            state.allowEditing ||
-            state.allowMemory ||
-            state.writeMemory,
-        isFalse,
-      );
-      expect(controller.runId, isNull);
-      expect(state.stageReviewedText('replacement'), isFalse);
-      await t.runAsync(() async {
-        await forgetOwnedRun(handle: handle, peer: device.peer, id: answer.id);
-        await revokeOwnedDevice(handle: handle, peer: device.peer);
-      });
-      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-      await t.pump();
-      expect(state.prompt.text, isEmpty);
-      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      await t.pump();
-      debugPrint(
-        'DEVICE_DRAFT answerVerified=true permissionReset=true executed=false backgroundCleared=true',
-      );
-    });
+        addTearDown(controller.dispose);
+        await t.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Stack(
+                children: [
+                  Offstage(
+                    child: AgentPanel(
+                      key: task,
+                      controller: controller,
+                      workspaces: const [],
+                    ),
+                  ),
+                  TextGoalPanel(
+                    gateway: ChatGateway(handle),
+                    journal: j,
+                    toWorkspaceDraft: (text) =>
+                        task.currentState!.stageReviewedText(text),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        Future<void> settleNative() async {
+          // A Flutter-only pump can advance the fake clock for minutes
+          // before a real SQLite or IPC response gets one event-loop turn.
+          for (var i = 0; i < 200; i++) {
+            await t.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 25)),
+            );
+            await t.pump(const Duration(milliseconds: 40));
+            if (!t
+                .widgetList<LinearProgressIndicator>(
+                  find.byType(LinearProgressIndicator),
+                )
+                .any((p) => p.value == null)) {
+              return;
+            }
+          }
+          fail('Timed out waiting for native task metadata');
+        }
+
+        Future<void> tap(Finder f) async {
+          for (var i = 0; i < 150 && f.evaluate().isEmpty; i++) {
+            await t.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 25)),
+            );
+            await t.pump(const Duration(milliseconds: 40));
+          }
+          expect(f, findsOneWidget);
+          await t.ensureVisible(f);
+          await settleNative();
+          await t.pump(const Duration(milliseconds: 400));
+          await t.tap(f.hitTestable());
+          await t.pump();
+        }
+
+        await tap(find.text('查看已保存目标'));
+        await tap(find.byKey(ValueKey('saved-${source!.id}')));
+        await tap(find.text('交给自有设备执行'));
+        await tap(find.byKey(ValueKey('goal-peer-${device.peer}')));
+        await tap(find.text('预览计划'));
+        Future<void> approve(int step) async {
+          final finder = find.byKey(ValueKey('run-approve-$step'));
+          for (
+            var i = 0;
+            i < 150 &&
+                find.byKey(const ValueKey('run-submit')).evaluate().isEmpty;
+            i++
+          ) {
+            await t.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 25)),
+            );
+            await t.pump(const Duration(milliseconds: 40));
+          }
+          final view = find.byKey(const ValueKey('device-plan-body'));
+          if (finder.evaluate().isEmpty) {
+            await t.scrollUntilVisible(
+              finder,
+              240,
+              scrollable: find
+                  .descendant(of: view, matching: find.byType(Scrollable))
+                  .first,
+              maxScrolls: 8,
+            );
+          }
+          await tap(finder);
+        }
+
+        await approve(0);
+        final submit = find.byKey(const ValueKey('run-submit'));
+        expect(t.widget<FilledButton>(submit).onPressed, isNull);
+        expect(await t.runAsync(history), isEmpty);
+        await approve(1);
+        await tap(submit);
+        for (
+          var i = 0;
+          i < 200 &&
+              (find.textContaining('节点已接收').evaluate().isEmpty ||
+                  find.byType(LinearProgressIndicator).evaluate().isNotEmpty);
+          i++
+        ) {
+          await t.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 30)),
+          );
+          await t.pump(const Duration(milliseconds: 30));
+        }
+        expect(find.textContaining('节点已接收'), findsOneWidget);
+        expect(find.byType(LinearProgressIndicator), findsNothing);
+        final answer = await t.runAsync(() async {
+          final row = (await history()).single;
+          await expectLater(
+            j.selected(source.id, source.revision),
+            throwsA(isA<host.BridgeError>()),
+          );
+          final reserved = await j.load(source.id);
+          expect(reserved.execution!.runId, row.id);
+          expect(reserved.execution!.fingerprint, row.fingerprint);
+          expect(reserved.execution!.tokenLimit, 256);
+          expect(
+            await goalExecutionDevice(
+              handle: handle,
+              id: source.id,
+              revision: reserved.revision,
+            ),
+            device,
+          );
+          await expectLater(
+            draftOwnedGoal(
+              handle: handle,
+              id: source.id,
+              revision: reserved.revision,
+            ),
+            throwsA(isA<host.BridgeError>()),
+          );
+          await expectLater(
+            j.edit(reserved, 'repeat'),
+            throwsA(isA<host.BridgeError>()),
+          );
+          for (var i = 0; i < 150; i++) {
+            final status = await syncOwnedRun(
+              handle: handle,
+              peer: device.peer,
+              id: row.id,
+            );
+            if (status.state == 'completed') {
+              expect(status.completed, 2);
+              expect(status.result, contains('Orange'));
+              final original = await j.selected(source.id, reserved.revision);
+              expect(original.origin, source.origin);
+              expect(original.execution!.completed, 2);
+              expect(original.execution!.state, 'completed');
+              final recovered = await studio.studioRecovery(
+                handle: handle,
+                projectId: source.origin!.projectId,
+                revision: source.origin!.projectRevision,
+              );
+              expect(recovered.goals.single.execution, original.execution);
+              expect(original.proposal, source.proposal);
+              expect(original.steps, isEmpty);
+              expect(original.outputs, isEmpty);
+              return status;
+            }
+            expect(status.state, anyOf('queued', 'running', 'waiting'));
+            await Future<void>.delayed(const Duration(milliseconds: 500));
+          }
+          fail('Device did not finish the linked goal');
+        });
+        expect(answer, isNotNull);
+        expect(task.currentState!.prompt.text, isEmpty);
+        await tap(find.text('同步结果'));
+        await tap(find.byKey(const ValueKey('run-to-draft')));
+        for (
+          var i = 0;
+          i < 100 && task.currentState!.prompt.text.isEmpty;
+          i++
+        ) {
+          await t.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 30)),
+          );
+          await t.pump(const Duration(milliseconds: 30));
+        }
+        await settleNative();
+        for (
+          var i = 0;
+          i < 100 &&
+              find
+                  .byKey(const ValueKey('goal-device-status'))
+                  .evaluate()
+                  .isEmpty;
+          i++
+        ) {
+          await t.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 30)),
+          );
+          await t.pump(const Duration(milliseconds: 30));
+        }
+        expect(find.text('交给自有设备执行'), findsNothing);
+        expect(
+          find.byKey(const ValueKey('goal-device-status')),
+          findsOneWidget,
+        );
+        await tap(find.byKey(const ValueKey('goal-device-status')));
+        await tap(find.byTooltip('关闭计划任务'));
+        await settleNative();
+        expect(await t.runAsync(history), hasLength(1));
+        final state = task.currentState!;
+        expect(state.prompt.text, endsWith(jsonEncode(answer!.result)));
+        expect(state.selected, isNull);
+        expect(
+          state.allowCreation ||
+              state.allowEditing ||
+              state.allowMemory ||
+              state.writeMemory,
+          isFalse,
+        );
+        expect(controller.runId, isNull);
+        expect(state.stageReviewedText('replacement'), isFalse);
+        await t.runAsync(() async {
+          if (env['ORANGE_RUN_REOPEN'] == '1') {
+            File('$root/expect.json').writeAsStringSync(
+              jsonEncode({
+                'marker': marker,
+                'goal': source.id,
+                'run': answer.id,
+                'fingerprint': answer.fingerprint,
+              }),
+            );
+            return;
+          }
+          await forgetOwnedRun(
+            handle: handle,
+            peer: device.peer,
+            id: answer.id,
+          );
+          await revokeOwnedDevice(handle: handle, peer: device.peer);
+        });
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        await t.pump();
+        expect(state.prompt.text, isEmpty);
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await t.pump();
+        debugPrint(
+          'DEVICE_DRAFT answerVerified=true permissionReset=true executed=false backgroundCleared=true',
+        );
+      },
+    );
     return;
   }
   if (create) {

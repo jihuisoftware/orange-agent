@@ -662,6 +662,7 @@
     "goals": {
       "classes": [
         "GoalOrigin",
+        "GoalExecution",
         "GoalPlanningReceipt",
         "GoalPlanningPreview",
         "GoalCheckpoint",
@@ -670,6 +671,7 @@
       "functions": [
         "createTextGoal",
         "createStudioTextGoal",
+        "goalExecutionDevice",
         "listStudioTextGoals",
         "listTextGoals",
         "previewDeviceGoalPlan",

@@ -5,6 +5,7 @@ use crate::api::goals::{GoalCheckpoint as Goal, GoalSummary};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
 use uuid::Uuid;
+pub(crate) mod execution;
 pub(crate) mod origin;
 pub(crate) mod planning;
 
@@ -28,6 +29,7 @@ fn valid_text(s: &str, max: usize) -> bool {
 }
 fn validate(g: &Goal) -> Result<()> {
     if !planning::valid(g)
+        || !execution::valid(g)
         || Uuid::parse_str(&g.id).is_err()
         || Uuid::parse_str(&g.revision).is_err()
         || !valid_text(&g.objective, 600)
@@ -105,7 +107,7 @@ pub(super) fn read(conn: &Connection, id: &str) -> Result<Goal> {
         .optional()
         .map_err(storage)?
         .ok_or_else(conflict)?;
-    decode(id, &rev, &body)
+    execution::hydrate(conn, decode(id, &rev, &body)?)
 }
 fn insert(conn: &mut Connection, objective: String, criterion: String) -> Result<Goal> {
     insert_with_origin(conn, objective, criterion, None)
@@ -117,6 +119,7 @@ fn insert_with_origin(
     origin: Option<crate::api::goals::GoalOrigin>,
 ) -> Result<Goal> {
     let g = Goal {
+        execution: None,
         origin,
         id: key(),
         revision: key(),
@@ -218,7 +221,7 @@ pub(crate) async fn list(handle: String) -> Result<Vec<GoalSummary>> {
             let rev:String=row.get(1).map_err(storage)?;
             let time:i64=row.get(2).map_err(storage)?;
             let body:String=row.get(3).map_err(storage)?;
-            let g=decode(&id,&rev,&body)?;
+            let g=execution::hydrate(conn,decode(&id,&rev,&body)?)?;
             if origin::authorize(host,conn,&g).is_ok(){out.push(origin::summary(g,time));}
         }
         Ok(out)
@@ -242,6 +245,13 @@ pub(crate) async fn edit(
                 }
                 g.steps = items;
             }
+            if let Some(link) = &g.execution {
+                // Only a verified refusal before admission allows a fresh plan.
+                if link.state != "not_admitted" || !g.steps.is_empty() {
+                    return Err(conflict());
+                }
+                g.execution = None;
+            }
             g.proposal = proposal;
             Ok(())
         })
@@ -262,6 +272,7 @@ fn begin(g: &mut Goal, request: &str, model: String, retry: bool) -> Result<()> 
     // Once recorded, only a receipt for that request can advance this goal.
     // Even an explicit retry flag must not replace an unresolved reservation.
     if retry
+        || g.execution.is_some()
         || g.pending.is_some()
         || (!g.steps.is_empty() && g.outputs.len() == g.steps.len())
         || (g.steps.is_empty() && !g.proposal.is_empty())
@@ -282,6 +293,7 @@ pub(super) fn device_draft(
 ) -> Result<Vec<crate::api::owned_node::OwnedRunStep>> {
     let mut g = read(conn, id)?;
     if g.revision != revision
+        || g.execution.is_some()
         || g.accepted
         || g.pending.is_some()
         || !g.steps.is_empty()

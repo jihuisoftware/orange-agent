@@ -182,7 +182,11 @@ class _IndexState extends State<RecoveryIndex> with WidgetsBindingObserver {
       _Entry(
         PersonalTask.goal(g),
         '${g.origin == null ? "任务记忆" : "会话目标"} · ${g.title}',
-        g.uncertain ? '结果未确认，先核对原任务' : '${g.completed}/${g.total} 步 · 记忆需另行授权',
+        g.execution != null
+            ? '自有设备 · ${g.completed}/${g.total} 步 · 上限 ${g.execution!.tokenLimit} tokens'
+            : g.uncertain
+            ? '结果未确认，先核对原任务'
+            : '${g.completed}/${g.total} 步 · 记忆需另行授权',
         (r) => r.goals.contains(g),
         widget.goal == null ? null : () => widget.goal!(g),
       ),

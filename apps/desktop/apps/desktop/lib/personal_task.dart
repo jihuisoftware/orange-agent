@@ -69,6 +69,19 @@ class PersonalTask {
   static String goalLabel(String id) =>
       PersonalTask._(TaskSource.goal, id, TaskStage.draft).label;
 
+  static TaskStage executionStage(GoalExecution run) => switch (run.state) {
+    'queued' => TaskStage.queued,
+    'running' => TaskStage.running,
+    'cancelling' => TaskStage.stopping,
+    'completed' => TaskStage.review,
+    'cancelled' || 'deleted' => TaskStage.cancelled,
+    'failed' ||
+    'unavailable' ||
+    'expired' ||
+    'not_admitted' => TaskStage.blocked,
+    _ => TaskStage.uncertain,
+  };
+
   String get label {
     final bytes = utf8.encode(jsonEncode([source.name, scope, nativeId]));
     return '${source.prefix}-${sha256.convert(bytes).toString().substring(0, 10)}';
@@ -108,7 +121,9 @@ class PersonalTask {
   factory PersonalTask.goal(GoalSummary row) => PersonalTask._(
     TaskSource.goal,
     row.id,
-    row.uncertain
+    row.execution != null
+        ? executionStage(row.execution!)
+        : row.uncertain
         ? TaskStage.uncertain
         : row.accepted
         ? TaskStage.completed

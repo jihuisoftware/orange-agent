@@ -8,6 +8,7 @@ use super::{
     response, storage, transport, uuid4,
 };
 use crate::api::owned_node::{OwnedDevice, OwnedRun, OwnedRunReview, OwnedRunStep, OwnedRunWait};
+use crate::host::goals::execution;
 use rusqlite::params;
 use std::time::{Duration, Instant};
 
@@ -168,9 +169,9 @@ pub(crate) async fn submit(handle: String, id: String, approvals: Vec<String>) -
         let db = connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(storage)?;
-        if let Some((id, revision)) = pending.source {
-            super::super::goals::origin::check(h,&db,&id)?;
-            super::super::goals::device_draft(&db, &id, &revision, super::run_wire::MAX_STEPS)?;
+        if let Some((id, revision)) = &pending.source {
+            super::super::goals::origin::check(h,&db,id)?;
+            super::super::goals::device_draft(&db, id, revision, super::run_wire::MAX_STEPS)?;
         }
         let a = access(&db, &plan.peer)?;
         if a.view.state != "ready"
@@ -183,8 +184,8 @@ pub(crate) async fn submit(handle: String, id: String, approvals: Vec<String>) -
         }
         let proof = plan.fingerprint();
         db.execute(
-            "INSERT INTO owned_runs(id,peer,fingerprint,state,completed,total,deadline,next_at,run_model)
-            VALUES(?,?,?,'unconfirmed',0,?,?,?,?)",
+            "INSERT INTO owned_runs(id,peer,fingerprint,state,completed,total,deadline,next_at,run_model,source_goal)
+            VALUES(?,?,?,'unconfirmed',0,?,?,?,?,?)",
             params![
                 plan.id,
                 plan.peer,
@@ -192,10 +193,17 @@ pub(crate) async fn submit(handle: String, id: String, approvals: Vec<String>) -
                 plan.steps.len() as u32,
                 plan.deadline,
                 plan.start_at,
-                plan.model_sha256
+                plan.model_sha256,
+                pending.source.as_ref().map(|(id,_)|id)
             ],
-        )
-        .map_err(storage)?;
+        ).map_err(storage)?;
+        if let Some((id,rev))=pending.source{
+            execution::bind(&db,&id,&rev,crate::api::goals::GoalExecution{
+                run_id:plan.id.clone(),peer:plan.peer.clone(),fingerprint:proof.clone(),
+                model_sha256:plan.model_sha256.clone(),token_limit:plan.steps.iter().map(|s|s.max_tokens).sum(),
+                total:plan.steps.len() as u32,completed:0,state:"unconfirmed".into(),
+            })?;
+        }
         db.commit().map_err(storage)?;
         Ok((a, Submit { plan, approvals }, proof))
     })
@@ -351,6 +359,7 @@ pub(crate) async fn hold(
         let db=db(h)?;
         let a=access(&db,&peer)?;
         if a.view.state!="ready"{return Err(changed())}
+        if !pause {execution::authorize_run(h,&db,&reference)?;}
         let (fp,revision,raw):(String,i64,Option<String>)=db.query_row(
             "SELECT fingerprint,revision,waiting FROM owned_runs WHERE peer=? AND id=? AND state='queued' AND completed=?",
             params![peer,reference,completed],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(|_|changed())?;
@@ -417,6 +426,7 @@ async fn exchange(
         let db=db(h)?;
         let a=access(&db,&peer)?;
         if a.view.state!="ready"{return Err(changed());}
+        if matches!(action,Action::Read) && !metadata_only {execution::authorize_run(h,&db,&reference)?;}
         let (fp,revision,state):(String,i64,String)=db.query_row("SELECT fingerprint,revision,state FROM owned_runs WHERE peer=? AND id=?",
             params![peer,reference],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(storage)?;
         let next=match action{
@@ -480,6 +490,7 @@ async fn accept(
         if r.state==State::Completed && r.expires<=now()?{return Err(changed());}
         let state=serde_json::to_value(r.state).map_err(storage)?.as_str().ok_or_else(invalid)?.to_owned();
         let db=db(h)?;
+        if r.result.is_some() {execution::authorize_run(h,&db,&id)?;}
         let (old,local_name,run_model):(String,Option<String>,Option<String>)=db.query_row("SELECT state,local_name,run_model FROM owned_runs WHERE id=? AND peer=? AND revision=?",params![id,r.peer,revision],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?))).map_err(|_|changed())?;
         let model=run_model.unwrap_or_else(||device.model_sha256.clone());
         if !super::wire::supported_model(&device.backend,&model) || r.waiting.is_some_and(|w| !r.next_at.is_some_and(|n| w.valid(n,r.deadline,r.completed,&device.backend,&model))) {

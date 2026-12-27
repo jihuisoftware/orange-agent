@@ -5,10 +5,19 @@ import 'package:flutter/foundation.dart';
 
 import 'chat_gateway.dart';
 import 'goal_journal.dart';
-import 'src/rust/api/goals.dart' show GoalCheckpoint, GoalOrigin;
+import 'src/rust/api/goals.dart' show GoalCheckpoint, GoalOrigin, GoalExecution;
 import 'src/rust/api/host.dart' show BridgeError;
 
-enum GoalPhase { draft, planning, review, running, paused, check, accepted }
+enum GoalPhase {
+  draft,
+  planning,
+  review,
+  running,
+  paused,
+  device,
+  check,
+  accepted,
+}
 
 class TextGoal extends ChangeNotifier {
   TextGoal(this.gateway, {this.journal});
@@ -16,6 +25,7 @@ class TextGoal extends ChangeNotifier {
   GoalCheckpoint? _record;
   String? get savedId => _record?.id;
   GoalOrigin? get origin => _record?.origin;
+  GoalExecution? get execution => _record?.execution;
   GoalCheckpoint? get acceptedCheckpoint =>
       phase == GoalPhase.accepted && _record?.accepted == true ? _record : null;
   String? get savedRevision => _record?.revision;
@@ -39,6 +49,7 @@ class TextGoal extends ChangeNotifier {
   }
 
   GoalPhase get _restoredPhase {
+    if (execution != null) return GoalPhase.device;
     if (_record!.accepted) return GoalPhase.accepted;
     if (steps.isEmpty) return GoalPhase.review;
     return _outputs.length == steps.length ? GoalPhase.check : GoalPhase.paused;
@@ -69,6 +80,31 @@ class TextGoal extends ChangeNotifier {
   Future<void> refreshPlanning(String id) async {
     if (journal == null || planningSource?.id != id) return;
     await _reload(id, ++_generation, note: '已核对本机目标。未开始执行计划。');
+  }
+
+  Future<void> refreshExecution(String id) async {
+    if (journal == null || busy || syncing || id != savedId) return;
+    await _reload(id, ++_generation, note: '已核对本机保存的执行记录。');
+  }
+
+  Future<void> reopenRefusedPlan() async {
+    if (syncing ||
+        phase != GoalPhase.device ||
+        execution?.state != 'not_admitted') {
+      return;
+    }
+    final n = ++_generation;
+    syncing = true;
+    notifyListeners();
+    try {
+      final next = await journal!.edit(_record!, proposal);
+      if (!_current(n)) return;
+      _apply(next);
+      syncing = false;
+      _update(_restoredPhase, '原计划未被接收。请重新核对步骤，尚未提交。');
+    } catch (e) {
+      await _failed(e, n);
+    }
   }
 
   Future<void> _reload(

@@ -134,6 +134,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ForkRunRequest dco_decode_box_autoadd_fork_run_request(dynamic raw);
 
   @protected
+  GoalExecution dco_decode_box_autoadd_goal_execution(dynamic raw);
+
+  @protected
   GoalMemoryTarget dco_decode_box_autoadd_goal_memory_target(dynamic raw);
 
   @protected
@@ -512,6 +515,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   GoalCheckpoint dco_decode_goal_checkpoint(dynamic raw);
+
+  @protected
+  GoalExecution dco_decode_goal_execution(dynamic raw);
 
   @protected
   GoalMemoryCard dco_decode_goal_memory_card(dynamic raw);
@@ -1021,6 +1027,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ExportOutcomeView? dco_decode_opt_box_autoadd_export_outcome_view(
     dynamic raw,
   );
+
+  @protected
+  GoalExecution? dco_decode_opt_box_autoadd_goal_execution(dynamic raw);
 
   @protected
   GoalOrigin? dco_decode_opt_box_autoadd_goal_origin(dynamic raw);
@@ -1716,6 +1725,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  GoalExecution sse_decode_box_autoadd_goal_execution(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   GoalMemoryTarget sse_decode_box_autoadd_goal_memory_target(
     SseDeserializer deserializer,
   );
@@ -2210,6 +2224,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   GoalCheckpoint sse_decode_goal_checkpoint(SseDeserializer deserializer);
+
+  @protected
+  GoalExecution sse_decode_goal_execution(SseDeserializer deserializer);
 
   @protected
   GoalMemoryCard sse_decode_goal_memory_card(SseDeserializer deserializer);
@@ -2869,6 +2886,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ExportOutcomeView? sse_decode_opt_box_autoadd_export_outcome_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  GoalExecution? sse_decode_opt_box_autoadd_goal_execution(
     SseDeserializer deserializer,
   );
 
@@ -3733,6 +3755,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_goal_execution(
+    GoalExecution self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_goal_memory_target(
     GoalMemoryTarget self,
     SseSerializer serializer,
@@ -4394,6 +4422,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     GoalCheckpoint self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_goal_execution(GoalExecution self, SseSerializer serializer);
 
   @protected
   void sse_encode_goal_memory_card(
@@ -5271,6 +5302,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_export_outcome_view(
     ExportOutcomeView? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_goal_execution(
+    GoalExecution? self,
     SseSerializer serializer,
   );
 

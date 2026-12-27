@@ -134,9 +134,22 @@ pub(in crate::host) fn summary(g: Goal, time: i64) -> GoalSummary {
         revision: g.revision,
         origin: g.origin,
         title: g.objective.chars().take(48).collect(),
-        total: g.steps.len() as u32,
-        completed: g.outputs.len() as u32,
-        uncertain: g.pending.is_some(),
+        total: g
+            .execution
+            .as_ref()
+            .map_or(g.steps.len() as u32, |e| e.total),
+        completed: g
+            .execution
+            .as_ref()
+            .map_or(g.outputs.len() as u32, |e| e.completed),
+        uncertain: g.pending.is_some()
+            || g.execution.as_ref().is_some_and(|e| {
+                matches!(
+                    e.state.as_str(),
+                    "unconfirmed" | "unknown" | "cancel_pending" | "delete_pending"
+                )
+            }),
+        execution: g.execution,
         accepted: g.accepted,
         updated_unix: time.to_string(),
     }

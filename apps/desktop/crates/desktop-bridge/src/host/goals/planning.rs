@@ -40,6 +40,7 @@ pub(super) fn valid(g: &Goal) -> bool {
 
 fn question(g: &Goal) -> Result<String> {
     if g.accepted
+        || g.execution.is_some()
         || g.planning.is_some()
         || g.pending.is_some()
         || !g.proposal.is_empty()

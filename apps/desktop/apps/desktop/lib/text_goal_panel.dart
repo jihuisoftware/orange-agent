@@ -13,10 +13,13 @@ import 'text_goal.dart';
 import 'goal_journal.dart';
 import 'goal_device_picker.dart';
 import 'goal_device_planner.dart';
+import 'owned_model.dart';
+import 'owned_run_dialog.dart' show OwnedRunDialog, planStateLabel;
 import 'mission_driver.dart';
 import 'mission_export.dart';
 import 'mission_panel.dart';
-import 'src/rust/api/goals.dart' show GoalSummary, GoalOrigin;
+import 'src/rust/api/goals.dart'
+    show GoalSummary, GoalOrigin, GoalExecution, goalExecutionDevice;
 import 'src/rust/api/host.dart' show BridgeError;
 
 class TextGoalPanel extends StatelessWidget {
@@ -83,33 +86,105 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
     });
   }
 
-  Future<void> copyToDevice() async {
+  Future<void> devicePlan() async {
     final id = goal.savedId,
         revision = goal.savedRevision,
         handle = widget.panel.gateway.handle;
+    final run = goal.execution;
     if (transfer != null ||
         id == null ||
         revision == null ||
         widget.panel.journal?.handle != handle ||
-        goal.phase != GoalPhase.review ||
         goal.syncing ||
-        goal.uncertain ||
-        plan.text != goal.proposal) {
+        (run == null &&
+            (goal.phase != GoalPhase.review ||
+                goal.uncertain ||
+                plan.text != goal.proposal))) {
       return;
     }
+    final ticket = epoch;
+    final existing = run == null
+        ? null
+        : goalExecutionDevice(handle: handle, id: id, revision: revision);
     final route = DialogRoute<void>(
       context: context,
-      builder: (_) => GoalDevicePicker(
-        handle: handle,
-        id: id,
-        revision: revision,
-        toWorkspaceDraft: widget.panel.toWorkspaceDraft,
-      ),
+      builder: (_) => run != null && existing != null
+          ? FutureBuilder(
+              future: existing,
+              builder: (ctx, snapshot) {
+                final device = snapshot.data;
+                if (device != null && device.peer == run.peer) {
+                  return OwnedRunDialog(
+                    handle: handle,
+                    device: device,
+                    target: (id: run.runId, fingerprint: run.fingerprint),
+                    toWorkspaceDraft: widget.panel.toWorkspaceDraft,
+                  );
+                }
+                return AlertDialog(
+                  content: snapshot.connectionState != ConnectionState.done
+                      ? const LinearProgressIndicator()
+                      : const Text('原设备或来源已不可用。未切换设备或重新提交。'),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      child: const Text('关闭'),
+                    ),
+                  ],
+                );
+              },
+            )
+          : GoalDevicePicker(
+              handle: handle,
+              id: id,
+              revision: revision,
+              toWorkspaceDraft: widget.panel.toWorkspaceDraft,
+            ),
     );
     transfer = route;
     await Navigator.of(context).push(route);
-    if (transfer == route) transfer = null;
+    if (transfer != route) return;
+    transfer = null;
+    if (!mounted || epoch != ticket || goal.savedId != id) return;
+    await goal.refreshExecution(id);
+    if (!mounted || epoch != ticket || goal.savedId != id) return;
+    if (goal.execution != null) {
+      session?.forget(id);
+      setState(() => edited = false);
+    }
   }
+
+  Widget progressOnDevice(GoalExecution run) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(
+        '${ownedModelLabel(run.modelSha256)} · ${planStateLabel(run.state)}',
+      ),
+      Text(
+        '已完成 ${run.completed}/${run.total} 步 · 总输出上限 ${run.tokenLimit} tokens',
+      ),
+      Text('设备计划 ${run.runId}', style: Theme.of(context).textTheme.bodySmall),
+      const SizedBox(height: 8),
+      if (run.state == 'not_admitted')
+        OutlinedButton(
+          onPressed: goal.reopenRefusedPlan,
+          child: const Text('原计划未入队，重新编辑'),
+        )
+      else if (!const {
+        'expired',
+        'deleted',
+        'unavailable',
+      }.contains(run.state)) ...[
+        const Text('这里只显示本机记录。打开后可以同步原任务，不会重复执行。'),
+        FilledButton.tonalIcon(
+          key: const ValueKey('goal-device-status'),
+          onPressed: devicePlan,
+          icon: const Icon(Icons.devices_outlined),
+          label: const Text('查看原设备计划'),
+        ),
+      ],
+    ],
+  );
 
   Future<void> planWithDevice({bool create = false}) async {
     final service = widget.panel.gateway;
@@ -348,7 +423,9 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
                 overflow: TextOverflow.ellipsis,
               ),
               subtitle: Text(
-                '${row.uncertain
+                '${row.execution != null
+                    ? planStateLabel(row.execution!.state)
+                    : row.uncertain
                     ? "结果未确认"
                     : row.accepted
                     ? "已验收"
@@ -734,7 +811,9 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
                   Text('必须包含「${goal.requiredText}」'),
                 const Divider(height: 24),
               ],
-              if (!goal.syncing && goal.waitingForPlan) ...[
+              if (!goal.syncing && goal.execution != null)
+                progressOnDevice(goal.execution!)
+              else if (!goal.syncing && goal.waitingForPlan) ...[
                 const Text('上次设备规划尚未取得结果。只能核对原任务，或结束等待后手动填写。'),
                 OutlinedButton(
                   key: const ValueKey('goal-9b-resume'),
@@ -814,8 +893,8 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
                     widget.panel.journal?.handle == widget.panel.gateway.handle)
                   OutlinedButton.icon(
                     icon: const Icon(Icons.devices_outlined),
-                    onPressed: edited ? null : copyToDevice,
-                    label: Text(edited ? '保存草稿后可复制到设备' : '复制为设备计划'),
+                    onPressed: edited ? null : devicePlan,
+                    label: Text(edited ? '保存草稿后可交给设备' : '交给自有设备执行'),
                   ),
                 FilledButton(
                   onPressed: () => goal.run(plan.text),

@@ -87,6 +87,7 @@ String _time(String value) {
 }
 
 String planStateLabel(String state) => switch (state) {
+  'unavailable' => '设备授权已失效',
   'queued' => '排队中',
   'not_admitted' => '设备未接收',
   'running' => '正在执行',
@@ -306,6 +307,9 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
   List<OwnedRun> rows = [];
   List<_Draft> drafts = [_Draft()];
   DeviceGoalDraft? source;
+  ({String id, String fingerprint})? submittedTarget;
+  ({String id, String fingerprint})? get target =>
+      widget.target ?? submittedTarget;
   final accepted = <int>{};
   final scroll = ScrollController();
   int start = 0, window = 3600, epoch = 0;
@@ -565,7 +569,7 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
       pendingDelete = null;
     });
     try {
-      final target = widget.target;
+      final target = this.target;
       final List<OwnedRun> list;
       if (target == null) {
         list = await listOwnedRuns(handle: handle, peer: peer);
@@ -594,7 +598,7 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
       if (current(n)) {
         setState(() {
           hide();
-          note = widget.target == null
+          note = target == null
               ? '无法读取本机记录，请核对设备授权。'
               : '本机找不到原计划，或配对已撤销。请关闭并刷新任务进度。';
         });
@@ -695,6 +699,9 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
     final n = ++epoch;
     expiry?.cancel();
     setState(() {
+      if (source != null) {
+        submittedTarget = (id: r.id, fingerprint: r.fingerprint);
+      }
       busy = true;
       review = null;
       editing = false;
@@ -935,7 +942,7 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
                           ? source == null
                                 ? '新建计划'
                                 : '核对设备计划'
-                          : widget.target == null
+                          : target == null
                           ? '设备计划任务'
                           : '设备计划详情',
                       style: Theme.of(context).textTheme.titleLarge,
@@ -952,6 +959,7 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
             if (busy) const LinearProgressIndicator(),
             Expanded(
               child: ListView(
+                key: const ValueKey("device-plan-body"),
                 controller: scroll,
                 padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
                 children: [
@@ -973,6 +981,16 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
                 ],
               ),
             ),
+            if (r != null || editing) ...[
+              const Divider(height: 1),
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 8,
+                ),
+                child: r != null ? previewActions(r) : editActions(),
+              ),
+            ],
           ],
         ),
       ),
@@ -985,7 +1003,7 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
     yield Wrap(
       spacing: 8,
       children: [
-        if (widget.target == null)
+        if (target == null && widget.source == null)
           FilledButton.icon(
             onPressed: busy
                 ? null
@@ -1024,7 +1042,7 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
         ),
       );
     }
-    if (rows.isEmpty && !busy && widget.target == null) {
+    if (rows.isEmpty && !busy && target == null && widget.source == null) {
       yield const Text('这台设备还没有计划任务。');
     }
     for (final row in rows) {
@@ -1334,10 +1352,15 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
         );
       }
     }
-    yield Text('总输出上限 $tokens / 1024 tokens');
-    yield Wrap(
+  }
+
+  Widget editActions() {
+    final linked = source != null;
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
       spacing: 8,
       children: [
+        Text('总输出上限 $tokens / 1024 tokens'),
         if (!linked && drafts.length < 4)
           TextButton(
             onPressed: busy ? null : () => setState(() => drafts.add(_Draft())),
@@ -1400,7 +1423,10 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
               }),
       );
     }
-    yield Wrap(
+  }
+
+  Widget previewActions(OwnedRunReview r) {
+    return Wrap(
       spacing: 10,
       children: [
         FilledButton(

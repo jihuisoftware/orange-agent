@@ -66,7 +66,7 @@ class _PickerState extends State<GoalDevicePicker> {
                 : Text(
                     data.$2.isEmpty
                         ? '暂无可用设备。请先配对个人设备。'
-                        : '将复制 ${data.$1.length} 步。只带目标、步骤和最终检查词，原目标保持不变。选设备后还需核对并批准。',
+                        : '将执行 ${data.$1.length} 步。只带目标、步骤和最终检查词。逐步批准并提交后，原目标会跟踪这份设备计划。',
                   ),
           ),
           if (data != null)

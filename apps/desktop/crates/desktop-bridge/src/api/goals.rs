@@ -12,6 +12,23 @@ pub struct GoalOrigin {
     pub session_revision: String,
 }
 
+/// Durable reservation, without prompts or a copy of the device answer.
+/// Hydrate status from the local receipt whenever the goal is read.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GoalExecution {
+    pub run_id: String,
+    pub peer: String,
+    pub fingerprint: String,
+    pub model_sha256: String,
+    pub token_limit: u32,
+    pub total: u32,
+    #[serde(skip)]
+    pub completed: u32,
+    #[serde(skip)]
+    pub state: String,
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GoalPlanningReceipt {
@@ -31,6 +48,8 @@ pub struct GoalCheckpoint {
     pub revision: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<GoalOrigin>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution: Option<GoalExecution>,
     pub objective: String,
     pub criterion: String,
     pub proposal: String,
@@ -48,6 +67,7 @@ pub struct GoalSummary {
     pub id: String,
     pub revision: String,
     pub origin: Option<GoalOrigin>,
+    pub execution: Option<GoalExecution>,
     pub title: String,
     pub total: u32,
     pub completed: u32,
@@ -81,6 +101,14 @@ pub async fn list_studio_text_goals(
 }
 pub async fn list_text_goals(handle: String) -> Result<Vec<GoalSummary>, BridgeError> {
     goals::list(handle).await
+}
+/// Resolve only the existing local reservation. Never contact a peer here.
+pub async fn goal_execution_device(
+    handle: String,
+    id: String,
+    revision: String,
+) -> Result<super::owned_node::OwnedDevice, BridgeError> {
+    goals::execution::device(handle, id, revision).await
 }
 /// Prepares the saved objective only. No access to criteria, files, tools or history.
 pub async fn preview_device_goal_plan(

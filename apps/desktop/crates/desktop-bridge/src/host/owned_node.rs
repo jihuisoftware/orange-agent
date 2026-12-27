@@ -165,6 +165,19 @@ pub(super) fn db(host: &Host) -> Result<Connection> {
             revision INTEGER NOT NULL DEFAULT 0);").map_err(storage)?;
     if !db
         .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('owned_runs') WHERE name='source_goal')",
+            [],
+            |r| r.get::<_, bool>(0),
+        )
+        .map_err(storage)?
+    {
+        // Retain the opaque id after source deletion to deny orphaned result
+        // reads without removing the ability to cancel or delete remotely.
+        db.execute_batch("ALTER TABLE owned_runs ADD COLUMN source_goal TEXT")
+            .map_err(storage)?;
+    }
+    if !db
+        .query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('owned_runs') WHERE name='waiting')",
             [],
             |r| r.get::<_, bool>(0),

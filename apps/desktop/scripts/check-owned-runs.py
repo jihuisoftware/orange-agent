@@ -88,7 +88,7 @@ def main():
                     env=env,cwd=APP,timeout=360,check=True)
             if args.transfer:
                 test('transfer')
-                print('PASS goal transfer: approved=2 synced=true sourceUnchanged=true staleBlocked=true')
+                print('PASS goal transfer: approved=2 synced=true originalRun=true staleBlocked=true')
                 return
             if args.capacity:
                 test('capacity')

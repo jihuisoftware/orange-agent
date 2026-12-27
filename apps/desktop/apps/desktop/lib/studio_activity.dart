@@ -389,6 +389,9 @@ class _TextGoalsState extends State<_TextGoals> {
   }
 
   String status(GoalSummary row) {
+    if (row.execution case final run?) {
+      return '自有设备 · ${PersonalTask.executionStage(run).label} · ${run.completed}/${run.total} 步 · 上限 ${run.tokenLimit} tokens';
+    }
     if (row.uncertain) return '结果待核对';
     if (row.accepted) return '已验收';
     if (row.total == 0) return '计划草稿';

@@ -9,7 +9,7 @@ import 'owned_node.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<GoalCheckpoint> createTextGoal({
   required String handle,
@@ -47,6 +47,17 @@ Future<List<GoalSummary>> listStudioTextGoals({
 
 Future<List<GoalSummary>> listTextGoals({required String handle}) =>
     RustLib.instance.api.crateApiGoalsListTextGoals(handle: handle);
+
+/// Resolve only the existing local reservation. Never contact a peer here.
+Future<OwnedDevice> goalExecutionDevice({
+  required String handle,
+  required String id,
+  required String revision,
+}) => RustLib.instance.api.crateApiGoalsGoalExecutionDevice(
+  handle: handle,
+  id: id,
+  revision: revision,
+);
 
 /// Prepares the saved objective only. No access to criteria, files, tools or history.
 Future<GoalPlanningPreview> previewDeviceGoalPlan({
@@ -156,6 +167,7 @@ class GoalCheckpoint {
   final String id;
   final String revision;
   final GoalOrigin? origin;
+  final GoalExecution? execution;
   final String objective;
   final String criterion;
   final String proposal;
@@ -170,6 +182,7 @@ class GoalCheckpoint {
     required this.id,
     required this.revision,
     this.origin,
+    this.execution,
     required this.objective,
     required this.criterion,
     required this.proposal,
@@ -186,6 +199,7 @@ class GoalCheckpoint {
       id.hashCode ^
       revision.hashCode ^
       origin.hashCode ^
+      execution.hashCode ^
       objective.hashCode ^
       criterion.hashCode ^
       proposal.hashCode ^
@@ -204,6 +218,7 @@ class GoalCheckpoint {
           id == other.id &&
           revision == other.revision &&
           origin == other.origin &&
+          execution == other.execution &&
           objective == other.objective &&
           criterion == other.criterion &&
           proposal == other.proposal &&
@@ -213,6 +228,55 @@ class GoalCheckpoint {
           pending == other.pending &&
           planning == other.planning &&
           accepted == other.accepted;
+}
+
+/// Durable reservation, without prompts or a copy of the device answer.
+/// Hydrate status from the local receipt whenever the goal is read.
+class GoalExecution {
+  final String runId;
+  final String peer;
+  final String fingerprint;
+  final String modelSha256;
+  final int tokenLimit;
+  final int total;
+  final int completed;
+  final String state;
+
+  const GoalExecution({
+    required this.runId,
+    required this.peer,
+    required this.fingerprint,
+    required this.modelSha256,
+    required this.tokenLimit,
+    required this.total,
+    required this.completed,
+    required this.state,
+  });
+
+  @override
+  int get hashCode =>
+      runId.hashCode ^
+      peer.hashCode ^
+      fingerprint.hashCode ^
+      modelSha256.hashCode ^
+      tokenLimit.hashCode ^
+      total.hashCode ^
+      completed.hashCode ^
+      state.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GoalExecution &&
+          runtimeType == other.runtimeType &&
+          runId == other.runId &&
+          peer == other.peer &&
+          fingerprint == other.fingerprint &&
+          modelSha256 == other.modelSha256 &&
+          tokenLimit == other.tokenLimit &&
+          total == other.total &&
+          completed == other.completed &&
+          state == other.state;
 }
 
 /// The local checkpoint that was reviewed. No file grants or authorizations.
@@ -297,6 +361,7 @@ class GoalSummary {
   final String id;
   final String revision;
   final GoalOrigin? origin;
+  final GoalExecution? execution;
   final String title;
   final int total;
   final int completed;
@@ -308,6 +373,7 @@ class GoalSummary {
     required this.id,
     required this.revision,
     this.origin,
+    this.execution,
     required this.title,
     required this.total,
     required this.completed,
@@ -321,6 +387,7 @@ class GoalSummary {
       id.hashCode ^
       revision.hashCode ^
       origin.hashCode ^
+      execution.hashCode ^
       title.hashCode ^
       total.hashCode ^
       completed.hashCode ^
@@ -336,6 +403,7 @@ class GoalSummary {
           id == other.id &&
           revision == other.revision &&
           origin == other.origin &&
+          execution == other.execution &&
           title == other.title &&
           total == other.total &&
           completed == other.completed &&
