@@ -11,6 +11,8 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
 
 type Shared = Arc<Mutex<Signals>>;
+#[cfg(unix)]
+pub(crate) mod digest;
 pub(crate) mod renewal;
 #[cfg(test)]
 use journal::LIFETIME;
@@ -135,6 +137,8 @@ fn validate(
     {
         return Err(changed());
     }
+    #[cfg(unix)]
+    digest::verify_input(&h.root, c, &job.id, &room.draft)?;
     let prefs = room.preferences.as_ref().ok_or_else(changed)?;
     if prefs.output_limit != job.selection.output_limit || prefs.protocol != job.selection.protocol
     {
@@ -274,62 +278,64 @@ pub struct DaemonTurn {
 impl DaemonTurn {
     pub async fn enqueue(self, handle: String) -> Result<String> {
         let dispatch = crate::actor::dispatch::control(&handle)?;
-        let result = local(handle, move |h, c| {
-            if self.job.get_version_num() != 4
-                || self.expires <= std::time::Instant::now()
-                || self.text.trim().is_empty()
-                || self.text.len() > 3000
-                || self.text.contains('\0')
-            {
-                return Err(invalid());
-            }
-            access(h, c, "personal")?;
-            super::super::resources::before_dispatch(c)?;
-            if self.peer.is_some() {
-                gateway::allow_outbound(&self.text)?;
-            }
-            let prefs = StudioPreferences {
-                device: self.peer.clone(),
-                local_profile: "current".into(),
-                protocol: gateway::CHAT.into(),
-                output_limit: self.limit,
-                recent_device: false,
-            };
-            let id = insert(c, "personal", "新会话")?;
-            editor::store(
-                c,
-                &read(c, &id)?,
-                &self.text,
-                &prefs,
-                h.model.as_ref().map(|m| m.view.model_id.as_str()),
-            )?;
-            let room = read(c, &id)?;
-            let job = enqueue_in(
-                h,
-                c,
-                &room,
-                self.job.to_string(),
-                self.model,
-                self.peer,
-                StudioContext {
-                    ordinals: vec![],
-                    protocol: prefs.protocol,
-                    output_limit: self.limit,
-                },
-                false,
-                None,
-                self.codex,
-                self.network_review,
-            )?;
-            // Both the saved draft and job roll back on expiry or rejection.
-            if self.expires <= std::time::Instant::now() {
-                return Err(changed());
-            }
-            Ok(job)
-        })
-        .await?;
+        let result = local(handle, move |h, c| self.store(h, c)).await?;
         dispatch.wake_queue();
         Ok(result)
+    }
+    // Caller owns the SQLite transaction. A period and its entire queue
+    // reservation must commit together before the scheduler is awakened.
+    fn store(self, h: &Host, c: &Connection) -> Result<String> {
+        if self.job.get_version_num() != 4
+            || self.expires <= std::time::Instant::now()
+            || self.text.trim().is_empty()
+            || self.text.len() > 3000
+            || self.text.contains('\0')
+        {
+            return Err(invalid());
+        }
+        access(h, c, "personal")?;
+        super::super::resources::before_dispatch(c)?;
+        if self.peer.is_some() {
+            gateway::allow_outbound(&self.text)?;
+        }
+        let prefs = StudioPreferences {
+            device: self.peer.clone(),
+            local_profile: "current".into(),
+            protocol: gateway::CHAT.into(),
+            output_limit: self.limit,
+            recent_device: false,
+        };
+        let id = insert(c, "personal", "新会话")?;
+        editor::store(
+            c,
+            &read(c, &id)?,
+            &self.text,
+            &prefs,
+            h.model.as_ref().map(|m| m.view.model_id.as_str()),
+        )?;
+        let room = read(c, &id)?;
+        let job = enqueue_in(
+            h,
+            c,
+            &room,
+            self.job.to_string(),
+            self.model,
+            self.peer,
+            StudioContext {
+                ordinals: vec![],
+                protocol: prefs.protocol,
+                output_limit: self.limit,
+            },
+            false,
+            None,
+            self.codex,
+            self.network_review,
+        )?;
+        // Both the saved draft and job roll back on expiry or rejection.
+        if self.expires <= std::time::Instant::now() {
+            return Err(changed());
+        }
+        Ok(job)
     }
 }
 

@@ -39,6 +39,21 @@ pub enum Command {
     Models {
         include_owned: bool,
     },
+    /// No arbitrary paths. Create only the service profile's private inbox.
+    PrepareDigestInbox {},
+    DigestFiles {},
+    PreviewDigest {
+        schedule: crate::digest::Schedule,
+    },
+    ApproveDigest {
+        ticket: String,
+    },
+    Digests {},
+    ControlDigest {
+        id: String,
+        revision: String,
+        action: String,
+    },
     /// Model management is restricted to an explicitly managed local service.
     WakeModel {},
     ReleaseModel {
@@ -208,6 +223,9 @@ mod tests {
     #[test]
     fn local_controls_do_not_accept_implicit_dispatch() {
         for raw in [
+            r#"{"op":"prepare_digest_inbox","path":"/tmp"}"#,
+            r#"{"op":"approve_digest","ticket":"x","target":"different"}"#,
+            r#"{"op":"control_digest","id":"x","revision":"y","action":"resume","submit":true}"#,
             r#"{"op":"wake_model","approve":true}"#,
             r#"{"op":"release_model"}"#,
             r#"{"op":"receipt","ticket":"a","retry":true}"#,

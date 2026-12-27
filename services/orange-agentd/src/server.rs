@@ -1,8 +1,10 @@
+mod digests;
 use orange_agent_host::{
     ipc::{self, Command, Request, Response, VERSION},
     journal::fingerprint,
 };
 use orange_desktop_bridge::api::{host, owned_node::OwnedDevice, studio};
+use orange_desktop_bridge::{DaemonDigest, DigestOffer};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -108,6 +110,7 @@ struct ModelSlot {
     model: Option<String>,
     instance: Option<String>,
     managed: bool,
+    auto_sleep: bool,
     uncertain: bool,
 }
 impl ModelSlot {
@@ -135,6 +138,8 @@ struct State {
     delegation: bool,
     offers: Mutex<HashMap<String, Offer>>,
     renewal: Mutex<Option<Renewal>>,
+    digests: Mutex<HashMap<String, DigestOffer>>,
+    calendar: std::sync::atomic::AtomicBool,
     grants: Mutex<HashMap<String, Grant>>,
     shutdown: watch::Sender<bool>,
 }
@@ -187,6 +192,12 @@ impl State {
             .is_some_and(|pin| pin.target.starts_with("local-") && pin.expires > Instant::now());
         if expected.is_none()
             && (local_review
+                || self
+                    .digests
+                    .lock()
+                    .await
+                    .values()
+                    .any(|d| d.target().starts_with("local-") && d.expires() > Instant::now())
                 || offers.values().any(|offer| {
                     offer.target.starts_with("local-") && offer.expires > Instant::now()
                 }))
@@ -196,6 +207,11 @@ impl State {
         match host::release_idle_model(self.handle.clone(), id, expected.is_none()).await {
             Ok(true) => {
                 slot.instance = None;
+                slot.auto_sleep = expected.is_none();
+                self.digests
+                    .lock()
+                    .await
+                    .retain(|_, d| !d.target().starts_with("local-"));
                 slot.model = None;
                 offers.retain(|_, o| !o.target.starts_with("local-"));
                 if local_review {
@@ -214,6 +230,9 @@ impl State {
 
     async fn wake(&self) -> Result<Value> {
         let _gate = self.admission.try_lock().map_err(|_| "MODEL_BUSY")?;
+        self.wake_locked().await
+    }
+    async fn wake_locked(&self) -> Result<Value> {
         let mut slot = self.local.lock().await;
         if !slot.managed || slot.uncertain || slot.instance.is_some() {
             return Err(reject());
@@ -221,6 +240,7 @@ impl State {
         slot.uncertain = true;
         let (model, instance) = start_managed(&self.handle).await?;
         slot.instance = Some(instance);
+        slot.auto_sleep = false;
         slot.model = Some(model);
         slot.uncertain = false;
         Ok(slot.info())
@@ -462,6 +482,31 @@ impl State {
                     "active":frame.active_jobs,"jobs":rows,"local":self.model_info(),"owned":self.owned,"delegation":self.delegation}),
                 )
             }
+            Command::PrepareDigestInbox {} => DaemonDigest::inbox(h, true).await.map_err(code),
+            Command::DigestFiles {} => DaemonDigest::inbox(h, false).await.map_err(code),
+            Command::Digests {} => DaemonDigest::list(h).await.map_err(code),
+            Command::PreviewDigest { schedule } => self.preview_digest(schedule).await,
+            Command::ApproveDigest { ticket } => self.approve_digest(ticket).await,
+            Command::ControlDigest {
+                id,
+                revision,
+                action,
+            } => {
+                let resuming = action == "resume";
+                let _gate = if resuming {
+                    Some(self.admission.lock().await)
+                } else {
+                    None
+                };
+                DaemonDigest::control(h, id, revision, action)
+                    .await
+                    .map_err(code)?;
+                if resuming {
+                    self.calendar
+                        .store(true, std::sync::atomic::Ordering::Release);
+                }
+                Ok(Value::Null)
+            }
             Command::WakeModel {} => self.wake().await,
             Command::ReleaseModel { instance_id } => self.release(Some(&instance_id)).await,
             Command::PreviewRenewal { job } => self.preview_renewal(job).await,
@@ -530,6 +575,7 @@ impl State {
             }
             Command::Discard { ticket } => {
                 self.offers.lock().await.remove(&ticket);
+                self.digests.lock().await.remove(&ticket);
                 let mut renewal = self.renewal.lock().await;
                 if renewal.as_ref().is_some_and(|pin| pin.nonce == ticket) {
                     renewal.take();
@@ -839,6 +885,7 @@ async fn listen(profile: &Path, handle: &str, options: &[String]) -> Result<()> 
             model: local,
             instance: owned_instance,
             managed: flag("--managed"),
+            auto_sleep: false,
             uncertain: false,
         }),
         admission: Mutex::default(),
@@ -849,12 +896,17 @@ async fn listen(profile: &Path, handle: &str, options: &[String]) -> Result<()> 
         shutdown,
         offers: Mutex::default(),
         renewal: Mutex::default(),
+        digests: Mutex::default(),
+        calendar: std::sync::atomic::AtomicBool::new(true),
         grants: Mutex::default(),
     });
     let capacity = Arc::new(Semaphore::new(16));
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
         .map_err(transport)?;
     let mut sweep = tokio::time::interval(Duration::from_secs(10));
+    let mut calendar = tokio::time::interval(Duration::from_secs(5));
+    calendar.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let timer_slot = Arc::new(Semaphore::new(1));
     println!("orange-agentd ready v{VERSION}");
     loop {
         tokio::select! {
@@ -862,7 +914,19 @@ async fn listen(profile: &Path, handle: &str, options: &[String]) -> Result<()> 
             _=stopping.changed()=>break,
             _=term.recv()=>break,
             _=tokio::signal::ctrl_c()=>break,
+            _=calendar.tick()=>{
+                if state.calendar.load(std::sync::atomic::Ordering::Acquire) && let Ok(permit)=timer_slot.clone().try_acquire_owned(){
+                    let actor=state.clone();
+                    tokio::spawn(async move {
+                        let _permit=permit;
+                        if actor.digest_tick().await.is_err(){
+                            eprintln!("orange-agentd: periodic summary check unavailable");
+                        }
+                    });
+                }
+            },
             _=sweep.tick()=>{
+                state.digests.lock().await.retain(|_,v|v.expires()>Instant::now());
                 state.receipts.lock().await.retain(|_,v|v.expires>Instant::now());
                 state.offers.lock().await.retain(|_,v|v.expires>Instant::now());
                 state.grants.lock().await.retain(|_,v|v.expires>Instant::now());

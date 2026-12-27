@@ -196,6 +196,8 @@ pub(in crate::host) fn reserve_turn(
         return Err(changed());
     }
     if let Some(job) = link.queued.as_ref() {
+        #[cfg(unix)]
+        queue::digest::verify_input(&h.root, c, job, &room.draft)?;
         queue::bind_device(c, job, &room, v)?;
     }
     if let Some(roots) = &link.lookup {
