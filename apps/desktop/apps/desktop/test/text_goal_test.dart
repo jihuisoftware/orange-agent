@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/chat_gateway.dart';
+import 'package:orange_desktop/goal_journal.dart';
+import 'package:orange_desktop/src/rust/api/goals.dart' show GoalCheckpoint;
 import 'package:orange_desktop/src/rust/api/host.dart';
 import 'package:orange_desktop/text_goal.dart';
 import 'package:orange_desktop/text_goal_panel.dart';
@@ -37,7 +39,49 @@ class TestGateway extends ChatGateway {
   }
 }
 
+class ReceiptJournal extends GoalJournal {
+  ReceiptJournal() : super('test');
+  bool received = false;
+  int reads = 0;
+  @override
+  Future<GoalCheckpoint> load(String id) async {
+    reads++;
+    return GoalCheckpoint(
+      id: id,
+      revision: received ? 'late' : 'original',
+      objective: 'write',
+      proposal: 'draft\nreview',
+      criterion: 'OK',
+      steps: const ['draft', 'review'],
+      outputs: ['first', if (received) 'OK'],
+      pending: received ? null : 'original-request',
+      modelId: 'one',
+      accepted: false,
+    );
+  }
+}
+
 void main() {
+  test('an unresolved step reads its own receipt without allocating a second request', () async {
+    final journal = ReceiptJournal();
+    final api = TestGateway();
+    final goal = TextGoal(api, journal: journal);
+    addTearDown(goal.dispose);
+    await goal.reopen('goal');
+    expect(goal.uncertain, isTrue);
+    await goal.run();
+    expect(journal.reads, 2);
+    expect(goal.outputs, ['first']);
+    expect(goal.savedRevision, 'original');
+    journal.received = true;
+    await goal.checkOriginal();
+    expect(journal.reads, 3);
+    expect(api.sequence, 0);
+    expect(api.calls, isEmpty);
+    expect(goal.phase, GoalPhase.check);
+    expect(goal.outputs, ['first', 'OK']);
+    expect(goal.verified, isTrue);
+  });
   test('plan is inert and a failed keyword check cannot be accepted', () async {
     final api = TestGateway();
     final g = TextGoal(api);

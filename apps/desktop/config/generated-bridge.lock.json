@@ -85,7 +85,7 @@
     "crates/desktop-bridge/src/host/gateway/loopback.rs": "e54ad007aa112d32ce241466c8681b559d8c611c5901a068c32327e963d0cf22",
     "crates/desktop-bridge/src/host/gateway.rs": "da67983f01c2a614fbd9cfbd982f85fb86d9c64467d2b3ed7519893dc4fee6e2",
     "crates/desktop-bridge/src/host/goals/planning.rs": "130bdf882d209ae61dd07af053dcb529f1ee769d03c747a46587ba7a54dcfbfb",
-    "crates/desktop-bridge/src/host/goals.rs": "269c255d872b3a61dc78d680b3897991c0aa61d1ab75b373432804dd26d389e5",
+    "crates/desktop-bridge/src/host/goals.rs": "404b1121488844657172fedac39d4ed8cd6ef5b91b864d44d7fb43c00cd4380e",
     "crates/desktop-bridge/src/host/kernel.rs": "510c9f6143af3ed9848967317ab05f51a0a65d48dde72ecf1037b22742d85abf",
     "crates/desktop-bridge/src/host/knowledge.rs": "bb1962833ecdc85f998ab28dde28b95833c6cf665a5d54950700a7113c2a65b2",
     "crates/desktop-bridge/src/host/llama_memory.rs": "94a77201edf15608a0e9bf56700013168d38a4ced1fb9a90298bf6a911ab6c59",

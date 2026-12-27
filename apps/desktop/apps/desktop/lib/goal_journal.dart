@@ -29,15 +29,14 @@ class GoalJournal {
   Future<api.GoalCheckpoint> invoke(
     api.GoalCheckpoint g,
     String request,
-    String model, {
-    required bool retry,
-  }) => api.runTextGoalStep(
+    String model,
+  ) => api.runTextGoalStep(
     handle: handle,
     id: g.id,
     revision: g.revision,
     requestId: request,
     modelId: model,
-    retryUncertain: retry,
+    retryUncertain: false,
   );
   Future<api.GoalCheckpoint> accept(api.GoalCheckpoint g) =>
       api.acceptTextGoal(handle: handle, id: g.id, revision: g.revision);

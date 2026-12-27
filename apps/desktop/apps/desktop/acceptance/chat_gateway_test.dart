@@ -409,10 +409,16 @@ void main() {
         expect(partial.outputs, hasLength(1));
         expect(partial.pending, isNull);
         // Cancel a prepared ticket before inference. Its unconfirmed intent must survive.
+        final extra = await journal.create('Separate unconfirmed goal', '');
+        final unconfirmed = await journal.edit(
+          extra,
+          'Write a note',
+          approved: ['Write a note'],
+        );
         final ticket = await gateway.prepareLocal();
         await gateway.cancelLocal(ticket);
         await expectLater(
-          journal.invoke(partial, ticket, partial.modelId!, retry: false),
+          journal.invoke(unconfirmed, ticket, partial.modelId!),
           throwsA(
             isA<host.BridgeError>().having(
               (e) => e.code,
@@ -421,33 +427,53 @@ void main() {
             ),
           ),
         );
-        final pending = await journal.load(partial.id);
+        final pending = await journal.load(unconfirmed.id);
         expect(pending.pending, ticket);
-        expect(pending.outputs, partial.outputs);
+        expect(pending.outputs, isEmpty);
         File('$root/expected.json').writeAsStringSync(
-          jsonEncode([pending.id, pending.revision, partial.outputs.single]),
+          jsonEncode([
+            partial.id,
+            partial.revision,
+            partial.outputs.single,
+            pending.id,
+            pending.revision,
+            ticket,
+          ]),
         );
-        debugPrint('GOAL_SAVED completed=1 unconfirmed=2');
+        debugPrint('GOAL_SAVED completed=1 separate_unconfirmed=1');
       });
     } else if (stage == 'resume') {
       test(
-        'reopen without dispatch then explicitly retry only step two',
+        'reopen without dispatch and continue only a confirmed prefix',
         () async {
           final journal = GoalJournal(session.handle);
           final expected = jsonDecode(
             File('$root/expected.json').readAsStringSync(),
           );
-          final summary = (await journal.list()).single;
-          expect(summary.id, expected[0]);
-          expect(summary.uncertain, isTrue);
+          final records = await journal.list();
+          final blocked = records.singleWhere((item) => item.id == expected[3]);
+          expect(blocked.uncertain, isTrue);
+          final unresolved = TextGoal(gateway, journal: journal);
+          addTearDown(unresolved.dispose);
+          await unresolved.reopen(blocked.id);
+          await unresolved.run();
+          await unresolved.checkOriginal();
+          expect(unresolved.phase, GoalPhase.paused);
+          final unchanged = await journal.load(blocked.id);
+          expect(unchanged.revision, expected[4]);
+          expect(unchanged.pending, expected[5]);
+          expect(unchanged.outputs, isEmpty);
+          await journal.delete(blocked);
+
+          final summary = records.singleWhere((item) => item.id == expected[0]);
+          expect(summary.uncertain, isFalse);
           final goal = TextGoal(gateway, journal: journal);
           addTearDown(goal.dispose);
           await goal.reopen(summary.id);
           expect(goal.phase, GoalPhase.paused);
           expect(goal.outputs, [expected[2]]);
-          await goal.run();
           expect((await journal.load(summary.id)).revision, expected[1]);
-          await goal.retryUncertain();
+          await goal.run();
           expect(goal.phase, GoalPhase.check);
           expect(goal.outputs, hasLength(2));
           expect(goal.outputs.first, expected[2]);
@@ -460,7 +486,7 @@ void main() {
             throwsA(isA<host.BridgeError>()),
           );
           debugPrint(
-            'GOAL_RESUMED originalPreserved=true explicitRetry=true verified=true',
+            'GOAL_RESUMED originalPreserved=true replay=false verified=true',
           );
         },
       );

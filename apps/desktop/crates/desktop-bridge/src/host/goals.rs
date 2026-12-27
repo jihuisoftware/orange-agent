@@ -227,7 +227,7 @@ pub(crate) async fn edit(
 ) -> Result<Goal> {
     local(handle, move |conn| {
         change(conn, &id, &revision, |g| {
-            if !g.steps.is_empty() || planning::waiting(g) {
+            if !g.steps.is_empty() || g.pending.is_some() || planning::waiting(g) {
                 return Err(conflict());
             }
             if let Some(items) = steps {
@@ -237,7 +237,6 @@ pub(crate) async fn edit(
                 g.steps = items;
             }
             g.proposal = proposal;
-            g.pending = None;
             Ok(())
         })
     })
@@ -254,8 +253,10 @@ fn begin(g: &mut Goal, request: &str, model: String, retry: bool) -> Result<()> 
     if g.model_id.as_ref().is_some_and(|m| m != &model) {
         return Err(failure("CHAT_MODEL_CHANGED"));
     }
-    if g.pending.is_some() != retry
-        || g.pending.as_deref() == Some(request)
+    // Once recorded, only a receipt for that request can advance this goal.
+    // Even an explicit retry flag must not replace an unresolved reservation.
+    if retry
+        || g.pending.is_some()
         || (!g.steps.is_empty() && g.outputs.len() == g.steps.len())
         || (g.steps.is_empty() && !g.proposal.is_empty())
     {
@@ -490,32 +491,33 @@ mod tests {
             ))
             .is_err()
         );
-        let req = key();
-        let replacement = change(&mut conn, &id, &prior.revision, |g| {
-            begin(g, &req, model(), true)
-        })
-        .expect("explicit retry");
-        let old = prior.pending.expect("old");
+        let req = prior.pending.clone().expect("original reservation");
+        let other = key();
+        for attempt in [&req, &other] {
+            assert!(
+                change(&mut conn, &id, &prior.revision, |g| {
+                    begin(g, attempt, model(), true)
+                })
+                .is_err()
+            );
+        }
         assert!(
-            change(&mut conn, &id, &prior.revision, |g| finish(
-                g,
-                &old,
-                "late".into()
-            ))
+            change(&mut conn, &id, &prior.revision, |g| {
+                finish(g, &other, "wrong receipt".into())
+            })
             .is_err()
         );
-        assert!(
-            change(&mut conn, &id, &replacement.revision, |g| finish(
-                g,
-                &old,
-                "late".into()
-            ))
-            .is_err()
-        );
-        let complete = change(&mut conn, &id, &replacement.revision, |g| {
+        let unchanged = read(&conn, &id).expect("still reserved");
+        assert_eq!(unchanged.revision, prior.revision);
+        assert_eq!(unchanged.pending, prior.pending);
+        assert_eq!(unchanged.outputs, prior.outputs);
+        let complete = change(&mut conn, &id, &prior.revision, |g| {
             finish(g, &req, "OK".into())
         })
-        .expect("confirmed");
+        .expect("late receipt for the original request");
+        for rev in [&prior.revision, &complete.revision] {
+            assert!(change(&mut conn, &id, rev, |g| finish(g, &req, "duplicate".into())).is_err());
+        }
         assert_eq!(complete.outputs, ["first output", "OK"]);
         assert!(
             change(&mut conn, &id, &complete.revision, |g| begin(

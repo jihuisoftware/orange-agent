@@ -112,7 +112,9 @@ class TextGoal extends ChangeNotifier {
   }
 
   Future<void> savePlan(String text) async {
-    if (phase != GoalPhase.review || _record == null || syncing) return;
+    if (phase != GoalPhase.review || _record == null || syncing || uncertain) {
+      return;
+    }
     final n = ++_generation;
     syncing = true;
     notifyListeners();
@@ -127,7 +129,7 @@ class TextGoal extends ChangeNotifier {
     }
   }
 
-  Future<void> _savedCall(int n, {required bool retry}) async {
+  Future<void> _savedCall(int n) async {
     final m = await gateway.localModel();
     if (!_current(n)) return;
     if (_model != null && _model != m.modelId) {
@@ -142,7 +144,7 @@ class TextGoal extends ChangeNotifier {
       return;
     }
     _request = id;
-    final work = journal!.invoke(_record!, id, m.modelId, retry: retry);
+    final work = journal!.invoke(_record!, id, m.modelId);
     _writing = work;
     try {
       final next = await work;
@@ -157,11 +159,11 @@ class TextGoal extends ChangeNotifier {
     }
   }
 
-  Future<void> _savedRun(String? edited, bool retry) async {
+  Future<void> _savedRun(String? edited) async {
     if (waitingForPlan) return;
     if (phase != GoalPhase.review && phase != GoalPhase.paused) return;
-    if (phase == GoalPhase.paused && uncertain != retry) {
-      _update(GoalPhase.paused, '上一次结果未确认，需要明确选择重新执行。');
+    if (uncertain) {
+      await checkOriginal();
       return;
     }
     final n = ++_generation;
@@ -176,11 +178,9 @@ class TextGoal extends ChangeNotifier {
         syncing = false;
       }
       _update(GoalPhase.running);
-      var explicitRetry = retry;
       while (_current(n) && _outputs.length < steps.length) {
-        await _savedCall(n, retry: explicitRetry);
+        await _savedCall(n);
         if (!_current(n)) return;
-        explicitRetry = false;
         if (_outputs.length == steps.length) {
           _update(GoalPhase.check);
           return;
@@ -194,10 +194,10 @@ class TextGoal extends ChangeNotifier {
     }
   }
 
-  Future<void> retryUncertain() async {
-    if (!syncing && phase == GoalPhase.paused && uncertain) {
-      await _savedRun(null, true);
-    }
+  Future<void> checkOriginal() async {
+    final id = savedId;
+    if (id == null || busy || syncing || !uncertain || waitingForPlan) return;
+    await _reload(id, ++_generation, note: '已核对原任务的本机记录，未重新提交。');
   }
 
   Future<void> _afterPause(
@@ -321,7 +321,7 @@ class TextGoal extends ChangeNotifier {
           return;
         }
         _update(GoalPhase.planning);
-        await _savedCall(n, retry: false);
+        await _savedCall(n);
         if (_current(n)) _update(GoalPhase.review);
       } catch (e) {
         await _failed(e, n);
@@ -353,7 +353,7 @@ class TextGoal extends ChangeNotifier {
   Future<void> run([String? edited]) async {
     if (syncing) return;
     if (_record != null) {
-      await _savedRun(edited, false);
+      await _savedRun(edited);
       return;
     }
     if (phase == GoalPhase.review) {

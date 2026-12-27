@@ -628,15 +628,30 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
                   onPressed: () => planWithDevice(),
                   child: const Text('查看原规划任务'),
                 ),
-              ] else if (!goal.syncing && goal.uncertain)
+              ] else if (!goal.syncing && goal.uncertain) ...[
                 Text(
                   goal.steps.isEmpty
-                      ? '上次生成计划的结果未确认。请自行填写计划后再批准，不会自动重试。'
-                      : '第 ${outputs.length + 1} 步结果未确认。重试可能再次执行该步，之前的步骤会保留。',
+                      ? '原计划生成结果未确认。只能查询本机记录，不会重新请求。'
+                      : '第 ${outputs.length + 1} 步结果未确认。保留已完成步骤，不会重新执行。',
                 ),
+                OutlinedButton(
+                  key: const ValueKey('goal-check-original'),
+                  onPressed: () async {
+                    final id = goal.savedId;
+                    await goal.checkOriginal();
+                    if (mounted &&
+                        goal.savedId == id &&
+                        goal.phase == GoalPhase.review &&
+                        !goal.uncertain) {
+                      plan.text = goal.proposal;
+                    }
+                  },
+                  child: const Text('核对原任务进度'),
+                ),
+              ],
               if (!goal.syncing &&
                   phase == GoalPhase.review &&
-                  !goal.waitingForPlan) ...[
+                  !goal.uncertain) ...[
                 if (goal.planningSource?.planning case final receipt?)
                   Text(switch (receipt.state) {
                     'completed' => '自有 9B 提供了计划草稿。请逐行核对和修改，后续执行需要单独批准。',
@@ -718,16 +733,10 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
                   child: Text(phase == GoalPhase.planning ? '停止生成计划' : '暂停执行'),
                 ),
               ],
-              if (!goal.syncing && phase == GoalPhase.paused)
+              if (!goal.syncing && phase == GoalPhase.paused && !goal.uncertain)
                 FilledButton(
-                  onPressed: goal.uncertain
-                      ? goal.retryUncertain
-                      : () => goal.run(),
-                  child: Text(
-                    goal.uncertain
-                        ? '确认重试第 ${outputs.length + 1} 步并继续'
-                        : '从第 ${outputs.length + 1} 步继续',
-                  ),
+                  onPressed: () => goal.run(),
+                  child: Text('从第 ${outputs.length + 1} 步继续'),
                 ),
               if (!goal.syncing && phase == GoalPhase.check) ...[
                 Text(
