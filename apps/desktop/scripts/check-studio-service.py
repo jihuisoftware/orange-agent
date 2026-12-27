@@ -1,0 +1,135 @@
+"""One isolated 9B handoff. Do not submit again when an outcome is unclear."""
+import argparse
+import hashlib
+import json
+import os
+import re
+import runpy
+import shlex
+import subprocess as sp
+import tempfile
+import time
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from daemon_recovery import local_service
+from environment import APP, ROOT, tool_environment
+
+
+def sha(path):
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def ui(root, env, tools, phase):
+    if phase in ('submit', 'reopen'):
+        cmd = [tools['flutter'], '--no-version-check', '--suppress-analytics',
+               'test', '--no-pub', '--reporter', 'expanded', 'acceptance/linked_service_test.dart']
+        expected = f'LINKED_SERVICE {phase} verified'
+    else:
+        cmd = [tools['dart'], '--packages=.dart_tool/package_config.json',
+               'acceptance/daemon_recovery.dart', phase]
+        expected = {'probe':'DAEMON profile=fresh', 'pair':'DAEMON paired=temporary',
+                    'cleanup':'DAEMON done=1 cross_project_hits=0 stale_citation=denied revoked=true'}[phase]
+    finished = sp.run(cmd, env=dict(env, ORANGE_LINK_CASE=phase), cwd=APP, timeout=125,
+                      text=True, capture_output=True)
+    if finished.returncode or expected not in finished.stdout:
+        for line in (finished.stdout+'\n'+finished.stderr).splitlines():
+            # No raw service replies, pairing secrets, paths or generated text.
+            for marker in re.findall(r'LINK_WAIT [a-zA-Z_ ]{1,48}|linked_service_test\.dart:\d+|Daemon check failed at [a-zA-Z_ ]+',line):
+                print(marker, flush=True)
+        raise RuntimeError('Failed '+phase)
+    print(expected, flush=True)
+
+
+def check(root, env, tools, inputs, claim):
+    binary = ROOT/'target/debug/orange-agentd'
+    service = root/'client'
+    ui(root,env,tools,'pair')
+    with local_service(binary, service) as (instance, call):
+        call('suspend')
+        assert call('status')['suspended'] and not call('status')['jobs']
+        with claim.open('x') as stream:
+            json.dump(inputs,stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        ui(root,env,tools,'submit')
+        # The desktop has exited. No inference was allowed while it was open.
+        row, = call('status')['jobs']
+        assert row['phase']=='queued' and row['model']==inputs['model'] and row['device']
+        assert row['limit']==256 and not row['codex']
+        job=row['id']
+        (root/'job').write_text(job)
+        call('control',job=job,action='prioritize')
+        call('resume')
+        deadline=time.monotonic()+95
+        while True:
+            row,=call('status')['jobs']
+            assert row['id']==job
+            if row['phase']=='done':
+                break
+            if row['phase'] not in ('queued','running') or time.monotonic()>deadline:
+                raise RuntimeError('Task unconfirmed. Inspect the original receipt, never resubmit.')
+            time.sleep(0.5)
+        print('DAEMON completed_without_desktop=1 output_limit=256',flush=True)
+    with local_service(binary, service) as (fresh, call):
+        assert instance!=fresh
+        ui(root,env,tools,'reopen')
+        row,=call('status')['jobs']
+        assert row['id']==job and row['phase']=='done'
+    ui(root,env,tools,'cleanup')
+
+
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--host',required=True)
+    for arg in ('socket','node','claim'):
+        parser.add_argument('--'+arg,required=True,type=Path)
+    parser.add_argument('--node-sha256',required=True)
+    args=parser.parse_args()
+    if not __debug__ or args.claim.exists() or args.claim.is_symlink():
+        raise SystemExit('This trial requires assertions and a fresh claim. Do not replay a marked trial.')
+    os.umask(0o077)
+    assert re.fullmatch('[a-z0-9_-]+@[A-Za-z0-9.-]+',args.host)
+    assert args.socket.is_socket() and args.socket.stat().st_uid==os.getuid()
+    env,tools=tool_environment()
+    lab=runpy.run_path(str(ROOT/'scripts/check-ubuntu-relay.py'))
+    remote=runpy.run_path(str(ROOT/'scripts/check-ubuntu-queue.py'))['REMOTE']
+    bridge=ROOT/'target/debug/liborange_desktop_bridge.dylib'
+    node=args.node.read_bytes()
+    assert node.startswith(b'\x7fELF') and hashlib.sha256(node).hexdigest()==args.node_sha256
+    inputs=dict(node=args.node_sha256,model=lab['NINE'],daemon=sha(ROOT/'target/debug/orange-agentd'),
+                bridge=sha(bridge),driver=sha(APP/'acceptance/linked_service_test.dart'),calls=1)
+    ssh=['ssh','-F','/dev/null','-S',str(args.socket),'-T','-oBatchMode=yes','-oProxyCommand=false',
+         '-oStrictHostKeyChecking=yes','-oForwardAgent=no']
+    sp.run([*ssh,'-O','check',args.host],check=True,timeout=8)
+    command=shlex.join(['python3','-IBu','-c',remote,str(len(node)),inputs['node'],inputs['model'],'1'])
+    with tempfile.TemporaryDirectory(prefix='oa-goal-',dir='/private/tmp') as temp:
+        root=Path(temp)
+        env.update(ORANGE_OWNED_FIXTURE=temp,ORANGE_OWNED_BRIDGE=str(bridge))
+        ui(root,env,tools,'probe')
+        with sp.Popen([*ssh,args.host,command],stdin=sp.PIPE,stdout=sp.PIPE) as p:
+            try:
+                assert lab['receive'](p,40).strip()==b'ready'
+                p.stdin.write(node)
+                p.stdin.flush()
+                offer=json.loads(lab['receive'](p,85))
+                url=urlsplit(offer['endpoint'])
+                assert url.scheme=='https' and url.hostname=='127.0.0.1' and 1024<=url.port<65536
+                assert offer['model_sha256']==inputs['model']
+                (root/'pair.json').write_text(json.dumps(offer))
+                with lab['tunnel'](ssh,args.host,'-L',url.port,url.port):
+                    check(root,env,tools,inputs,args.claim)
+                p.stdin.write(b'finish\n')
+                p.stdin.flush()
+                final=lab['receive'](p,85).decode().strip()
+                assert final=='GPU_QUEUE 9B=true tasks=1 slot=idle grant=released peers=unchanged scratch=removed'
+                print(final,flush=True)
+            finally:
+                p.stdin.close()
+                result=p.wait(timeout=75)
+            assert result==0
+
+
+if __name__=='__main__':
+    main()

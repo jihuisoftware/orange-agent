@@ -145,6 +145,22 @@ struct Target {
     peer: Option<OwnedDevice>,
     network_review: Option<String>,
     available: bool,
+    context: u32,
+    directory: Value,
+}
+impl Target {
+    fn check_limit(&self, text: &str, limit: u32) -> Result<()> {
+        if text
+            .trim()
+            .len()
+            .saturating_add(limit as usize)
+            .saturating_add(64)
+            > self.context as usize
+        {
+            return Err("CHAT_LIMIT".into());
+        }
+        Ok(())
+    }
 }
 impl State {
     fn model_info(&self) -> Value {
@@ -251,9 +267,22 @@ impl State {
                     format!("本机 · {}", opt.model_sha256),
                 )
             };
+            // Project the same public identity and capacity as the workbench.
+            // No credentials, authorization tickets or request text.
+            let directory = json!({
+                "model_sha256":opt.model_sha256,"context_tokens":opt.context_tokens,
+                "availability":opt.availability,"latency_ms":opt.latency_ms,"free_mib":opt.free_mib,
+                "recommended":opt.recommended,"path_label":opt.path_label,"network_review":opt.network_review,
+                "device":opt.device.as_ref().map(|d|json!({
+                    "peer":d.peer,"device":d.device,"endpoint":d.endpoint,"state":d.state,
+                    "backend":d.backend,"model_sha256":d.model_sha256
+                }))
+            });
             targets.push(Target {
                 key,
                 name,
+                context: opt.context_tokens,
+                directory,
                 local: opt.local_model_id,
                 peer: opt.device,
                 network_review: opt.network_review,
@@ -427,7 +456,7 @@ impl State {
                 let frame = host::watch_host_activity(h, after.to_string(), ms)
                     .await
                     .map_err(code)?;
-                let rows=self.jobs().await?.into_iter().map(|j|json!({"id":j.id,"priority":j.priority,"phase":j.phase,"model":j.model,"device":j.device,"codex":j.codex,"issue":j.issue})).collect::<Vec<_>>();
+                let rows=self.jobs().await?.into_iter().map(|j|json!({"id":j.id,"priority":j.priority,"phase":j.phase,"model":j.model,"device":j.device,"codex":j.codex,"issue":j.issue,"limit":j.output_limit})).collect::<Vec<_>>();
                 Ok(
                     json!({"sequence":frame.sequence,"reset":frame.reset,"suspended":frame.suspended,
                     "active":frame.active_jobs,"jobs":rows,"local":self.model_info(),"owned":self.owned,"delegation":self.delegation}),
@@ -458,7 +487,7 @@ impl State {
                     .targets(include_owned)
                     .await?
                     .into_iter()
-                    .map(|r| json!({"target":r.key,"name":r.name,"available":r.available}))
+                    .map(|r| json!({"target":r.key,"name":r.name,"available":r.available,"directory":r.directory}))
                     .collect::<Vec<_>>();
                 Ok(json!(targets))
             }
@@ -477,6 +506,7 @@ impl State {
                 }
                 let _gate = self.admission.lock().await;
                 let route = self.target(&target).await?;
+                route.check_limit(&text, limit)?;
                 let mut pending = self.offers.lock().await;
                 pending.retain(|_, o| o.expires > Instant::now());
                 if pending.len() >= 12 {
@@ -521,6 +551,7 @@ impl State {
                     return Err(reject());
                 }
                 let route = self.target(&offer.target).await?;
+                route.check_limit(&offer.text, offer.limit)?;
                 if offer.expires <= Instant::now() {
                     return Err(reject());
                 }

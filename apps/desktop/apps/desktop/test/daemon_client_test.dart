@@ -47,7 +47,17 @@ class Service {
         ],
       },
       'models' => [
-        {'target': 'local-model', 'name': 'test', 'available': true},
+        {
+          'target': 'local-${"a" * 64}',
+          'name': 'test',
+          'available': true,
+          'directory': {
+            'model_sha256': 'a' * 64,
+            'context_tokens': 4096,
+            'availability': 'idle',
+            'recommended': true,
+          },
+        },
       ],
       'preview' => {
         ...command,

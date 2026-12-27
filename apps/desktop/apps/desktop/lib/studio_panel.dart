@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
@@ -20,6 +21,7 @@ import 'model_controller.dart';
 import 'agent_controller.dart';
 import 'studio_activity.dart';
 import 'studio_goal_strip.dart';
+import 'studio_service_strip.dart';
 import 'studio_lookup.dart';
 import 'text_goal_session.dart';
 import 'mission_driver.dart';
@@ -239,8 +241,75 @@ class StudioPanelState extends State<StudioPanel> {
     }
   }
 
+  int serviceRevision = 0;
+
+  StudioServiceSource? serviceSource(bool history) {
+    final project = c.project, head = c.room?.head;
+    if (!mounted ||
+        c.hidden ||
+        c.busy ||
+        dirty ||
+        project == null ||
+        head == null ||
+        project.locked ||
+        head.archived ||
+        head.unconfirmed ||
+        activeJob != null) {
+      return null;
+    }
+    final ordinals = history ? (choices.manual?.toList() ?? <int>[]) : <int>[];
+    if (history && ordinals.isEmpty) return null;
+    ordinals.sort();
+    return StudioServiceSource(
+      origin: GoalOrigin(
+        projectId: project.id,
+        projectRevision: project.revision,
+        sessionId: head.id,
+        sessionRevision: head.revision,
+      ),
+      ordinals: Uint32List.fromList(ordinals),
+    );
+  }
+
+  Future<void> openServiceTask(StudioServiceLink link) async {
+    if (!mounted || c.hidden || c.busy || _dispatching || _pickingFolder) {
+      return;
+    }
+    if (dirty && !await _saveEditor()) return;
+    final project = c.project, handle = c.handle;
+    bool current() =>
+        mounted &&
+        !c.hidden &&
+        !c.busy &&
+        c.handle == handle &&
+        project != null &&
+        !project.locked &&
+        c.project == project &&
+        c.room?.head.id == link.sessionId &&
+        c.room?.head.archived == false;
+    if (!mounted || !current()) return;
+    final issue = await openIndependentService(
+      context,
+      current: current,
+      studioHost: handle,
+      focus: link,
+    );
+    if (mounted) {
+      setState(() => serviceRevision++);
+      if (issue != null && current()) {
+        ScaffoldMessenger.maybeOf(context)
+            ?.showSnackBar(SnackBar(content: Text(issue)));
+      }
+    }
+  }
+
   Future<void> openQueue() async {
     if (!mounted || c.hidden || c.busy || _dispatching) return;
+    if (dirty &&
+        (!draft.value.composing.isValid || draft.value.composing.isCollapsed)) {
+      await _saveEditor();
+      if (!mounted || c.hidden || c.busy || _dispatching) return;
+    }
     unawaited(queue.refresh());
     final target = await showDialog<StudioJob>(
       context: context,
@@ -248,8 +317,10 @@ class StudioPanelState extends State<StudioPanel> {
         queue: queue,
         project: c.projectId,
         workbench: workbenchInput,
+        source: serviceSource,
       ),
     );
+    if (mounted) setState(() => serviceRevision++);
     if (target == null ||
         !mounted ||
         c.hidden ||
@@ -2351,6 +2422,31 @@ class StudioPanelState extends State<StudioPanel> {
             h != null &&
             !h.archived &&
             c.project != null &&
+            defaultTargetPlatform == TargetPlatform.macOS &&
+            PersonalNavigation.current(context) == PersonalSection.studio)
+          StudioServiceStrip(
+            key: ValueKey((
+              'service',
+              c.handle,
+              c.project!.revision,
+              h.id,
+              h.revision,
+              serviceRevision,
+            )),
+            host: c.handle,
+            project: c.project!,
+            sessionId: h.id,
+            open: c.busy || _dispatching || _pickingFolder
+                ? null
+                : openServiceTask,
+          ),
+        if (!activity &&
+            !c.hidden &&
+            !locked &&
+            !c.sending &&
+            h != null &&
+            !h.archived &&
+            c.project != null &&
             widget.goalSession != null &&
             PersonalNavigation.current(context) == PersonalSection.studio)
           StudioGoalStrip(
@@ -2990,6 +3086,7 @@ class StudioPanelState extends State<StudioPanel> {
           !modelNeed(text).localOnly;
       if (!current()) return;
       GoalSummary? linked;
+      StudioServiceLink? service;
       try {
         final goals = await listStudioTextGoals(
           handle: handle,
@@ -3000,6 +3097,15 @@ class StudioPanelState extends State<StudioPanel> {
         linked = goals
             .where((item) => item.origin?.sessionRevision == head.revision)
             .firstOrNull;
+        if (defaultTargetPlatform == TargetPlatform.macOS && current()) {
+          final tasks = await studioServiceJobs(
+            handle: handle,
+            projectId: project.id,
+            projectRevision: project.revision,
+            sessionId: head.id,
+          );
+          service = tasks.where((t) => t.sameInput).firstOrNull;
+        }
       } catch (_) {
         notify('无法核对会话版本或已有目标，请重新打开原会话。');
         return;
@@ -3014,6 +3120,7 @@ class StudioPanelState extends State<StudioPanel> {
         builder: (_) => TaskPreview(
           text: text,
           linked: linked != null,
+          serviceLinked: service != null,
           occupied: session.draft != null,
           canUseService: defaultTargetPlatform == TargetPlatform.macOS,
           canUseProject:
@@ -3114,12 +3221,19 @@ class StudioPanelState extends State<StudioPanel> {
           await extra('research', readingQuestion: source);
         case TaskDestinationChoice.service:
           setState(() => _dispatching = false);
+          if (service != null) {
+            await openServiceTask(service);
+            return;
+          }
           final issue = await openIndependentService(
             context,
             current: current,
             workbench: (history) => current() ? workbenchInput(history) : null,
             prepareDraft: true,
+            studioHost: handle,
+            source: serviceSource,
           );
+          if (mounted) setState(() => serviceRevision++);
           if (issue != null) notify(issue);
       }
     } finally {

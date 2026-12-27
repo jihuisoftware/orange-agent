@@ -8,6 +8,7 @@ pub(crate) mod lookup;
 pub(crate) mod queue;
 pub(crate) mod recovery;
 pub(crate) mod references;
+pub(crate) mod service;
 pub(crate) mod snapshots;
 pub(crate) mod source;
 use super::{BridgeError, Host, chat, failure, personal_jobs, runs, selected_workspace_grant};
@@ -41,6 +42,7 @@ fn name(value: &str) -> Result<&str> {
 pub(super) fn db(root: &Path) -> Result<Connection> {
     let conn = personal_jobs::open(root).map_err(storage)?;
     orange_agent_host::journal::install(&conn).map_err(storage)?;
+    service::install(&conn)?;
     Ok(conn)
 }
 async fn local<T: Send + 'static>(
@@ -555,6 +557,7 @@ fn reserve(
 ) -> Result<(String, Vec<String>)> {
     queue::check_request(c, id, request)?;
     let room = read(c, id)?;
+    service::ensure_free(c, &room, question)?;
     if room.head.revision != revision || room.head.archived || room.head.unconfirmed {
         return Err(changed());
     }

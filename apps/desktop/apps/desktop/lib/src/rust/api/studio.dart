@@ -11,7 +11,37 @@ import 'owned_node.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+
+Future<List<StudioServiceLink>> studioServiceJobs({
+  required String handle,
+  required String projectId,
+  required String projectRevision,
+  required String sessionId,
+}) => RustLib.instance.api.crateApiStudioStudioServiceJobs(
+  handle: handle,
+  projectId: projectId,
+  projectRevision: projectRevision,
+  sessionId: sessionId,
+);
+
+/// Explicit IPC to a user-selected, already running profile. This interface
+/// cannot grant management permissions or start a daemon.
+Future<String> studioServiceRequest({
+  required String handle,
+  required String profile,
+  String? instance,
+  required String commandJson,
+  StudioServiceSource? source,
+  String? focus,
+}) => RustLib.instance.api.crateApiStudioStudioServiceRequest(
+  handle: handle,
+  profile: profile,
+  instance: instance,
+  commandJson: commandJson,
+  source: source,
+  focus: focus,
+);
 
 Future<StudioSession> checkpointStudioEditor({
   required String handle,
@@ -1195,6 +1225,73 @@ class StudioSearch {
           files == other.files &&
           bytes == other.bytes &&
           incomplete == other.incomplete;
+}
+
+/// Local-only pointer to an independently authorized background submission.
+/// A short label is for display only. Control requires an authorized status.
+class StudioServiceLink {
+  final String tag;
+  final String scope;
+  final String sessionId;
+  final String phase;
+  final bool device;
+  final bool codex;
+  final int outputLimit;
+  final bool sameInput;
+
+  const StudioServiceLink({
+    required this.tag,
+    required this.scope,
+    required this.sessionId,
+    required this.phase,
+    required this.device,
+    required this.codex,
+    required this.outputLimit,
+    required this.sameInput,
+  });
+
+  @override
+  int get hashCode =>
+      tag.hashCode ^
+      scope.hashCode ^
+      sessionId.hashCode ^
+      phase.hashCode ^
+      device.hashCode ^
+      codex.hashCode ^
+      outputLimit.hashCode ^
+      sameInput.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StudioServiceLink &&
+          runtimeType == other.runtimeType &&
+          tag == other.tag &&
+          scope == other.scope &&
+          sessionId == other.sessionId &&
+          phase == other.phase &&
+          device == other.device &&
+          codex == other.codex &&
+          outputLimit == other.outputLimit &&
+          sameInput == other.sameInput;
+}
+
+class StudioServiceSource {
+  final GoalOrigin origin;
+  final Uint32List ordinals;
+
+  const StudioServiceSource({required this.origin, required this.ordinals});
+
+  @override
+  int get hashCode => origin.hashCode ^ ordinals.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StudioServiceSource &&
+          runtimeType == other.runtimeType &&
+          origin == other.origin &&
+          ordinals == other.ordinals;
 }
 
 class StudioSession {

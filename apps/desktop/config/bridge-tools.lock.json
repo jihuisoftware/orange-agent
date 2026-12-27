@@ -751,6 +751,8 @@
         "SessionRecovery",
         "RepairProgress",
         "StudioSession",
+        "StudioServiceLink",
+        "StudioServiceSource",
         "StudioTurn",
         "StudioTurnMatch",
         "StudioContext",
@@ -771,6 +773,8 @@
       ],
       "functions": [
         "studioJobs",
+        "studioServiceJobs",
+        "studioServiceRequest",
         "reviewQueueRenewal",
         "discardQueueRenewal",
         "approveQueueRenewal",

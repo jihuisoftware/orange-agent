@@ -9,7 +9,7 @@ import 'package:crypto/crypto.dart';
 class DaemonReceipts {
   DaemonReceipts(String applicationDirectory, String profile)
     : _root = Directory(applicationDirectory),
-      _scope = _hash(['daemon-profile-v1', profile]) {
+      _scope = scopeFor(profile) {
     if (!_root.isAbsolute || profile.isEmpty) {
       throw const FileSystemException('Invalid receipt directory');
     }
@@ -17,6 +17,8 @@ class DaemonReceipts {
 
   final Directory _root;
   final String _scope;
+  static String scopeFor(String profile) =>
+      _hash(['daemon-profile-v1', profile]);
   static String _hash(List<String> fields) =>
       sha256.convert(utf8.encode(jsonEncode(fields))).toString();
   static final _digest = RegExp(r'^[0-9a-f]{64}$');

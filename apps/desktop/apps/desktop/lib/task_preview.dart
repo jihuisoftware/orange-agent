@@ -80,10 +80,12 @@ class TaskPreview extends StatelessWidget {
     required this.occupied,
     required this.canUseProject,
     this.linked = false,
+    this.serviceLinked = false,
     this.canUseService = false,
   });
 
   final String text;
+  final bool serviceLinked;
   final bool occupied, canUseProject, canUseService, linked;
 
   @override
@@ -167,7 +169,7 @@ class TaskPreview extends StatelessWidget {
           OutlinedButton(
             key: const ValueKey('task-to-service'),
             onPressed: () => choose(TaskDestinationChoice.service),
-            child: const Text('带入独立后台（单轮）'),
+            child: Text(serviceLinked ? '核对原后台任务' : '带入独立后台（单轮）'),
           ),
         if (project)
           FilledButton(

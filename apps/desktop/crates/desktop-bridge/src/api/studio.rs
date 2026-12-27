@@ -66,6 +66,54 @@ pub struct StudioSession {
     pub preferences: Option<StudioPreferences>,
 }
 
+/// Local-only pointer to an independently authorized background submission.
+/// A short label is for display only. Control requires an authorized status.
+#[derive(Debug, Clone)]
+pub struct StudioServiceLink {
+    pub tag: String,
+    pub scope: String,
+    pub session_id: String,
+    pub phase: String,
+    pub device: bool,
+    pub codex: bool,
+    pub output_limit: u32,
+    pub same_input: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StudioServiceSource {
+    pub origin: super::goals::GoalOrigin,
+    pub ordinals: Vec<u32>,
+}
+
+pub async fn studio_service_jobs(
+    handle: String,
+    project_id: String,
+    project_revision: String,
+    session_id: String,
+) -> Result<Vec<StudioServiceLink>, BridgeError> {
+    studio::service::list(handle, project_id, project_revision, session_id).await
+}
+
+/// Explicit IPC to a user-selected, already running profile. This interface
+/// cannot grant management permissions or start a daemon.
+pub async fn studio_service_request(
+    handle: String,
+    profile: String,
+    instance: Option<String>,
+    command_json: String,
+    source: Option<StudioServiceSource>,
+    focus: Option<String>,
+) -> Result<String, BridgeError> {
+    #[cfg(unix)]
+    return studio::service::request(handle, profile, instance, command_json, source, focus).await;
+    #[cfg(not(unix))]
+    {
+        let _ = (handle, profile, instance, command_json, source, focus);
+        Err(crate::host::failure("IPC_UNAVAILABLE"))
+    }
+}
+
 /// Saved editor defaults. Contains no credential, consent, or selected text.
 #[derive(Debug, Clone)]
 pub struct StudioPreferences {

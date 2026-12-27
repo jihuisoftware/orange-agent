@@ -160,6 +160,8 @@ struct Host {
     extensions: extensions::Registry,
     repository: repository::Registry,
     owned_review: Option<owned_node::Pending>,
+    #[cfg(unix)]
+    service_offer: Option<studio::service::Offer>,
     queue_renewal: Option<studio::queue::renewal::Ticket>,
     owned_endpoint: Option<owned_node::network::IdleEndpoint>,
     device_pool: owned_node::pool::Registry,
@@ -300,6 +302,8 @@ impl HostRegistry {
             extensions: extensions::Registry::default(),
             repository: repository::Registry::default(),
             owned_review: None,
+            #[cfg(unix)]
+            service_offer: None,
             queue_renewal: None,
             owned_endpoint: None,
             device_pool: Default::default(),

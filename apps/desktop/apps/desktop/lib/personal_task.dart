@@ -69,6 +69,16 @@ class PersonalTask {
   static String goalLabel(String id) =>
       PersonalTask._(TaskSource.goal, id, TaskStage.draft).label;
 
+  static String serviceLabel(StudioServiceLink link) =>
+      'D-${link.tag.substring(0, 10)}';
+
+  static String serviceStatus(StudioServiceLink link) => switch (link.phase) {
+    'unconfirmed' => '提交待核对',
+    'review' => '待重新批准',
+    'unknown' => '结果待核对',
+    _ => TaskStage.dispatch(link.phase).label,
+  };
+
   static TaskStage executionStage(GoalExecution run) => switch (run.state) {
     'queued' => TaskStage.queued,
     'running' => TaskStage.running,

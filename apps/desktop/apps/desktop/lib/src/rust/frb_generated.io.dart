@@ -305,6 +305,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StudioReferencePlan dco_decode_box_autoadd_studio_reference_plan(dynamic raw);
 
   @protected
+  StudioServiceSource dco_decode_box_autoadd_studio_service_source(dynamic raw);
+
+  @protected
   StudioUsage dco_decode_box_autoadd_studio_usage(dynamic raw);
 
   @protected
@@ -817,6 +820,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<StudioProject> dco_decode_list_studio_project(dynamic raw);
 
   @protected
+  List<StudioServiceLink> dco_decode_list_studio_service_link(dynamic raw);
+
+  @protected
   List<StudioTurn> dco_decode_list_studio_turn(dynamic raw);
 
   @protected
@@ -1137,6 +1143,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StudioPreferences? dco_decode_opt_box_autoadd_studio_preferences(dynamic raw);
+
+  @protected
+  StudioServiceSource? dco_decode_opt_box_autoadd_studio_service_source(
+    dynamic raw,
+  );
 
   @protected
   StudioUsage? dco_decode_opt_box_autoadd_studio_usage(dynamic raw);
@@ -1467,6 +1478,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StudioSearch dco_decode_studio_search(dynamic raw);
+
+  @protected
+  StudioServiceLink dco_decode_studio_service_link(dynamic raw);
+
+  @protected
+  StudioServiceSource dco_decode_studio_service_source(dynamic raw);
 
   @protected
   StudioSession dco_decode_studio_session(dynamic raw);
@@ -1972,6 +1989,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StudioReferencePlan sse_decode_box_autoadd_studio_reference_plan(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  StudioServiceSource sse_decode_box_autoadd_studio_service_source(
     SseDeserializer deserializer,
   );
 
@@ -2632,6 +2654,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<StudioServiceLink> sse_decode_list_studio_service_link(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<StudioTurn> sse_decode_list_studio_turn(SseDeserializer deserializer);
 
   @protected
@@ -3034,6 +3061,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StudioPreferences? sse_decode_opt_box_autoadd_studio_preferences(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  StudioServiceSource? sse_decode_opt_box_autoadd_studio_service_source(
     SseDeserializer deserializer,
   );
 
@@ -3442,6 +3474,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StudioSearch sse_decode_studio_search(SseDeserializer deserializer);
+
+  @protected
+  StudioServiceLink sse_decode_studio_service_link(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  StudioServiceSource sse_decode_studio_service_source(
+    SseDeserializer deserializer,
+  );
 
   @protected
   StudioSession sse_decode_studio_session(SseDeserializer deserializer);
@@ -4079,6 +4121,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_studio_reference_plan(
     StudioReferencePlan self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_studio_service_source(
+    StudioServiceSource self,
     SseSerializer serializer,
   );
 
@@ -4962,6 +5010,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_studio_service_link(
+    List<StudioServiceLink> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_studio_turn(
     List<StudioTurn> self,
     SseSerializer serializer,
@@ -5480,6 +5534,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_studio_preferences(
     StudioPreferences? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_studio_service_source(
+    StudioServiceSource? self,
     SseSerializer serializer,
   );
 
@@ -6004,6 +6064,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_studio_search(StudioSearch self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_studio_service_link(
+    StudioServiceLink self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_studio_service_source(
+    StudioServiceSource self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_studio_session(StudioSession self, SseSerializer serializer);

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'daemon_client.dart';
+import 'daemon_receipts.dart';
 import 'application_data.dart';
 import 'personal_identity.dart' show PersonalExcerpt;
 import 'personal_task.dart';
@@ -220,6 +221,9 @@ Future<String?> openIndependentService(
   required bool Function() current,
   PersonalExcerpt? Function(bool includeSelection)? workbench,
   bool prepareDraft = false,
+  String? studioHost,
+  StudioServiceSource? Function(bool history)? source,
+  StudioServiceLink? focus,
 }) async {
   const platform = MethodChannel('orange_agent/platform');
   if (!current()) return null;
@@ -237,7 +241,11 @@ Future<String?> openIndependentService(
           profile.isEmpty) {
         throw const FormatException();
       }
-      if (!current()) {
+      if (focus != null &&
+          (studioHost == null ||
+              DaemonReceipts.scopeFor(profile) != focus.scope)) {
+        issue = '所选目录与原任务不符，请选择原独立后台的资料目录。';
+      } else if (!current()) {
         issue = '来源已变化，请回到原会话重新核对。';
       } else {
         final route = MaterialPageRoute<void>(
@@ -247,6 +255,9 @@ Future<String?> openIndependentService(
             standalone: false,
             workbench: workbench,
             prepareDraft: prepareDraft,
+            studioHost: studioHost,
+            source: source,
+            focus: focus,
           ),
         );
         await Navigator.push(context, route);
@@ -275,10 +286,12 @@ class StudioQueueDialog extends StatefulWidget {
     required this.queue,
     required this.project,
     this.workbench,
+    this.source,
   });
   final StudioQueue queue;
   final String project;
   final PersonalExcerpt? Function(bool includeSelection)? workbench;
+  final StudioServiceSource? Function(bool history)? source;
   @override
   State<StudioQueueDialog> createState() => _StudioQueueDialogState();
 }
@@ -297,6 +310,8 @@ class _StudioQueueDialogState extends State<StudioQueueDialog> {
       context,
       current: () => mounted && !widget.queue.concealed,
       workbench: widget.workbench,
+      studioHost: widget.source == null ? null : widget.queue.handle,
+      source: widget.source,
     );
     if (mounted) {
       setState(() {

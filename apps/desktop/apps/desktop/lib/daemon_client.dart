@@ -7,10 +7,13 @@ import 'package:flutter/services.dart';
 
 import 'studio_routing.dart';
 import 'daemon_receipts.dart';
+import 'daemon_models.dart';
 import 'personal_task.dart';
 import 'personal_identity.dart' show PersonalExcerpt;
 
 import 'src/rust/api/host.dart';
+import 'src/rust/api/studio.dart'
+    show StudioServiceSource, StudioServiceLink, studioServiceRequest;
 import 'owned_model.dart';
 
 typedef DaemonCall = Future<String> Function(
@@ -31,10 +34,16 @@ class DaemonClient extends StatefulWidget {
     this.standalone = true,
     this.workbench,
     this.prepareDraft = false,
+    this.studioHost,
+    this.source,
+    this.focus,
   });
   final bool standalone;
   // One explicit workbench handoff. Reconnection is always read-only.
   final bool prepareDraft;
+  final String? studioHost;
+  final StudioServiceSource? Function(bool history)? source;
+  final StudioServiceLink? focus;
   final PersonalExcerpt? Function(bool includeSelection)? workbench;
   final String profile;
   final Future<String> Function()? receiptDirectory;
@@ -51,6 +60,7 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
   Timer? reconnect, expiry;
   Timer? sourceTimer;
   PersonalExcerpt? imported;
+  StudioServiceSource? bound;
   int limit = 256;
   static const delays = [1, 2, 4, 8, 15, 30];
   int attempts = 0;
@@ -94,11 +104,17 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
     });
   }
 
-  List<Map> jobs = [], models = [];
+  List<Map> jobs = [];
+  List<DaemonModel> models = [];
+  RoutePreference preference = RoutePreference.task;
+  ModelNeed get need => DaemonModel.need(draft.text, limit);
+  DaemonModel? get selected =>
+      models.where((m) => m.target == target).firstOrNull;
   bool current(int n) => mounted && n == epoch;
 
   void forgetSource() {
     sourceTimer?.cancel();
+    bound = null;
     if (imported == null) return;
     imported = null;
     draft.clear();
@@ -132,6 +148,11 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
       return;
     }
     final source = widget.workbench?.call(history);
+    final origin = widget.source?.call(history);
+    if (widget.studioHost != null && origin == null) {
+      setState(() => notice = '请先在工作台保存草稿并核对来源。');
+      return;
+    }
     if (source == null ||
         source.text.trim().isEmpty ||
         (history ? source.count < 1 : source.count != 0)) {
@@ -159,6 +180,7 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
         return;
       }
       imported = source;
+      bound = origin;
       draft.text = source.text;
       sourceTimer = Timer.periodic(const Duration(seconds: 2), (_) {
         if (!mounted || busy || imported == null || source.current()) return;
@@ -190,6 +212,8 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
   void didUpdateWidget(covariant DaemonClient oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.profile != oldWidget.profile ||
+        widget.focus != oldWidget.focus ||
+        widget.studioHost != oldWidget.studioHost ||
         widget.receiptDirectory != oldWidget.receiptDirectory) {
       ++epoch;
       reconnect?.cancel();
@@ -247,8 +271,29 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
 
   Future<Map> request(Map<String, Object?> command, int n) async {
     final id = instance;
+    final host = widget.studioHost;
+    final focus = widget.focus;
+    final isStatus = command['op'] == 'status' || command['op'] == 'changes';
+    final source = command['op'] == 'preview' || command['op'] == 'confirm'
+        ? bound
+        : null;
+    if (focus != null &&
+        (host == null ||
+            DaemonReceipts.scopeFor(widget.profile) != focus.scope)) {
+      throw StateError('Original service profile required');
+    }
+    final raw = jsonEncode(command);
     final data = jsonDecode(
-      await widget.call(widget.profile, id, jsonEncode(command)),
+      host != null && (isStatus || source != null || focus != null)
+          ? await studioServiceRequest(
+              handle: host,
+              profile: widget.profile,
+              instance: id,
+              commandJson: raw,
+              source: source,
+              focus: focus?.tag,
+            )
+          : await widget.call(widget.profile, id, raw),
     );
     if (!current(n) ||
         data is! Map ||
@@ -443,7 +488,7 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
           setState(() => snapshot(reply['value'] as Map));
         }
       }
-    } catch (_) {
+    } catch (error) {
       if (current(n)) {
         setState(() {
           ++epoch;
@@ -456,7 +501,15 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
           busy = false;
           target = null;
           checking = false;
-          if (attempts < delays.length) {
+          if (error is BridgeError &&
+              {
+                'STUDIO_LOCKED',
+                'STUDIO_SERVICE_DENIED',
+                'STUDIO_CHANGED',
+                'STALE_HOST_HANDLE',
+              }.contains(error.code)) {
+            notice = '无法核对原会话或后台权限，已停止连接。';
+          } else if (attempts < delays.length) {
             final seconds = delays[attempts++];
             notice = '连接中断，$seconds 秒后重连。不会重发任务。';
             final saved = epoch;
@@ -479,6 +532,11 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
         target?.startsWith('local-') != true &&
         ModelNeed.requiresLocal(draft.text)) {
       setState(() => notice = ModelNeed.privateNotice);
+      return;
+    }
+    if (cmd['op'] == 'preview' &&
+        (selected == null || selected!.restriction(need) != null)) {
+      setState(() => notice = '执行位置或输出上限已不可用，请重新选择。');
       return;
     }
     if ((pending != null || receiptFailure) &&
@@ -559,11 +617,17 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
           clearReview();
           notice = localState == 'ready' ? '本机模型已启动。' : '空闲模型已释放。';
         case 'models':
-          models = (v as List).cast<Map>();
+          models = [];
           target = null;
+          models = DaemonModel.directory(
+            v as List,
+            includeOwned: cmd['include_owned'] == true,
+          );
           if (models.isEmpty) notice = '后台未连接可用模型。';
         case 'preview':
           if (v['target'] != target ||
+              selected == null ||
+              selected!.name != v['name'] ||
               v['text'] != draft.text.trim() ||
               v['limit'] != limit ||
               v['codex'] != codex ||
@@ -623,10 +687,20 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
           answerJob = cmd['job'] as String;
           answer = v['answer'] as String;
       }
-    } catch (_) {
+    } catch (error) {
       if (current(n)) {
         clearReview();
-        if (cmd['op'] == 'confirm') {
+        if (error is BridgeError &&
+            {
+              'STUDIO_SERVICE_NOT_SENT',
+              'STUDIO_SERVICE_PENDING',
+            }.contains(error.code)) {
+          // Rust only emits these errors before writing to the daemon socket.
+          if (cmd['op'] == 'confirm') settle(clearDraft: false);
+          notice = error.code == 'STUDIO_SERVICE_PENDING'
+              ? '这份草稿已有独立后台任务，请在原会话核对。未重复提交。'
+              : '来源、授权或预览已变化，未提交。请返回工作台核对。';
+        } else if (cmd['op'] == 'confirm') {
           await reconcile(n);
         } else if (cmd['op'] == 'approve_renewal') {
           notice = '无法确认重新排队结果。请核对原编号，未重发。';
@@ -657,6 +731,71 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
     return label == '未识别的模型'
         ? name
         : '$label · ${name.substring(0, name.length - digest.length)}${digest.substring(0, 8)}';
+  }
+
+  Widget directory() {
+    final request = need;
+    final best = DaemonModel.suggest(models, request, preference);
+    final reason = selected?.restriction(request);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (models.length > 1 && review == null)
+          Wrap(
+            spacing: 6,
+            children: [
+              for (final p in RoutePreference.values)
+                ChoiceChip(
+                  selected: p == preference,
+                  label: Text(p.title),
+                  onSelected: busy
+                      ? null
+                      : (_) => setState(() => preference = p),
+                ),
+            ],
+          ),
+        if (best != null && best != selected && review == null)
+          ListTile(
+            key: const ValueKey('daemon-recommend'),
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.auto_awesome_outlined),
+            title: Text(
+              '推荐 · ${modelName(best.name)}',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+            subtitle: Text(
+              '${availabilityLabel(best.option)} · ${best.option.contextTokens} tokens · 不计费',
+            ),
+            enabled: !busy,
+            onTap: busy ? null : () => setState(() => target = best.target),
+          ),
+        DropdownButton<String>(
+          isExpanded: true,
+          value: target,
+          hint: const Text('选择执行位置'),
+          items: [
+            for (final m in models)
+              DropdownMenuItem(
+                value: m.target,
+                enabled: m.restriction(request) == null,
+                child: Text(
+                  [modelName(m.name), ?m.restriction(request)].join(' · '),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+          ],
+          onChanged: busy || review != null
+              ? null
+              : (v) => setState(() => target = v),
+        ),
+        if (reason != null) Text(reason),
+        if (selected case final m? when reason == null)
+          Text(
+            '${m.option.device == null ? "本机" : "自有设备"} · 不计费 · 上下文 ${m.option.contextTokens} tokens',
+          ),
+      ],
+    );
   }
 
   PersonalTask task(Map job) => PersonalTask.daemon(
@@ -707,7 +846,11 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
         leading: widget.standalone
             ? null
             : BackButton(onPressed: busy ? null : leave),
-        title: const Text('独立后台'),
+        title: Text(
+          widget.focus == null
+              ? '独立后台'
+              : '独立后台 · ${PersonalTask.serviceLabel(widget.focus!)}',
+        ),
         actions: [
           IconButton(
             tooltip: '重新连接',
@@ -738,7 +881,7 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
                       const Text('无法核对客户端资料目录，已暂停新提交。请检查后重新连接。'),
                     if (busy) const LinearProgressIndicator(),
                     if (instance != null) ...[
-                      if (pending != null && !busy) ...[
+                      if (widget.focus == null && pending != null && !busy) ...[
                         const Text('上次提交结果待核对，请先查看原任务。不会自动重发。'),
                         if (pending!.job case final id?)
                           SelectableText('原任务编号 $id')
@@ -767,81 +910,63 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
                           ],
                         ),
                       ],
-                      if (localState == 'unconfirmed')
+                      if (widget.focus == null && localState == 'unconfirmed')
                         const Text('模型状态待核对，请先检查服务。不会自动重启模型。'),
-                      Wrap(
-                        spacing: 8,
-                        children: [
-                          if (localState == 'idle')
+                      if (widget.focus == null)
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            if (localState == 'idle')
+                              TextButton(
+                                onPressed: busy
+                                    ? null
+                                    : () => act({'op': 'wake_model'}),
+                                child: const Text('启动本机模型'),
+                              )
+                            else if (const {
+                              'ready',
+                              'attached',
+                            }.contains(localState))
+                              TextButton(
+                                onPressed: busy || review != null
+                                    ? null
+                                    : () => act({
+                                        'op': 'models',
+                                        'include_owned': false,
+                                      }),
+                                child: const Text('本机模型'),
+                              ),
+                            if (localState == 'ready' && modelInstance != null)
+                              TextButton(
+                                onPressed: busy || review != null
+                                    ? null
+                                    : () => act({
+                                        'op': 'release_model',
+                                        'instance_id': modelInstance,
+                                      }),
+                                child: const Text('释放空闲模型'),
+                              ),
+                            if (owned)
+                              TextButton(
+                                onPressed: busy || review != null
+                                    ? null
+                                    : () => act({
+                                        'op': 'models',
+                                        'include_owned': true,
+                                      }),
+                                child: const Text('查看已配对设备'),
+                              ),
                             TextButton(
                               onPressed: busy
                                   ? null
-                                  : () => act({'op': 'wake_model'}),
-                              child: const Text('启动本机模型'),
-                            )
-                          else if (const {
-                            'ready',
-                            'attached',
-                          }.contains(localState))
-                            TextButton(
-                              onPressed: busy || review != null
-                                  ? null
                                   : () => act({
-                                      'op': 'models',
-                                      'include_owned': false,
+                                      'op': paused ? 'resume' : 'suspend',
                                     }),
-                              child: const Text('本机模型'),
+                              child: Text(paused ? '恢复调度' : '暂停领取新任务'),
                             ),
-                          if (localState == 'ready' && modelInstance != null)
-                            TextButton(
-                              onPressed: busy || review != null
-                                  ? null
-                                  : () => act({
-                                      'op': 'release_model',
-                                      'instance_id': modelInstance,
-                                    }),
-                              child: const Text('释放空闲模型'),
-                            ),
-                          if (owned)
-                            TextButton(
-                              onPressed: busy || review != null
-                                  ? null
-                                  : () => act({
-                                      'op': 'models',
-                                      'include_owned': true,
-                                    }),
-                              child: const Text('查看已配对设备'),
-                            ),
-                          TextButton(
-                            onPressed: busy
-                                ? null
-                                : () => act({
-                                    'op': paused ? 'resume' : 'suspend',
-                                  }),
-                            child: Text(paused ? '恢复调度' : '暂停领取新任务'),
-                          ),
-                        ],
-                      ),
-                      if (models.isNotEmpty)
-                        DropdownButton<String>(
-                          isExpanded: true,
-                          value: target,
-                          hint: const Text('选择执行位置'),
-                          items: [
-                            for (final m in models)
-                              DropdownMenuItem(
-                                value: m['target'] as String,
-                                enabled: m['available'] == true,
-                                child: Text(
-                                  '${modelName(m["name"] as String)}${m["available"] == true ? "" : " · 不可用"}',
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
                           ],
-                          onChanged: busy || review != null
-                              ? null
-                              : (v) => setState(() => target = v),
                         ),
+                      if (models.isNotEmpty) directory(),
                       if (target != null &&
                           review == null &&
                           pending == null &&
@@ -921,7 +1046,11 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
                                 : (v) => setState(() => codex = v),
                           ),
                         FilledButton(
-                          onPressed: busy || draft.text.trim().isEmpty
+                          onPressed:
+                              busy ||
+                                  draft.text.trim().isEmpty ||
+                                  selected == null ||
+                                  selected!.restriction(need) != null
                               ? null
                               : () => act({
                                   'op': 'preview',
@@ -949,7 +1078,9 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
                             '批准后客户端暂存任务编号的摘要，收到回执即清除。可在重开后核对，不保存正文或授权票据。',
                           ),
                         if (imported != null && !renewing)
-                          const Text('批准后独立后台将保存此副本。原工作台输入保留，不会在工作台重复执行。'),
+                          const Text(
+                            '批准后独立后台单独保存此副本。原会话仅记录任务摘要、进度和输出上限。删除会话不会取消后台任务或删除独立副本。',
+                          ),
                         Text(
                           (r['target'] as String).startsWith('peer-')
                               ? '批准后 15 分钟内，最多向这台自有设备发送一次上方文本。'
@@ -983,7 +1114,12 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
                       ],
                       const Divider(),
                       if (answer != null) SelectableText(answer!),
-                      if (jobs.isEmpty) const Text('暂无后台任务'),
+                      if (jobs.isEmpty)
+                        Text(
+                          widget.focus == null
+                              ? '暂无后台任务'
+                              : '尚未找到原任务，请稍后重新核对。不会重新提交。',
+                        ),
                       for (final j in jobs)
                         ListTile(
                           title: Text(
@@ -993,7 +1129,7 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                '${task(j).label} · ${j["codex"] == true ? "Codex" : "Orange"} · ${j["id"]}',
+                                '${task(j).label} · ${j["codex"] == true ? "Codex" : "Orange"}${j["limit"] is int ? " · 上限 ${j["limit"]} tokens" : ""} · ${j["id"]}',
                                 overflow: TextOverflow.ellipsis,
                               ),
                               if (expired(j)) ...[

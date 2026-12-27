@@ -219,6 +219,7 @@ fn enqueue_in(
     codex: bool,
     network_review: Option<String>,
 ) -> Result<String> {
+    service::ensure_free(c, room, &room.draft)?;
     let (lane, model, route) = match (device, model) {
         (Some(d), None) if d.state == "ready" => (
             d.device.clone(),
