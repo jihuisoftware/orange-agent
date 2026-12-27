@@ -18,7 +18,7 @@
 
 ## Mac 开发安装包
 
-在 Apple Silicon Mac 上准备已锁定的 Flutter、模型助手、编译依赖和通过 `./dev engine check codex` 的引擎。使用干净的已提交源码运行 `./dev package macos`。生成的私有开发映像与校验记录在 `.local/releases/`，不提交 Git。权重单独管理。见[安装与回退](apps/desktop/docs/mac-development.md)。
+在 Apple Silicon Mac 上准备已锁定的 Flutter、模型助手和编译依赖。按[引擎检查说明](engines/codex/README.md#开发)指定已授权的 Ubuntu 9B 测试机和 SSH 主连接。缺少参数时检查停止，不自动加载本机模型。使用干净的已提交源码运行 `./dev package macos`。生成的私有开发映像与校验记录在 `.local/releases/`，不提交 Git。权重单独管理。见[安装与回退](apps/desktop/docs/mac-development.md)。
 
 单个 DMG 包含桌面、可选的 Orange-Service 独立后台、Orange-Project、Orange-Tools 和配套的 Orange-Platform 服务端归档。生成前在当前干净提交上先用 `server/scripts/build-embedding-release.py --profile personal --commit <完整提交>` 独立构建并比对六个个人程序，再运行 `server/scripts/package-personal-service.py --native-source <完整提交> --vendor <锁定依赖目录>`。把最后一行 JSON 保存到本机私有回执文件，用 `./dev package macos --bind-platform <回执文件>` 验证并绑定服务端。提交复核后的 Worker 锁和桌面改动，最后运行 `./dev package macos`。请勿上传安装包、个人资料或支付配置。
 

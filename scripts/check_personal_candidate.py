@@ -35,7 +35,7 @@ def git(*args):
 
 
 def source():
-    areas = ['apps/desktop','core','network','services','server','engines','Cargo.lock','Cargo.toml',
+    areas = ['apps/desktop','core','network','services','server','engines','Cargo.lock','Cargo.toml','scripts/check_agent_adapter.py',
              'scripts/package_personal_mac.py','scripts/check_personal_candidate.py','scripts/personal_platform.py']
     require(not git('status','--porcelain','--',*areas),'Commit all candidate inputs before verification')
     return git('rev-parse','HEAD')
@@ -110,6 +110,8 @@ def verify_case(case, paths, claim, log):
     else:
         node=ROOT/'server/.local/g7-personal/node9/orange-personal-node'
         require(sha(node)==NODE,'Unverified 9B isolation fixture')
+        host=os.environ.get('ORANGE_ADAPTER_TEST_HOST','')
+        require(re.fullmatch(r'[a-z0-9_-]+@[A-Za-z0-9.-]+',host),'Configure the authorized Ubuntu 9B test host')
         socket=sp.check_output([ROOT/'server/.local/ubuntu-ssh','open'],cwd=ROOT,text=True,timeout=25).strip()
         if case=='repair':
             cmd+=['scripts/check-ubuntu-queue.py','--source-repair','--orange-bridge',paths['bridge'],
@@ -126,7 +128,7 @@ def verify_case(case, paths, claim, log):
                       'DAEMON digests=2 deleted=true revoked=true']
         count=1 if case=='repair' else 2
         expected.append(f'GPU_QUEUE 9B=true tasks={count} slot=idle grant=released peers=unchanged scratch=removed')
-        cmd+=['--host','jh@192.168.0.9','--socket',socket,'--node',node,'--node-sha256',NODE,'--claim',claim]
+        cmd+=['--host',host,'--socket',socket,'--node',node,'--node-sha256',NODE,'--claim',claim]
     env={k:v for k,v in os.environ.items() if not k.startswith(('ORANGE_', 'OA_', 'CODEX_'))}
     env.update(PUB_OFFLINE='true',CARGO_NET_OFFLINE='true',FLUTTER_SUPPRESS_ANALYTICS='true')
     with log.open('x') as out:
