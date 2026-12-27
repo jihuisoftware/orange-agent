@@ -30,8 +30,11 @@ class DaemonClient extends StatefulWidget {
     this.receiptDirectory,
     this.standalone = true,
     this.workbench,
+    this.prepareDraft = false,
   });
   final bool standalone;
+  // One explicit workbench handoff. Reconnection is always read-only.
+  final bool prepareDraft;
   final PersonalExcerpt? Function(bool includeSelection)? workbench;
   final String profile;
   final Future<String> Function()? receiptDirectory;
@@ -118,6 +121,7 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
   Future<void> importSource(bool history) async {
     if (!mounted ||
         busy ||
+        receiptFailure ||
         !visible ||
         instance == null ||
         review != null ||
@@ -179,7 +183,7 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
         return false;
       });
     }
-    unawaited(connect());
+    unawaited(connect(prepareDraft: widget.prepareDraft && !widget.standalone));
   }
 
   @override
@@ -379,7 +383,10 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> connect({bool automatic = false}) async {
+  Future<void> connect({
+    bool automatic = false,
+    bool prepareDraft = false,
+  }) async {
     if (!mounted || !visible) return;
     reconnect?.cancel();
     if (!automatic) attempts = 0;
@@ -419,7 +426,11 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
         notice = null;
         snapshot(reply['value'] as Map);
       });
-      if (pending != null) await reconcile(n);
+      if (pending != null) {
+        await reconcile(n);
+      } else if (prepareDraft && !receiptFailure && notice == null) {
+        await importSource(false);
+      }
       while (current(n)) {
         final seq = int.parse(reply['value']['sequence'] as String);
         reply = await request({
@@ -720,6 +731,8 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
                           : '已连接 · ${jobs.where((j) => j["phase"] == "running").length} 执行中 · ${jobs.where((j) => j["phase"] == "queued").length} 排队中',
                     ),
                     const Text('退出窗口后，已提交任务继续执行。'),
+                    if (imported != null && target == null)
+                      const Text('已带入工作台草稿。请选择执行位置，核对正文后再批准。'),
                     if (notice != null) Text(notice!),
                     if (receiptFailure)
                       const Text('无法核对客户端资料目录，已暂停新提交。请检查后重新连接。'),

@@ -213,6 +213,62 @@ class StudioQueue extends ChangeNotifier {
   }
 }
 
+/// The chooser grants access to one running profile until the route exits.
+/// Never store a bookmark or start a service on the user's behalf.
+Future<String?> openIndependentService(
+  BuildContext context, {
+  required bool Function() current,
+  PersonalExcerpt? Function(bool includeSelection)? workbench,
+  bool prepareDraft = false,
+}) async {
+  const platform = MethodChannel('orange_agent/platform');
+  if (!current()) return null;
+  String? token, issue;
+  try {
+    final selected = await platform.invokeMapMethod<String, String>(
+      'chooseAgentService',
+    );
+    token = selected?['selectionId'];
+    if (selected != null && context.mounted) {
+      final profile = selected['path'];
+      if (token == null ||
+          token.isEmpty ||
+          profile == null ||
+          profile.isEmpty) {
+        throw const FormatException();
+      }
+      if (!current()) {
+        issue = '来源已变化，请回到原会话重新核对。';
+      } else {
+        final route = MaterialPageRoute<void>(
+          builder: (_) => DaemonClient(
+            profile: profile,
+            receiptDirectory: applicationDataDirectory,
+            standalone: false,
+            workbench: workbench,
+            prepareDraft: prepareDraft,
+          ),
+        );
+        await Navigator.push(context, route);
+        await route.completed;
+      }
+    }
+  } catch (_) {
+    issue = '无法连接。请选择已启动的独立服务资料目录。';
+  } finally {
+    if (token != null) {
+      try {
+        await platform.invokeMethod<void>('releaseAgentService', {
+          'selectionId': token,
+        });
+      } catch (_) {
+        issue = '目录权限释放未确认，请退出桌面后重试。';
+      }
+    }
+  }
+  return issue;
+}
+
 class StudioQueueDialog extends StatefulWidget {
   const StudioQueueDialog({
     super.key,
@@ -231,48 +287,22 @@ class _StudioQueueDialogState extends State<StudioQueueDialog> {
   bool all = false;
   bool choosing = false;
   String? connectionIssue;
-  static const platform = MethodChannel('orange_agent/platform');
-
   Future<void> attachService() async {
     if (choosing || widget.queue.concealed) return;
     setState(() {
       choosing = true;
       connectionIssue = null;
     });
-    String? token;
-    try {
-      final selected = await platform.invokeMapMethod<String, String>(
-        'chooseAgentService',
-      );
-      token = selected?['selectionId'];
-      if (selected == null || !mounted || widget.queue.concealed) return;
-      final profile = selected['path'];
-      if (token == null || profile == null || profile.isEmpty) {
-        throw const FormatException();
-      }
-      final route = MaterialPageRoute<void>(
-        builder: (_) => DaemonClient(
-          profile: profile,
-          receiptDirectory: applicationDataDirectory,
-          standalone: false,
-          workbench: widget.workbench,
-        ),
-      );
-      await Navigator.push(context, route);
-      await route.completed;
-    } catch (_) {
-      if (mounted) setState(() => connectionIssue = '无法连接。请选择已启动的独立服务资料目录。');
-    } finally {
-      if (token != null) {
-        try {
-          await platform.invokeMethod<void>('releaseAgentService', {
-            'selectionId': token,
-          });
-        } catch (_) {
-          if (mounted) setState(() => connectionIssue = '目录权限释放未确认，请退出桌面后重试。');
-        }
-      }
-      if (mounted) setState(() => choosing = false);
+    final issue = await openIndependentService(
+      context,
+      current: () => mounted && !widget.queue.concealed,
+      workbench: widget.workbench,
+    );
+    if (mounted) {
+      setState(() {
+        choosing = false;
+        connectionIssue = issue;
+      });
     }
   }
 

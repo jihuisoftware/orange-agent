@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/services.dart';
 
 import 'chat_gateway.dart';
@@ -2918,6 +2919,7 @@ class StudioPanelState extends State<StudioPanel> {
         builder: (_) => TaskPreview(
           text: text,
           occupied: session.draft != null,
+          canUseService: defaultTargetPlatform == TargetPlatform.macOS,
           canUseProject:
               folder != null &&
               widget.onProjectDraft != null &&
@@ -2991,6 +2993,15 @@ class StudioPanelState extends State<StudioPanel> {
         case TaskDestinationChoice.reader:
           setState(() => _dispatching = false);
           await extra('research');
+        case TaskDestinationChoice.service:
+          setState(() => _dispatching = false);
+          final issue = await openIndependentService(
+            context,
+            current: current,
+            workbench: (history) => current() ? daemonInput(history) : null,
+            prepareDraft: true,
+          );
+          if (issue != null) notify(issue);
       }
     } finally {
       if (mounted && _dispatching) setState(() => _dispatching = false);

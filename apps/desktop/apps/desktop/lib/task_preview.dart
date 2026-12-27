@@ -71,7 +71,7 @@ enum TaskIntent {
   };
 }
 
-enum TaskDestinationChoice { text, existing, project, reader }
+enum TaskDestinationChoice { text, existing, project, reader, service }
 
 class TaskPreview extends StatelessWidget {
   const TaskPreview({
@@ -79,10 +79,11 @@ class TaskPreview extends StatelessWidget {
     required this.text,
     required this.occupied,
     required this.canUseProject,
+    this.canUseService = false,
   });
 
   final String text;
-  final bool occupied, canUseProject;
+  final bool occupied, canUseProject, canUseService;
 
   @override
   Widget build(BuildContext context) {
@@ -147,6 +148,12 @@ class TaskPreview extends StatelessWidget {
             key: const ValueKey('task-to-goal'),
             onPressed: () => choose(TaskDestinationChoice.text),
             child: const Text('带入文本目标'),
+          ),
+        if (canUseService)
+          OutlinedButton(
+            key: const ValueKey('task-to-service'),
+            onPressed: () => choose(TaskDestinationChoice.service),
+            child: const Text('带入独立后台（单轮）'),
           ),
         if (project)
           FilledButton(

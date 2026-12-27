@@ -141,6 +141,63 @@ void main() {
   }
 
   testWidgets(
+    'studio handoff reads the exact draft once and never submits or imports again on reconnect',
+    (t) async {
+      final service = Service();
+      var reads = 0;
+      var live = true;
+      await t.binding.setSurfaceSize(const Size(960, 960));
+      addTearDown(() => t.binding.setSurfaceSize(null));
+      await t.pumpWidget(
+        MaterialApp(
+          home: DaemonClient(
+            profile: 'preview-profile',
+            call: service.call,
+            standalone: false,
+            prepareDraft: true,
+            workbench: (history) {
+              expect(history, isFalse);
+              reads++;
+              return (
+                text: 'project note',
+                count: 0,
+                current: () => live,
+                verify: () async => live,
+              );
+            },
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(reads, 1);
+      expect(service.requests, ['status', 'changes']);
+      expect(find.textContaining('已带入工作台草稿'), findsOneWidget);
+      await t.tap(find.text('本机模型'));
+      await t.pumpAndSettle();
+      await t.tap(find.byType(DropdownButton<String>));
+      await t.pumpAndSettle();
+      await t.tap(find.text('test').hitTestable().last);
+      await t.pumpAndSettle();
+      expect(
+        t.widget<TextField>(find.byType(TextField)).controller!.text,
+        'project note',
+      );
+      live = false;
+      await t.tap(find.text('核对目标与正文'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('来源或权限已变化'), findsOneWidget);
+      expect(service.requests, isNot(contains('preview')));
+      live = true;
+      await t.tap(find.byTooltip('重新连接'));
+      await t.pumpAndSettle();
+      expect(reads, 1);
+      expect(service.requests, isNot(contains('confirm')));
+      expect(find.textContaining('已带入工作台草稿'), findsNothing);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
     'lost confirmation survives a closed client without retaining an approval or switching profiles',
     (t) async {
       final base = Directory.systemTemp.createTempSync('oa-receipt-');
