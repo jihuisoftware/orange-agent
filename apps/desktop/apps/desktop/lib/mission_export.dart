@@ -79,6 +79,20 @@ enum FinalExport {
     );
   }
 
+  /// The caller can only reload a committed answer for the selected job.
+  /// Check the same immutable text both before and after the native sheet.
+  static Future<FinalExport> saveServiceAnswer({
+    required String shown,
+    required String extension,
+    required bool Function() current,
+    required Future<String?> Function() reload,
+  }) => _saveText(
+    text: shown,
+    extension: extension,
+    current: current,
+    verified: () async => await reload() == shown,
+  );
+
   static Future<FinalExport> _saveText({
     required String? text,
     required String extension,

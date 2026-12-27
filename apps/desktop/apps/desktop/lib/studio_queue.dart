@@ -224,6 +224,7 @@ Future<String?> openIndependentService(
   String? studioHost,
   StudioServiceSource? Function(bool history)? source,
   StudioServiceLink? focus,
+  bool Function(String text)? toWorkspaceDraft,
 }) async {
   const platform = MethodChannel('orange_agent/platform');
   if (!current()) return null;
@@ -258,6 +259,7 @@ Future<String?> openIndependentService(
             studioHost: studioHost,
             source: source,
             focus: focus,
+            toWorkspaceDraft: toWorkspaceDraft,
           ),
         );
         await Navigator.push(context, route);

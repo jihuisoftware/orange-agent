@@ -293,6 +293,7 @@ class StudioPanelState extends State<StudioPanel> {
       current: current,
       studioHost: handle,
       focus: link,
+      toWorkspaceDraft: widget.toWorkspaceDraft,
     );
     if (mounted) {
       setState(() => serviceRevision++);

@@ -3,11 +3,13 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/services.dart';
 
 import 'studio_routing.dart';
 import 'daemon_receipts.dart';
 import 'daemon_models.dart';
+import 'mission_export.dart';
 import 'personal_task.dart';
 import 'personal_identity.dart' show PersonalExcerpt;
 
@@ -37,6 +39,7 @@ class DaemonClient extends StatefulWidget {
     this.studioHost,
     this.source,
     this.focus,
+    this.toWorkspaceDraft,
   });
   final bool standalone;
   // One explicit workbench handoff. Reconnection is always read-only.
@@ -44,6 +47,7 @@ class DaemonClient extends StatefulWidget {
   final String? studioHost;
   final StudioServiceSource? Function(bool history)? source;
   final StudioServiceLink? focus;
+  final bool Function(String text)? toWorkspaceDraft;
   final PersonalExcerpt? Function(bool includeSelection)? workbench;
   final String profile;
   final Future<String> Function()? receiptDirectory;
@@ -725,6 +729,84 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> deliver({String? extension}) async {
+    final text = answer, job = answerJob, owner = instance, n = epoch;
+    if (!visible ||
+        busy ||
+        review != null ||
+        owner == null ||
+        text == null ||
+        job == null) {
+      return;
+    }
+    bool live() =>
+        current(n) &&
+        visible &&
+        instance == owner &&
+        answer == text &&
+        answerJob == job &&
+        jobs.any((row) => row['id'] == job && row['phase'] == 'done');
+    if (!live()) return;
+    Future<String?> reload() async {
+      if (!live()) return null;
+      final reply = await request({'op': 'answer', 'job': job}, n);
+      final value = reply['value'] as Map;
+      if (!live() || value['job'] != job) return null;
+      return value['answer'] as String?;
+    }
+
+    setState(() {
+      busy = true;
+      notice = null;
+    });
+    var stale = false;
+    try {
+      if (extension != null) {
+        final outcome = await FinalExport.saveServiceAnswer(
+          shown: text,
+          extension: extension,
+          current: live,
+          reload: reload,
+        );
+        if (!current(n)) return;
+        stale = outcome == FinalExport.stale;
+        notice = switch (outcome) {
+          FinalExport.saved => '回答已保存为 ${extension.toUpperCase()}。',
+          FinalExport.cancelled => null,
+          FinalExport.stale => '原回答已变化或不可用，未保存。',
+          FinalExport.unknown => '无法确认保存结果。请检查所选位置，不会自动重试。',
+        };
+      } else {
+        final fresh = await reload();
+        if (!mounted || !live()) return;
+        if (fresh != text) {
+          stale = true;
+          notice = '未能核对原回答，未复制。';
+        } else if (widget.focus == null ||
+            widget.toWorkspaceDraft?.call(text) != true) {
+          notice = '任务页已有草稿或正在运行，请先处理原任务。';
+        } else {
+          Navigator.of(context).pop();
+        }
+      }
+    } on FormatException catch (e) {
+      if (current(n)) notice = e.message;
+    } catch (_) {
+      stale = true;
+      if (current(n)) notice = '无法核对原后台或交付结果，请检查权限及保存位置。';
+    } finally {
+      if (current(n)) {
+        setState(() {
+          if (stale) {
+            answer = null;
+            answerJob = null;
+          }
+          busy = false;
+        });
+      }
+    }
+  }
+
   String modelName(String name) {
     final digest = name.split(' · ').last;
     final label = ownedModelLabel(digest);
@@ -1113,7 +1195,33 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
                         ),
                       ],
                       const Divider(),
-                      if (answer != null) SelectableText(answer!),
+                      if (answer != null) ...[
+                        SelectableText(answer!),
+                        if (widget.focus != null ||
+                            defaultTargetPlatform == TargetPlatform.macOS)
+                          const Text('只复制当前回答，操作前会重新核对。保存的文件由你独立管理。'),
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            if (widget.focus != null &&
+                                widget.toWorkspaceDraft != null)
+                              OutlinedButton(
+                                key: const ValueKey('service-answer-draft'),
+                                onPressed: busy ? null : () => deliver(),
+                                child: const Text('带入空白任务草稿'),
+                              ),
+                            if (defaultTargetPlatform == TargetPlatform.macOS)
+                              for (final ext in FinalExport.formats)
+                                OutlinedButton(
+                                  key: ValueKey('service-answer-$ext'),
+                                  onPressed: busy
+                                      ? null
+                                      : () => deliver(extension: ext),
+                                  child: Text('保存 ${ext.toUpperCase()}'),
+                                ),
+                          ],
+                        ),
+                      ],
                       if (jobs.isEmpty)
                         Text(
                           widget.focus == null

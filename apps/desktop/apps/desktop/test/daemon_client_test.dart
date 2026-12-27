@@ -3,6 +3,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride;
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/daemon_client.dart';
 import 'package:orange_desktop/daemon_receipts.dart';
@@ -14,6 +17,7 @@ class Service {
   bool lost = false;
   bool hasReceipt = true;
   bool carryJob = false;
+  String? done;
   int unavailable = 0;
 
   Future<String> call(String profile, String? id, String payload) async {
@@ -35,6 +39,14 @@ class Service {
         'owned': false,
         'local': {'state': 'attached'},
         'jobs': [
+          if (done != null)
+            {
+              'id': 'complete',
+              'phase': 'done',
+              'device': false,
+              'codex': false,
+              'limit': 256,
+            },
           if (carryJob && lost && instance == 'service-two')
             {
               'id': 'job-one',
@@ -46,6 +58,7 @@ class Service {
             },
         ],
       },
+      'answer' => {'job': command['job'], 'answer': done},
       'models' => [
         {
           'target': 'local-${"a" * 64}',
@@ -91,6 +104,69 @@ class Service {
 }
 
 void main() {
+  testWidgets(
+    'export re-reads the accepted daemon answer and discards a changed selection',
+    (t) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      const channel = MethodChannel('orange_agent/platform');
+      final service = Service()..done = 'one committed answer';
+      final methods = <String>[];
+      var changed = false;
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        methods.add(call.method);
+        if (call.method == 'chooseMissionDestination') {
+          if (changed) service.done = 'different text';
+          return 'selected-once';
+        }
+        final args = call.arguments as Map;
+        expect(args['token'], 'selected-once');
+        if (call.method == 'savePersonalAttachment') {
+          expect(
+            utf8.decode(args['content'] as Uint8List),
+            'one committed answer',
+          );
+          return true;
+        }
+        expect(call.method, 'discardPersonalAttachmentDestination');
+        return null;
+      });
+      try {
+        await t.pumpWidget(
+          MaterialApp(
+            home: DaemonClient(profile: 'temporary', call: service.call),
+          ),
+        );
+        await t.pumpAndSettle();
+        await t.tap(find.text('查看回答'));
+        await t.pumpAndSettle();
+        final save = find.byKey(const ValueKey('service-answer-docx'));
+        for (final replace in [false, true]) {
+          changed = replace;
+          await t.ensureVisible(save);
+          await t.tap(save);
+          await t.pumpAndSettle();
+        }
+        expect(methods, [
+          'chooseMissionDestination',
+          'savePersonalAttachment',
+          'chooseMissionDestination',
+          'discardPersonalAttachmentDestination',
+        ]);
+        expect(service.requests.where((r) => r == 'answer'), hasLength(5));
+        expect(find.byType(SelectableText), findsNothing);
+        expect(service.requests, isNot(contains('confirm')));
+      } finally {
+        t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        );
+        await t.pumpWidget(const SizedBox.shrink());
+        debugDefaultTargetPlatformOverride = null;
+      }
+    },
+  );
   test(
     'a directory link cannot redirect a receipt read, reservation or clearing',
     () {
