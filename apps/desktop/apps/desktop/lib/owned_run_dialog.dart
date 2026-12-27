@@ -883,6 +883,16 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
       });
     } catch (e) {
       if (!current(n)) return;
+      if (e is BridgeError &&
+          const {
+            'GOAL_CHANGED',
+            'STUDIO_CHANGED',
+            'STUDIO_LOCKED',
+          }.contains(e.code)) {
+        note = '原目标、会话或项目授权不可用，无法读取回答或恢复执行。仍可在设备计划里取消任务或删除结果。';
+        await load();
+        return;
+      }
       var denied = e is BridgeError && e.code == 'OWNED_DENIED';
       if (control && !denied) {
         // The native host consumed the old revision before POST. Recover only

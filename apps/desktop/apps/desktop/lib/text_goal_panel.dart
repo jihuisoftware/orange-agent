@@ -362,7 +362,11 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
       context: context,
       builder: (c) => AlertDialog(
         title: const Text('删除这条本机目标？'),
-        content: const Text('目标、计划和已保存的步骤结果将一起删除，无法恢复。'),
+        content: Text(
+          item.execution == null
+              ? '目标、计划和已保存的步骤结果将一起删除，无法恢复。'
+              : '删除后无法再取回设备回答。已提交的设备计划不会自动取消。如需停止执行或删除设备结果，请先在设备计划里处理。',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(c, false),

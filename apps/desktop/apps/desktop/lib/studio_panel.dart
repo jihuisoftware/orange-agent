@@ -1744,7 +1744,7 @@ class StudioPanelState extends State<StudioPanel> {
     } else if (action == 'delete') {
       if (!await confirm(
         '删除本机项目？',
-        '此项目的全部会话、草稿、关联目标和备份密钥将永久删除。无法再恢复这些备份。不会改动目录文件。',
+        '此项目的全部会话、草稿、关联目标和备份密钥将永久删除。无法再恢复这些备份。目录文件不受影响。已提交的设备计划需另行取消。',
         '删除项目',
       )) {
         return;
@@ -1777,7 +1777,7 @@ class StudioPanelState extends State<StudioPanel> {
     if (action == 'delete') {
       if (!await confirm(
         '永久删除这条会话？',
-        '会话、草稿、关联目标和备份密钥将永久删除。已创建的独立分支和恢复副本仍保留。',
+        '会话、草稿、关联目标和备份密钥将永久删除。已创建的独立分支和恢复副本仍保留。已提交的设备计划需另行取消。',
         '删除会话',
       )) {
         return;
