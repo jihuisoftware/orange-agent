@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'personal_navigation.dart';
+import 'personal_task.dart';
 import 'task_preview.dart';
 import 'text_goal_session.dart';
 
@@ -13,7 +14,7 @@ import 'goal_device_picker.dart';
 import 'goal_device_planner.dart';
 import 'mission_driver.dart';
 import 'mission_panel.dart';
-import 'src/rust/api/goals.dart' show GoalSummary;
+import 'src/rust/api/goals.dart' show GoalSummary, GoalOrigin;
 
 class TextGoalPanel extends StatelessWidget {
   const TextGoalPanel({
@@ -23,7 +24,9 @@ class TextGoalPanel extends StatelessWidget {
     this.session,
     this.missions,
     this.toWorkspaceDraft,
+    this.revealOrigin,
   });
+  final Future<bool> Function(GoalOrigin origin)? revealOrigin;
   final GoalJournal? journal;
   final TextGoalSession? session;
   final bool Function(String)? toWorkspaceDraft;
@@ -55,6 +58,8 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
   int epoch = 0;
   bool opened = false, fromStudio = false, edited = false;
   String? studioInput;
+  GoalOrigin? source;
+  bool returning = false;
   TextGoalSession? get session {
     final s = widget.panel.session;
     final handle = widget.panel.gateway.handle;
@@ -156,7 +161,9 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
   }
 
   void rememberDraft() {
-    if (save) session?.remember(task.text, check.text);
+    // Imported text stays in this view until explicitly saved. Never put
+    // project-scoped text in the profile-wide unsaved editor.
+    if (save && source == null) session?.remember(task.text, check.text);
   }
 
   void rememberPlan(String text) {
@@ -346,7 +353,7 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
                     ? "计划草稿"
                     : row.completed == row.total
                     ? "待验收"
-                    : "已暂停"} · ${row.completed}/${row.total} 步',
+                    : "已暂停"} · ${row.completed}/${row.total} 步 · ${PersonalTask.goalLabel(row.id)}${row.origin == null ? "" : " · 会话关联"}',
               ),
               onTap: () => openGoal((id: row.id, revision: row.revision)),
               trailing: IconButton(
@@ -364,12 +371,18 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
   Future<void> begin({required bool manual, List<String>? outline}) async {
     opened = false;
     edited = false;
-    fromStudio = studioInput != null;
+    fromStudio = source != null;
     final description = task.text;
     final criterion = check.text;
     setState(hideList);
     final ticket = epoch;
-    await goal.plan(description, criterion, manual: manual, save: save);
+    await goal.plan(
+      description,
+      criterion,
+      manual: manual,
+      save: save,
+      origin: source,
+    );
     if (mounted && epoch == ticket && goal.savedId != null) {
       session?.remember('', '');
       task.clear();
@@ -390,9 +403,11 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
       task.text = previous.$1;
       check.text = previous.$2;
     }
-    studioInput = session?.takeStudioInput(widget.panel.gateway.handle);
-    if (studioInput case final input?) {
-      task.text = input;
+    final input = session?.takeStudioInput(widget.panel.gateway.handle);
+    if (input != null) {
+      studioInput = input.text;
+      source = input.origin;
+      task.text = input.text;
       fromStudio = true;
     }
     final target = session?.take(widget.panel.gateway.handle);
@@ -419,6 +434,7 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
 
   void clear() {
     studioInput = null;
+    source = null;
     closeTransfer();
     hideList();
     collaborating = false;
@@ -436,6 +452,27 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) setState(clear);
+  }
+
+  Future<void> returnToStudio() async {
+    if (returning || goal.busy || goal.syncing) return;
+    final origin = goal.origin ?? (opened ? null : source);
+    final reveal = widget.panel.revealOrigin;
+    if (origin != null && reveal != null) {
+      final ticket = epoch;
+      setState(() => returning = true);
+      final ok = await reveal(origin);
+      if (!mounted) return;
+      setState(() => returning = false);
+      if (ticket != epoch || goal.busy || goal.syncing) return;
+      if (!ok) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('暂时无法打开原会话，请核对工作台草稿、会话状态和项目权限。')),
+        );
+        return;
+      }
+    }
+    if (mounted) PersonalNavigation.jumpTo(context, PersonalSection.studio);
   }
 
   @override
@@ -481,17 +518,14 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Text('本机文本目标', style: Theme.of(context).textTheme.titleLarge),
-                  if (fromStudio)
+                  if (fromStudio || goal.origin != null)
                     TextButton.icon(
                       key: const ValueKey('goal-back-studio'),
-                      onPressed: goal.syncing || goal.busy
+                      onPressed: goal.syncing || goal.busy || returning
                           ? null
-                          : () => PersonalNavigation.jumpTo(
-                              context,
-                              PersonalSection.studio,
-                            ),
+                          : returnToStudio,
                       icon: const Icon(Icons.arrow_back),
-                      label: const Text('返回工作台'),
+                      label: Text(goal.origin != null ? '回到原会话' : '返回工作台'),
                     ),
                 ],
               ),
@@ -528,6 +562,8 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
                   ),
                 if (widget.panel.journal != null) history(),
                 if (!listing && records == null) ...[
+                  if (source != null && save)
+                    const Text('保存后可从原会话继续。删除会话将一并删除关联目标。未保存的改动只在本页保留。'),
                   if (widget.panel.journal != null)
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
@@ -612,7 +648,7 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
                 if (goal.savedId != null) ...[
                   const Text('已保存到本机'),
                   Text(
-                    '目标编号 ${goal.savedId}',
+                    '目标编号 ${PersonalTask.goalLabel(goal.savedId!)}',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ],

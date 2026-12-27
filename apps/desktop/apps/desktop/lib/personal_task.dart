@@ -66,6 +66,9 @@ class PersonalTask {
   final String nativeId, scope;
   final TaskStage stage;
 
+  static String goalLabel(String id) =>
+      PersonalTask._(TaskSource.goal, id, TaskStage.draft).label;
+
   String get label {
     final bytes = utf8.encode(jsonEncode([source.name, scope, nativeId]));
     return '${source.prefix}-${sha256.convert(bytes).toString().substring(0, 10)}';

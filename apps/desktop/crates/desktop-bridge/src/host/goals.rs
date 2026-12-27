@@ -1,10 +1,11 @@
 //! Durable text goals. Persist the intent before asking the local model.
 //! Reopening is read-only. A pending call is never interpreted as retry permission.
-use super::{BridgeError, chat, failure, personal_jobs, runs};
+use super::{BridgeError, Host, chat, failure, runs, studio};
 use crate::api::goals::{GoalCheckpoint as Goal, GoalSummary};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
 use uuid::Uuid;
+pub(crate) mod origin;
 pub(crate) mod planning;
 
 type Result<T> = std::result::Result<T, BridgeError>;
@@ -62,7 +63,7 @@ fn validate(g: &Goal) -> Result<()> {
 }
 
 pub(super) fn db(root: &Path) -> Result<Connection> {
-    let conn = personal_jobs::open(root).map_err(storage)?;
+    let conn = studio::db(root)?;
     conn.execute_batch(
         "PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;
       CREATE TABLE IF NOT EXISTS local_text_goals_v1(
@@ -71,16 +72,18 @@ pub(super) fn db(root: &Path) -> Result<Connection> {
       );",
     )
     .map_err(storage)?;
+    origin::install(&conn)?;
     Ok(conn)
 }
 
 async fn local<T: Send + 'static>(
     handle: String,
-    operation: impl FnOnce(&mut Connection) -> Result<T> + Send + 'static,
+    operation: impl FnOnce(&Host, &mut Connection) -> Result<T> + Send + 'static,
 ) -> Result<T> {
     crate::actor::call(handle.clone(), move |registry, _| {
-        let mut connection = db(&registry.current(&handle)?.root)?;
-        operation(&mut connection)
+        let host = registry.current(&handle)?;
+        let mut connection = db(&host.root)?;
+        operation(host, &mut connection)
     })
     .await
 }
@@ -105,7 +108,16 @@ pub(super) fn read(conn: &Connection, id: &str) -> Result<Goal> {
     decode(id, &rev, &body)
 }
 fn insert(conn: &mut Connection, objective: String, criterion: String) -> Result<Goal> {
+    insert_with_origin(conn, objective, criterion, None)
+}
+fn insert_with_origin(
+    conn: &Connection,
+    objective: String,
+    criterion: String,
+    origin: Option<crate::api::goals::GoalOrigin>,
+) -> Result<Goal> {
     let g = Goal {
+        origin,
         id: key(),
         revision: key(),
         objective,
@@ -179,30 +191,25 @@ fn remove(conn: &Connection, id: &str, revision: &str) -> Result<()> {
 }
 
 pub(crate) async fn create(handle: String, objective: String, criterion: String) -> Result<Goal> {
-    local(handle, move |conn| insert(conn, objective, criterion)).await
+    local(handle, move |_, conn| insert(conn, objective, criterion)).await
 }
 pub(crate) async fn load(handle: String, id: String) -> Result<Goal> {
-    local(handle, move |conn| read(conn, &id)).await
+    origin::scoped(handle, id, |conn, id| read(conn, id)).await
 }
 /// Resolve a workbench selection only at the revision the user saw. Never
 /// return a replacement record when a previous summary has gone stale.
 pub(crate) async fn load_revision(handle: String, id: String, revision: String) -> Result<Goal> {
-    local(handle, move |conn| {
-        let body: String = conn
-            .query_row(
-                "SELECT body FROM local_text_goals_v1 WHERE id=?1 AND revision=?2",
-                params![id, revision],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(storage)?
-            .ok_or_else(conflict)?;
-        decode(&id, &revision, &body)
+    origin::scoped(handle, id, move |conn, id| {
+        let goal = read(conn, id)?;
+        if goal.revision != revision {
+            return Err(conflict());
+        }
+        Ok(goal)
     })
     .await
 }
 pub(crate) async fn list(handle: String) -> Result<Vec<GoalSummary>> {
-    local(handle,|conn|{
+    local(handle,|host,conn|{
         let mut stmt=conn.prepare("SELECT id,revision,updated,body FROM local_text_goals_v1 ORDER BY updated DESC,rowid DESC").map_err(storage)?;
         let mut rows=stmt.query([]).map_err(storage)?;
         let mut out=Vec::new();
@@ -212,8 +219,7 @@ pub(crate) async fn list(handle: String) -> Result<Vec<GoalSummary>> {
             let time:i64=row.get(2).map_err(storage)?;
             let body:String=row.get(3).map_err(storage)?;
             let g=decode(&id,&rev,&body)?;
-            out.push(GoalSummary{id,revision:rev,title:g.objective.chars().take(48).collect(),total:g.steps.len() as u32,
-              completed:g.outputs.len() as u32,uncertain:g.pending.is_some(),accepted:g.accepted,updated_unix:time.to_string()});
+            if origin::authorize(host,conn,&g).is_ok(){out.push(origin::summary(g,time));}
         }
         Ok(out)
     }).await
@@ -225,8 +231,8 @@ pub(crate) async fn edit(
     proposal: String,
     steps: Option<Vec<String>>,
 ) -> Result<Goal> {
-    local(handle, move |conn| {
-        change(conn, &id, &revision, |g| {
+    origin::scoped(handle, id, move |conn, id| {
+        change(conn, id, &revision, |g| {
             if !g.steps.is_empty() || g.pending.is_some() || planning::waiting(g) {
                 return Err(conflict());
             }
@@ -391,9 +397,9 @@ pub(crate) async fn run(
 ) -> Result<Goal> {
     let request = request_id.clone();
     let model = model_id.clone();
-    let goal = local(handle.clone(), move |conn| {
+    let goal = origin::scoped(handle.clone(), id, move |conn, id| {
         super::resources::before_dispatch(conn)?;
-        change(conn, &id, &revision, |g| {
+        change(conn, id, &revision, |g| {
             prompt(g)?;
             begin(g, &request, model, retry)
         })
@@ -407,16 +413,14 @@ pub(crate) async fn run(
         prompt(&goal)?,
     )
     .await?;
-    local(handle, move |conn| {
-        change(conn, &goal.id, &goal.revision, |g| {
-            finish(g, &request_id, output)
-        })
+    origin::scoped(handle, goal.id, move |conn, id| {
+        change(conn, id, &goal.revision, |g| finish(g, &request_id, output))
     })
     .await
 }
 pub(crate) async fn accept(handle: String, id: String, revision: String) -> Result<Goal> {
-    local(handle, move |conn| {
-        change(conn, &id, &revision, |g| {
+    origin::scoped(handle, id, move |conn, id| {
+        change(conn, id, &revision, |g| {
             g.accepted = true;
             Ok(())
         })
@@ -424,7 +428,7 @@ pub(crate) async fn accept(handle: String, id: String, revision: String) -> Resu
     .await
 }
 pub(crate) async fn delete(handle: String, id: String, revision: String) -> Result<()> {
-    local(handle, move |conn| remove(conn, &id, &revision)).await
+    origin::scoped(handle, id, move |conn, id| remove(conn, id, &revision)).await
 }
 
 #[cfg(test)]

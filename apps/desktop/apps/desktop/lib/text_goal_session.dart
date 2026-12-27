@@ -1,10 +1,11 @@
 import 'package:flutter/widgets.dart';
 
-import 'src/rust/api/goals.dart' show GoalSummary;
+import 'src/rust/api/goals.dart' show GoalOrigin, GoalSummary;
 import 'src/rust/api/collaboration.dart' show MissionSummary;
 
 typedef GoalLink = ({String id, String revision});
 typedef GoalTarget = ({GoalLink link, bool mission});
+typedef StudioGoalInput = ({String text, GoalOrigin origin});
 
 /// One foreground host only. No journal writes, model results or approvals.
 /// The goal panel is disposed on navigation, so text edits live here instead.
@@ -15,7 +16,7 @@ class TextGoalSession with WidgetsBindingObserver {
   final String handle;
   bool _closed = false, _hidden = false;
   GoalTarget? _next;
-  String? Function()? _studioInput;
+  StudioGoalInput? Function()? _studioInput;
   (String, String)? _newDraft;
   final _edits = <String, ({String revision, String text})>{};
 
@@ -42,7 +43,7 @@ class TextGoalSession with WidgetsBindingObserver {
 
   /// Keep the editor as the only source until the target mounts. A failed
   /// navigation must not inject content into the next project's goal editor.
-  bool offerStudioInput(String owner, String? Function() read) {
+  bool offerStudioInput(String owner, StudioGoalInput? Function() read) {
     if (!matches(owner) ||
         _next != null ||
         _newDraft != null ||
@@ -56,7 +57,7 @@ class TextGoalSession with WidgetsBindingObserver {
     return true;
   }
 
-  String? takeStudioInput(String owner) {
+  StudioGoalInput? takeStudioInput(String owner) {
     if (!matches(owner)) return null;
     final read = _studioInput;
     _studioInput = null;

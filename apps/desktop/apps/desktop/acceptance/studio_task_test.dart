@@ -101,6 +101,8 @@ void main() {
                         child: TextGoalPanel(
                           gateway: gateway,
                           journal: journal,
+                          revealOrigin: (origin) =>
+                              workbench.currentState!.revealOrigin(origin),
                           session: session,
                         ),
                       ),
@@ -178,13 +180,27 @@ void main() {
       expect(input('goal-proposal'), TaskIntent.writing.outline.join('\n'));
       final row = (await t.runAsync(journal.list))!.single;
       final goal = (await t.runAsync(() => journal.load(row.id)))!;
+      expect(goal.origin, row.origin);
+      expect(goal.origin!.sessionId, stale.head.id);
       expect(goal.pending, isNull);
       expect(goal.steps, isEmpty);
       expect(goal.outputs, isEmpty);
       expect(goal.modelId, isNull);
       await tap('goal-back-studio');
+      await wait(
+        () => key('studio-input').evaluate().isNotEmpty,
+        'return to linked chat',
+      );
       expect(input('studio-input'), goal.objective);
       expect(workbench.currentState!.c.room!.turns, isEmpty);
+      await tap('studio-preview-task');
+      await tap('task-open-linked');
+      await wait(
+        () => key('goal-proposal').evaluate().isNotEmpty,
+        'existing goal reopen',
+      );
+      expect(input('goal-proposal'), TaskIntent.writing.outline.join('\n'));
+      expect((await t.runAsync(journal.list))!.single.id, row.id);
       await t.pumpWidget(const SizedBox());
     },
   );

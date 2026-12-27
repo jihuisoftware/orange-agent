@@ -9,7 +9,7 @@ import 'owned_node.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<GoalCheckpoint> createTextGoal({
   required String handle,
@@ -19,6 +19,30 @@ Future<GoalCheckpoint> createTextGoal({
   handle: handle,
   objective: objective,
   criterion: criterion,
+);
+
+Future<GoalCheckpoint> createStudioTextGoal({
+  required String handle,
+  required GoalOrigin origin,
+  required String objective,
+  required String criterion,
+}) => RustLib.instance.api.crateApiGoalsCreateStudioTextGoal(
+  handle: handle,
+  origin: origin,
+  objective: objective,
+  criterion: criterion,
+);
+
+Future<List<GoalSummary>> listStudioTextGoals({
+  required String handle,
+  required String projectId,
+  required String projectRevision,
+  String? sessionId,
+}) => RustLib.instance.api.crateApiGoalsListStudioTextGoals(
+  handle: handle,
+  projectId: projectId,
+  projectRevision: projectRevision,
+  sessionId: sessionId,
 );
 
 Future<List<GoalSummary>> listTextGoals({required String handle}) =>
@@ -131,6 +155,7 @@ Future<void> deleteTextGoal({
 class GoalCheckpoint {
   final String id;
   final String revision;
+  final GoalOrigin? origin;
   final String objective;
   final String criterion;
   final String proposal;
@@ -144,6 +169,7 @@ class GoalCheckpoint {
   const GoalCheckpoint({
     required this.id,
     required this.revision,
+    this.origin,
     required this.objective,
     required this.criterion,
     required this.proposal,
@@ -159,6 +185,7 @@ class GoalCheckpoint {
   int get hashCode =>
       id.hashCode ^
       revision.hashCode ^
+      origin.hashCode ^
       objective.hashCode ^
       criterion.hashCode ^
       proposal.hashCode ^
@@ -176,6 +203,7 @@ class GoalCheckpoint {
           runtimeType == other.runtimeType &&
           id == other.id &&
           revision == other.revision &&
+          origin == other.origin &&
           objective == other.objective &&
           criterion == other.criterion &&
           proposal == other.proposal &&
@@ -185,6 +213,38 @@ class GoalCheckpoint {
           pending == other.pending &&
           planning == other.planning &&
           accepted == other.accepted;
+}
+
+/// The local checkpoint that was reviewed. No file grants or authorizations.
+class GoalOrigin {
+  final String projectId;
+  final String projectRevision;
+  final String sessionId;
+  final String sessionRevision;
+
+  const GoalOrigin({
+    required this.projectId,
+    required this.projectRevision,
+    required this.sessionId,
+    required this.sessionRevision,
+  });
+
+  @override
+  int get hashCode =>
+      projectId.hashCode ^
+      projectRevision.hashCode ^
+      sessionId.hashCode ^
+      sessionRevision.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GoalOrigin &&
+          runtimeType == other.runtimeType &&
+          projectId == other.projectId &&
+          projectRevision == other.projectRevision &&
+          sessionId == other.sessionId &&
+          sessionRevision == other.sessionRevision;
 }
 
 class GoalPlanningPreview {
@@ -236,6 +296,7 @@ class GoalPlanningReceipt {
 class GoalSummary {
   final String id;
   final String revision;
+  final GoalOrigin? origin;
   final String title;
   final int total;
   final int completed;
@@ -246,6 +307,7 @@ class GoalSummary {
   const GoalSummary({
     required this.id,
     required this.revision,
+    this.origin,
     required this.title,
     required this.total,
     required this.completed,
@@ -258,6 +320,7 @@ class GoalSummary {
   int get hashCode =>
       id.hashCode ^
       revision.hashCode ^
+      origin.hashCode ^
       title.hashCode ^
       total.hashCode ^
       completed.hashCode ^
@@ -272,6 +335,7 @@ class GoalSummary {
           runtimeType == other.runtimeType &&
           id == other.id &&
           revision == other.revision &&
+          origin == other.origin &&
           title == other.title &&
           total == other.total &&
           completed == other.completed &&

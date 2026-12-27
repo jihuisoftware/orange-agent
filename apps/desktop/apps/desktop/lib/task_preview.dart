@@ -71,7 +71,7 @@ enum TaskIntent {
   };
 }
 
-enum TaskDestinationChoice { text, existing, project, reader, service }
+enum TaskDestinationChoice { text, linked, existing, project, reader, service }
 
 class TaskPreview extends StatelessWidget {
   const TaskPreview({
@@ -79,11 +79,12 @@ class TaskPreview extends StatelessWidget {
     required this.text,
     required this.occupied,
     required this.canUseProject,
+    this.linked = false,
     this.canUseService = false,
   });
 
   final String text;
-  final bool occupied, canUseProject, canUseService;
+  final bool occupied, canUseProject, canUseService, linked;
 
   @override
   Widget build(BuildContext context) {
@@ -131,7 +132,9 @@ class TaskPreview extends StatelessWidget {
                     : '问题超过 600 字节，打开资料时不带入草稿。',
               ),
             if (intent == TaskIntent.recurring) const Text('此处只拟定方案，不会创建定时任务。'),
-            if (occupied)
+            if (linked)
+              const Text('这份草稿已有目标。打开可继续核对原进度，不会再次创建。')
+            else if (occupied)
               const Text('已有未保存的文本目标，请先处理原草稿。')
             else if (size > 600)
               Text('当前 $size 字节，带入文本目标前请缩短到 600 字节以内。'),
@@ -143,7 +146,13 @@ class TaskPreview extends StatelessWidget {
           onPressed: () => Navigator.pop(context),
           child: const Text('取消'),
         ),
-        if (occupied)
+        if (linked)
+          FilledButton.tonal(
+            key: const ValueKey('task-open-linked'),
+            onPressed: () => choose(TaskDestinationChoice.linked),
+            child: const Text('打开已关联目标'),
+          )
+        else if (occupied)
           OutlinedButton(
             onPressed: () => choose(TaskDestinationChoice.existing),
             child: const Text('查看原草稿'),

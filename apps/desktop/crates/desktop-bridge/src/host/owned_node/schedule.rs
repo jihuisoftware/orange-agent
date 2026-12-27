@@ -24,7 +24,9 @@ pub(crate) async fn draft(
     revision: String,
 ) -> Result<Vec<OwnedRunStep>> {
     local(&handle, move |h| {
-        super::super::goals::device_draft(&db(h)?, &id, &revision, super::run_wire::MAX_STEPS)
+        let db = db(h)?;
+        super::super::goals::origin::check(h, &db, &id)?;
+        super::super::goals::device_draft(&db, &id, &revision, super::run_wire::MAX_STEPS)
     })
     .await
 }
@@ -66,6 +68,7 @@ pub(crate) async fn review(
             return Err(changed());
         }
         if let Some((id, revision)) = &source {
+            super::super::goals::origin::check(h, &db, id)?;
             let expected =
                 super::super::goals::device_draft(&db, id, revision, super::run_wire::MAX_STEPS)?;
             if expected.len() != steps.len()
@@ -166,6 +169,7 @@ pub(crate) async fn submit(handle: String, id: String, approvals: Vec<String>) -
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(storage)?;
         if let Some((id, revision)) = pending.source {
+            super::super::goals::origin::check(h,&db,&id)?;
             super::super::goals::device_draft(&db, &id, &revision, super::run_wire::MAX_STEPS)?;
         }
         let a = access(&db, &plan.peer)?;

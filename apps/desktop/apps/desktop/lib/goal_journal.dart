@@ -9,12 +9,22 @@ class GoalJournal {
       api.loadTextGoal(handle: handle, id: id);
   Future<api.GoalCheckpoint> selected(String id, String revision) =>
       api.loadTextGoalRevision(handle: handle, id: id, revision: revision);
-  Future<api.GoalCheckpoint> create(String objective, String criterion) =>
-      api.createTextGoal(
-        handle: handle,
-        objective: objective,
-        criterion: criterion,
-      );
+  Future<api.GoalCheckpoint> create(
+    String objective,
+    String criterion, {
+    api.GoalOrigin? origin,
+  }) => origin == null
+      ? api.createTextGoal(
+          handle: handle,
+          objective: objective,
+          criterion: criterion,
+        )
+      : api.createStudioTextGoal(
+          handle: handle,
+          objective: objective,
+          criterion: criterion,
+          origin: origin,
+        );
   Future<api.GoalCheckpoint> edit(
     api.GoalCheckpoint g,
     String proposal, {

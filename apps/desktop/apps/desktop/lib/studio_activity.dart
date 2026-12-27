@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'agent_controller.dart';
 import 'device_plan_center.dart';
 import 'personal_navigation.dart';
+import 'personal_task.dart';
 import 'project_progress.dart';
 import 'project_activity.dart';
 import 'run_phase.dart';
@@ -267,7 +268,14 @@ class _StudioActivityState extends State<StudioActivity> {
           const Divider(height: 28),
         ],
         _TextGoals(
-          key: ValueKey(('text-goals', c.handle)),
+          key: ValueKey((
+            'text-goals',
+            c.handle,
+            project?.id,
+            project?.revision,
+            room?.head.id,
+            workspace,
+          )),
           studio: c,
           session: widget.goalSession,
           open: () => go(PersonalSection.goal),
@@ -319,22 +327,52 @@ class _TextGoalsState extends State<_TextGoals> {
   List<GoalSummary>? records;
   int ticket = 0;
   bool listing = false, failed = false, finished = false, expanded = false;
+  bool linkedOnly = false;
 
-  Future<void> refresh() async {
+  Future<void> refresh({bool? linked}) async {
     final current = ++ticket;
     final studio = widget.studio;
     final generation = studio.generation;
+    final project = studio.project, head = studio.room?.head;
+    final only = linked ?? linkedOnly;
+    if (studio.hidden ||
+        studio.busy ||
+        project == null ||
+        project.locked ||
+        (only && (head == null || head.archived))) {
+      return;
+    }
     setState(() {
       listing = true;
       failed = false;
       records = null;
+      linkedOnly = only;
+      expanded = false;
     });
     try {
-      final rows = await listTextGoals(handle: studio.handle);
+      final rows = only
+          ? await listStudioTextGoals(
+              handle: studio.handle,
+              projectId: project.id,
+              projectRevision: project.revision,
+              sessionId: head!.id,
+            )
+          : await listTextGoals(handle: studio.handle);
       if (!mounted || ticket != current) return;
-      if (!identical(studio, widget.studio) || !studio.live(generation)) return;
-      widget.session?.reconcile(studio.handle, rows);
-      setState(() => records = rows);
+      if (!identical(studio, widget.studio) ||
+          !studio.live(generation) ||
+          studio.project != project ||
+          studio.room?.head != head) {
+        return;
+      }
+      if (!only) widget.session?.reconcile(studio.handle, rows);
+      final scoped = rows
+          .where((r) => r.origin == null || r.origin!.projectId == project.id)
+          .toList();
+      setState(() {
+        records = scoped;
+        finished = scoped.isNotEmpty && scoped.every((r) => r.accepted);
+      });
     } catch (_) {
       if (mounted && ticket == current) setState(() => failed = true);
     } finally {
@@ -370,7 +408,12 @@ class _TextGoalsState extends State<_TextGoals> {
       children: [
         Row(
           children: [
-            Expanded(child: Text('个人文本目标', style: theme.textTheme.labelLarge)),
+            Expanded(
+              child: Text(
+                linkedOnly ? '本会话目标' : '个人文本目标',
+                style: theme.textTheme.labelLarge,
+              ),
+            ),
             if (list != null)
               IconButton(
                 tooltip: '刷新本机目标',
@@ -379,6 +422,14 @@ class _TextGoalsState extends State<_TextGoals> {
               ),
           ],
         ),
+        if (widget.studio.room?.head.archived == false && !listing)
+          TextButton(
+            key: const ValueKey('session-goals'),
+            onPressed: widget.studio.busy
+                ? null
+                : () => refresh(linked: !linkedOnly),
+            child: Text(linkedOnly ? '查看个人与本项目目标' : '查看本会话目标'),
+          ),
         if (listing)
           const LinearProgressIndicator()
         else if (list == null) ...[
@@ -448,7 +499,7 @@ class _TextGoalsState extends State<_TextGoals> {
                           ),
                         ),
                       Text(
-                        '#${row.id.split("-").first}',
+                        '${PersonalTask.goalLabel(row.id)}${row.origin == null ? "" : " · 会话关联"}',
                         style: theme.textTheme.bodySmall,
                       ),
                     ],

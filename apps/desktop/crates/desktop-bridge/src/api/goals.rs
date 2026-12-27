@@ -2,6 +2,16 @@
 use super::host::BridgeError;
 use crate::host::goals;
 
+/// The local checkpoint that was reviewed. No file grants or authorizations.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GoalOrigin {
+    pub project_id: String,
+    pub project_revision: String,
+    pub session_id: String,
+    pub session_revision: String,
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GoalPlanningReceipt {
@@ -19,6 +29,8 @@ pub struct GoalPlanningPreview {
 pub struct GoalCheckpoint {
     pub id: String,
     pub revision: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<GoalOrigin>,
     pub objective: String,
     pub criterion: String,
     pub proposal: String,
@@ -35,6 +47,7 @@ pub struct GoalCheckpoint {
 pub struct GoalSummary {
     pub id: String,
     pub revision: String,
+    pub origin: Option<GoalOrigin>,
     pub title: String,
     pub total: u32,
     pub completed: u32,
@@ -49,6 +62,22 @@ pub async fn create_text_goal(
     criterion: String,
 ) -> Result<GoalCheckpoint, BridgeError> {
     goals::create(handle, objective, criterion).await
+}
+pub async fn create_studio_text_goal(
+    handle: String,
+    origin: GoalOrigin,
+    objective: String,
+    criterion: String,
+) -> Result<GoalCheckpoint, BridgeError> {
+    goals::origin::create(handle, origin, objective, criterion).await
+}
+pub async fn list_studio_text_goals(
+    handle: String,
+    project_id: String,
+    project_revision: String,
+    session_id: Option<String>,
+) -> Result<Vec<GoalSummary>, BridgeError> {
+    goals::origin::list(handle, project_id, project_revision, session_id).await
 }
 pub async fn list_text_goals(handle: String) -> Result<Vec<GoalSummary>, BridgeError> {
     goals::list(handle).await

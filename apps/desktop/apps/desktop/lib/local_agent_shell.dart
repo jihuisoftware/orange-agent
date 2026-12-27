@@ -471,6 +471,8 @@ class _LocalAgentShellState extends State<LocalAgentShell>
           PersonalSection.goal,
           child: TextGoalPanel(
             session: goalSession,
+            revealOrigin: (origin) async =>
+                await workbench.currentState?.revealOrigin(origin) ?? false,
             missions: missions,
             toWorkspaceDraft: stageReference,
             journal: GoalJournal(widget.host.handle),

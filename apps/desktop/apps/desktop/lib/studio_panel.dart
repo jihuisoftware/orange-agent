@@ -9,6 +9,8 @@ import 'chat_gateway.dart';
 import 'chat_reference.dart';
 import 'chat_routes.dart' show LocalServiceDialog;
 import 'src/rust/api/memory.dart' show MemorySelection;
+import 'src/rust/api/goals.dart'
+    show GoalOrigin, GoalSummary, listStudioTextGoals;
 import 'extensions_panel.dart';
 import 'studio_sources.dart';
 import 'owned_model.dart';
@@ -185,6 +187,54 @@ class StudioPanelState extends State<StudioPanel> {
           choosing = false;
         });
         await c.open(item.head.id, expected: item.head);
+    }
+  }
+
+  /// Return to the live parent, never restore an old copy of its input.
+  Future<bool> revealOrigin(GoalOrigin origin) async {
+    final handle = c.handle;
+    bool available() =>
+        mounted &&
+        !c.hidden &&
+        !c.busy &&
+        !dirty &&
+        !_dispatching &&
+        !_pickingFolder &&
+        c.handle == handle &&
+        PersonalNavigation.current(context) == PersonalSection.goal;
+    if (!available()) return false;
+    final ticket = c.generation;
+    try {
+      final stored = await openStudioSession(
+        handle: handle,
+        id: origin.sessionId,
+      );
+      if (!available() ||
+          !c.live(ticket) ||
+          stored.head.projectId != origin.projectId ||
+          stored.head.archived) {
+        return false;
+      }
+      if (c.projectId != origin.projectId) {
+        await c.choose(origin.projectId);
+      }
+      if (!available() ||
+          c.projectId != origin.projectId ||
+          c.project?.locked != false) {
+        return false;
+      }
+      if (c.room?.head != stored.head) {
+        await c.open(origin.sessionId, expected: stored.head);
+      }
+      if (!available() || c.room?.head != stored.head) return false;
+      clearSearch();
+      setState(() {
+        showList = false;
+        activity = false;
+      });
+      return true;
+    } catch (_) {
+      return false;
     }
   }
 
@@ -1693,7 +1743,7 @@ class StudioPanelState extends State<StudioPanel> {
     } else if (action == 'delete') {
       if (!await confirm(
         '删除本机项目？',
-        '此项目的全部会话、草稿和备份密钥将永久删除。无法再恢复这些备份。不会改动目录文件。',
+        '此项目的全部会话、草稿、关联目标和备份密钥将永久删除。无法再恢复这些备份。不会改动目录文件。',
         '删除项目',
       )) {
         return;
@@ -1726,7 +1776,7 @@ class StudioPanelState extends State<StudioPanel> {
     if (action == 'delete') {
       if (!await confirm(
         '永久删除这条会话？',
-        '会话、草稿和备份密钥将永久删除。已创建的独立分支和恢复副本仍保留。',
+        '会话、草稿、关联目标和备份密钥将永久删除。已创建的独立分支和恢复副本仍保留。',
         '删除会话',
       )) {
         return;
@@ -2914,10 +2964,31 @@ class StudioPanelState extends State<StudioPanel> {
           draft.text == text &&
           !modelNeed(text).localOnly;
       if (!current()) return;
+      GoalSummary? linked;
+      try {
+        final goals = await listStudioTextGoals(
+          handle: handle,
+          projectId: project.id,
+          projectRevision: project.revision,
+          sessionId: head.id,
+        );
+        linked = goals
+            .where((item) => item.origin?.sessionRevision == head.revision)
+            .firstOrNull;
+      } catch (_) {
+        notify('无法核对会话版本或已有目标，请重新打开原会话。');
+        return;
+      }
+      if (!mounted ||
+          !current() ||
+          PersonalNavigation.current(context) != PersonalSection.studio) {
+        return;
+      }
       final route = DialogRoute<TaskDestinationChoice>(
         context: context,
         builder: (_) => TaskPreview(
           text: text,
+          linked: linked != null,
           occupied: session.draft != null,
           canUseService: defaultTargetPlatform == TargetPlatform.macOS,
           canUseProject:
@@ -2975,10 +3046,24 @@ class StudioPanelState extends State<StudioPanel> {
         return;
       }
       switch (choice) {
+        case TaskDestinationChoice.linked:
+          if (linked != null && session.select(handle, linked)) {
+            PersonalNavigation.jumpTo(context, PersonalSection.goal);
+          }
         case TaskDestinationChoice.text:
           if (!session.offerStudioInput(
             handle,
-            () => current() ? text : null,
+            () => current()
+                ? (
+                    text: text,
+                    origin: GoalOrigin(
+                      projectId: project.id,
+                      projectRevision: project.revision,
+                      sessionId: head.id,
+                      sessionRevision: head.revision,
+                    ),
+                  )
+                : null,
           )) {
             notify('文本目标已有草稿，未覆盖。');
             return;

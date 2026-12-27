@@ -131,9 +131,15 @@ fn target(
 ) -> Result<(Option<workspace::WorkspaceGrant>, String, Option<Link>)> {
     let grant = project(host, c, &t.project_id, &t.project_revision)?;
     let goal = goals::read(c, &t.goal_id)?;
-    if goal.revision != t.goal_revision {
+    if goal.revision != t.goal_revision
+        || goal
+            .origin
+            .as_ref()
+            .is_some_and(|s| s.project_id != t.project_id)
+    {
         return Err(stale());
     }
+    goals::origin::authorize(host, c, &goal)?;
     Ok((grant, intent(&goal)?, lookup(c, t)?))
 }
 fn excerpt(host: &Host, rt: &Runtime, selection: &MemorySelection, l: &Link) -> Result<Excerpt> {
@@ -203,6 +209,7 @@ pub(crate) async fn cards(
         let ids=stmt.query_map(params![id,unbound,at],|r|r.get::<_,String>(0)).map_err(storage)?;
         for row in ids{
             let goal=goals::read(&c,&row.map_err(storage)?)?;
+            if goal.origin.as_ref().is_some_and(|s|s.project_id!=id) || goals::origin::authorize(host,&c,&goal).is_err(){continue;}
             let mut t=Target{project_id:id.clone(),project_revision:rev.clone(),goal_id:goal.id.clone(),goal_revision:goal.revision.clone(),binding:None};
             let link=lookup(&c,&t)?;
             let current=intent(&goal)?;

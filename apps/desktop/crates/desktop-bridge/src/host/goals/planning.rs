@@ -82,8 +82,8 @@ pub(crate) async fn preview(
     revision: String,
     peer: String,
 ) -> Result<GoalPlanningPreview> {
-    let (text, link, path_label) = local(handle.clone(), move |c| {
-        let g = read(c, &id)?;
+    let (text, link, path_label) = origin::scoped(handle.clone(), id, move |c, id| {
+        let g = read(c, id)?;
         if g.revision != revision {
             return Err(conflict());
         }
@@ -93,7 +93,7 @@ pub(crate) async fn preview(
         Ok((
             text,
             Link {
-                id,
+                id: id.into(),
                 revision,
                 peer,
                 route,
@@ -107,7 +107,16 @@ pub(crate) async fn preview(
 }
 
 impl Link {
-    pub(crate) fn reserve(self, tx: &rusqlite::Transaction<'_>, v: &OwnedReview) -> Result<()> {
+    pub(in crate::host) fn reserve_checked(
+        self,
+        host: &Host,
+        tx: &rusqlite::Transaction<'_>,
+        v: &OwnedReview,
+    ) -> Result<()> {
+        origin::check(host, tx, &self.id)?;
+        self.reserve(tx, v)
+    }
+    fn reserve(self, tx: &rusqlite::Transaction<'_>, v: &OwnedReview) -> Result<()> {
         crate::host::resources::before_dispatch(tx)?;
         if v.peer != self.peer
             || v.backend != GPU
@@ -200,8 +209,8 @@ pub(crate) async fn sync(
         owned_node::Action::Read,
     )
     .await?;
-    local(handle, move |c| {
-        settle(c, &id, &revision, row, runs::now()?)
+    origin::scoped(handle, id, move |c, id| {
+        settle(c, id, &revision, row, runs::now()?)
     })
     .await
 }
@@ -212,8 +221,8 @@ pub(crate) async fn detach(
     revision: String,
     task: String,
 ) -> Result<Goal> {
-    local(handle, move |c| {
-        change(c, &id, &revision, |g| {
+    origin::scoped(handle, id, move |c, id| {
+        change(c, id, &revision, |g| {
             pending(g, &task)?;
             g.planning.as_mut().ok_or_else(conflict)?.state = "detached".into();
             g.pending = None;

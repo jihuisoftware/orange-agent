@@ -5,7 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import 'chat_gateway.dart';
 import 'goal_journal.dart';
-import 'src/rust/api/goals.dart' show GoalCheckpoint;
+import 'src/rust/api/goals.dart' show GoalCheckpoint, GoalOrigin;
 import 'src/rust/api/host.dart' show BridgeError;
 
 enum GoalPhase { draft, planning, review, running, paused, check, accepted }
@@ -15,6 +15,7 @@ class TextGoal extends ChangeNotifier {
   final GoalJournal? journal;
   GoalCheckpoint? _record;
   String? get savedId => _record?.id;
+  GoalOrigin? get origin => _record?.origin;
   String? get savedRevision => _record?.revision;
   GoalCheckpoint? get planningSource =>
       phase == GoalPhase.review && !syncing ? _record : null;
@@ -46,6 +47,11 @@ class TextGoal extends ChangeNotifier {
     BridgeError(code: 'RESOURCE_STORAGE') => '无法核对本机存储，已停止本次操作。',
     BridgeError(code: 'GOAL_LIMIT') => '已保存 32 个目标。请先删除不需要的记录。',
     BridgeError(code: 'GOAL_CHANGED') => '目标已经变更或被删除，请重新打开。',
+    BridgeError(code: 'GOAL_ALREADY_LINKED') =>
+      '这份草稿已有目标。请在原会话的任务进度中打开，或修改会话草稿后另建目标。',
+    BridgeError(code: 'STUDIO_LOCKED' || 'STUDIO_CHANGED') =>
+      '原项目已变化或权限失效，请返回会话核对。',
+    BridgeError(code: 'TEXT_LOCAL_ONLY') => '输入含仅本机标记或疑似凭据，请在原会话处理。',
     BridgeError(code: 'GOAL_INVALID') => '目标或计划不符合保存要求，请检查内容。',
     BridgeError(code: 'CHAT_MODEL_CHANGED') => '模型与原目标不一致，请启动原模型。',
     BridgeError(code: 'CHAT_LIMIT') => '上下文过长，已停止执行。',
@@ -296,6 +302,7 @@ class TextGoal extends ChangeNotifier {
     String criterion, {
     bool manual = false,
     bool save = false,
+    GoalOrigin? origin,
   }) async {
     if (phase != GoalPhase.draft || syncing) return;
     if (goal.trim().isEmpty ||
@@ -312,7 +319,11 @@ class TextGoal extends ChangeNotifier {
       syncing = true;
       notifyListeners();
       try {
-        final created = await journal!.create(objective, requiredText);
+        final created = await journal!.create(
+          objective,
+          requiredText,
+          origin: origin,
+        );
         if (!_current(n)) return;
         _apply(created);
         syncing = false;

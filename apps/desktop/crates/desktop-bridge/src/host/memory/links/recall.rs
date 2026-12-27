@@ -135,6 +135,14 @@ fn candidates(host: &Host, rt: &Runtime, q: &Query) -> Result<Context> {
     let mut ranked = vec![];
     for row in rows {
         let goal = goals::read(&c, &row.map_err(storage)?)?;
+        if goal
+            .origin
+            .as_ref()
+            .is_some_and(|s| s.project_id != q.project_id)
+            || goals::origin::authorize(host, &c, &goal).is_err()
+        {
+            continue;
+        }
         let mut target = Target {
             project_id: q.project_id.clone(),
             project_revision: q.project_revision.clone(),
