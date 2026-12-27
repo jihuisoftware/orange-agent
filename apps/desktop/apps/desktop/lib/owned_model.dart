@@ -1,3 +1,5 @@
+import 'src/rust/api/owned_node.dart' show OwnedDevice;
+
 /// Presentation and local recommendations only. The host verifies model identity.
 abstract final class LocalWeights {
   static const small =
@@ -17,3 +19,23 @@ String ownedModelLabel(String digest) => switch (digest) {
   LocalWeights.coder => 'Qwen2.5 Coder 0.5B',
   _ => '未识别的模型',
 };
+
+/// Mirrors owned_node/wire.rs. A pairing alone is never an approval.
+bool isOwnedTextDevice(OwnedDevice device) =>
+    device.state == 'ready' &&
+    switch (device.backend) {
+      'cpu-llama.cpp' => device.modelSha256 == LocalWeights.small,
+      'nvidia-llama.cpp' => const {
+        LocalWeights.small,
+        LocalWeights.nine,
+        LocalWeights.large,
+      }.contains(device.modelSha256),
+      _ => false,
+    };
+
+/// Planning, branch execution and project batches currently bind the peer's
+/// registered 9B weight. A different paired model cannot silently stand in.
+bool isOwnedNine(OwnedDevice? device) =>
+    device != null &&
+    device.modelSha256 == LocalWeights.nine &&
+    isOwnedTextDevice(device);

@@ -20,10 +20,7 @@ class DeviceReading {
   bool submitted = false;
   bool terminal = false;
 
-  static bool eligible(OwnedDevice? device) =>
-      device?.state == 'ready' &&
-      device?.modelSha256 == LocalWeights.nine &&
-      device?.backend == 'nvidia-llama.cpp';
+  static bool eligible(OwnedDevice? device) => isOwnedNine(device);
 
   static Future<DeviceReading> prepare({
     required ChatGateway api,

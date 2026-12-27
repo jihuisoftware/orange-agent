@@ -1,4 +1,5 @@
 import 'owned_model.dart';
+import 'owned_path.dart';
 import 'src/rust/api/owned_node.dart';
 import 'src/rust/api/studio.dart';
 
@@ -123,31 +124,49 @@ class ModelNeed {
       output > 0 &&
       option.contextTokens >= bytes + output + 64;
 
+  /// Only idle options are recommended. Manual waits are limited to the
+  /// existing owner GPU path; an invalid model or network pin is never a wait.
+  String? restriction(StudioModelOption entry) {
+    final device = entry.device;
+    if (device == null) {
+      if (entry.localModelId?.isNotEmpty != true ||
+          entry.networkReview != null) {
+        return '本机模型连接已变化';
+      }
+    } else {
+      if (localOnly) return privateNotice;
+      if (!isOwnedTextDevice(device) ||
+          device.modelSha256 != entry.modelSha256 ||
+          entry.localModelId != null) {
+        return '配对、模型或运行环境不匹配';
+      }
+      if (OwnedPath.fromOption(entry) == null) return '网络授权待核对';
+      if (entry.availability == 'idle' &&
+          entry.modelSha256 == LocalWeights.nine &&
+          (entry.freeMib ?? 0) < 10500) {
+        return '9B 需要确认至少 10500 MiB 空闲显存';
+      }
+    }
+    if (!fits(entry)) return '请减少引用内容或降低输出上限';
+    return switch (entry.availability) {
+      'idle' => null,
+      'owner_wait' when device?.backend == 'nvidia-llama.cpp' => null,
+      'unsupported' when device != null => null,
+      _ => availabilityLabel(entry),
+    };
+  }
+
   /// Byte count is a conservative hint. The model host checks exact capacity.
   StudioModelOption? suggest(
     Iterable<StudioModelOption> options,
     RoutePreference preference,
     OwnedDevice? preferred,
   ) {
-    final usable = options.where((entry) {
-      if (entry.availability != 'idle' || !fits(entry)) return false;
-      final d = entry.device;
-      if (d == null) return entry.localModelId?.isNotEmpty == true;
-      if (localOnly ||
-          d.state != 'ready' ||
-          d.modelSha256 != entry.modelSha256) {
-        return false;
-      }
-      if (entry.modelSha256 == LocalWeights.nine &&
-          (entry.freeMib ?? 0) < 10500) {
-        return false;
-      }
-      return const {
-        LocalWeights.small,
-        LocalWeights.nine,
-        LocalWeights.large,
-      }.contains(entry.modelSha256);
-    }).toList();
+    final usable = options
+        .where(
+          (entry) => entry.availability == 'idle' && restriction(entry) == null,
+        )
+        .toList();
     if (usable.isEmpty) return null;
     if (preference == RoutePreference.task && preferred != null && !localOnly) {
       final pinned = usable.where((v) => v.device == preferred).firstOrNull;
@@ -191,3 +210,20 @@ class ModelNeed {
     return usable.first;
   }
 }
+
+String availabilityLabel(StudioModelOption option) =>
+    switch (option.availability) {
+      'idle' => option.latencyMs == null ? '可用' : '可用 · ${option.latencyMs} ms',
+      'owner_wait' => '可等待显卡释放 · 最多 30 秒',
+      'busy' || 'gpu_busy' => '设备忙碌',
+      'paused' => '已暂停',
+      'memory_low' => '可用显存不足',
+      'quarantined' => '等待资源回收',
+      'scheduled' => '计划任务优先',
+      'unsupported' => '仅支持手动选择',
+      'probe_unavailable' => '显卡状态待核对',
+      'closing' => '正在关闭',
+      'link_pending' => '请先完成网络授权或撤销',
+      'unreachable' => '暂时无法连接',
+      _ => '状态异常',
+    };

@@ -83,34 +83,15 @@ class _PickerState extends State<StudioModelPicker> {
     ].join(' · ');
   }
 
-  String status(StudioModelOption option) => switch (option.availability) {
-    'idle' => option.latencyMs == null ? '可用' : '可用 · ${option.latencyMs} ms',
-    'owner_wait' => '可等待显卡释放 · 最多 30 秒',
-    'busy' || 'gpu_busy' => '设备忙碌',
-    'paused' => '已暂停',
-    'memory_low' => '可用显存不足',
-    'quarantined' => '等待资源回收',
-    'scheduled' => '计划任务优先',
-    'unsupported' => '仅支持手动选择',
-    'probe_unavailable' => '显卡状态待核对',
-    'closing' => '正在关闭',
-    'link_pending' => '请先完成网络授权或撤销',
-    'unreachable' => '暂时无法连接',
-    _ => '状态异常',
-  };
-
   Widget optionRow(StudioModelOption option, {bool nested = false}) {
     final d = option.device;
     final selected = d == null ? widget.selected == null : d == widget.selected;
-    final enabled =
-        option.availability == 'idle' ||
-        option.availability == 'unsupported' ||
-        (option.availability == 'owner_wait' &&
-            d?.backend == 'nvidia-llama.cpp');
+    final restriction = widget.need.restriction(option);
+    final enabled = restriction == null;
     final free = option.freeMib;
     final info = [
       if (!nested) place(option),
-      status(option),
+      restriction ?? availabilityLabel(option),
       if (free != null) '空闲显存 $free MiB',
       '上下文 ${option.contextTokens} tokens',
     ].join(' · ');
@@ -158,6 +139,16 @@ class _PickerState extends State<StudioModelPicker> {
         )
         .toList();
     final best = widget.need.suggest(visible, preference, widget.preferred);
+    final preferred = widget.preferred;
+    final skipped =
+        owned &&
+        !localOnly &&
+        preferred != null &&
+        preference == RoutePreference.task &&
+        best?.device != preferred;
+    final saved = skipped
+        ? visible.where((v) => v.device == preferred).firstOrNull
+        : null;
     final pinned = best?.device != null && best?.device == widget.preferred;
     final reason = switch (preference) {
       RoutePreference.task => switch (widget.need.task) {
@@ -200,6 +191,16 @@ class _PickerState extends State<StudioModelPicker> {
             onTap: best == null ? null : () => Navigator.pop(context, best),
           ),
         ),
+        if (skipped)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              saved == null
+                  ? '项目首选设备不在当前清单中，未自动切换。'
+                  : '项目首选暂不可推荐 · ${widget.need.restriction(saved) ?? availabilityLabel(saved)}。未自动切换。',
+              key: const ValueKey('studio-preferred-skipped'),
+            ),
+          ),
         const SizedBox(height: 12),
         for (final options in groups.values)
           if (options.length == 1)

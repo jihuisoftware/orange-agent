@@ -441,6 +441,54 @@ void main() {
     await t.pumpAndSettle();
     expect((result as ProjectModelChoice).device, isNull);
   });
+  test('directory selection fails closed for incomplete routes, mismatched backends and short contexts', () {
+    const need = ModelNeed(bytes: 200, output: 256);
+    final badRoute = paired(
+      'relay',
+      pathLabel: '指定中继',
+      networkReview: 'missing',
+    );
+    final wrongBackend = paired(
+      'cpu',
+      digest: LocalWeights.nine,
+      freeMib: 16000,
+    );
+    final short = paired('short', context: 512);
+    expect(isOwnedNine(wrongBackend.device), isFalse);
+    for (final item in [badRoute, wrongBackend, short]) {
+      expect(need.restriction(item), isNotNull);
+      expect(need.suggest([item], RoutePreference.task, item.device), isNull);
+    }
+  });
+
+  testWidgets(
+    'blocked project preference stays visible without allowing selection or silent fallback',
+    (t) async {
+      final low = paired(
+        'gpu',
+        digest: LocalWeights.nine,
+        backend: 'nvidia-llama.cpp',
+        freeMib: 10499,
+      );
+      Object? selected;
+      await open(
+        t,
+        (_) async => [local, low],
+        (v) => selected = v,
+        preferred: low.device,
+      );
+      expect(key('studio-preferred-skipped'), findsOneWidget);
+      final row = key('studio-device-gpu-${LocalWeights.nine}');
+      expect(t.widget<ListTile>(row).enabled, isFalse);
+      expect(t.widget<ListTile>(row).onTap, isNull);
+      expect(t.widget<ListTile>(key('studio-recommend')).enabled, isTrue);
+      expect(selected, isNull);
+      await t.tap(key('studio-recommend'));
+      await t.pumpAndSettle();
+      expect(selected, local);
+    },
+  );
+
   testWidgets('only a manual paired GPU choice can wait', (t) async {
     final gpu = paired(
       'wait',

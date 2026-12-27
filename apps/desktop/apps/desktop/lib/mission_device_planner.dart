@@ -31,10 +31,7 @@ class DevicePlanDraft {
   bool _submitted = false;
   bool get submitted => _submitted;
 
-  static bool eligible(OwnedDevice d) =>
-      d.state == 'ready' &&
-      d.modelSha256 == LocalWeights.nine &&
-      d.backend == 'nvidia-llama.cpp';
+  static bool eligible(OwnedDevice d) => isOwnedNine(d);
 
   static Future<DevicePlanDraft> prepare(
     ChatGateway api,

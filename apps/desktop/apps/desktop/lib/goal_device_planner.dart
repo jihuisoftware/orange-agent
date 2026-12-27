@@ -111,14 +111,7 @@ class _Planner extends State<GoalDevicePlanner> {
     }
     final rows = await widget.gateway.devices();
     if (!live) return;
-    devices = rows
-        .where(
-          (p) =>
-              p.state == 'ready' &&
-              p.backend == 'nvidia-llama.cpp' &&
-              p.modelSha256 == LocalWeights.nine,
-        )
-        .toList();
+    devices = rows.where(isOwnedNine).toList();
     if (devices!.isEmpty) notice = '未找到默认使用 Qwen3.5 9B 的已配对设备。可返回手动编写步骤。';
   }
 
