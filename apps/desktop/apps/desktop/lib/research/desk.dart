@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import '../owned_path.dart';
 import '../chat_gateway.dart';
 import '../owned_model.dart';
+import '../personal_identity.dart' show PersonalExcerpt;
 import '../src/rust/api/host.dart' show BridgeError;
 import '../src/rust/api/owned_node.dart' show OwnedDevice;
 import '../studio_routing.dart' show ModelNeed;
@@ -27,6 +28,7 @@ class ResearchDesk extends StatefulWidget {
     required this.gateway,
     required this.model,
     this.device,
+    this.studioQuestion,
     required this.current,
     this.client,
     this.now = DateTime.now,
@@ -34,6 +36,7 @@ class ResearchDesk extends StatefulWidget {
   final ChatGateway gateway;
   final String? model;
   final OwnedDevice? device;
+  final PersonalExcerpt? studioQuestion;
   final bool Function() current;
   final ResearchClient? client;
   final DateTime Function() now;
@@ -80,6 +83,34 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
   PageComparison? comparison;
 
   DialogRoute<bool>? approval;
+  bool questionOffered = false;
+
+  // A handoff is bound to this reader session. It must never populate the
+  // network address, search query, follow-up pages or scheduled website checks.
+  Future<bool> verifyStudio(int n) async {
+    final source = widget.studioQuestion;
+    if (!live(n)) return false;
+    if (source == null) return true;
+    try {
+      if (source.count == 0 &&
+          source.current() &&
+          !ModelNeed.requiresLocal(source.text) &&
+          await source.verify() &&
+          live(n) &&
+          source.current()) {
+        return true;
+      }
+    } catch (_) {
+      // A failed read cannot establish that the original question is current.
+    }
+    if (mounted && epoch == n) {
+      setState(() {
+        clear();
+        message = '工作台来源已变化或无法核对，已清除本次资料。';
+      });
+    }
+    return false;
+  }
 
   @override
   void initState() {
@@ -140,7 +171,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
   }
 
   Future<bool> canExport(int n) async {
-    if (!live(n)) return false;
+    if (!await verifyStudio(n)) return false;
     if (!hasDeviceText) return true;
     final ok = await paired();
     if (!live(n)) return false;
@@ -183,6 +214,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
 
   void clear() {
     ++epoch;
+    questionOffered = true;
     final pending = approval;
     approval = null;
     if (pending != null && pending.isActive) {
@@ -220,6 +252,16 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
 
   void showPage(ReadingPage value) {
     resetPage();
+    final source = widget.studioQuestion;
+    if (!questionOffered && source != null) {
+      questionOffered = true;
+      if (source.count == 0 &&
+          source.current() &&
+          utf8.encode(source.text).length <= 600 &&
+          !ModelNeed.requiresLocal(source.text)) {
+        question.text = source.text;
+      }
+    }
     history.removeRange(index + 1, history.length);
     history.add(value);
     if (history.length > 6) history.removeAt(0);
@@ -315,6 +357,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
     if (!await allow(url, '打开网页') || !live(n)) return;
     setState(() => message = '正在读取公开页面…');
     final value = await client.open(url);
+    if (widget.studioQuestion != null && !await verifyStudio(n)) return;
     if (live(n)) {
       message = null;
       showPage(value);
@@ -523,10 +566,12 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
     );
     if (!live(n) || data == null) return;
     final value = await Isolate.run(() => readDocument(data));
+    if (widget.studioQuestion != null && !await verifyStudio(n)) return;
     if (live(n)) showPage(value);
   }
 
   Future<void> analyze(int n) async {
+    if (!await verifyStudio(n)) return;
     final snapshot = page!;
     final job = ReadingSession(
       api: widget.gateway,
@@ -557,6 +602,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
   }
 
   Future<void> analyzeDevice(int n) async {
+    if (!await verifyStudio(n)) return;
     final doc = page!;
     final device = widget.device!;
     final prompt = question.text.trim();
@@ -620,6 +666,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
       if (identical(approval, route)) approval = null;
       if (allowed != true || !current()) return;
       if (!await paired()) throw const FormatException('原配对不可用，未发送。');
+      if (!await verifyStudio(n)) return;
       if (!current() || !job.valid) {
         throw const FormatException('预览已变化或过期，请重新核对。');
       }
@@ -734,6 +781,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
     );
     if (token == null) return;
     if (!live(n) ||
+        !await verifyStudio(n) ||
         (includesDevice &&
             (!hasDeviceText ||
                 !await canExport(n) ||
@@ -802,6 +850,8 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (!questionOffered && widget.studioQuestion != null)
+                const Text('问题已从工作台带入。打开资料并勾选段落后可核对问题。'),
               Wrap(
                 spacing: 12,
                 crossAxisAlignment: WrapCrossAlignment.center,

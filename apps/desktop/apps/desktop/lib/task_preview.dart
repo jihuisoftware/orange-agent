@@ -124,7 +124,12 @@ class TaskPreview extends StatelessWidget {
                     ? '要检查或修改代码，请带入项目工具后另行核对。'
                     : '要处理代码，请先关联项目文件夹并使用简短的单行需求。',
               ),
-            if (reader) const Text('要实际读取资料，请打开文档与网页，另选文件或输入网址。'),
+            if (reader)
+              Text(
+                size <= 600
+                    ? '工作台问题只带入第一份资料的提问框。请自行选择文件或输入网址，不会用草稿搜索网页。'
+                    : '问题超过 600 字节，打开资料时不带入草稿。',
+              ),
             if (intent == TaskIntent.recurring) const Text('此处只拟定方案，不会创建定时任务。'),
             if (occupied)
               const Text('已有未保存的文本目标，请先处理原草稿。')
@@ -164,7 +169,7 @@ class TaskPreview extends StatelessWidget {
         if (reader)
           FilledButton(
             onPressed: () => choose(TaskDestinationChoice.reader),
-            child: const Text('打开文档与网页'),
+            child: Text(size <= 600 ? '带着问题查阅资料' : '打开文档与网页'),
           ),
       ],
     );

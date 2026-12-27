@@ -196,7 +196,7 @@ class StudioPanelState extends State<StudioPanel> {
       builder: (_) => StudioQueueDialog(
         queue: queue,
         project: c.projectId,
-        workbench: daemonInput,
+        workbench: workbenchInput,
       ),
     );
     if (target == null ||
@@ -766,7 +766,7 @@ class StudioPanelState extends State<StudioPanel> {
 
   // The independent service has its own profile. Never forward a workspace
   // reference, session token, file or an implicitly chosen history window.
-  PersonalExcerpt? daemonInput(bool includeSelection) {
+  PersonalExcerpt? workbenchInput(bool includeSelection) {
     if (!mounted || queue.concealed) return null;
     final base = shareableDraft();
     final project = c.project;
@@ -789,7 +789,7 @@ class StudioPanelState extends State<StudioPanel> {
       if (excerpt != null) return await excerpt.verify() && current();
       if (head == null) return current();
       final room = await openStudioSession(handle: c.handle, id: head.id);
-      return current() && room.head == head;
+      return current() && room.head == head && room.draft == base.text;
     }
 
     return (
@@ -2992,13 +2992,22 @@ class StudioPanelState extends State<StudioPanel> {
           }
         case TaskDestinationChoice.reader:
           setState(() => _dispatching = false);
-          await extra('research');
+          if (utf8.encode(text).length > 600) {
+            await extra('research');
+            return;
+          }
+          final source = workbenchInput(false);
+          if (source == null || !current()) {
+            notify('原草稿已不可用，请回到会话核对。');
+            return;
+          }
+          await extra('research', readingQuestion: source);
         case TaskDestinationChoice.service:
           setState(() => _dispatching = false);
           final issue = await openIndependentService(
             context,
             current: current,
-            workbench: (history) => current() ? daemonInput(history) : null,
+            workbench: (history) => current() ? workbenchInput(history) : null,
             prepareDraft: true,
           );
           if (issue != null) notify(issue);
@@ -3008,7 +3017,7 @@ class StudioPanelState extends State<StudioPanel> {
     }
   }
 
-  Future<void> extra(String action) async {
+  Future<void> extra(String action, {PersonalExcerpt? readingQuestion}) async {
     if (c.busy || c.hidden || !mounted || _dispatching) return;
     final folder = linkedFolder;
     switch (action) {
@@ -3054,9 +3063,11 @@ class StudioPanelState extends State<StudioPanel> {
             gateway: widget.gateway,
             model: model,
             device: readingDevice,
+            studioQuestion: readingQuestion,
             current: () =>
                 mounted &&
                 !c.hidden &&
+                (readingQuestion?.current() ?? true) &&
                 c.project == project &&
                 remote == readingDevice &&
                 widget.gateway.handle == handle &&

@@ -286,6 +286,58 @@ void main() {
   });
 
   testWidgets(
+    'a studio question is never a search and is rechecked before local analysis',
+    (t) async {
+      final site = _Site();
+      final api = _Assistant();
+      var approved = true;
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ResearchDesk(
+              gateway: api,
+              model: 'test',
+              client: site,
+              current: () => true,
+              studioQuestion: (
+                text: '哪些价格发生了变化？',
+                count: 0,
+                current: () => true,
+                verify: () async => approved,
+              ),
+            ),
+          ),
+        ),
+      );
+      Future<void> tap(Finder finder) async {
+        await t.ensureVisible(finder);
+        await t.pumpAndSettle();
+        await t.tap(finder);
+        await t.pumpAndSettle();
+      }
+
+      final address = find.byKey(const ValueKey('reader-address'));
+      final question = find.byKey(const ValueKey('reader-question'));
+      expect(t.widget<TextField>(address).controller!.text, isEmpty);
+      expect(site.reads, 0);
+      await t.enterText(address, base.toString());
+      await t.pump();
+      await tap(find.text('核对并打开网页'));
+      await tap(find.text('仅允许此次访问'));
+      await tap(find.byKey(const ValueKey('paragraph-0')));
+      expect(t.widget<TextField>(question).controller!.text, '哪些价格发生了变化？');
+      expect(api.inputs, isEmpty);
+      approved = false;
+      await tap(find.text('在本机分析'));
+      expect(question, findsNothing);
+      expect(find.textContaining('工作台来源已变化'), findsOneWidget);
+      expect(api.inputs, isEmpty);
+      expect(site.reads, 1);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
     'reader requires per-address approval and clears the page on focus loss',
     (t) async {
       t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
