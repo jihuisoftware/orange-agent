@@ -9,7 +9,7 @@ import 'owned_node.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<GoalCheckpoint> createTextGoal({
   required String handle,
@@ -19,6 +19,19 @@ Future<GoalCheckpoint> createTextGoal({
   handle: handle,
   objective: objective,
   criterion: criterion,
+);
+
+/// Changes only pre-approval checks. Does not authorize a model or device.
+Future<GoalCheckpoint> setGoalRules({
+  required String handle,
+  required String id,
+  required String revision,
+  GoalRules? rules,
+}) => RustLib.instance.api.crateApiGoalsSetGoalRules(
+  handle: handle,
+  id: id,
+  revision: revision,
+  rules: rules,
 );
 
 Future<GoalCheckpoint> createStudioTextGoal({
@@ -168,6 +181,7 @@ class GoalCheckpoint {
   final String revision;
   final GoalOrigin? origin;
   final GoalExecution? execution;
+  final GoalDelivery? delivery;
   final String objective;
   final String criterion;
   final String proposal;
@@ -183,6 +197,7 @@ class GoalCheckpoint {
     required this.revision,
     this.origin,
     this.execution,
+    this.delivery,
     required this.objective,
     required this.criterion,
     required this.proposal,
@@ -200,6 +215,7 @@ class GoalCheckpoint {
       revision.hashCode ^
       origin.hashCode ^
       execution.hashCode ^
+      delivery.hashCode ^
       objective.hashCode ^
       criterion.hashCode ^
       proposal.hashCode ^
@@ -219,6 +235,7 @@ class GoalCheckpoint {
           revision == other.revision &&
           origin == other.origin &&
           execution == other.execution &&
+          delivery == other.delivery &&
           objective == other.objective &&
           criterion == other.criterion &&
           proposal == other.proposal &&
@@ -228,6 +245,37 @@ class GoalCheckpoint {
           pending == other.pending &&
           planning == other.planning &&
           accepted == other.accepted;
+}
+
+class GoalDelivery {
+  final GoalRules rules;
+  final String? original;
+  final List<String> originalIssues;
+  final List<String> issues;
+
+  const GoalDelivery({
+    required this.rules,
+    this.original,
+    required this.originalIssues,
+    required this.issues,
+  });
+
+  @override
+  int get hashCode =>
+      rules.hashCode ^
+      original.hashCode ^
+      originalIssues.hashCode ^
+      issues.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GoalDelivery &&
+          runtimeType == other.runtimeType &&
+          rules == other.rules &&
+          original == other.original &&
+          originalIssues == other.originalIssues &&
+          issues == other.issues;
 }
 
 /// Durable reservation, without prompts or a copy of the device answer.
@@ -241,6 +289,7 @@ class GoalExecution {
   final int total;
   final int completed;
   final String state;
+  final String? validation;
 
   const GoalExecution({
     required this.runId,
@@ -251,6 +300,7 @@ class GoalExecution {
     required this.total,
     required this.completed,
     required this.state,
+    this.validation,
   });
 
   @override
@@ -262,7 +312,8 @@ class GoalExecution {
       tokenLimit.hashCode ^
       total.hashCode ^
       completed.hashCode ^
-      state.hashCode;
+      state.hashCode ^
+      validation.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -276,7 +327,8 @@ class GoalExecution {
           tokenLimit == other.tokenLimit &&
           total == other.total &&
           completed == other.completed &&
-          state == other.state;
+          state == other.state &&
+          validation == other.validation;
 }
 
 /// The local checkpoint that was reviewed. No file grants or authorizations.
@@ -357,11 +409,48 @@ class GoalPlanningReceipt {
           state == other.state;
 }
 
+/// These are user-authored requirements. No regular expressions or code.
+class GoalRules {
+  final String format;
+  final List<String> fields;
+  final String forbidden;
+  final int minimumChars;
+  final bool repairOnce;
+
+  const GoalRules({
+    required this.format,
+    required this.fields,
+    required this.forbidden,
+    required this.minimumChars,
+    required this.repairOnce,
+  });
+
+  @override
+  int get hashCode =>
+      format.hashCode ^
+      fields.hashCode ^
+      forbidden.hashCode ^
+      minimumChars.hashCode ^
+      repairOnce.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GoalRules &&
+          runtimeType == other.runtimeType &&
+          format == other.format &&
+          fields == other.fields &&
+          forbidden == other.forbidden &&
+          minimumChars == other.minimumChars &&
+          repairOnce == other.repairOnce;
+}
+
 class GoalSummary {
   final String id;
   final String revision;
   final GoalOrigin? origin;
   final GoalExecution? execution;
+  final String? deliveryState;
   final String title;
   final int total;
   final int completed;
@@ -374,6 +463,7 @@ class GoalSummary {
     required this.revision,
     this.origin,
     this.execution,
+    this.deliveryState,
     required this.title,
     required this.total,
     required this.completed,
@@ -388,6 +478,7 @@ class GoalSummary {
       revision.hashCode ^
       origin.hashCode ^
       execution.hashCode ^
+      deliveryState.hashCode ^
       title.hashCode ^
       total.hashCode ^
       completed.hashCode ^
@@ -404,6 +495,7 @@ class GoalSummary {
           revision == other.revision &&
           origin == other.origin &&
           execution == other.execution &&
+          deliveryState == other.deliveryState &&
           title == other.title &&
           total == other.total &&
           completed == other.completed &&

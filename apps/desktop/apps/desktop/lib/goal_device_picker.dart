@@ -57,6 +57,8 @@ class _PickerState extends State<GoalDevicePicker> {
             child: snapshot.hasError
                 ? Text(switch (snapshot.error) {
                     BridgeError(code: 'GOAL_CHANGED') => '原目标已变更或删除，请重新打开。',
+                    BridgeError(code: 'GOAL_LOCAL_CORRECTION') =>
+                      '当前只批准了本机纠正，请先关闭自动纠正再选择设备。',
                     BridgeError(code: 'GOAL_INVALID') =>
                       '设备计划需要 1 至 4 行不同的步骤，每行最多 420 字节。检查词须为单行且首尾没有空白。请修改后保存。',
                     _ => '未能读取目标或设备，请重新打开。',

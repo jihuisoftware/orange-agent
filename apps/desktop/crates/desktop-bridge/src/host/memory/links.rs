@@ -70,6 +70,18 @@ fn live(grant: &Option<workspace::WorkspaceGrant>) -> Result<()> {
 fn intent(goal: &crate::api::goals::GoalCheckpoint) -> Result<String> {
     // Ordinary progress advances the row revision without changing the
     // agreed objective. Edited requirements require a fresh binding.
+    if let Some(delivery) = &goal.delivery {
+        return Ok(hash(
+            serde_json::to_vec(&(
+                &goal.id,
+                &goal.objective,
+                &goal.criterion,
+                &goal.steps,
+                &delivery.rules,
+            ))
+            .map_err(storage)?,
+        ));
+    }
     Ok(hash(
         serde_json::to_vec(&(&goal.id, &goal.objective, &goal.criterion, &goal.steps))
             .map_err(storage)?,

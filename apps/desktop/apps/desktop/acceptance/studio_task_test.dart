@@ -186,6 +186,22 @@ void main() {
       expect(goal.steps, isEmpty);
       expect(goal.outputs, isEmpty);
       expect(goal.modelId, isNull);
+      await tap('goal-rules');
+      await t.tap(find.text('JSON'));
+      await t.pump();
+      await t.enterText(key('rules-names'), 'title\nsummary');
+      await tap('rules-correction');
+      await tap('rules-save');
+      await wait(
+        () => find.textContaining('本机允许纠正一次').evaluate().isNotEmpty,
+        'rules',
+      );
+      final withRules = (await t.runAsync(() => journal.load(row.id)))!;
+      expect(withRules.delivery!.rules.fields, ['title', 'summary']);
+      expect(withRules.delivery!.rules.repairOnce, isTrue);
+      expect(withRules.outputs, isEmpty);
+      expect(withRules.pending, isNull);
+      expect(find.text('交给自有设备执行'), findsNothing);
       await tap('goal-back-studio');
       await wait(
         () => key('studio-input').evaluate().isNotEmpty,
@@ -199,6 +215,7 @@ void main() {
         'in-chat progress',
       );
       expect(input('goal-proposal'), TaskIntent.writing.outline.join('\n'));
+      expect(find.textContaining('本机允许纠正一次'), findsOneWidget);
       await tap('goal-back-studio');
       await wait(
         () => key('studio-input').evaluate().isNotEmpty,

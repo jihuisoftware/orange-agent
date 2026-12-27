@@ -130,6 +130,7 @@ pub(crate) async fn create(
 
 pub(in crate::host) fn summary(g: Goal, time: i64) -> GoalSummary {
     GoalSummary {
+        delivery_state: delivery::status(&g),
         id: g.id,
         revision: g.revision,
         origin: g.origin,

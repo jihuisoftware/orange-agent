@@ -24,11 +24,11 @@ pub(super) fn hydrate(c: &Connection, mut goal: Goal) -> Result<Goal> {
     let Some(link) = &mut goal.execution else {
         return Ok(goal);
     };
-    let (state,done,paired,expires):(String,u32,bool,Option<i64>)=c.query_row(
-        "SELECT r.state,r.completed,EXISTS(SELECT 1 FROM owned_peers p WHERE p.peer=r.peer AND p.state='ready'),r.expires
+    let (state,done,paired,expires,validation):(String,u32,bool,Option<i64>,Option<String>)=c.query_row(
+        "SELECT r.state,r.completed,EXISTS(SELECT 1 FROM owned_peers p WHERE p.peer=r.peer AND p.state='ready'),r.expires,r.validation
           FROM owned_runs r WHERE r.id=? AND r.peer=? AND r.source_goal=? AND r.fingerprint=? AND r.run_model=? AND r.total=?",
         params![link.run_id,link.peer,goal.id,link.fingerprint,link.model_sha256,link.total],
-        |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(storage)?.ok_or_else(conflict)?;
+        |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional().map_err(storage)?.ok_or_else(conflict)?;
     if done > link.total {
         return Err(conflict());
     }
@@ -40,6 +40,11 @@ pub(super) fn hydrate(c: &Connection, mut goal: Goal) -> Result<Goal> {
         "expired".into()
     } else {
         state
+    };
+    link.validation = if link.state == "completed" {
+        validation
+    } else {
+        None
     };
     Ok(goal)
 }
@@ -68,7 +73,11 @@ pub(in crate::host) fn bind(
     Ok(())
 }
 
-pub(in crate::host) fn authorize_run(host: &Host, c: &Connection, run: &str) -> Result<()> {
+pub(in crate::host) fn authorize_run(
+    host: &Host,
+    c: &Connection,
+    run: &str,
+) -> Result<Option<Goal>> {
     let owner: Option<String> = c
         .query_row(
             "SELECT source_goal FROM owned_runs WHERE id=?",
@@ -82,8 +91,9 @@ pub(in crate::host) fn authorize_run(host: &Host, c: &Connection, run: &str) -> 
         if goal.execution.as_ref().is_none_or(|e| e.run_id != run) {
             return Err(conflict());
         }
+        return Ok(Some(goal));
     }
-    Ok(())
+    Ok(None)
 }
 
 pub(crate) async fn device(handle: String, id: String, revision: String) -> Result<OwnedDevice> {
@@ -137,6 +147,7 @@ mod tests {
         })
         .unwrap();
         let r = GoalExecution {
+            validation: None,
             run_id: key(),
             peer: peer.clone(),
             fingerprint: "a".repeat(64),

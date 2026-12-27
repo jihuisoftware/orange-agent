@@ -198,7 +198,7 @@ pub(crate) async fn submit(handle: String, id: String, approvals: Vec<String>) -
             ],
         ).map_err(storage)?;
         if let Some((id,rev))=pending.source{
-            execution::bind(&db,&id,&rev,crate::api::goals::GoalExecution{
+            execution::bind(&db,&id,&rev,crate::api::goals::GoalExecution{validation:None,
                 run_id:plan.id.clone(),peer:plan.peer.clone(),fingerprint:proof.clone(),
                 model_sha256:plan.model_sha256.clone(),token_limit:plan.steps.iter().map(|s|s.max_tokens).sum(),
                 total:plan.steps.len() as u32,completed:0,state:"unconfirmed".into(),
@@ -317,6 +317,7 @@ pub(super) fn metadata(
         })
         .map(wait_view);
     Ok(OwnedRun {
+        validation: None,
         model_sha256: model,
         local_name: r.get("local_name")?,
         id: r.get(0)?,
@@ -490,7 +491,9 @@ async fn accept(
         if r.state==State::Completed && r.expires<=now()?{return Err(changed());}
         let state=serde_json::to_value(r.state).map_err(storage)?.as_str().ok_or_else(invalid)?.to_owned();
         let db=db(h)?;
-        if r.result.is_some() {execution::authorize_run(h,&db,&id)?;}
+        let validation=if let Some(text)=r.result.as_deref(){
+            execution::authorize_run(h,&db,&id)?.and_then(|g|crate::host::goals::delivery::device_report(&g,text))
+        }else{None};
         let (old,local_name,run_model):(String,Option<String>,Option<String>)=db.query_row("SELECT state,local_name,run_model FROM owned_runs WHERE id=? AND peer=? AND revision=?",params![id,r.peer,revision],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?))).map_err(|_|changed())?;
         let model=run_model.unwrap_or_else(||device.model_sha256.clone());
         if !super::wire::supported_model(&device.backend,&model) || r.waiting.is_some_and(|w| !r.next_at.is_some_and(|n| w.valid(n,r.deadline,r.completed,&device.backend,&model))) {
@@ -498,11 +501,11 @@ async fn accept(
         }
         if !transition(&old,&state){return Err(changed());}
         let waiting=r.waiting.map(|w|serde_json::to_string(&w)).transpose().map_err(storage)?;
-        if db.execute("UPDATE owned_runs SET state=?1,completed=?2,next_at=?3,expires=?4,revision=revision+1,waiting=?13,local_name=CASE WHEN ?1!='deleted' THEN local_name END
+        if db.execute("UPDATE owned_runs SET state=?1,completed=?2,next_at=?3,expires=?4,revision=revision+1,waiting=?13,validation=CASE WHEN ?1='completed' THEN coalesce(?14,validation) END,local_name=CASE WHEN ?1!='deleted' THEN local_name END
             WHERE id=?5 AND peer=?6 AND fingerprint=?7 AND revision=?8 AND deadline=?9 AND total=?10 AND completed<=?2
             AND EXISTS(SELECT 1 FROM owned_peers WHERE peer=?6 AND device=?11 AND model_sha256=?12 AND state='ready')",
-            params![state,r.completed,r.next_at,r.expires,id,r.peer,proof,revision,r.deadline,r.total,device.device,device.model_sha256,waiting]).map_err(storage)?!=1{return Err(changed());}
-        Ok(OwnedRun{model_sha256:model,id,peer:r.peer,fingerprint:proof,local_name:if state=="deleted"{None}else{local_name},state,waiting:r.waiting.map(wait_view),total:r.total,completed:r.completed,deadline_unix:r.deadline.to_string(),
+            params![state,r.completed,r.next_at,r.expires,id,r.peer,proof,revision,r.deadline,r.total,device.device,device.model_sha256,waiting,validation]).map_err(storage)?!=1{return Err(changed());}
+        Ok(OwnedRun{validation,model_sha256:model,id,peer:r.peer,fingerprint:proof,local_name:if state=="deleted"{None}else{local_name},state,waiting:r.waiting.map(wait_view),total:r.total,completed:r.completed,deadline_unix:r.deadline.to_string(),
             next_unix:r.next_at.map(|v|v.to_string()),expires_unix:Some(r.expires.to_string()),
             result:if old=="delete_pending" || old=="cancel_pending"{None}else{r.result}})
     }).await

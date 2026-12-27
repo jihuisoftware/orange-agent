@@ -389,6 +389,10 @@ class _TextGoalsState extends State<_TextGoals> {
   }
 
   String status(GoalSummary row) {
+    if (row.deliveryState == 'failed') return '定稿未通过检查';
+    if (row.deliveryState == 'correcting' && !row.uncertain) {
+      return '已保留原稿，等待继续纠正';
+    }
     if (row.execution case final run?) {
       return '自有设备 · ${PersonalTask.executionStage(run).label} · ${run.completed}/${run.total} 步 · 上限 ${run.tokenLimit} tokens';
     }

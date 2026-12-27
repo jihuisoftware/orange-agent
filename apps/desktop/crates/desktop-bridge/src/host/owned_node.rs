@@ -165,6 +165,17 @@ pub(super) fn db(host: &Host) -> Result<Connection> {
             revision INTEGER NOT NULL DEFAULT 0);").map_err(storage)?;
     if !db
         .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('owned_runs') WHERE name='validation')",
+            [],
+            |row| row.get::<_, bool>(0),
+        )
+        .map_err(storage)?
+    {
+        db.execute_batch("ALTER TABLE owned_runs ADD COLUMN validation TEXT")
+            .map_err(storage)?;
+    }
+    if !db
+        .query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('owned_runs') WHERE name='source_goal')",
             [],
             |r| r.get::<_, bool>(0),

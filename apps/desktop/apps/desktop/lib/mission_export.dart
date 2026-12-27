@@ -49,6 +49,7 @@ enum FinalExport {
 
   static String? _acceptedGoal(GoalCheckpoint g) {
     if (!g.accepted ||
+        g.delivery?.issues.isNotEmpty == true ||
         g.pending != null ||
         g.steps.isEmpty ||
         g.outputs.length != g.steps.length ||

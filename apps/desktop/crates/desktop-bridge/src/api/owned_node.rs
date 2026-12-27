@@ -137,6 +137,7 @@ pub struct OwnedRunWait {
 }
 #[derive(Clone, Debug)]
 pub struct OwnedRun {
+    pub validation: Option<String>,
     pub model_sha256: String,
     pub local_name: Option<String>,
     pub waiting: Option<OwnedRunWait>,

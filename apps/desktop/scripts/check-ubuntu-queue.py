@@ -93,6 +93,7 @@ def main():
     parser.add_argument('--host',required=True)
     mode=parser.add_mutually_exclusive_group()
     mode.add_argument('--linked-goal',action='store_true',help='One isolated chat goal, two approved steps on the same 9B device')
+    parser.add_argument('--check-delivery',action='store_true',help='Require a structured sales record and verify the receipt after reopening')
     parser.add_argument('--claim',type=Path,help='Fresh no-replay marker required for --linked-goal')
     mode.add_argument('--batch',action='store_true',help='Recover a two-file device repair on 9B, without write permission')
     mode.add_argument('--routing',action='store_true',help='Check native text privacy fences and one 9B-only recommendation')
@@ -101,6 +102,8 @@ def main():
     mode.add_argument('--repair',action='store_true',help='Use only two synthetic Dart statements in a temporary project')
     parser.add_argument('--node-sha256',required=True)
     args=parser.parse_args()
+    if args.check_delivery and not args.linked_goal:
+        parser.error('--check-delivery requires --linked-goal')
     device_only=args.batch or args.plan or args.mission or args.repair or args.routing or args.linked_goal
     if args.linked_goal and (args.claim is None or args.claim.exists() or args.claim.is_symlink()):
         parser.error('A fresh --claim path is required. Never resubmit a marked execution.')
@@ -165,12 +168,12 @@ def main():
                     suite=['acceptance/project_desk_test.dart','--name','bounded Flutter scope'] if args.repair else ['acceptance/studio_device_test.dart']
                     if args.linked_goal:
                         suite=['acceptance/owned_runs_test.dart']
-                        env.update(ORANGE_RUN_ROOT=str(root),ORANGE_RUN_STAGE='transfer',
+                        env.update(ORANGE_RUN_ROOT=str(root),ORANGE_RUN_STAGE='transfer',ORANGE_RUN_DELIVERY='1' if args.check_delivery else '0',
                                    ORANGE_RUN_DEVICE=offer['device'],ORANGE_RUN_ENDPOINT=offer['endpoint'],
                                    ORANGE_RUN_MODEL=lab['NINE'],ORANGE_RUN_BACKEND='nvidia-llama.cpp',
                                    ORANGE_RUN_BRIDGE=env['ORANGE_OWNED_BRIDGE'])
                         with args.claim.open('x') as marker:
-                            json.dump(dict(node=args.node_sha256,model=lab['NINE'],plans=1,steps=2),marker)
+                            json.dump(dict(node=args.node_sha256,model=lab['NINE'],plans=1,steps=2,delivery=args.check_delivery),marker)
                     if args.plan:
                         suite=['acceptance/mission_device_test.dart']
                     if args.mission:
@@ -208,6 +211,10 @@ def main():
                                 if any(s in line for s in ['BATCH_DEVICE ', 'codex_device_batch_test.dart:', 'DEVICE_FAILURE ', 'DEVICE_STEP ', 'BridgeError', 'mission_execution_test.dart:', 'Timeout ','acceptance/studio_device_test.dart ','project_desk_test.dart:', 'Missing ', 'Error:','EXCEPTION','Expected:','Actual:','未确认','未完成','未通过']):
                                     print(line[:180])
                             raise RuntimeError('Isolated GPU turn not verified')
+                        if args.check_delivery and phase=='resume':
+                            check='DELIVERY json=passed fields=2 extra_calls=0'
+                            assert check in result.stdout
+                            print(check,flush=True)
                         if args.repair:
                             assert 'SCOPE_UI baseline=1/3 candidate=3/3' in result.stdout
                             assert scope['snapshot'](repo)==initial

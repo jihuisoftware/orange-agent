@@ -36,6 +36,15 @@ class GoalJournal {
     proposal: proposal,
     approvedSteps: approved,
   );
+  Future<api.GoalCheckpoint> configure(
+    api.GoalCheckpoint g,
+    api.GoalRules? rules,
+  ) => api.setGoalRules(
+    handle: handle,
+    id: g.id,
+    revision: g.revision,
+    rules: rules,
+  );
   Future<api.GoalCheckpoint> invoke(
     api.GoalCheckpoint g,
     String request,

@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -770779107;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1832739496;
 
 // Section: executor
 
@@ -16829,6 +16829,51 @@ fn wire__crate__api__studio__send_studio_turn_impl(
         },
     )
 }
+fn wire__crate__api__goals__set_goal_rules_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "set_goal_rules",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_handle = <String>::sse_decode(&mut deserializer);
+            let api_id = <String>::sse_decode(&mut deserializer);
+            let api_revision = <String>::sse_decode(&mut deserializer);
+            let api_rules = <Option<crate::api::goals::GoalRules>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::host::BridgeError>(
+                    (move || async move {
+                        let output_ok = crate::api::goals::set_goal_rules(
+                            api_handle,
+                            api_id,
+                            api_revision,
+                            api_rules,
+                        )
+                        .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__host__set_local_skill_enabled_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -20984,6 +21029,7 @@ impl SseDecode for crate::api::goals::GoalCheckpoint {
         let mut var_origin = <Option<crate::api::goals::GoalOrigin>>::sse_decode(deserializer);
         let mut var_execution =
             <Option<crate::api::goals::GoalExecution>>::sse_decode(deserializer);
+        let mut var_delivery = <Option<crate::api::goals::GoalDelivery>>::sse_decode(deserializer);
         let mut var_objective = <String>::sse_decode(deserializer);
         let mut var_criterion = <String>::sse_decode(deserializer);
         let mut var_proposal = <String>::sse_decode(deserializer);
@@ -20999,6 +21045,7 @@ impl SseDecode for crate::api::goals::GoalCheckpoint {
             revision: var_revision,
             origin: var_origin,
             execution: var_execution,
+            delivery: var_delivery,
             objective: var_objective,
             criterion: var_criterion,
             proposal: var_proposal,
@@ -21008,6 +21055,22 @@ impl SseDecode for crate::api::goals::GoalCheckpoint {
             pending: var_pending,
             planning: var_planning,
             accepted: var_accepted,
+        };
+    }
+}
+
+impl SseDecode for crate::api::goals::GoalDelivery {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_rules = <crate::api::goals::GoalRules>::sse_decode(deserializer);
+        let mut var_original = <Option<String>>::sse_decode(deserializer);
+        let mut var_originalIssues = <Vec<String>>::sse_decode(deserializer);
+        let mut var_issues = <Vec<String>>::sse_decode(deserializer);
+        return crate::api::goals::GoalDelivery {
+            rules: var_rules,
+            original: var_original,
+            original_issues: var_originalIssues,
+            issues: var_issues,
         };
     }
 }
@@ -21023,6 +21086,7 @@ impl SseDecode for crate::api::goals::GoalExecution {
         let mut var_total = <u32>::sse_decode(deserializer);
         let mut var_completed = <u32>::sse_decode(deserializer);
         let mut var_state = <String>::sse_decode(deserializer);
+        let mut var_validation = <Option<String>>::sse_decode(deserializer);
         return crate::api::goals::GoalExecution {
             run_id: var_runId,
             peer: var_peer,
@@ -21032,6 +21096,7 @@ impl SseDecode for crate::api::goals::GoalExecution {
             total: var_total,
             completed: var_completed,
             state: var_state,
+            validation: var_validation,
         };
     }
 }
@@ -21148,6 +21213,24 @@ impl SseDecode for crate::api::checks::GoalRemoteView {
     }
 }
 
+impl SseDecode for crate::api::goals::GoalRules {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_format = <String>::sse_decode(deserializer);
+        let mut var_fields = <Vec<String>>::sse_decode(deserializer);
+        let mut var_forbidden = <String>::sse_decode(deserializer);
+        let mut var_minimumChars = <u32>::sse_decode(deserializer);
+        let mut var_repairOnce = <bool>::sse_decode(deserializer);
+        return crate::api::goals::GoalRules {
+            format: var_format,
+            fields: var_fields,
+            forbidden: var_forbidden,
+            minimum_chars: var_minimumChars,
+            repair_once: var_repairOnce,
+        };
+    }
+}
+
 impl SseDecode for crate::api::goals::GoalSummary {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -21156,6 +21239,7 @@ impl SseDecode for crate::api::goals::GoalSummary {
         let mut var_origin = <Option<crate::api::goals::GoalOrigin>>::sse_decode(deserializer);
         let mut var_execution =
             <Option<crate::api::goals::GoalExecution>>::sse_decode(deserializer);
+        let mut var_deliveryState = <Option<String>>::sse_decode(deserializer);
         let mut var_title = <String>::sse_decode(deserializer);
         let mut var_total = <u32>::sse_decode(deserializer);
         let mut var_completed = <u32>::sse_decode(deserializer);
@@ -21167,6 +21251,7 @@ impl SseDecode for crate::api::goals::GoalSummary {
             revision: var_revision,
             origin: var_origin,
             execution: var_execution,
+            delivery_state: var_deliveryState,
             title: var_title,
             total: var_total,
             completed: var_completed,
@@ -23630,6 +23715,17 @@ impl SseDecode for Option<crate::api::host::ExportOutcomeView> {
     }
 }
 
+impl SseDecode for Option<crate::api::goals::GoalDelivery> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::goals::GoalDelivery>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<crate::api::goals::GoalExecution> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -23672,6 +23768,17 @@ impl SseDecode for Option<crate::api::checks::GoalRemoteView> {
             return Some(<crate::api::checks::GoalRemoteView>::sse_decode(
                 deserializer,
             ));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<crate::api::goals::GoalRules> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::goals::GoalRules>::sse_decode(deserializer));
         } else {
             return None;
         }
@@ -24427,6 +24534,7 @@ impl SseDecode for crate::api::owned_node::OwnedReview {
 impl SseDecode for crate::api::owned_node::OwnedRun {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_validation = <Option<String>>::sse_decode(deserializer);
         let mut var_modelSha256 = <String>::sse_decode(deserializer);
         let mut var_localName = <Option<String>>::sse_decode(deserializer);
         let mut var_waiting =
@@ -24442,6 +24550,7 @@ impl SseDecode for crate::api::owned_node::OwnedRun {
         let mut var_expiresUnix = <Option<String>>::sse_decode(deserializer);
         let mut var_result = <Option<String>>::sse_decode(deserializer);
         return crate::api::owned_node::OwnedRun {
+            validation: var_validation,
             model_sha256: var_modelSha256,
             local_name: var_localName,
             waiting: var_waiting,
@@ -28805,234 +28914,235 @@ fn pde_ffi_dispatcher_primary_impl(
             wire__crate__api__owned_node__select_owned_path_impl(port, ptr, rust_vec_len, data_len)
         }
         390 => wire__crate__api__studio__send_studio_turn_impl(port, ptr, rust_vec_len, data_len),
-        391 => {
+        391 => wire__crate__api__goals__set_goal_rules_impl(port, ptr, rust_vec_len, data_len),
+        392 => {
             wire__crate__api__host__set_local_skill_enabled_impl(port, ptr, rust_vec_len, data_len)
         }
-        392 => wire__crate__api__memory__set_member_impl(port, ptr, rust_vec_len, data_len),
-        393 => wire__crate__api__owned_node__set_owned_run_paused_impl(
+        393 => wire__crate__api__memory__set_member_impl(port, ptr, rust_vec_len, data_len),
+        394 => wire__crate__api__owned_node__set_owned_run_paused_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        394 => wire__crate__api__memory__set_scope_enabled_impl(port, ptr, rust_vec_len, data_len),
-        395 => wire__crate__api__studio__set_studio_preferred_device_impl(
+        395 => wire__crate__api__memory__set_scope_enabled_impl(port, ptr, rust_vec_len, data_len),
+        396 => wire__crate__api__studio__set_studio_preferred_device_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        396 => wire__crate__api__host__start_creation_run_impl(port, ptr, rust_vec_len, data_len),
-        397 => wire__crate__api__host__start_editing_run_impl(port, ptr, rust_vec_len, data_len),
-        398 => {
+        397 => wire__crate__api__host__start_creation_run_impl(port, ptr, rust_vec_len, data_len),
+        398 => wire__crate__api__host__start_editing_run_impl(port, ptr, rust_vec_len, data_len),
+        399 => {
             wire__crate__api__host__start_interactive_run_impl(port, ptr, rust_vec_len, data_len)
         }
-        399 => {
+        400 => {
             wire__crate__api__host__start_local_skill_run_impl(port, ptr, rust_vec_len, data_len)
         }
-        400 => wire__crate__api__memory__start_memory_run_impl(port, ptr, rust_vec_len, data_len),
-        401 => wire__crate__api__host__start_model_service_impl(port, ptr, rust_vec_len, data_len),
-        402 => wire__crate__api__host__start_run_impl(port, ptr, rust_vec_len, data_len),
-        403 => wire__crate__api__host__stop_model_service_impl(port, ptr, rust_vec_len, data_len),
-        404 => wire__crate__api__studio__studio_attachment_impl(port, ptr, rust_vec_len, data_len),
-        405 => {
+        401 => wire__crate__api__memory__start_memory_run_impl(port, ptr, rust_vec_len, data_len),
+        402 => wire__crate__api__host__start_model_service_impl(port, ptr, rust_vec_len, data_len),
+        403 => wire__crate__api__host__start_run_impl(port, ptr, rust_vec_len, data_len),
+        404 => wire__crate__api__host__stop_model_service_impl(port, ptr, rust_vec_len, data_len),
+        405 => wire__crate__api__studio__studio_attachment_impl(port, ptr, rust_vec_len, data_len),
+        406 => {
             wire__crate__api__studio__studio_device_models_impl(port, ptr, rust_vec_len, data_len)
         }
-        406 => wire__crate__api__studio__studio_files_impl(port, ptr, rust_vec_len, data_len),
-        407 => wire__crate__api__studio__studio_jobs_impl(port, ptr, rust_vec_len, data_len),
-        408 => wire__crate__api__studio__studio_model_directory_v2_impl(
+        407 => wire__crate__api__studio__studio_files_impl(port, ptr, rust_vec_len, data_len),
+        408 => wire__crate__api__studio__studio_jobs_impl(port, ptr, rust_vec_len, data_len),
+        409 => wire__crate__api__studio__studio_model_directory_v2_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        409 => wire__crate__api__studio__studio_preview_impl(port, ptr, rust_vec_len, data_len),
-        410 => wire__crate__api__studio__studio_projects_impl(port, ptr, rust_vec_len, data_len),
-        411 => wire__crate__api__studio__studio_recovery_impl(port, ptr, rust_vec_len, data_len),
-        412 => wire__crate__api__studio__studio_references_impl(port, ptr, rust_vec_len, data_len),
-        413 => {
+        410 => wire__crate__api__studio__studio_preview_impl(port, ptr, rust_vec_len, data_len),
+        411 => wire__crate__api__studio__studio_projects_impl(port, ptr, rust_vec_len, data_len),
+        412 => wire__crate__api__studio__studio_recovery_impl(port, ptr, rust_vec_len, data_len),
+        413 => wire__crate__api__studio__studio_references_impl(port, ptr, rust_vec_len, data_len),
+        414 => {
             wire__crate__api__studio__studio_service_jobs_impl(port, ptr, rust_vec_len, data_len)
         }
-        414 => {
+        415 => {
             wire__crate__api__studio__studio_service_request_impl(port, ptr, rust_vec_len, data_len)
         }
-        415 => wire__crate__api__studio__studio_sessions_impl(port, ptr, rust_vec_len, data_len),
-        416 => wire__crate__api__personal_supply__submit_delivery_position_impl(
+        416 => wire__crate__api__studio__studio_sessions_impl(port, ptr, rust_vec_len, data_len),
+        417 => wire__crate__api__personal_supply__submit_delivery_position_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        417 => {
+        418 => {
             wire__crate__api__owned_node__submit_owned_run_impl(port, ptr, rust_vec_len, data_len)
         }
-        418 => wire__crate__api__studio__submit_studio_device_v2_impl(
+        419 => wire__crate__api__studio__submit_studio_device_v2_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        419 => wire__crate__api__personal_order__submit_text_order_impl(
+        420 => wire__crate__api__personal_order__submit_text_order_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        420 => wire__crate__api__collaboration__suggest_mission_graph_impl(
+        421 => wire__crate__api__collaboration__suggest_mission_graph_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        421 => {
+        422 => {
             wire__crate__api__studio__suggest_studio_tests_impl(port, ptr, rust_vec_len, data_len)
         }
-        422 => wire__crate__api__checks__suggest_workspace_repair_impl(
+        423 => wire__crate__api__checks__suggest_workspace_repair_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        423 => wire__crate__api__extensions__summarize_extension_output_impl(
+        424 => wire__crate__api__extensions__summarize_extension_output_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        424 => wire__crate__api__repository__summarize_repository_read_impl(
+        425 => wire__crate__api__repository__summarize_repository_read_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        425 => wire__crate__api__memory__suspend_access_impl(port, ptr, rust_vec_len, data_len),
-        426 => wire__crate__api__host__suspend_creation_selection_impl(
+        426 => wire__crate__api__memory__suspend_access_impl(port, ptr, rust_vec_len, data_len),
+        427 => wire__crate__api__host__suspend_creation_selection_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        427 => wire__crate__api__host__suspend_editing_selection_impl(
+        428 => wire__crate__api__host__suspend_editing_selection_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        428 => wire__crate__api__host__suspend_export_destination_impl(
+        429 => wire__crate__api__host__suspend_export_destination_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        429 => wire__crate__api__host__suspend_export_inspection_impl(
+        430 => wire__crate__api__host__suspend_export_inspection_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        430 => wire__crate__api__host__suspend_export_restoration_impl(
+        431 => wire__crate__api__host__suspend_export_restoration_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        431 => wire__crate__api__host__suspend_export_retirement_impl(
+        432 => wire__crate__api__host__suspend_export_retirement_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        432 => wire__crate__api__host__suspend_recovery_inspection_impl(
+        433 => wire__crate__api__host__suspend_recovery_inspection_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        433 => wire__crate__api__host__suspend_recovery_write_selection_impl(
+        434 => wire__crate__api__host__suspend_recovery_write_selection_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        434 => {
+        435 => {
             wire__crate__api__host__suspend_retention_access_impl(port, ptr, rust_vec_len, data_len)
         }
-        435 => {
+        436 => {
             wire__crate__api__host__suspend_workspace_access_impl(port, ptr, rust_vec_len, data_len)
         }
-        436 => wire__crate__api__host__suspend_workspace_selection_impl(
+        437 => wire__crate__api__host__suspend_workspace_selection_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        437 => wire__crate__api__collaboration__sync_device_assignment_impl(
+        438 => wire__crate__api__collaboration__sync_device_assignment_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        438 => wire__crate__api__owned_node__sync_owned_run_impl(port, ptr, rust_vec_len, data_len),
-        439 => {
+        439 => wire__crate__api__owned_node__sync_owned_run_impl(port, ptr, rust_vec_len, data_len),
+        440 => {
             wire__crate__api__checks__sync_project_schedule_impl(port, ptr, rust_vec_len, data_len)
         }
-        440 => wire__crate__api__studio__sync_studio_device_impl(port, ptr, rust_vec_len, data_len),
-        441 => {
+        441 => wire__crate__api__studio__sync_studio_device_impl(port, ptr, rust_vec_len, data_len),
+        442 => {
             wire__crate__api__schedules__tick_local_summary_impl(port, ptr, rust_vec_len, data_len)
         }
-        442 => wire__crate__api__owned_node__transfer_virtual_project_impl(
+        443 => wire__crate__api__owned_node__transfer_virtual_project_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        443 => {
+        444 => {
             wire__crate__api__memory__uncertain_task_writes_impl(port, ptr, rust_vec_len, data_len)
         }
-        444 => {
+        445 => {
             wire__crate__api__host__uninstall_local_package_impl(port, ptr, rust_vec_len, data_len)
         }
-        445 => wire__crate__api__memory__unlink_goal_memory_impl(port, ptr, rust_vec_len, data_len),
-        446 => wire__crate__api__personal_supply__update_supply_floor_impl(
+        446 => wire__crate__api__memory__unlink_goal_memory_impl(port, ptr, rust_vec_len, data_len),
+        447 => wire__crate__api__personal_supply__update_supply_floor_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        447 => wire__crate__api__personal_supply__update_supply_window_impl(
+        448 => wire__crate__api__personal_supply__update_supply_window_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        448 => wire__crate__api__personal_media__upload_attachment_impl(
+        449 => wire__crate__api__personal_media__upload_attachment_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        449 => wire__crate__api__host__validate_amount_impl(port, ptr, rust_vec_len, data_len),
-        450 => {
+        450 => wire__crate__api__host__validate_amount_impl(port, ptr, rust_vec_len, data_len),
+        451 => {
             wire__crate__api__workflows__validate_workflow_impl(port, ptr, rust_vec_len, data_len)
         }
-        451 => wire__crate__api__vision__vision_assets_impl(port, ptr, rust_vec_len, data_len),
-        452 => wire__crate__api__host__watch_host_activity_impl(port, ptr, rust_vec_len, data_len),
-        453 => {
+        452 => wire__crate__api__vision__vision_assets_impl(port, ptr, rust_vec_len, data_len),
+        453 => wire__crate__api__host__watch_host_activity_impl(port, ptr, rust_vec_len, data_len),
+        454 => {
             wire__crate__api__resources__weight_cache_items_impl(port, ptr, rust_vec_len, data_len)
         }
-        454 => wire__crate__api__schedules__withdraw_local_summary_impl(
+        455 => wire__crate__api__schedules__withdraw_local_summary_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        455 => wire__crate__api__owned_node__withdraw_owned_link_impl(
+        456 => wire__crate__api__owned_node__withdraw_owned_link_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        456 => wire__crate__api__workflows__workflow_usage_impl(port, ptr, rust_vec_len, data_len),
+        457 => wire__crate__api__workflows__workflow_usage_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -30585,6 +30695,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::goals::GoalCheckpoint {
             self.revision.into_into_dart().into_dart(),
             self.origin.into_into_dart().into_dart(),
             self.execution.into_into_dart().into_dart(),
+            self.delivery.into_into_dart().into_dart(),
             self.objective.into_into_dart().into_dart(),
             self.criterion.into_into_dart().into_dart(),
             self.proposal.into_into_dart().into_dart(),
@@ -30610,6 +30721,29 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::goals::GoalCheckpoint>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::goals::GoalDelivery {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.rules.into_into_dart().into_dart(),
+            self.original.into_into_dart().into_dart(),
+            self.original_issues.into_into_dart().into_dart(),
+            self.issues.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::goals::GoalDelivery
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::goals::GoalDelivery>
+    for crate::api::goals::GoalDelivery
+{
+    fn into_into_dart(self) -> crate::api::goals::GoalDelivery {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::goals::GoalExecution {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -30621,6 +30755,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::goals::GoalExecution {
             self.total.into_into_dart().into_dart(),
             self.completed.into_into_dart().into_dart(),
             self.state.into_into_dart().into_dart(),
+            self.validation.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -30780,6 +30915,27 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::checks::GoalRemoteView>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::goals::GoalRules {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.format.into_into_dart().into_dart(),
+            self.fields.into_into_dart().into_dart(),
+            self.forbidden.into_into_dart().into_dart(),
+            self.minimum_chars.into_into_dart().into_dart(),
+            self.repair_once.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::goals::GoalRules {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::goals::GoalRules>
+    for crate::api::goals::GoalRules
+{
+    fn into_into_dart(self) -> crate::api::goals::GoalRules {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::goals::GoalSummary {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -30787,6 +30943,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::goals::GoalSummary {
             self.revision.into_into_dart().into_dart(),
             self.origin.into_into_dart().into_dart(),
             self.execution.into_into_dart().into_dart(),
+            self.delivery_state.into_into_dart().into_dart(),
             self.title.into_into_dart().into_dart(),
             self.total.into_into_dart().into_dart(),
             self.completed.into_into_dart().into_dart(),
@@ -32424,6 +32581,7 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::owned_node::OwnedReview>
 impl flutter_rust_bridge::IntoDart for crate::api::owned_node::OwnedRun {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.validation.into_into_dart().into_dart(),
             self.model_sha256.into_into_dart().into_dart(),
             self.local_name.into_into_dart().into_dart(),
             self.waiting.into_into_dart().into_dart(),
@@ -36585,6 +36743,7 @@ impl SseEncode for crate::api::goals::GoalCheckpoint {
         <String>::sse_encode(self.revision, serializer);
         <Option<crate::api::goals::GoalOrigin>>::sse_encode(self.origin, serializer);
         <Option<crate::api::goals::GoalExecution>>::sse_encode(self.execution, serializer);
+        <Option<crate::api::goals::GoalDelivery>>::sse_encode(self.delivery, serializer);
         <String>::sse_encode(self.objective, serializer);
         <String>::sse_encode(self.criterion, serializer);
         <String>::sse_encode(self.proposal, serializer);
@@ -36594,6 +36753,16 @@ impl SseEncode for crate::api::goals::GoalCheckpoint {
         <Option<String>>::sse_encode(self.pending, serializer);
         <Option<crate::api::goals::GoalPlanningReceipt>>::sse_encode(self.planning, serializer);
         <bool>::sse_encode(self.accepted, serializer);
+    }
+}
+
+impl SseEncode for crate::api::goals::GoalDelivery {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <crate::api::goals::GoalRules>::sse_encode(self.rules, serializer);
+        <Option<String>>::sse_encode(self.original, serializer);
+        <Vec<String>>::sse_encode(self.original_issues, serializer);
+        <Vec<String>>::sse_encode(self.issues, serializer);
     }
 }
 
@@ -36608,6 +36777,7 @@ impl SseEncode for crate::api::goals::GoalExecution {
         <u32>::sse_encode(self.total, serializer);
         <u32>::sse_encode(self.completed, serializer);
         <String>::sse_encode(self.state, serializer);
+        <Option<String>>::sse_encode(self.validation, serializer);
     }
 }
 
@@ -36679,6 +36849,17 @@ impl SseEncode for crate::api::checks::GoalRemoteView {
     }
 }
 
+impl SseEncode for crate::api::goals::GoalRules {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.format, serializer);
+        <Vec<String>>::sse_encode(self.fields, serializer);
+        <String>::sse_encode(self.forbidden, serializer);
+        <u32>::sse_encode(self.minimum_chars, serializer);
+        <bool>::sse_encode(self.repair_once, serializer);
+    }
+}
+
 impl SseEncode for crate::api::goals::GoalSummary {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -36686,6 +36867,7 @@ impl SseEncode for crate::api::goals::GoalSummary {
         <String>::sse_encode(self.revision, serializer);
         <Option<crate::api::goals::GoalOrigin>>::sse_encode(self.origin, serializer);
         <Option<crate::api::goals::GoalExecution>>::sse_encode(self.execution, serializer);
+        <Option<String>>::sse_encode(self.delivery_state, serializer);
         <String>::sse_encode(self.title, serializer);
         <u32>::sse_encode(self.total, serializer);
         <u32>::sse_encode(self.completed, serializer);
@@ -38370,6 +38552,16 @@ impl SseEncode for Option<crate::api::host::ExportOutcomeView> {
     }
 }
 
+impl SseEncode for Option<crate::api::goals::GoalDelivery> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::goals::GoalDelivery>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<crate::api::goals::GoalExecution> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -38406,6 +38598,16 @@ impl SseEncode for Option<crate::api::checks::GoalRemoteView> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <crate::api::checks::GoalRemoteView>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<crate::api::goals::GoalRules> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::goals::GoalRules>::sse_encode(value, serializer);
         }
     }
 }
@@ -38938,6 +39140,7 @@ impl SseEncode for crate::api::owned_node::OwnedReview {
 impl SseEncode for crate::api::owned_node::OwnedRun {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<String>>::sse_encode(self.validation, serializer);
         <String>::sse_encode(self.model_sha256, serializer);
         <Option<String>>::sse_encode(self.local_name, serializer);
         <Option<crate::api::owned_node::OwnedRunWait>>::sse_encode(self.waiting, serializer);

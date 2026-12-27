@@ -27,6 +27,28 @@ pub struct GoalExecution {
     pub completed: u32,
     #[serde(skip)]
     pub state: String,
+    #[serde(skip)]
+    pub validation: Option<String>,
+}
+
+/// These are user-authored requirements. No regular expressions or code.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GoalRules {
+    pub format: String,
+    pub fields: Vec<String>,
+    pub forbidden: String,
+    pub minimum_chars: u32,
+    pub repair_once: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GoalDelivery {
+    pub rules: GoalRules,
+    pub original: Option<String>,
+    pub original_issues: Vec<String>,
+    pub issues: Vec<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -50,6 +72,8 @@ pub struct GoalCheckpoint {
     pub origin: Option<GoalOrigin>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub execution: Option<GoalExecution>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<GoalDelivery>,
     pub objective: String,
     pub criterion: String,
     pub proposal: String,
@@ -68,6 +92,7 @@ pub struct GoalSummary {
     pub revision: String,
     pub origin: Option<GoalOrigin>,
     pub execution: Option<GoalExecution>,
+    pub delivery_state: Option<String>,
     pub title: String,
     pub total: u32,
     pub completed: u32,
@@ -82,6 +107,15 @@ pub async fn create_text_goal(
     criterion: String,
 ) -> Result<GoalCheckpoint, BridgeError> {
     goals::create(handle, objective, criterion).await
+}
+/// Changes only pre-approval checks. Does not authorize a model or device.
+pub async fn set_goal_rules(
+    handle: String,
+    id: String,
+    revision: String,
+    rules: Option<GoalRules>,
+) -> Result<GoalCheckpoint, BridgeError> {
+    goals::delivery::configure(handle, id, revision, rules).await
 }
 pub async fn create_studio_text_goal(
     handle: String,

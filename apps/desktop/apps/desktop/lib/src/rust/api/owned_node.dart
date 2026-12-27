@@ -808,6 +808,7 @@ class OwnedReview {
 }
 
 class OwnedRun {
+  final String? validation;
   final String modelSha256;
   final String? localName;
   final OwnedRunWait? waiting;
@@ -823,6 +824,7 @@ class OwnedRun {
   final String? result;
 
   const OwnedRun({
+    this.validation,
     required this.modelSha256,
     this.localName,
     this.waiting,
@@ -840,6 +842,7 @@ class OwnedRun {
 
   @override
   int get hashCode =>
+      validation.hashCode ^
       modelSha256.hashCode ^
       localName.hashCode ^
       waiting.hashCode ^
@@ -859,6 +862,7 @@ class OwnedRun {
       identical(this, other) ||
       other is OwnedRun &&
           runtimeType == other.runtimeType &&
+          validation == other.validation &&
           modelSha256 == other.modelSha256 &&
           localName == other.localName &&
           waiting == other.waiting &&

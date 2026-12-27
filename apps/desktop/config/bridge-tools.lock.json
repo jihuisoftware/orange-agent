@@ -663,6 +663,8 @@
       "classes": [
         "GoalOrigin",
         "GoalExecution",
+        "GoalRules",
+        "GoalDelivery",
         "GoalPlanningReceipt",
         "GoalPlanningPreview",
         "GoalCheckpoint",
@@ -672,6 +674,7 @@
         "createTextGoal",
         "createStudioTextGoal",
         "goalExecutionDevice",
+        "setGoalRules",
         "listStudioTextGoals",
         "listTextGoals",
         "previewDeviceGoalPlan",

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'owned_model.dart';
+import 'goal_rules.dart';
 
 import 'src/rust/api/host.dart' show BridgeError;
 import 'studio_routing.dart' show ModelNeed;
@@ -460,7 +461,11 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
 
   Future<void> copyAnswer(OwnedRun shown) async {
     final stage = widget.toWorkspaceDraft;
-    if (stage == null || busy || answer != shown || shown.result == null) {
+    if (stage == null ||
+        busy ||
+        answer != shown ||
+        shown.result == null ||
+        (shown.validation != null && shown.validation != 'passed')) {
       return;
     }
     final n = ++epoch;
@@ -1033,7 +1038,15 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
     );
     if (answer case final a?) {
       yield SelectableText(a.result!, key: const ValueKey('run-result'));
-      if (widget.toWorkspaceDraft != null) {
+      if (a.validation case final report?) {
+        yield Text(
+          report == 'passed'
+              ? '定稿格式检查通过，请核对内容。'
+              : '定稿未通过检查 · ${report.split(",").map((e) => goalIssueLabel(e)).join("、")}。未追加调用。',
+        );
+      }
+      if (widget.toWorkspaceDraft != null &&
+          (a.validation == null || a.validation == 'passed')) {
         yield const Text(
           '复制时会重新向设备核对授权。只放入空白任务草稿作为参考，不启动任务、不继承工作区权限。复制后是独立文本，切到后台会清除草稿。',
         );

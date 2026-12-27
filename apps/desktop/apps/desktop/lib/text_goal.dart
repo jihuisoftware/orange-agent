@@ -5,7 +5,8 @@ import 'package:flutter/foundation.dart';
 
 import 'chat_gateway.dart';
 import 'goal_journal.dart';
-import 'src/rust/api/goals.dart' show GoalCheckpoint, GoalOrigin, GoalExecution;
+import 'src/rust/api/goals.dart'
+    show GoalCheckpoint, GoalOrigin, GoalExecution, GoalDelivery, GoalRules;
 import 'src/rust/api/host.dart' show BridgeError;
 
 enum GoalPhase {
@@ -26,6 +27,9 @@ class TextGoal extends ChangeNotifier {
   String? get savedId => _record?.id;
   GoalOrigin? get origin => _record?.origin;
   GoalExecution? get execution => _record?.execution;
+  GoalDelivery? get delivery => _record?.delivery;
+  bool get correcting =>
+      delivery?.original != null && _outputs.length < steps.length;
   GoalCheckpoint? get acceptedCheckpoint =>
       phase == GoalPhase.accepted && _record?.accepted == true ? _record : null;
   String? get savedRevision => _record?.revision;
@@ -66,6 +70,7 @@ class TextGoal extends ChangeNotifier {
       '原项目已变化或权限失效，请返回会话核对。',
     BridgeError(code: 'TEXT_LOCAL_ONLY') => '输入含仅本机标记或疑似凭据，请在原会话处理。',
     BridgeError(code: 'GOAL_INVALID') => '目标或计划不符合保存要求，请检查内容。',
+    BridgeError(code: 'GOAL_RULES_INVALID') => '检查条件不完整或互相冲突，请调整。',
     BridgeError(code: 'CHAT_MODEL_CHANGED') => '模型与原目标不一致，请启动原模型。',
     BridgeError(code: 'CHAT_LIMIT') => '上下文过长，已停止执行。',
     BridgeError(code: 'GOAL_STORAGE') => '无法确认本机保存结果，请先查看已保存目标。',
@@ -173,6 +178,23 @@ class TextGoal extends ChangeNotifier {
     }
   }
 
+  Future<void> configure(GoalRules? rules) async {
+    final original = planningSource;
+    if (original == null || uncertain || journal == null) return;
+    final n = ++_generation;
+    syncing = true;
+    notifyListeners();
+    try {
+      final next = await journal!.configure(original, rules);
+      if (!_current(n)) return;
+      _apply(next);
+      syncing = false;
+      _update(GoalPhase.review, '已保存检查条件，未开始执行。');
+    } catch (e) {
+      await _failed(e, n);
+    }
+  }
+
   Future<void> _savedCall(int n) async {
     final m = await gateway.localModel();
     if (!_current(n)) return;
@@ -213,7 +235,7 @@ class TextGoal extends ChangeNotifier {
     final n = ++_generation;
     try {
       if (phase == GoalPhase.review) {
-        final frozen = parse(edited ?? '');
+        final frozen = parse(edited ?? '', maximum: 12);
         syncing = true;
         notifyListeners();
         final record = await journal!.edit(_record!, edited!, approved: frozen);
@@ -269,6 +291,7 @@ class TextGoal extends ChangeNotifier {
   bool get busy => phase == GoalPhase.running || phase == GoalPhase.planning;
   bool get verified =>
       _outputs.isNotEmpty &&
+      (delivery?.issues.isEmpty ?? true) &&
       _outputs.length == steps.length &&
       (requiredText.isEmpty || _outputs.last.contains(requiredText));
   String? _model, _request;
@@ -282,7 +305,7 @@ class TextGoal extends ChangeNotifier {
     if (_alive) notifyListeners();
   }
 
-  static List<String> parse(String plan) {
+  static List<String> parse(String plan, {int maximum = 5}) {
     final steps = plan
         .split('\n')
         .map(
@@ -294,10 +317,10 @@ class TextGoal extends ChangeNotifier {
         .where((line) => line.isNotEmpty)
         .toList();
     if (steps.isEmpty ||
-        steps.length > 5 ||
+        steps.length > maximum ||
         steps.toSet().length != steps.length ||
         steps.any((s) => utf8.encode(s).length > 420)) {
-      throw const FormatException('请输入 1 至 5 行不同的步骤，每行最多 420 字节。');
+      throw FormatException('请输入 1 至 $maximum 行不同的步骤，每行最多 420 字节。');
     }
     return List.unmodifiable(steps);
   }

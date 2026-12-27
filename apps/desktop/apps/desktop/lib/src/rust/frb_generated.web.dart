@@ -134,6 +134,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ForkRunRequest dco_decode_box_autoadd_fork_run_request(dynamic raw);
 
   @protected
+  GoalDelivery dco_decode_box_autoadd_goal_delivery(dynamic raw);
+
+  @protected
   GoalExecution dco_decode_box_autoadd_goal_execution(dynamic raw);
 
   @protected
@@ -147,6 +150,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   GoalRemoteView dco_decode_box_autoadd_goal_remote_view(dynamic raw);
+
+  @protected
+  GoalRules dco_decode_box_autoadd_goal_rules(dynamic raw);
 
   @protected
   HostWorkspaceRef dco_decode_box_autoadd_host_workspace_ref(dynamic raw);
@@ -520,6 +526,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   GoalCheckpoint dco_decode_goal_checkpoint(dynamic raw);
 
   @protected
+  GoalDelivery dco_decode_goal_delivery(dynamic raw);
+
+  @protected
   GoalExecution dco_decode_goal_execution(dynamic raw);
 
   @protected
@@ -539,6 +548,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   GoalRemoteView dco_decode_goal_remote_view(dynamic raw);
+
+  @protected
+  GoalRules dco_decode_goal_rules(dynamic raw);
 
   @protected
   GoalSummary dco_decode_goal_summary(dynamic raw);
@@ -1035,6 +1047,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  GoalDelivery? dco_decode_opt_box_autoadd_goal_delivery(dynamic raw);
+
+  @protected
   GoalExecution? dco_decode_opt_box_autoadd_goal_execution(dynamic raw);
 
   @protected
@@ -1047,6 +1062,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   GoalRemoteView? dco_decode_opt_box_autoadd_goal_remote_view(dynamic raw);
+
+  @protected
+  GoalRules? dco_decode_opt_box_autoadd_goal_rules(dynamic raw);
 
   @protected
   HostWorkspaceRef? dco_decode_opt_box_autoadd_host_workspace_ref(dynamic raw);
@@ -1742,6 +1760,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  GoalDelivery sse_decode_box_autoadd_goal_delivery(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   GoalExecution sse_decode_box_autoadd_goal_execution(
     SseDeserializer deserializer,
   );
@@ -1763,6 +1786,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   GoalRemoteView sse_decode_box_autoadd_goal_remote_view(
     SseDeserializer deserializer,
   );
+
+  @protected
+  GoalRules sse_decode_box_autoadd_goal_rules(SseDeserializer deserializer);
 
   @protected
   HostWorkspaceRef sse_decode_box_autoadd_host_workspace_ref(
@@ -2248,6 +2274,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   GoalCheckpoint sse_decode_goal_checkpoint(SseDeserializer deserializer);
 
   @protected
+  GoalDelivery sse_decode_goal_delivery(SseDeserializer deserializer);
+
+  @protected
   GoalExecution sse_decode_goal_execution(SseDeserializer deserializer);
 
   @protected
@@ -2271,6 +2300,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   GoalRemoteView sse_decode_goal_remote_view(SseDeserializer deserializer);
+
+  @protected
+  GoalRules sse_decode_goal_rules(SseDeserializer deserializer);
 
   @protected
   GoalSummary sse_decode_goal_summary(SseDeserializer deserializer);
@@ -2917,6 +2949,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  GoalDelivery? sse_decode_opt_box_autoadd_goal_delivery(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   GoalExecution? sse_decode_opt_box_autoadd_goal_execution(
     SseDeserializer deserializer,
   );
@@ -2933,6 +2970,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   GoalRemoteView? sse_decode_opt_box_autoadd_goal_remote_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  GoalRules? sse_decode_opt_box_autoadd_goal_rules(
     SseDeserializer deserializer,
   );
 
@@ -3797,6 +3839,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_goal_delivery(
+    GoalDelivery self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_goal_execution(
     GoalExecution self,
     SseSerializer serializer,
@@ -3823,6 +3871,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_goal_remote_view(
     GoalRemoteView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_goal_rules(
+    GoalRules self,
     SseSerializer serializer,
   );
 
@@ -4472,6 +4526,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_goal_delivery(GoalDelivery self, SseSerializer serializer);
+
+  @protected
   void sse_encode_goal_execution(GoalExecution self, SseSerializer serializer);
 
   @protected
@@ -4506,6 +4563,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     GoalRemoteView self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_goal_rules(GoalRules self, SseSerializer serializer);
 
   @protected
   void sse_encode_goal_summary(GoalSummary self, SseSerializer serializer);
@@ -5360,6 +5420,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_goal_delivery(
+    GoalDelivery? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_goal_execution(
     GoalExecution? self,
     SseSerializer serializer,
@@ -5380,6 +5446,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_goal_remote_view(
     GoalRemoteView? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_goal_rules(
+    GoalRules? self,
     SseSerializer serializer,
   );
 

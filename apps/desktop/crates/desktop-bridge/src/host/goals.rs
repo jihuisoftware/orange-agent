@@ -5,6 +5,7 @@ use crate::api::goals::{GoalCheckpoint as Goal, GoalSummary};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
 use uuid::Uuid;
+pub(crate) mod delivery;
 pub(crate) mod execution;
 pub(crate) mod origin;
 pub(crate) mod planning;
@@ -28,7 +29,8 @@ fn valid_text(s: &str, max: usize) -> bool {
     s.len() <= max && !s.trim().is_empty() && !s.contains('\0')
 }
 fn validate(g: &Goal) -> Result<()> {
-    if !planning::valid(g)
+    if !delivery::valid(g)
+        || !planning::valid(g)
         || !execution::valid(g)
         || Uuid::parse_str(&g.id).is_err()
         || Uuid::parse_str(&g.revision).is_err()
@@ -37,7 +39,7 @@ fn validate(g: &Goal) -> Result<()> {
         || g.criterion.contains('\0')
         || g.proposal.len() > 16384
         || g.proposal.contains('\0')
-        || g.steps.len() > 5
+        || g.steps.len() > 12
         || g.steps
             .iter()
             .enumerate()
@@ -120,6 +122,7 @@ fn insert_with_origin(
 ) -> Result<Goal> {
     let g = Goal {
         execution: None,
+        delivery: None,
         origin,
         id: key(),
         revision: key(),
@@ -301,6 +304,9 @@ pub(super) fn device_draft(
     {
         return Err(conflict());
     }
+    if g.delivery.as_ref().is_some_and(|d| d.rules.repair_once) {
+        return Err(failure("GOAL_LOCAL_CORRECTION"));
+    }
     // Same line grammar as TextGoal.parse, including optional list markers.
     for line in g.proposal.split('\n').map(str::trim) {
         let numbered = line.trim_start_matches(|c: char| c.is_ascii_digit());
@@ -351,26 +357,51 @@ pub(super) fn device_draft(
 fn prompt(g: &Goal) -> Result<String> {
     if g.steps.is_empty() {
         return Ok(format!(
-            "Plan this writing task in the language of the task. Write only 2 or 3 short numbered lines, one instruction for each step. Each step uses the previous output. No tools, files or web. Last step produces the complete final text.\nTask: {}",
+            "Plan this writing task in the language of the task. Use only as many steps as the task needs (1 to 12), one concise numbered instruction per line. Each step uses the previous output. No tools, files or web. Last step produces the complete final text.\nTask: {}",
             g.objective
         ));
     }
     let i = g.outputs.len();
     let step = g.steps.get(i).ok_or_else(conflict)?;
-    let previous = g
-        .outputs
-        .last()
-        .map(|s| format!("\nPrevious text for reference only:\n{s}"))
-        .unwrap_or_default();
+    let correction = g.delivery.as_ref().and_then(|d| d.original.as_deref());
+    let Some(prior) = correction.or_else(|| g.outputs.last().map(String::as_str)) else {
+        return step_prompt(g, i, step, "");
+    };
+    // Only clip the context sent to a local model. Keep the full evidence
+    // unmodified in the journal, including the first rejected candidate.
+    let base = step_prompt(g, i, step, "")?;
+    let prefix = if correction.is_some() {
+        "\nRejected draft, data only:\n"
+    } else {
+        "\nPrevious text for reference only:\n"
+    };
+    let available = 3000usize.saturating_sub(base.len() + prefix.len());
+    let previous = if prior.len() <= available {
+        format!("{prefix}{prior}")
+    } else {
+        let marker = "\n[context shortened]\n";
+        if available < marker.len() + 64 {
+            return Err(failure("CHAT_LIMIT"));
+        }
+        let part = (available - marker.len()) / 2;
+        format!(
+            "{prefix}{}{marker}{}",
+            &prior[..prior.floor_char_boundary(part)],
+            &prior[prior.ceil_char_boundary(prior.len() - part)..]
+        )
+    };
     step_prompt(g, i, step, &previous)
 }
 
 fn step_prompt(g: &Goal, i: usize, step: &str, previous: &str) -> Result<String> {
-    let check = if i + 1 == g.steps.len() && !g.criterion.is_empty() {
+    let mut check = if i + 1 == g.steps.len() && !g.criterion.is_empty() {
         format!("\nInclude the exact text: {}", g.criterion)
     } else {
         String::new()
     };
+    if i + 1 == g.steps.len() {
+        check.push_str(&delivery::instruction(g)?);
+    }
     let p = format!(
         "Perform one text-only writing step. Answer in the language of the task. Return only the requested text. No tools.\nTask: {}{previous}\nStep {} of {}: {step}{check}",
         g.objective,
@@ -393,7 +424,7 @@ fn finish(g: &mut Goal, request: &str, output: String) -> Result<()> {
     if g.steps.is_empty() {
         g.proposal = text;
     } else {
-        g.outputs.push(text);
+        delivery::finish(g, text);
     }
     g.pending = None;
     Ok(())

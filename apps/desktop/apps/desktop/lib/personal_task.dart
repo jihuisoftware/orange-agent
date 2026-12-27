@@ -131,7 +131,11 @@ class PersonalTask {
   factory PersonalTask.goal(GoalSummary row) => PersonalTask._(
     TaskSource.goal,
     row.id,
-    row.execution != null
+    row.deliveryState == 'failed'
+        ? TaskStage.blocked
+        : row.deliveryState == 'correcting' && !row.uncertain
+        ? TaskStage.manual
+        : row.execution != null
         ? executionStage(row.execution!)
         : row.uncertain
         ? TaskStage.uncertain

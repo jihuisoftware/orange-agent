@@ -10,7 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/owned_node_panel.dart';
 import 'package:orange_desktop/goal_journal.dart';
 import 'package:orange_desktop/src/rust/api/goals.dart'
-    show GoalOrigin, goalExecutionDevice;
+    show GoalOrigin, GoalRules, goalExecutionDevice;
 import 'package:orange_desktop/src/rust/api/studio.dart' as studio;
 import 'package:orange_desktop/text_goal_panel.dart';
 import 'package:orange_desktop/chat_gateway.dart';
@@ -30,6 +30,7 @@ void main() {
   final planModel = env['ORANGE_RUN_MODEL'];
   final capacity = stage == 'capacity' || stage == 'capacity-resume';
   final transfer = stage == 'transfer';
+  final checked = env['ORANGE_RUN_DELIVERY'] == '1';
   final create = transfer || stage == 'create' || stage == 'capacity';
   final state = File('$root/expect.json');
   late String handle;
@@ -99,6 +100,11 @@ void main() {
       expect(linked.fingerprint, expected['fingerprint']);
       expect(linked.completed, 2);
       expect(linked.state, 'completed');
+      if (checked) {
+        expect(linked.validation, 'passed');
+        expect(stored.delivery!.rules.repairOnce, isFalse);
+        expect(stored.delivery!.original, isNull);
+      }
       expect((await history()).single.id, linked.runId);
       final answer = await syncOwnedRun(
         handle: handle,
@@ -106,6 +112,11 @@ void main() {
         id: linked.runId,
       );
       expect(answer.result, contains('Orange'));
+      if (checked) {
+        expect(answer.validation, 'passed');
+        expect(jsonDecode(answer.result!), {'product': 'Orange', 'units': 3});
+        debugPrint('DELIVERY json=passed fields=2 extra_calls=0');
+      }
       final source = stored.origin!;
       await studio.changeStudioSession(
         handle: handle,
@@ -174,7 +185,9 @@ void main() {
         addTearDown(t.view.resetDevicePixelRatio);
         final j = GoalJournal(handle);
         final source = await t.runAsync(() async {
-          const text = 'Write the word Orange.';
+          final text = checked
+              ? 'Write a JSON sales record for product Orange with units 3. No code fences or commentary.'
+              : 'Write the word Orange.';
           final session = await studio.checkpointStudioEditor(
             handle: handle,
             projectId: 'personal',
@@ -213,7 +226,9 @@ void main() {
           );
           final next = await j.edit(
             old,
-            '1. Write only Orange.\n2. Repeat Orange.',
+            checked
+                ? '1. Identify the product and quantity.\n2. Return exactly {"product":"Orange","units":3} without any surrounding text.'
+                : '1. Write only Orange.\n2. Repeat Orange.',
           );
           await expectLater(
             submitOwnedRun(
@@ -230,6 +245,26 @@ void main() {
             ),
           );
           expect(await history(), isEmpty);
+          if (checked) {
+            final finalDraft = await j.configure(
+              next,
+              const GoalRules(
+                format: 'json',
+                fields: ['product', 'units'],
+                forbidden: 'TBD',
+                minimumChars: 12,
+                repairOnce: false,
+              ),
+            );
+            final steps = await draftOwnedGoal(
+              handle: handle,
+              id: finalDraft.id,
+              revision: finalDraft.revision,
+            );
+            expect(steps.first.text, isNot(contains('TBD')));
+            expect(steps.last.text, contains('TBD'));
+            return finalDraft;
+          }
           return next;
         });
         expect(source, isNotNull);
@@ -391,6 +426,14 @@ void main() {
               expect(original.origin, source.origin);
               expect(original.execution!.completed, 2);
               expect(original.execution!.state, 'completed');
+              if (checked) {
+                expect(status.validation, 'passed');
+                expect(original.execution!.validation, 'passed');
+                expect(jsonDecode(status.result!), {
+                  'product': 'Orange',
+                  'units': 3,
+                });
+              }
               final recovered = await studio.studioRecovery(
                 handle: handle,
                 projectId: source.origin!.projectId,

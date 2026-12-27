@@ -11,6 +11,7 @@ import 'text_goal_session.dart';
 import 'chat_gateway.dart';
 import 'text_goal.dart';
 import 'goal_journal.dart';
+import 'goal_rules.dart';
 import 'goal_device_picker.dart';
 import 'goal_device_planner.dart';
 import 'owned_model.dart';
@@ -19,7 +20,7 @@ import 'mission_driver.dart';
 import 'mission_export.dart';
 import 'mission_panel.dart';
 import 'src/rust/api/goals.dart'
-    show GoalSummary, GoalOrigin, GoalExecution, goalExecutionDevice;
+    show GoalSummary, GoalOrigin, GoalExecution, GoalRules, goalExecutionDevice;
 import 'src/rust/api/host.dart' show BridgeError;
 
 class TextGoalPanel extends StatelessWidget {
@@ -164,6 +165,12 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
         '已完成 ${run.completed}/${run.total} 步 · 总输出上限 ${run.tokenLimit} tokens',
       ),
       Text('设备计划 ${run.runId}', style: Theme.of(context).textTheme.bodySmall),
+      if (run.validation case final report?)
+        Text(
+          report == 'passed'
+              ? '定稿检查通过，请核对内容。'
+              : '检查未通过 · ${report.split(",").map((e) => goalIssueLabel(e, goal.delivery?.rules)).join("、")}',
+        ),
       const SizedBox(height: 8),
       if (run.state == 'not_admitted')
         OutlinedButton(
@@ -261,6 +268,40 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
     if (goal.savedId != id || plan.text == goal.proposal) {
       session?.forget(id);
       setState(() => edited = false);
+    }
+  }
+
+  Future<void> editRules() async {
+    final original = goal.planningSource;
+    if (transfer != null || original == null || goal.uncertain) return;
+    final ticket = epoch;
+    GoalRules? rules;
+    bool changed = false;
+    final route = DialogRoute<void>(
+      context: context,
+      builder: (ctx) => GoalRulesDialog(
+        initial: original.delivery?.rules,
+        criterion: goal.requiredText,
+        save: (v) {
+          rules = v;
+          changed = true;
+          Navigator.pop(ctx);
+        },
+      ),
+    );
+    transfer = route;
+    await Navigator.of(context).push(route);
+    if (transfer != route) return;
+    transfer = null;
+    if (!mounted ||
+        ticket != epoch ||
+        !changed ||
+        !identical(goal.planningSource, original)) {
+      return;
+    }
+    await goal.configure(rules);
+    if (mounted && ticket == epoch && goal.savedId == original.id) {
+      rememberPlan(plan.text);
     }
   }
 
@@ -813,6 +854,23 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
                 SelectableText(goal.objective),
                 if (goal.requiredText.isNotEmpty)
                   Text('必须包含「${goal.requiredText}」'),
+                if (goal.delivery case final checks?) ...[
+                  Text('定稿检查 · ${goalRulesSummary(checks.rules)}'),
+                  if (checks.original != null)
+                    ExpansionTile(
+                      key: const ValueKey('goal-prior-output'),
+                      title: Text(
+                        '第一次回答 · ${checks.originalIssues.map((e) => goalIssueLabel(e, checks.rules)).join("、")}',
+                      ),
+                      children: [SelectableText(checks.original!)],
+                    ),
+                  if (goal.correcting && !goal.uncertain)
+                    Text(
+                      phase == GoalPhase.running
+                          ? '正在纠正最后一步…'
+                          : '第一次回答已保留，继续后只纠正最后一步。',
+                    ),
+                ],
                 const Divider(height: 24),
               ],
               if (!goal.syncing && goal.execution != null)
@@ -869,9 +927,11 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
                   controller: plan,
                   minLines: 4,
                   maxLines: 10,
-                  decoration: const InputDecoration(
-                    labelText: '核对计划，每行一步，最多 5 步',
-                    border: OutlineInputBorder(),
+                  decoration: InputDecoration(
+                    labelText: goal.savedId == null
+                        ? '核对计划，每行一步，最多 5 步'
+                        : '核对计划，每行一步，本机最多 12 步',
+                    border: const OutlineInputBorder(),
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -887,18 +947,44 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
                         ? '计划有未保存的修改。'
                         : '计划有未保存的修改。只在本窗口暂存，切到后台或关闭后清除。',
                   ),
-                if (goal.savedId != null)
+                if (goal.savedId != null) ...[
+                  OutlinedButton.icon(
+                    key: const ValueKey('goal-rules'),
+                    onPressed: editRules,
+                    icon: const Icon(Icons.rule_outlined),
+                    label: Text(goal.delivery == null ? '设置定稿检查' : '调整定稿检查'),
+                  ),
                   OutlinedButton(
                     onPressed: storePlan,
                     child: const Text('保存计划草稿'),
                   ),
+                ],
                 if (goal.savedId != null &&
+                    goal.delivery?.rules.repairOnce != true &&
                     !goal.uncertain &&
                     widget.panel.journal?.handle == widget.panel.gateway.handle)
                   OutlinedButton.icon(
                     icon: const Icon(Icons.devices_outlined),
                     onPressed: edited ? null : devicePlan,
                     label: Text(edited ? '保存草稿后可交给设备' : '交给自有设备执行'),
+                  ),
+                if (goal.savedId != null)
+                  ValueListenableBuilder<TextEditingValue>(
+                    valueListenable: plan,
+                    builder: (_, value, child) {
+                      int count;
+                      try {
+                        count = TextGoal.parse(value.text, maximum: 12).length;
+                      } on FormatException {
+                        return const SizedBox.shrink();
+                      }
+                      final calls =
+                          count +
+                          (goal.delivery?.rules.repairOnce == true ? 1 : 0);
+                      return Text(
+                        '本机执行 $count 步，最多 $calls 次调用、${calls * 256} 个输出 tokens。长文本只带入首尾，原文保留在本机。',
+                      );
+                    },
                   ),
                 FilledButton(
                   onPressed: () => goal.run(plan.text),
@@ -932,11 +1018,19 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
               if (!goal.syncing && phase == GoalPhase.paused && !goal.uncertain)
                 FilledButton(
                   onPressed: () => goal.run(),
-                  child: Text('从第 ${outputs.length + 1} 步继续'),
+                  child: Text(
+                    goal.correcting
+                        ? '继续纠正最后一步'
+                        : '从第 ${outputs.length + 1} 步继续',
+                  ),
                 ),
               if (!goal.syncing && phase == GoalPhase.check) ...[
                 Text(
-                  !goal.verified
+                  goal.delivery != null
+                      ? goal.verified
+                            ? '定稿检查通过，请核对内容。'
+                            : '定稿未通过 · ${goal.delivery!.issues.map((e) => goalIssueLabel(e, goal.delivery!.rules)).join("、")}。已停止执行。'
+                      : !goal.verified
                       ? '关键词未通过，请检查结果。'
                       : goal.requiredText.isEmpty
                       ? '请自行核对内容。'
