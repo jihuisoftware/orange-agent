@@ -181,7 +181,7 @@ class MainFlutterWindow: NSWindow {
         self.sales.perform(call,on:self,result:result)
         return
       }
-      if ["selectSalesFiles","chooseSalesDestination","saveSalesBundle"].contains(call.method) {
+      if ["selectSalesFiles","chooseSalesDestination","saveSalesBundle","verifySalesBundle"].contains(call.method) {
         guard !self.pickerActive, !self.updateBusy, self.attachedSheet == nil else {
           result(FlutterError(code:"PICKER_BUSY",message:nil,details:nil))
           return

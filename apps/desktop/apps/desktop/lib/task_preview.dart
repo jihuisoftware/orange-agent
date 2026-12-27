@@ -141,7 +141,7 @@ class TaskPreview extends StatelessWidget {
             for (final (i, line)
                 in (sales
                         ? const [
-                            '选择 CSV 或 Excel 文件，核对识别出的字段。',
+                            '选择销售文件或目录，核对识别出的字段。',
                             '计算净销售额、月度趋势和分组排名，并核对总额。',
                             '预览后选择保存位置，导出 Excel 和 Word。',
                           ]

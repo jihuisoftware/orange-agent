@@ -281,6 +281,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  SalesOutput dco_decode_box_autoadd_sales_output(dynamic raw);
+
+  @protected
   ScheduleWorkspace dco_decode_box_autoadd_schedule_workspace(dynamic raw);
 
   @protected
@@ -312,6 +315,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StudioServiceSource dco_decode_box_autoadd_studio_service_source(dynamic raw);
+
+  @protected
+  StudioToolScope dco_decode_box_autoadd_studio_tool_scope(dynamic raw);
 
   @protected
   StudioUsage dco_decode_box_autoadd_studio_usage(dynamic raw);
@@ -796,6 +802,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RunSummary> dco_decode_list_run_summary(dynamic raw);
 
   @protected
+  List<SalesDelivery> dco_decode_list_sales_delivery(dynamic raw);
+
+  @protected
   List<SessionBackup> dco_decode_list_session_backup(dynamic raw);
 
   @protected
@@ -1157,6 +1166,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  SalesOutput? dco_decode_opt_box_autoadd_sales_output(dynamic raw);
+
+  @protected
   SharingRate? dco_decode_opt_box_autoadd_sharing_rate(dynamic raw);
 
   @protected
@@ -1429,6 +1441,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RunSummary dco_decode_run_summary(dynamic raw);
 
   @protected
+  SalesDelivery dco_decode_sales_delivery(dynamic raw);
+
+  @protected
+  SalesOutput dco_decode_sales_output(dynamic raw);
+
+  @protected
   ScheduleWorkspace dco_decode_schedule_workspace(dynamic raw);
 
   @protected
@@ -1511,6 +1529,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StudioSymbolIndex dco_decode_studio_symbol_index(dynamic raw);
+
+  @protected
+  StudioToolScope dco_decode_studio_tool_scope(dynamic raw);
 
   @protected
   StudioTurn dco_decode_studio_turn(dynamic raw);
@@ -1978,6 +1999,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  SalesOutput sse_decode_box_autoadd_sales_output(SseDeserializer deserializer);
+
+  @protected
   ScheduleWorkspace sse_decode_box_autoadd_schedule_workspace(
     SseDeserializer deserializer,
   );
@@ -2023,6 +2047,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StudioServiceSource sse_decode_box_autoadd_studio_service_source(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  StudioToolScope sse_decode_box_autoadd_studio_tool_scope(
     SseDeserializer deserializer,
   );
 
@@ -2637,6 +2666,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RunSummary> sse_decode_list_run_summary(SseDeserializer deserializer);
 
   @protected
+  List<SalesDelivery> sse_decode_list_sales_delivery(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<SessionBackup> sse_decode_list_session_backup(
     SseDeserializer deserializer,
   );
@@ -3100,6 +3134,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  SalesOutput? sse_decode_opt_box_autoadd_sales_output(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   SharingRate? sse_decode_opt_box_autoadd_sharing_rate(
     SseDeserializer deserializer,
   );
@@ -3442,6 +3481,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RunSummary sse_decode_run_summary(SseDeserializer deserializer);
 
   @protected
+  SalesDelivery sse_decode_sales_delivery(SseDeserializer deserializer);
+
+  @protected
+  SalesOutput sse_decode_sales_output(SseDeserializer deserializer);
+
+  @protected
   ScheduleWorkspace sse_decode_schedule_workspace(SseDeserializer deserializer);
 
   @protected
@@ -3542,6 +3587,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StudioSymbolIndex sse_decode_studio_symbol_index(
     SseDeserializer deserializer,
   );
+
+  @protected
+  StudioToolScope sse_decode_studio_tool_scope(SseDeserializer deserializer);
 
   @protected
   StudioTurn sse_decode_studio_turn(SseDeserializer deserializer);
@@ -4127,6 +4175,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_sales_output(
+    SalesOutput self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_schedule_workspace(
     ScheduleWorkspace self,
     SseSerializer serializer,
@@ -4189,6 +4243,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_studio_service_source(
     StudioServiceSource self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_studio_tool_scope(
+    StudioToolScope self,
     SseSerializer serializer,
   );
 
@@ -5006,6 +5066,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_sales_delivery(
+    List<SalesDelivery> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_session_backup(
     List<SessionBackup> self,
     SseSerializer serializer,
@@ -5606,6 +5672,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_sales_output(
+    SalesOutput? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_sharing_rate(
     SharingRate? self,
     SseSerializer serializer,
@@ -6044,6 +6116,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_run_summary(RunSummary self, SseSerializer serializer);
 
   @protected
+  void sse_encode_sales_delivery(SalesDelivery self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_sales_output(SalesOutput self, SseSerializer serializer);
+
+  @protected
   void sse_encode_schedule_workspace(
     ScheduleWorkspace self,
     SseSerializer serializer,
@@ -6169,6 +6247,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_studio_symbol_index(
     StudioSymbolIndex self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_studio_tool_scope(
+    StudioToolScope self,
     SseSerializer serializer,
   );
 

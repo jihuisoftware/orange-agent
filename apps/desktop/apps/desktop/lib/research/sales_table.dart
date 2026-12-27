@@ -221,6 +221,7 @@ class SalesPreview {
 
 String describeSalesIssue(String? issue) => switch (issue) {
   'currency' => '币种不是 USD 或为空。不会自动换汇。',
+  'group_limit' => '分组或月份超过 2000 项，请减少数据范围。',
   'amount' => '请检查金额或数量与单价。金额最多 6 位小数，数量须为整数，单价不能为负。',
   'date' => '日期无效。请使用年、月、日顺序，或 Excel 日期单元格。',
   'date_scope' => '请为所有选中表指定日期列，或全部选择不按月统计。',

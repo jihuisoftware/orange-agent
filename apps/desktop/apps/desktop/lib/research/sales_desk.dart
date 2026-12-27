@@ -43,7 +43,7 @@ class _SalesDesk extends State<SalesDesk> with WidgetsBindingObserver {
       if (mounted &&
           widget.current() &&
           ModalRoute.of(context)?.isCurrent == true) {
-        unawaited(flow.select());
+        unawaited(flow.open());
       }
     });
   }
@@ -337,14 +337,44 @@ class _SalesDesk extends State<SalesDesk> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 const Text(
-                  '选择 1 至 8 张 CSV 或 Excel 表，每张最多 2000 行。只计算可见数据，不运行公式。负金额计入冲减，未指定币种列时按美元计算。',
+                  '选择 CSV、Excel 或一个目录。仅读取当前层，最多 8 张表，每张 2000 行。只计算可见数据，不运行公式。负金额计入冲减，未指定币种列时按美元计算。',
                 ),
+                if (flow.history.isNotEmpty && flow.phase != SalesPhase.saved)
+                  ExpansionTile(
+                    initiallyExpanded: true,
+                    tilePadding: EdgeInsets.zero,
+                    title: Text('报告记录 · ${flow.history.length} 份'),
+                    children: [
+                      const Text('核对只读取指定文件夹里的 Excel 和 Word，不会补写文件。'),
+                      for (final item in flow.history)
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(
+                            item.confirmed
+                                ? Icons.check_circle_outline
+                                : Icons.pending_actions_outlined,
+                          ),
+                          title: Text(
+                            'Orange-Sales-${item.output.report.substring(0, 12)}',
+                          ),
+                          subtitle: Text(item.confirmed ? '已确认保存' : '保存结果待核对'),
+                          trailing: OutlinedButton(
+                            key: ValueKey('sales-verify-${item.output.report}'),
+                            onPressed: flow.busy
+                                ? null
+                                : () => flow.verify(item),
+                            child: const Text('核对文件'),
+                          ),
+                        ),
+                    ],
+                  ),
                 for (final (i, t) in flow.tables.indexed) source(t, i),
                 if (flow.busy) ...[
                   const SizedBox(height: 15),
                   const LinearProgressIndicator(),
                   Text(switch (flow.phase) {
                     SalesPhase.selecting => '正在读取已选择的文件…',
+                    SalesPhase.checking => '正在核对报告回执…',
                     SalesPhase.calculating => '正在计算并核对来源、月份和分组…',
                     SalesPhase.choosing => '正在生成并核对报告…',
                     _ => '正在复核文件并保存…',
@@ -358,6 +388,11 @@ class _SalesDesk extends State<SalesDesk> with WidgetsBindingObserver {
                       key: const ValueKey('sales-issue'),
                       style: TextStyle(color: color.error),
                     ),
+                  ),
+                if (flow.verification case final notice?)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(notice, style: TextStyle(color: color.primary)),
                   ),
                 if (flow.preview case final p?) ...review(p),
               ],
@@ -381,7 +416,8 @@ class _SalesDesk extends State<SalesDesk> with WidgetsBindingObserver {
                   onPressed: flow.busy ? null : flow.calculate,
                   child: const Text('重新计算'),
                 ),
-              if (flow.preview != null)
+              if (flow.alreadyRecorded) const Text('这份报告已有保存记录，请在上方核对。'),
+              if (flow.preview != null && !flow.alreadyRecorded)
                 FilledButton.icon(
                   key: const ValueKey('sales-export'),
                   onPressed: flow.busy ? null : flow.save,

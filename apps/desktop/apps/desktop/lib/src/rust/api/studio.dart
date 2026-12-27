@@ -11,22 +11,37 @@ import 'owned_node.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<StudioSalesAnalysis> analyzeStudioSales({
   required String handle,
-  required String projectId,
-  required String projectRevision,
-  String? sessionId,
-  String? sessionRevision,
+  required StudioToolScope scope,
   required String tablesJson,
+  SalesOutput? reserve,
 }) => RustLib.instance.api.crateApiStudioAnalyzeStudioSales(
   handle: handle,
-  projectId: projectId,
-  projectRevision: projectRevision,
-  sessionId: sessionId,
-  sessionRevision: sessionRevision,
+  scope: scope,
   tablesJson: tablesJson,
+  reserve: reserve,
+);
+
+Future<List<SalesDelivery>> studioSalesDeliveries({
+  required String handle,
+  required StudioToolScope scope,
+}) => RustLib.instance.api.crateApiStudioStudioSalesDeliveries(
+  handle: handle,
+  scope: scope,
+);
+
+/// The caller must first read back both files with an explicitly selected directory.
+Future<void> confirmSalesDelivery({
+  required String handle,
+  required StudioToolScope scope,
+  required SalesOutput output,
+}) => RustLib.instance.api.crateApiStudioConfirmSalesDelivery(
+  handle: handle,
+  scope: scope,
+  output: output,
 );
 
 Future<List<StudioServiceLink>> studioServiceJobs({
@@ -672,6 +687,55 @@ class RepairProgress {
           used == other.used &&
           budget == other.budget &&
           uncertain == other.uncertain;
+}
+
+class SalesDelivery {
+  final SalesOutput output;
+  final bool confirmed;
+  final String createdUnix;
+
+  const SalesDelivery({
+    required this.output,
+    required this.confirmed,
+    required this.createdUnix,
+  });
+
+  @override
+  int get hashCode =>
+      output.hashCode ^ confirmed.hashCode ^ createdUnix.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SalesDelivery &&
+          runtimeType == other.runtimeType &&
+          output == other.output &&
+          confirmed == other.confirmed &&
+          createdUnix == other.createdUnix;
+}
+
+class SalesOutput {
+  final String report;
+  final String xlsx;
+  final String docx;
+
+  const SalesOutput({
+    required this.report,
+    required this.xlsx,
+    required this.docx,
+  });
+
+  @override
+  int get hashCode => report.hashCode ^ xlsx.hashCode ^ docx.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SalesOutput &&
+          runtimeType == other.runtimeType &&
+          report == other.report &&
+          xlsx == other.xlsx &&
+          docx == other.docx;
 }
 
 class SessionHead {
@@ -1408,6 +1472,38 @@ class StudioSymbolIndex {
           reused == other.reused &&
           snapshot == other.snapshot &&
           importsTruncated == other.importsTruncated;
+}
+
+/// Snapshot of the foreground scope. This never carries a grant or a file URL.
+class StudioToolScope {
+  final String projectId;
+  final String projectRevision;
+  final String? sessionId;
+  final String? sessionRevision;
+
+  const StudioToolScope({
+    required this.projectId,
+    required this.projectRevision,
+    this.sessionId,
+    this.sessionRevision,
+  });
+
+  @override
+  int get hashCode =>
+      projectId.hashCode ^
+      projectRevision.hashCode ^
+      sessionId.hashCode ^
+      sessionRevision.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StudioToolScope &&
+          runtimeType == other.runtimeType &&
+          projectId == other.projectId &&
+          projectRevision == other.projectRevision &&
+          sessionId == other.sessionId &&
+          sessionRevision == other.sessionRevision;
 }
 
 class StudioTurn {

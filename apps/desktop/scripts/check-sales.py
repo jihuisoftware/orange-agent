@@ -22,6 +22,9 @@ def digest(file):
 
 
 def sample(root):
+    (root/'nested').mkdir()
+    for relative in ('.hidden.csv','~$open.xlsx','nested/not-in-scope.csv'):
+        (root/relative).write_text('not selected')
     with (root/'orders.csv').open('w', encoding='utf-8-sig', newline='') as stream:
         writer=csv.writer(stream)
         writer.writerow(['产品','日期','销售金额','币种','备注'])
@@ -83,6 +86,8 @@ def validate(root):
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--bridge',type=Path,default=ROOT/'target/debug/liborange_desktop_bridge.dylib')
+    parser.add_argument('--lose-reply',action='store_true',help='Simulate losing the native save acknowledgement')
+    parser.add_argument('--sample-dir',type=Path,help='Copy only the two independently verified synthetic reports into a new directory')
     args=parser.parse_args()
     if not __debug__: raise RuntimeError('Assertions required')
     os.umask(0o077)
@@ -96,9 +101,22 @@ def main():
         run(['swiftc','-module-cache-path',root/'swift',*files,ROOT/'scripts/check-sales-office.swift','-o',binary],timeout=150,check=True)
         run([binary,root,'scan'],timeout=20,check=True)
         env.update(ORANGE_SALES_FIXTURE=temporary,ORANGE_GOAL_BRIDGE=str(args.bridge.resolve(strict=True)))
-        run([tools['flutter'],'--no-version-check','--suppress-analytics','test','--no-pub',
-             '--reporter','expanded','acceptance/sales_report_test.dart'],env=env,cwd=APP,timeout=270,check=True)
+        before=None
+        for phase in ['publish','reopen']:
+            env.update(SALES_PHASE=phase,SALES_LOST='yes' if args.lose_reply else 'no')
+            run([tools['flutter'],'--no-version-check','--suppress-analytics','test','--no-pub',
+                 '--reporter','expanded','acceptance/sales_report_test.dart'],env=env,cwd=APP,timeout=270,check=True)
+            observed={p.name:(digest(p),p.stat().st_ino,p.stat().st_mtime_ns) for p in root.glob('Orange-Sales-*/*')}
+            assert len(observed)==2
+            if before is not None:assert observed==before
+            before=observed
         validate(root)
+        if args.sample_dir is not None:
+            args.sample_dir.mkdir(mode=0o700)
+            for source in root.glob('Orange-Sales-*/*'):
+                with (args.sample_dir/source.name).open('xb') as output:
+                    output.write(source.read_bytes())
+                assert digest(source)==digest(args.sample_dir/source.name)
 
 
 if __name__=='__main__':

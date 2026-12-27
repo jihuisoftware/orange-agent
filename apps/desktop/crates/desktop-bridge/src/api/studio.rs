@@ -11,23 +11,52 @@ pub struct StudioSalesAnalysis {
     pub row: Option<u32>,
 }
 
+/// Snapshot of the foreground scope. This never carries a grant or a file URL.
+#[derive(Clone, Debug)]
+pub struct StudioToolScope {
+    pub project_id: String,
+    pub project_revision: String,
+    pub session_id: Option<String>,
+    pub session_revision: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct SalesOutput {
+    pub report: String,
+    pub xlsx: String,
+    pub docx: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct SalesDelivery {
+    pub output: SalesOutput,
+    pub confirmed: bool,
+    pub created_unix: String,
+}
+
 pub async fn analyze_studio_sales(
     handle: String,
-    project_id: String,
-    project_revision: String,
-    session_id: Option<String>,
-    session_revision: Option<String>,
+    scope: StudioToolScope,
     tables_json: String,
+    reserve: Option<SalesOutput>,
 ) -> Result<StudioSalesAnalysis, BridgeError> {
-    studio::sales::analyze(
-        handle,
-        project_id,
-        project_revision,
-        session_id,
-        session_revision,
-        tables_json,
-    )
-    .await
+    studio::sales::analyze(handle, scope, tables_json, reserve).await
+}
+
+pub async fn studio_sales_deliveries(
+    handle: String,
+    scope: StudioToolScope,
+) -> Result<Vec<SalesDelivery>, BridgeError> {
+    studio::sales::receipts::list(handle, scope).await
+}
+
+/// The caller must first read back both files with an explicitly selected directory.
+pub async fn confirm_sales_delivery(
+    handle: String,
+    scope: StudioToolScope,
+    output: SalesOutput,
+) -> Result<(), BridgeError> {
+    studio::sales::receipts::confirm(handle, scope, output).await
 }
 
 #[derive(Debug, Clone)]

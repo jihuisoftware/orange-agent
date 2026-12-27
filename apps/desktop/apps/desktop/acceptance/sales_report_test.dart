@@ -14,6 +14,7 @@ import 'package:orange_desktop/desktop_connection.dart';
 import 'package:orange_desktop/personal_navigation.dart';
 import 'package:orange_desktop/research/sales_table.dart';
 import 'package:orange_desktop/src/rust/api/host.dart' as host;
+import 'package:orange_desktop/src/rust/api/studio.dart';
 import 'package:orange_desktop/src/rust/frb_generated.dart';
 import 'package:orange_desktop/studio_panel.dart';
 import 'package:orange_desktop/text_goal_session.dart';
@@ -22,6 +23,8 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final env = Platform.environment;
   final root = env['ORANGE_SALES_FIXTURE']!;
+  final reopen = env['SALES_PHASE'] == 'reopen';
+  final lost = env['SALES_LOST'] == 'yes';
   late String h;
   setUpAll(() async {
     expect(root, matches(RegExp(r'^/private/tmp/oa-sales-[a-zA-Z0-9_-]+$')));
@@ -67,6 +70,11 @@ void main() {
           return {'token': 'test-sources', 'tables': sheet};
         }
         final args = call.arguments as Map;
+        if (call.method == 'verifySalesBundle') {
+          final proof = Process.runSync('$root/check-sales', [root, 'verify']);
+          expect(proof.exitCode, 0);
+          return jsonDecode(proof.stdout as String);
+        }
         expect(args['source'], 'test-sources');
         if (call.method == 'discardSalesFiles') return null;
         if (call.method == 'chooseSalesDestination') {
@@ -81,7 +89,12 @@ void main() {
           expect(result['groups'][0]['label'], '茶 & 果 <A>');
           expect(calls, ['selectSalesFiles', 'chooseSalesDestination']);
           File('$root/review.json').writeAsBytesSync(body);
-          return 'destination';
+          final prepared = Process.runSync('$root/check-sales', [
+            root,
+            'prepare',
+          ]);
+          expect(prepared.exitCode, 0);
+          return jsonDecode(prepared.stdout as String);
         }
         if (call.method == 'saveSalesBundle') {
           expect(args['token'], 'destination');
@@ -96,6 +109,7 @@ void main() {
             File('$root/receipt.json').readAsStringSync(),
           );
           expect(receipt['report'], args['report']);
+          if (lost) throw PlatformException(code: 'SIMULATED_LOST_ACK');
           return receipt;
         }
         throw StateError('unrequested action');
@@ -158,16 +172,57 @@ void main() {
           'editor',
         );
         const task = '请分析销售明细，生成月度趋势和 Excel 与 Word 报告';
-        await t.enterText(key('studio-input'), task);
+        if (reopen) {
+          final controller = studio.currentState!.c;
+          await t.runAsync(
+            () => controller.open(controller.sessions.single.id),
+          );
+          expect(controller.room!.draft, task);
+        } else {
+          await t.enterText(key('studio-input'), task);
+        }
         await t.pump();
         await tap('studio-preview-task');
         expect(calls, isEmpty);
         await tap('task-to-sales');
+        Future<SalesDelivery> record() async {
+          final c = studio.currentState!.c;
+          return (await studioSalesDeliveries(
+            handle: h,
+            scope: StudioToolScope(
+              projectId: c.projectId,
+              projectRevision: c.project!.revision,
+              sessionId: c.room!.head.id,
+              sessionRevision: c.room!.head.revision,
+            ),
+          )).single;
+        }
+
+        if (reopen) {
+          final entry = (await t.runAsync(record))!;
+          expect(entry.confirmed, !lost);
+          await tap('sales-verify-${entry.output.report}');
+          await wait(
+            () => find.text('已确认保存').evaluate().isNotEmpty,
+            'verify original',
+          );
+          expect((await t.runAsync(record))!.confirmed, isTrue);
+          expect(calls, ['verifySalesBundle']);
+          expect(key('sales-export'), findsNothing);
+          debugPrint(
+            'SALES_RESUME read_only=true no_rewrite=true confirmed=true',
+          );
+          return;
+        }
         await wait(() => key('sales-export').evaluate().isNotEmpty, 'preview');
         expect(calls, ['selectSalesFiles']);
         expect(find.textContaining('22.50%'), findsWidgets);
         await tap('sales-export');
-        await wait(() => key('sales-saved').evaluate().isNotEmpty, 'files');
+        await wait(
+          () => key(lost ? 'sales-issue' : 'sales-saved').evaluate().isNotEmpty,
+          'files',
+        );
+        expect((await t.runAsync(record))!.confirmed, !lost);
         expect(calls.where((s) => s == 'saveSalesBundle'), hasLength(1));
         expect(key('sales-export'), findsNothing);
         expect(studio.currentState!.c.room!.draft, task);

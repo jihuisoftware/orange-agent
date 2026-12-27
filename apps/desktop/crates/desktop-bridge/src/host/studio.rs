@@ -44,6 +44,7 @@ pub(super) fn db(root: &Path) -> Result<Connection> {
     let conn = personal_jobs::open(root).map_err(storage)?;
     orange_agent_host::journal::install(&conn).map_err(storage)?;
     service::install(&conn)?;
+    sales::receipts::install(&conn)?;
     Ok(conn)
 }
 async fn local<T: Send + 'static>(

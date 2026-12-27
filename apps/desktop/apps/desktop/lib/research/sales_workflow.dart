@@ -13,6 +13,7 @@ import 'sales_table.dart';
 enum SalesPhase {
   empty,
   selecting,
+  checking,
   mapping,
   calculating,
   review,
@@ -42,8 +43,34 @@ class SalesWorkflow extends ChangeNotifier {
   List<SalesTable> tables = const [];
   SalesPreview? preview;
   Map<String, String>? receipt;
+  List<SalesDelivery> history = const [];
+  StudioToolScope get scope => StudioToolScope(
+    projectId: project.id,
+    projectRevision: project.revision,
+    sessionId: head?.id,
+    sessionRevision: head?.revision,
+  );
+  bool get alreadyRecorded =>
+      history.any((e) => e.output.report == preview?.digest);
+
+  Future<void> open() async {
+    if (_disposed || busy || finished || !current()) return;
+    final n = ++_epoch;
+    _state(SalesPhase.checking);
+    try {
+      final stored = await studioSalesDeliveries(handle: handle, scope: scope);
+      if (!_live(n)) return;
+      history = stored;
+      _state(SalesPhase.empty);
+      if (stored.isEmpty) await select();
+    } catch (_) {
+      if (_live(n)) revoke();
+    }
+  }
+
   SalesPhase phase = SalesPhase.empty;
   String? problem;
+  String? verification;
   String? _source;
   int _epoch = 0;
   bool _disposed = false;
@@ -51,6 +78,7 @@ class SalesWorkflow extends ChangeNotifier {
 
   bool get busy => const {
     SalesPhase.selecting,
+    SalesPhase.checking,
     SalesPhase.calculating,
     SalesPhase.choosing,
     SalesPhase.committing,
@@ -67,6 +95,11 @@ class SalesWorkflow extends ChangeNotifier {
   void _state(SalesPhase value, [String? issue]) {
     phase = value;
     problem = issue;
+    if (value == SalesPhase.checking ||
+        value == SalesPhase.revoked ||
+        value == SalesPhase.selecting) {
+      verification = null;
+    }
     if (!_disposed) notifyListeners();
   }
 
@@ -95,6 +128,7 @@ class SalesWorkflow extends ChangeNotifier {
     tables = const [];
     preview = null;
     receipt = null;
+    history = const [];
     _state(
       SalesPhase.revoked,
       phase == SalesPhase.committing
@@ -127,6 +161,7 @@ class SalesWorkflow extends ChangeNotifier {
       'SALES_LIMIT' => '超过表格或文件大小限制，请减少行数或文件数量。',
       'SALES_STALE' || 'SALES_UNAVAILABLE' => '来源已变化、权限已失效或目标不可用，请重新选择。',
       'PICKER_BUSY' => '已有文件窗口打开，请先处理该窗口。',
+      'SALES_DESTINATION_EXISTS' => '目标已存在或不可写。请另选位置，原文件不会被覆盖。',
       _ => '无法核对文件内容。请检查是否有重复文件、损坏表格或不支持的格式。',
     };
   }
@@ -174,7 +209,7 @@ class SalesWorkflow extends ChangeNotifier {
     _state(SalesPhase.mapping);
   }
 
-  Future<SalesPreview> _analyze() async {
+  Future<SalesPreview> _analyze({SalesOutput? reserve}) async {
     final sources = selected;
     if (sources.isEmpty) throw const FormatException('请至少选择一张表。');
     for (final source in sources) {
@@ -185,10 +220,8 @@ class SalesWorkflow extends ChangeNotifier {
     final payload = jsonEncode(sources.map((s) => s.project()).toList());
     final result = await analyzeStudioSales(
       handle: handle,
-      projectId: project.id,
-      projectRevision: project.revision,
-      sessionId: head?.id,
-      sessionRevision: head?.revision,
+      scope: scope,
+      reserve: reserve,
       tablesJson: payload,
     );
     if (result.report == null) {
@@ -223,23 +256,88 @@ class SalesWorkflow extends ChangeNotifier {
     }
   }
 
+  SalesOutput _proof(Map<String, String> result, String report) {
+    if (result['report'] != report ||
+        result['directory'] != 'Orange-Sales-${report.substring(0, 12)}' ||
+        !['xlsx', 'docx'].every(
+          (key) => RegExp(r'^[0-9a-f]{64}$').hasMatch(result[key] ?? ''),
+        )) {
+      throw const FormatException('保存回执与报告不匹配。');
+    }
+    return SalesOutput(
+      report: report,
+      xlsx: result['xlsx']!,
+      docx: result['docx']!,
+    );
+  }
+
+  Future<void> _confirm(SalesOutput expected, Map<String, String> data) async {
+    final observed = _proof(data, expected.report);
+    if (observed != expected) throw const FormatException('文件内容已变化，未确认本次交付。');
+    await confirmSalesDelivery(handle: handle, scope: scope, output: observed);
+  }
+
+  Future<void> verify(SalesDelivery item) async {
+    if (_disposed ||
+        busy ||
+        !current() ||
+        !history.contains(item) ||
+        phase == SalesPhase.revoked) {
+      return;
+    }
+    final n = ++_epoch;
+    final previous = phase;
+    _state(SalesPhase.checking);
+    try {
+      final data = await channel.invokeMapMethod<String, String>(
+        'verifySalesBundle',
+        {'report': item.output.report},
+      );
+      if (!_live(n)) return;
+      if (data == null) {
+        _state(previous);
+        return;
+      }
+      await _confirm(item.output, data);
+      final records = await studioSalesDeliveries(handle: handle, scope: scope);
+      if (!_live(n)) return;
+      history = records;
+      if (item.output.report == preview?.digest) {
+        receipt = Map.unmodifiable(data);
+        _release();
+        _state(SalesPhase.saved);
+      } else {
+        verification = '已核对原目录里的 Excel 和 Word 文件，未重新生成。';
+        _state(previous);
+      }
+    } catch (e) {
+      if (!_live(n)) return;
+      if (e is BridgeError) {
+        revoke();
+        return;
+      }
+      _state(previous, '未找到两份完全一致的原文件。未改动现有文件。');
+    }
+  }
+
   Future<void> save() async {
     final source = _source, approved = preview;
     if (phase != SalesPhase.review ||
         _disposed ||
         !current() ||
         approved == null ||
-        source == null) {
+        source == null ||
+        alreadyRecorded) {
       return;
     }
     final n = ++_epoch;
-    bool valid() =>
+    bool live() =>
         _live(n) && _source == source && identical(preview, approved);
-    bool sent = false;
+    bool sent = false, reserved = false;
     String? folder;
     _state(SalesPhase.choosing);
     try {
-      final token = await channel.invokeMethod<String>(
+      final chosen = await channel.invokeMapMethod<String, String>(
         'chooseSalesDestination',
         {
           'source': source,
@@ -247,45 +345,57 @@ class SalesWorkflow extends ChangeNotifier {
           'content': Uint8List.fromList(utf8.encode(approved.json)),
         },
       );
-      if (token == null) {
-        if (valid()) _state(SalesPhase.review);
+      if (chosen == null) {
+        if (live()) _state(SalesPhase.review);
         return;
       }
-      folder = token;
-      if (!valid()) return;
-      // Re-run the pure calculation against the original host revision after
-      // the sheet closes. Native code then re-reads the selected file digests.
-      final checked = await _analyze();
-      if (!valid()) return;
-      if (checked.digest != approved.digest || checked.json != approved.json) {
+      folder = chosen['token'];
+      if (!live()) return;
+      if (folder == null || folder.isEmpty) {
+        throw const FormatException('未获得保存许可。');
+      }
+      final expected = _proof(chosen, approved.digest);
+      // One transaction pins both expected hashes to this foreground report.
+      // The first file operation cannot happen before that commit.
+      final checked = await _analyze(reserve: expected);
+      if (!live()) return;
+      reserved = true;
+      if (checked.json != approved.json || checked.digest != approved.digest) {
         revoke();
         return;
       }
       _state(SalesPhase.committing);
-      if (!valid()) return;
+      if (!live()) return;
       sent = true;
-      final saved = await channel.invokeMapMethod<String, String>(
+      final result = await channel.invokeMapMethod<String, String>(
         'saveSalesBundle',
-        {'source': source, 'report': approved.digest, 'token': token},
+        {'source': source, 'report': approved.digest, 'token': folder},
       );
-      if (!valid()) return;
-      if (saved == null ||
-          saved['report'] != approved.digest ||
-          saved['directory'] != approved.directory ||
-          ![
-            'xlsx',
-            'docx',
-          ].every((k) => RegExp(r'^[0-9a-f]{64}$').hasMatch(saved[k] ?? ''))) {
-        throw const FormatException('无法核实保存回执。');
-      }
-      receipt = Map.unmodifiable(saved);
+      if (!live()) return;
+      if (result == null) throw const FormatException('未收到保存回执。');
+      await _confirm(expected, result);
+      if (!live()) return;
+      receipt = Map.unmodifiable(result);
       _release();
       _state(SalesPhase.saved);
     } catch (e) {
-      if (!valid()) return;
-      if (sent) {
-        _release();
-        _state(SalesPhase.unknown, '保存结果未确认。请检查 ${approved.directory}，不会自动重试。');
+      if (!live()) return;
+      if (reserved || e is BridgeError && e.code == 'SALES_EXISTS') {
+        try {
+          final records = await studioSalesDeliveries(
+            handle: handle,
+            scope: scope,
+          );
+          if (!live()) return;
+          history = records;
+          _release();
+          _state(
+            SalesPhase.unknown,
+            reserved ? '保存结果未确认，请核对原文件。不会自动重试。' : '该报告已有保存记录，请核对原文件。',
+          );
+        } catch (_) {
+          if (live()) revoke();
+        }
       } else if (e is BridgeError ||
           e is PlatformException && e.code == 'SALES_STALE') {
         revoke();

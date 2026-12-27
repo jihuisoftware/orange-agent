@@ -1,6 +1,7 @@
 //! Pure local aggregation of reviewed spreadsheet columns. This tool cannot
 //! open paths, write files, make model requests or touch the wallet.
 use super::*;
+pub(crate) mod receipts;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
@@ -473,6 +474,9 @@ fn calculate(tables: Vec<Table>) -> Outcome<Report> {
     {
         return Err(Problem("mismatch", None, None));
     }
+    if buckets.len() > 2000 || dates.len() > 2000 {
+        return Err(Problem("group_limit", None, None));
+    }
     let mut groups: Vec<_> = buckets.into_iter().collect();
     groups.sort_by(|a, b| b.1.net().cmp(&a.1.net()).then(a.0.cmp(&b.0)));
     let mut findings = Vec::new();
@@ -541,39 +545,47 @@ fn calculate(tables: Vec<Table>) -> Outcome<Report> {
     Ok(report)
 }
 
-pub(crate) async fn analyze(
-    handle: String,
-    project: String,
-    revision: String,
-    sid: Option<String>,
-    session_rev: Option<String>,
-    json: String,
-) -> Result<StudioSalesAnalysis> {
-    if json.len() > 8 * 1024 * 1024 {
-        return Err(failure("SALES_LIMIT"));
+fn verify_scope(
+    h: &Host,
+    c: &Connection,
+    scope: &StudioToolScope,
+) -> Result<Option<WorkspaceGrant>> {
+    let StudioToolScope {
+        project_id: project,
+        project_revision: revision,
+        session_id: sid,
+        session_revision: session_rev,
+    } = scope;
+    let guard = access(h, c, project)?;
+    if !c
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM studio_projects_v1 WHERE id=? AND revision=?)",
+            params![project, revision],
+            |r| r.get::<_, bool>(0),
+        )
+        .map_err(storage)?
+    {
+        return Err(changed());
     }
-    let verify = move |h: &Host, c: &Connection| -> Result<Option<WorkspaceGrant>> {
-        let guard = access(h, c, &project)?;
-        if !c
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM studio_projects_v1 WHERE id=? AND revision=?)",
-                params![project, revision],
-                |r| r.get::<_, bool>(0),
-            )
-            .map_err(storage)?
-        {
-            return Err(changed());
-        }
-        match (&sid,&session_rev){
+    match (sid,session_rev){
             (None,None)=>{},
             (Some(s),Some(r)) if c.query_row("SELECT EXISTS(SELECT 1 FROM studio_sessions_v1 WHERE id=? AND project=? AND revision=? AND archived=0 AND pending IS NULL)",
                 params![s,project,r],|r|r.get::<_,bool>(0)).map_err(storage)?=>{},
             _=>return Err(changed()),
         }
-        Ok(guard)
-    };
-    let first = verify.clone();
-    let guard = local(handle.clone(), move |h, c| first(h, c)).await?;
+    Ok(guard)
+}
+pub(crate) async fn analyze(
+    handle: String,
+    scope: StudioToolScope,
+    json: String,
+    reserve: Option<SalesOutput>,
+) -> Result<StudioSalesAnalysis> {
+    if json.len() > 8 * 1024 * 1024 {
+        return Err(failure("SALES_LIMIT"));
+    }
+    let initial = scope.clone();
+    let guard = local(handle.clone(), move |h, c| verify_scope(h, c, &initial)).await?;
     let result = tokio::task::spawn_blocking(move || {
         let tables =
             serde_json::from_str::<Vec<Table>>(&json).map_err(|_| failure("SALES_INPUT"))?;
@@ -601,7 +613,10 @@ pub(crate) async fn analyze(
     .await
     .map_err(storage)??;
     local(handle, move |h, c| {
-        let fresh = verify(h, c)?;
+        let fresh = verify_scope(h, c, &scope)?;
+        if let (Some(pair), Some(summary)) = (reserve, result.report.as_deref()) {
+            receipts::reserve(c, &scope, summary, &pair)?;
+        }
         if fresh.as_ref().is_some_and(WorkspaceGrant::is_revoked)
             || guard.as_ref().is_some_and(WorkspaceGrant::is_revoked)
         {
