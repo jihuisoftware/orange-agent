@@ -7,7 +7,9 @@ class _RepairPanel extends StatefulWidget {
     required this.goal,
     required this.request,
     required this.resolve,
+    this.package = false,
   });
+  final bool package;
   final String handle;
   final TextEditingController goal;
   final ProjectRepairRequest Function(String) request;
@@ -69,7 +71,7 @@ class _RepairPanelState extends State<_RepairPanel> {
         id: pending.task,
       );
       if (!mounted) return;
-      if (actual.phase == 'running') {
+      if (actual.phase == 'running' || actual.phase == 'waiting_gpu') {
         await node.cancelOwnedTask(
           handle: handle,
           peer: pending.peer,
@@ -179,6 +181,9 @@ class _RepairPanelState extends State<_RepairPanel> {
       if (mounted) {
         setState(
           () => message = switch (e is BridgeError ? e.code : '') {
+            'TEXT_LOCAL_ONLY' => '需求或选段仅限本机，未交给设备。',
+            'CODEX_UNAVAILABLE' ||
+            'CODEX_UNCONFIRMED' => '无法用已核验的 Codex 生成本次预览，未发送或切换引擎。',
             'REPAIR_NO_MATCH' => '未找到可安全修改的相关行，请检查测试范围。',
             'PROJECT_CHANGED' => '项目或测试已变化，请重新验证。',
             'REPAIR_PENDING' => '上次结果未确认，请查询原任务。',
@@ -195,6 +200,14 @@ class _RepairPanelState extends State<_RepairPanel> {
     final v = review, q = bound;
     if (v == null || q == null || working) return;
     final handle = widget.handle;
+    if (widget.goal.text.trim() != q.objective ||
+        widget.request(q.objective) != q) {
+      setState(() {
+        clear(handle);
+        message = '项目或需求已变化，请重新预览。';
+      });
+      return;
+    }
     setState(() {
       working = true;
       review = null;
@@ -226,6 +239,10 @@ class _RepairPanelState extends State<_RepairPanel> {
       children: [
         const SizedBox(height: 12),
         if (v == null) ...[
+          if (widget.package)
+            const Text(
+              '请说明函数名和预期结果。仅支持简单的数值、布尔表达式与基本返回类型。每个项目快照下同一需求最多发送 3 次。',
+            ),
           if (const bool.fromEnvironment('ORANGE_CODEX_PREVIEW') &&
               pending == null)
             SwitchListTile(
@@ -300,7 +317,9 @@ class _RepairPanelState extends State<_RepairPanel> {
           Text(
             '${codex ? "Codex · " : ""}Qwen3.5 9B · ${v.destination} · 第 ${used + 1}/3 次',
           ),
-          const Text('仅发送下列需求、测试诊断和源码片段，不附加历史。请核对敏感信息。批准后仅生成建议并在本机复测，写入需另行批准。'),
+          Text(
+            '仅发送下列需求和片段，不附加历史。最多输出 ${v.outputLimit} 个令牌。批准后生成建议并在本机复测，写入需另行批准。',
+          ),
           SelectableText(v.question!, key: const ValueKey('repair-content')),
           Wrap(
             children: [

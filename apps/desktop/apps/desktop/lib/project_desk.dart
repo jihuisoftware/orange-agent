@@ -25,6 +25,7 @@ class ProjectDeskPanel extends StatefulWidget {
 class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
   final code = TextEditingController(),
       goal = TextEditingController(),
+      deviceGoal = TextEditingController(),
       declarations = TextEditingController();
   final reviewed = <String>{};
   final nextReview = GlobalKey();
@@ -217,7 +218,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     release(widget.handle);
-    for (final c in [code, goal, declarations, scopeTests]) {
+    for (final c in [code, goal, deviceGoal, declarations, scopeTests]) {
       c.dispose();
     }
     super.dispose();
@@ -265,7 +266,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     note = null;
     confirming = false;
     reviewed.clear();
-    for (final c in [code, goal, declarations, scopeTests]) {
+    for (final c in [code, goal, deviceGoal, declarations, scopeTests]) {
       c.clear();
     }
     if (prev != null) unawaited(close(handle, prev.id));
@@ -473,6 +474,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
           if (existing == null) {
             linkedProject = request.project;
             goal.text = request.text;
+            deviceGoal.text = request.text;
             note = null;
             if (request.tests.isNotEmpty) {
               final fresh = await studio.suggestStudioTests(
@@ -1075,7 +1077,13 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
         );
         if (!live(ticket)) return;
         if (report != null) {
-          setState(() => result = report);
+          setState(() {
+            result = report;
+            sourceRetry = null;
+            if (report.phase == 'unresolved') {
+              note = '设备建议未通过本机复测。原件未改动，可补充需求或手动修订。';
+            }
+          });
           return;
         }
         await Future<void>.delayed(const Duration(seconds: 2));
@@ -1086,7 +1094,12 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
       setState(() {
         note = switch (e is BridgeError ? e.code : '') {
           'REPAIR_INVALID' => '9B 返回的修改不符合所选行限制，原件未变。',
+          'REPAIR_OUTPUT_FORMAT' => '设备没有按预览要求返回修订列表，未执行代码。请核对任务结果。',
+          'REPAIR_OUTPUT_ID' => '建议中有遗漏、重复或超出预览范围的编号，未执行代码。',
+          'REPAIR_OUTPUT_EXPRESSION' => '建议不符合该编号允许的参数、表达式或类型范围，未执行代码。',
           'REPAIR_DEVICE_FAILED' => '设备未完成推理，请检查设备任务。原件未变。',
+          'STUDIO_ENGINE_CHANGED' ||
+          'CODEX_UNAVAILABLE' => '请恢复原来核对过的 Codex 后查询同一任务，未重新发送。',
           'PROJECT_CHANGED' => '测试范围或权限已变化，请重新运行测试。',
           _ => '暂时无法核对结果，请查询原任务或重新验证本机测试。未重发。',
         };
@@ -2258,6 +2271,29 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
                     key: const ValueKey('scope-check'),
                     onPressed: () => run('check_set'),
                     child: const Text('运行选定测试'),
+                  ),
+                ],
+              ),
+            if (_sourceRepair(result) && linkedProject != null)
+              ExpansionTile(
+                key: const ValueKey('desk-source-device'),
+                title: const Text('让自有设备分析并修复'),
+                subtitle: const Text('预览选中的表达式或返回类型，批准后用 9B 生成建议并在本机复测。'),
+                expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _RepairPanel(
+                    key: ValueKey('source-repair-${result!.fingerprint}'),
+                    handle: widget.handle,
+                    goal: deviceGoal,
+                    request: (objective) => ProjectRepairRequest(
+                      project: linkedProject!,
+                      scope: scope,
+                      session: link.id,
+                      reviewed: result!.fingerprint,
+                      objective: objective,
+                    ),
+                    resolve: resolveRepair,
+                    package: true,
                   ),
                 ],
               ),

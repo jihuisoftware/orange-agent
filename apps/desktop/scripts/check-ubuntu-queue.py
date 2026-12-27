@@ -94,7 +94,8 @@ def main():
     mode=parser.add_mutually_exclusive_group()
     mode.add_argument('--linked-goal',action='store_true',help='One isolated chat goal, two approved steps on the same 9B device')
     parser.add_argument('--check-delivery',action='store_true',help='Require a structured sales record and verify the receipt after reopening')
-    parser.add_argument('--claim',type=Path,help='Fresh no-replay marker required for --linked-goal')
+    parser.add_argument('--claim',type=Path,help='Fresh no-replay marker required for --linked-goal or --source-repair')
+    mode.add_argument('--source-repair',action='store_true',help='Two source files, one approved Codex turn and a fresh client for verification')
     mode.add_argument('--batch',action='store_true',help='Recover a two-file device repair on 9B, without write permission')
     mode.add_argument('--routing',action='store_true',help='Check native text privacy fences and one 9B-only recommendation')
     mode.add_argument('--mission',action='store_true',help='Three approved 9B-only text assignments with read-only recovery')
@@ -104,8 +105,8 @@ def main():
     args=parser.parse_args()
     if args.check_delivery and not args.linked_goal:
         parser.error('--check-delivery requires --linked-goal')
-    device_only=args.batch or args.plan or args.mission or args.repair or args.routing or args.linked_goal
-    if args.linked_goal and (args.claim is None or args.claim.exists() or args.claim.is_symlink()):
+    device_only=args.source_repair or args.batch or args.plan or args.mission or args.repair or args.routing or args.linked_goal
+    if (args.linked_goal or args.source_repair) and (args.claim is None or args.claim.exists() or args.claim.is_symlink()):
         parser.error('A fresh --claim path is required. Never resubmit a marked execution.')
     if not device_only and not (args.runtime and args.model_host):
         parser.error('Choose --batch, --routing, --mission, --plan or --repair for an isolated 9B-only run or explicitly supply both local fixture paths')
@@ -123,13 +124,16 @@ def main():
     binary=args.node.read_bytes()
     assert binary.startswith(b'\x7fELF') and hashlib.sha256(binary).hexdigest()==args.node_sha256
     count=2 if args.linked_goal else 3 if args.mission or args.batch else 1
-    if args.linked_goal:
+    if args.linked_goal or args.source_repair:
         ssh.append('-oProxyCommand=false')
     program=shlex.join(['python3','-IBu','-c',REMOTE,str(len(binary)),args.node_sha256,lab['NINE'],str(count)])
     def test(root,_args):
         env,tools=tool_environment()
         env.update(ORANGE_TEST_QUEUE='1',ORANGE_QUEUE_CODEX='1',ORANGE_OWNED_FIXTURE=str(root),
                    ORANGE_OWNED_BRIDGE=str((ROOT/'target/debug/liborange_desktop_bridge.dylib').resolve(strict=True)))
+        if args.source_repair:
+            import source_repair_fixture as fixture
+            original=fixture.prepare(root,env)
         if args.batch:
             env.update(ORANGE_BATCH_RUNNER=str((ROOT/'target/debug/examples/orange-project').resolve(strict=True)),
                        ORANGE_DART=str((tools['flutter'].parent/'cache/dart-sdk/bin/dart').resolve(strict=True)))
@@ -182,7 +186,11 @@ def main():
                         suite=['acceptance/device_routing_test.dart']
                     if args.batch:
                         suite=['acceptance/codex_device_batch_test.dart']
-                    phases=('start','resume') if args.batch or args.linked_goal else ('single',)
+                    if args.source_repair:
+                        suite=['acceptance/source_device_test.dart']
+                        with args.claim.open('x') as marker:
+                            json.dump(dict(node=args.node_sha256,model=lab['NINE'],tasks=1,files=2,engine='codex'),marker)
+                    phases=('start','resume') if args.batch or args.linked_goal or args.source_repair else ('single',)
                     for phase in phases:
                         if args.linked_goal:
                             env.update(ORANGE_RUN_STAGE='transfer' if phase=='start' else 'linked-reopen',ORANGE_RUN_REOPEN='1')
@@ -193,6 +201,10 @@ def main():
                         if args.linked_goal:
                             expected=('DEVICE_DRAFT answerVerified=true permissionReset=true executed=false backgroundCleared=true' if phase=='start' else
                                       'DEVICE_LINK recovered=1 steps=2 reissued=0 source_deleted=denied revoked=true')
+                        if args.source_repair:
+                            expected=('SOURCE_DEVICE confirmed=1 stale=denied duplicate=denied writes=0' if phase=='start' else
+                                      'SOURCE_DEVICE recovered=1 codex=true submissions=1 files=2 tests=3 replay=denied unapproved=denied rollback=true')
+                            assert fixture.snapshot(root)==original
                         if args.plan:
                             expected='DEVICE_PLAN previews=2 submissions=1 missions=0 replay=denied private=denied'
                         if args.mission:
@@ -208,8 +220,14 @@ def main():
                                     print(line[:180])
                                 if line.startswith('Bad state: Model bundle fingerprint verification failed'):
                                     print('Native bundle does not match the current Runtime pin.')
-                                if any(s in line for s in ['BATCH_DEVICE ', 'codex_device_batch_test.dart:', 'DEVICE_FAILURE ', 'DEVICE_STEP ', 'BridgeError', 'mission_execution_test.dart:', 'Timeout ','acceptance/studio_device_test.dart ','project_desk_test.dart:', 'Missing ', 'Error:','EXCEPTION','Expected:','Actual:','未确认','未完成','未通过']):
+                                if any(s in line for s in ['SOURCE_DEVICE ', 'source_device_test.dart:', 'BATCH_DEVICE ', 'codex_device_batch_test.dart:', 'DEVICE_FAILURE ', 'DEVICE_STEP ', 'BridgeError', 'mission_execution_test.dart:', 'Timeout ','acceptance/studio_device_test.dart ','project_desk_test.dart:', 'Missing ', 'Error:','EXCEPTION','Expected:','Actual:','未确认','未完成','未通过']):
                                     print(line[:180])
+                            if args.source_repair and phase=='resume' and 'SOURCE_DEVICE cleanup=terminal' in result.stdout:
+                                remote.stdin.write(b'finish\n')
+                                remote.stdin.flush()
+                                receipt=receive()
+                                assert receipt==b'GPU_QUEUE 9B=true tasks=1 slot=idle grant=released peers=unchanged scratch=removed'
+                                print(receipt.decode(),flush=True)
                             raise RuntimeError('Isolated GPU turn not verified')
                         if args.check_delivery and phase=='resume':
                             check='DELIVERY json=passed fields=2 extra_calls=0'
@@ -231,7 +249,7 @@ def main():
             finally:
                 remote.stdin.close()
                 assert remote.wait(timeout=70)==0
-    prefix='oa-run-ui-' if args.linked_goal else 'oa-chat-test-' if args.batch else 'oa-desk-case-' if args.repair else 'oa-own-'
+    prefix='oa-source-repair-' if args.source_repair else 'oa-run-ui-' if args.linked_goal else 'oa-chat-test-' if args.batch else 'oa-desk-case-' if args.repair else 'oa-own-'
     with tempfile.TemporaryDirectory(prefix=prefix,dir='/private/tmp') as folder:
         if args.batch:
             runpy.run_path(str(ROOT/'scripts/codex_recheck.py'))['batch'](Path(folder),lambda:test(Path(folder),args))

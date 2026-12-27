@@ -9,7 +9,7 @@ use crate::api::checks::{
 use crate::host::studio::references;
 use serde::{Deserialize, Serialize};
 
-mod agent;
+pub(super) mod agent;
 mod block;
 pub(crate) mod device;
 

@@ -87,7 +87,7 @@ pub(super) fn forget_project(host: &Host, id: &str) {
     }
 }
 
-pub(super) fn identifier(word: &str) -> bool {
+pub(in crate::host) fn identifier(word: &str) -> bool {
     !word.is_empty()
         && word.len() <= 128
         && !word.as_bytes()[0].is_ascii_digit()

@@ -2,6 +2,7 @@
 //! preview. Results cannot grant access, apply patches, select new paths or
 //! start another request. The ledger contains hashes and task IDs only.
 pub(crate) mod batch;
+mod source;
 use super::*;
 use crate::api::{
     checks::{ProjectRepairRequest as Query, ProjectRepairStatus as Status},
@@ -40,6 +41,23 @@ pub(in crate::host) struct Pending {
 }
 
 fn metadata(h: &Host, db: &Connection, q: &Query) -> Result<(String, Report, WorkspaceGrant)> {
+    context(h, db, q, false)
+}
+
+fn repair_context(
+    h: &Host,
+    db: &Connection,
+    q: &Query,
+) -> Result<(String, Report, WorkspaceGrant)> {
+    context(h, db, q, true)
+}
+
+fn context(
+    h: &Host,
+    db: &Connection,
+    q: &Query,
+    whole_package: bool,
+) -> Result<(String, Report, WorkspaceGrant)> {
     if q.objective.trim().is_empty() || q.objective.len() > 800 || !safe_text(&q.objective) {
         return Err(invalid());
     }
@@ -58,9 +76,9 @@ fn metadata(h: &Host, db: &Connection, q: &Query) -> Result<(String, Report, Wor
         .review
         .as_ref()
         .filter(|r| {
-            r.version == scope::VERSION
-                && r.baseline.failed > 0
-                && matches!(r.phase.as_str(), "checked" | "unresolved")
+            matches!(r.phase.as_str(), "checked" | "unresolved")
+                && (r.version == scope::VERSION && r.baseline.failed > 0
+                    || whole_package && source::supports(r) && r.language == desk.language)
         })
         .ok_or_else(stale)?;
     if fingerprint(r)? != q.reviewed {
@@ -70,6 +88,10 @@ fn metadata(h: &Host, db: &Connection, q: &Query) -> Result<(String, Report, Wor
         params![q.project,q.scope.workspace_id,q.scope.permission_version],|row|row.get(0)).map_err(storage)?;
     if !linked || read.is_revoked() {
         return Err(stale());
+    }
+    if r.version != scope::VERSION {
+        let key = source::binding(q, &read, r, desk.suite.as_deref())?;
+        return Ok((key, r.clone(), read));
     }
     let run = digest(
         serde_json::to_vec(&(
@@ -88,6 +110,9 @@ fn metadata(h: &Host, db: &Connection, q: &Query) -> Result<(String, Report, Wor
 }
 
 fn inputs(rt: &Runtime, read: &WorkspaceGrant, r: &Report) -> Result<Files> {
+    if r.version != scope::VERSION {
+        return rt.block_on(project_report::checked_sources(read, &r.language, &r.files));
+    }
     let tests = r
         .files
         .keys()
@@ -173,7 +198,7 @@ impl Pending {
         db: &Connection,
         view: &OwnedReview,
     ) -> Result<()> {
-        let (run, r, grant) = metadata(h, db, &self.request)?;
+        let (run, r, grant) = repair_context(h, db, &self.request)?;
         if run != self.run || available(db, &run)? != self.previous {
             return Err(stale());
         }
@@ -224,6 +249,18 @@ fn sensitive(text: &str) -> bool {
     ]
     .iter()
     .any(|t| lower.contains(t))
+}
+
+fn snippets(q: &Query, r: &Report, files: &Files, rejected: bool) -> Result<(String, Vec<String>)> {
+    if r.version != scope::VERSION {
+        return source::preview(&q.objective, files, r, rejected);
+    }
+    let diagnostics = if rejected {
+        format!("response rejected\n{}", r.baseline.diagnostics)
+    } else {
+        r.baseline.diagnostics.clone()
+    };
+    prepare(&q.objective, files, &diagnostics)
 }
 
 fn prepare(objective: &str, files: &Files, diagnostics: &str) -> Result<(String, Vec<String>)> {
@@ -555,16 +592,11 @@ pub(crate) async fn review(
         let host = registry.current(&h)?;
         let db = personal_jobs::open(&host.root)?;
         init(&db)?;
-        let (run, r, grant) = metadata(host, &db, &q)?;
+        let (run, r, grant) = repair_context(host, &db, &q)?;
         let previous = available(&db, &run)?;
         let files = inputs(rt, &grant, &r)?;
         let rejected = state(&db, &run)?.is_some_and(|s| s.phase == "invalid");
-        let diagnostics = if rejected {
-            format!("response rejected\n{}", r.baseline.diagnostics)
-        } else {
-            r.baseline.diagnostics.clone()
-        };
-        let (text, lines) = prepare(&q.objective, &files, &diagnostics)?;
+        let (text, lines) = snippets(&q, &r, &files, rejected)?;
         let engine = codex.then(|| BoundEngine {
             profile: orange_agent_adapter::Engine::Codex.text_profile(),
             source: digest(text.as_bytes()),
@@ -589,7 +621,7 @@ pub(crate) async fn review(
         let owner = handle.clone();
         crate::actor::call(handle.clone(), move |r, rt| {
             let h = r.current(&owner)?;
-            let (_, report, g) = metadata(h, &personal_jobs::open(&h.root)?, &query)?;
+            let (_, report, g) = repair_context(h, &personal_jobs::open(&h.root)?, &query)?;
             rt.block_on(project_report::validate_tree(&g, &report))
         })
         .await?;
@@ -601,7 +633,7 @@ pub(crate) async fn status(handle: String, q: Query) -> Result<Option<Status>> {
         let host = registry.current(&handle)?;
         let db = personal_jobs::open(&host.root)?;
         init(&db)?;
-        let (run, _, _) = metadata(host, &db, &q)?;
+        let (run, _, _) = repair_context(host, &db, &q)?;
         state(&db, &run)
     })
     .await
@@ -645,7 +677,7 @@ pub(crate) async fn resolve(
     let (encoded, lines, gate) = crate::actor::call(handle.clone(), move |registry, rt| {
         let host = registry.current(&owner)?;
         let db = personal_jobs::open(&host.root)?;
-        let (run, report, grant) = metadata(host, &db, &query)?;
+        let (run, report, grant) = repair_context(host, &db, &query)?;
         let encoded = approved(&db, &run, &ticket, &approval)?;
         match serde_json::from_str::<ApprovedLines>(&encoded).map_err(storage)? {
             ApprovedLines::Original(lines) => Ok((encoded, lines, None)),
@@ -654,12 +686,7 @@ pub(crate) async fn resolve(
                     return Err(failure("STUDIO_ENGINE_CHANGED"));
                 }
                 let files = inputs(rt, &grant, &report)?;
-                let diagnostics = if engine.rejected {
-                    format!("response rejected\n{}", report.baseline.diagnostics)
-                } else {
-                    report.baseline.diagnostics.clone()
-                };
-                let (original, expected) = prepare(&query.objective, &files, &diagnostics)?;
+                let (original, expected) = snippets(&query, &report, &files, engine.rejected)?;
                 if digest(original.as_bytes()) != engine.source
                     || expected != lines
                     || grant.is_revoked()
@@ -685,17 +712,26 @@ pub(crate) async fn resolve(
     }
     let h = handle.clone();
     let copy = q.clone();
-    let edits = crate::actor::call(handle.clone(), move |registry, rt| {
+    let (operation,edits) = crate::actor::call(handle.clone(), move |registry, rt| {
         let host = registry.current(&h)?;
         let mut db = personal_jobs::open(&host.root)?;
-        let (run, r, grant) = metadata(host, &db, &copy)?;
+        let (run, r, grant) = repair_context(host, &db, &copy)?;
         let files = inputs(rt, &grant, &r)?;
         let tx = db.transaction().map_err(storage)?;
         if grant.is_revoked() || approved(&tx, &run, &task, &reply.approval)? != encoded {
             return Err(stale());
         }
+        let scoped=r.version==scope::VERSION;
+        let matches:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM owned_tasks WHERE id=? AND peer=? AND approval=? AND phase=?)",
+            params![task,reply.peer,reply.approval,reply.phase],|row|row.get(0)).map_err(storage)?;
+        if !matches || reply.id!=task {return Err(stale());}
         let result = if reply.phase == "completed" {
-            replacements(&files, &lines, reply.result.as_deref().ok_or_else(stale)?)
+            let now=runs::now()?;
+            if reply.expires_unix.as_deref().and_then(|s|s.parse::<i64>().ok()).is_none_or(|v|v<=now){
+                return Err(stale());
+            }
+            let raw=reply.result.as_deref().ok_or_else(stale)?;
+            if scoped {replacements(&files,&lines,raw)} else {source::apply(&copy.objective,&files,&r,&lines,raw)}
         } else {
             Err(failure("REPAIR_DEVICE_FAILED"))
         };
@@ -714,13 +750,13 @@ pub(crate) async fn resolve(
             .map_err(storage)?,
         )?;
         tx.commit().map_err(storage)?;
-        result
+        result.map(|edits| (if scoped {"patch_set"}else{"patch_sources"},edits))
     })
     .await?;
     let cmd = ProjectDeskRequest {
         scope: q.scope,
         session: q.session,
-        operation: "patch_set".into(),
+        operation: operation.into(),
         reviewed: q.reviewed,
         declarations: edits,
         goal: String::new(),

@@ -157,7 +157,10 @@ pub(super) fn bounded(before: &str, after: &str) -> bool {
 // Recognize an operand followed by zero or more operator/operand pairs.
 // Parentheses can begin a group only where a value is expected. A colon
 // must close a conditional in the same group. The compiler checks types.
-fn expression(mut rest: &str, allowed: &BTreeSet<&str>) -> bool {
+pub(in crate::host::project_desk::repair) fn expression(
+    mut rest: &str,
+    allowed: &BTreeSet<&str>,
+) -> bool {
     if !rest.is_ascii()
         || ["++", "--", "//", "/*", "*/", "=>"]
             .iter()

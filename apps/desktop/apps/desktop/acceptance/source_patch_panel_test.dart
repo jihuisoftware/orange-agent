@@ -177,6 +177,14 @@ void main() {
         await tap(key('desk-pair'));
         await tap(key('desk-check'));
         await wait(key('desk-repair'));
+        await tap(key('desk-source-device'));
+        await wait(key('repair-goal'));
+        await t.enterText(key('repair-goal'), 'Repair subtotal and charge');
+        await tap(key('repair-preview'));
+        await wait(find.text('请先配对有 9B 模型的自有 GPU 设备。'));
+        expect(key('repair-approve'), findsNothing);
+        expect(read(), original);
+        await tap(key('desk-source-device'));
         await tap(key('scope-editor'));
         expect(key('scope-select-tests/test_basket.py'), findsNothing);
         await fill('src/pricing.py', 'absent value', 'units * cents');
