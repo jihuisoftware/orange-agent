@@ -212,7 +212,7 @@ struct SalesOffice {
     summary.append([Cell("计算口径"), Cell("负金额计入冲减。只比较相邻月份，上月净额非正时不计算百分比。")])
     summary.append([Cell("精度"), Cell("金额按微美元计算，超过 Excel 可靠数字精度时保留为文本。")])
     summary.append([Cell("报告摘要"), Cell(digest)])
-    var pages = [Page(name: "概览", rows: summary, widths: [22, 85], filter: false)]
+    var pages = [Page(name: "概览", rows: summary, widths: [19, 67], filter: false)]
     if !r.months.isEmpty {
       var monthly = [header(["月份", "记录数", "正向销售", "退货及冲减", "净额", "净额变动", "环比"])]
       for v in r.months {
@@ -246,18 +246,25 @@ struct SalesOffice {
     var files = [String: String]()
     var sheets = ""
     var relations = [(String, String)]()
-    let fonts = [("142E42", false), ("FFFFFF", true), ("98421C", true)].map { color, bold in
+    let fonts = [("142E42", false), ("FFFFFF", true), ("98421C", true), ("006D5D", true)].map {
+      color, bold in
       #"<font>\#(bold ? "<b/>" : "")<sz val="11"/><color rgb="FF\#(color)"/><name val="Arial"/></font>"#
     }.joined()
     let fills = ["19364B", "FFF2DF"].map {
       #"<fill><patternFill patternType="solid"><fgColor rgb="FF\#($0)"/><bgColor indexed="64"/></patternFill></fill>"#
     }.joined()
-    let formats = [(0, 0, 0), (1, 2, 0), (0, 0, 1), (0, 0, 164), (0, 0, 10), (2, 3, 0)].map {
-      font, fill, num in
-      #"<xf numFmtId="\#(num)" fontId="\#(font)" fillId="\#(fill)" borderId="0" xfId="0" applyAlignment="1" applyFont="1" applyFill="1" applyNumberFormat="1"><alignment vertical="center" wrapText="1"/></xf>"#
+    let formats = [
+      (0, 0, 0), (1, 2, 0), (0, 0, 1), (0, 0, 164), (0, 0, 10), (2, 3, 0), (3, 0, 164), (0, 0, 164),
+      (0, 0, 1),
+    ].enumerated().map {
+      id, parts in
+      let (font, fill, num) = parts
+      let alignment = id >= 6 ? #"horizontal="left" "# : ""
+      return
+        #"<xf numFmtId="\#(num)" fontId="\#(font)" fillId="\#(fill)" borderId="0" xfId="0" applyAlignment="1" applyFont="1" applyFill="1" applyNumberFormat="1"><alignment \#(alignment)vertical="center" wrapText="1"/></xf>"#
     }.joined()
     files[styles] =
-      ##"<styleSheet xmlns="\##(ns)"><numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0.00####;[Red](#,##0.00####);0.00"/></numFmts><fonts count="3">\##(fonts)</fonts><fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>\##(fills)</fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="6">\##(formats)</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>"##
+      ##"<styleSheet xmlns="\##(ns)"><numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0.00####;[Red](#,##0.00####);0.00"/></numFmts><fonts count="4">\##(fonts)</fonts><fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>\##(fills)</fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="9">\##(formats)</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>"##
     for (index, page) in pages.enumerated() {
       let n = index + 1
       let part = "worksheets/sheet\(index+1).xml"
@@ -272,22 +279,30 @@ struct SalesOffice {
       let letters = Array("ABCDEFGH")
       for (i, row) in page.rows.enumerated() {
         var line = ""
+        var height = i == 0 ? 30 : index == 0 ? 34 : page.name == "数据来源" ? 42 : 24
         for (k, cell) in row.enumerated() {
           let ref = "\(letters[k])\(i+1)"
           if cell.numeric {
-            line += #"<c r="\#(ref)" s="\#(cell.style)" t="n"><v>\#(cell.wire)</v></c>"#
+            let style = index == 0 ? (i == 1 ? 6 : cell.style == 2 ? 8 : 7) : cell.style
+            line += #"<c r="\#(ref)" s="\#(style)" t="n"><v>\#(cell.wire)</v></c>"#
           } else {
+            let cols = cell.wire.unicodeScalars.reduce(0) { $0 + ($1.isASCII ? 1 : 2) }
+            let lines = 1 + cols / max(1, page.widths[k] - 2)
+            height = max(height, min(400, lines * 17 + 6))
             line +=
               #"<c r="\#(ref)" s="\#(cell.style)" t="inlineStr"><is><t xml:space="preserve">\#(Office.escape(cell.wire))</t></is></c>"#
           }
         }
-        let height = i == 0 ? 30 : index == 0 ? 40 : page.name == "数据来源" ? 42 : 23
         lines += #"<row r="\#(i+1)" ht="\#(height)" customHeight="1">\#(line)</row>"#
       }
       let range = "A1:\(letters[page.widths.count-1])\(page.rows.count)"
       let filter = page.filter ? #"<autoFilter ref="\#(range)"/>"# : ""
+      let bars =
+        page.name == "月度趋势" || page.name == "分组排名"
+        ? #"<conditionalFormatting sqref="E2:E\#(page.rows.count)"><cfRule type="dataBar" priority="1"><dataBar showValue="1"><cfvo type="min"/><cfvo type="max"/><color rgb="FF8BCAC3"/></dataBar></cfRule></conditionalFormatting>"#
+        : ""
       files["xl/" + part] =
-        #"<worksheet xmlns="\#(ns)"><dimension ref="\#(range)"/><sheetViews><sheetView workbookViewId="0" showGridLines="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>\#(columns)</cols><sheetData>\#(lines)</sheetData>\#(filter)</worksheet>"#
+        #"<worksheet xmlns="\#(ns)"><dimension ref="\#(range)"/><sheetViews><sheetView workbookViewId="0" showGridLines="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>\#(columns)</cols><sheetData>\#(lines)</sheetData>\#(filter)\#(bars)<pageSetup orientation="landscape" fitToWidth="1" fitToHeight="0"/></worksheet>"#
     }
     relations.append(("styles", "styles.xml"))
     files[main] =
@@ -307,7 +322,7 @@ struct SalesOffice {
       let together = keep ? "<w:keepNext/>" : ""
       let align = right ? "right" : "left"
       return
-        #"<w:p><w:pPr>\#(together)<w:spacing w:after="\#(space)" w:line="290" w:lineRule="auto"/><w:jc w:val="\#(align)"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="PingFang SC"/>\#(weight)<w:color w:val="\#(color)"/><w:sz w:val="\#(size)"/></w:rPr><w:t xml:space="preserve">\#(Office.escape(text))</w:t></w:r></w:p>"#
+        #"<w:p><w:pPr>\#(together)<w:spacing w:after="\#(space)" w:line="290" w:lineRule="auto"/><w:jc w:val="\#(align)"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="PingFang SC"/>\#(weight)<w:color w:val="\#(color)"/><w:sz w:val="\#(size)"/></w:rPr><w:t xml:space="preserve">\#(Office.escape(text))</w:t></w:r></w:p>"#
     }
     func title(_ text: String) -> String {
       paragraph(text, 27, "A74515", bold: true, keep: true, space: 120)
@@ -321,18 +336,22 @@ struct SalesOffice {
         let bgcolor = header ? "19364B" : (i % 2 == 0 ? "EEF4F6" : "F8FAFB")
         var cells = ""
         for (k, field) in row.enumerated() {
+          // Some compact readers lay out only the text and ignore the
+          // OOXML grid. Keep a minimum space around the header labels.
+          let space = String(
+            repeating: "\u{2002}", count: max(1, (widths[k] / 120 - field.count * 2 - 2) / 2))
           let style = paragraph(
-            field, header ? 18 : 19, header ? "FFFFFF" : "19364B",
-            bold: header || k == row.count - 1, right: k > 0, space: 28)
+            header ? space + field + space : field, header ? 19 : 20, header ? "FFFFFF" : "19364B",
+            bold: header || k == row.count - 1, right: k > 0, space: 52)
           cells +=
-            #"<w:tc><w:tcPr><w:tcW w:w="\#(widths[k])" w:type="dxa"/><w:shd w:val="clear" w:fill="\#(bgcolor)"/></w:tcPr>\#(style)</w:tc>"#
+            #"<w:tc><w:tcPr><w:tcW w:w="\#(widths[k]*5000/9900)" w:type="pct"/><w:shd w:val="clear" w:fill="\#(bgcolor)"/></w:tcPr>\#(style)</w:tc>"#
         }
         body +=
           "<w:tr><w:trPr><w:cantSplit/>" + (header ? "<w:tblHeader/>" : "") + "</w:trPr>" + cells
           + "</w:tr>"
       }
       return
-        #"<w:tbl><w:tblPr><w:tblW w:w="9900" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblCellMar><w:top w:w="65" w:type="dxa"/><w:left w:w="90" w:type="dxa"/><w:bottom w:w="65" w:type="dxa"/><w:right w:w="90" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>\#(grid)</w:tblGrid>\#(body)</w:tbl>"#
+        #"<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblBorders><w:insideV w:val="single" w:sz="12" w:color="FFFFFF"/></w:tblBorders><w:tblLayout w:type="fixed"/><w:tblCellMar><w:top w:w="65" w:type="dxa"/><w:left w:w="90" w:type="dxa"/><w:bottom w:w="65" w:type="dxa"/><w:right w:w="90" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>\#(grid)</w:tblGrid>\#(body)</w:tbl>"#
     }
     var text = paragraph(
       "ORANGE AGENT     /     SALES     /     USD", 18, "A74515", bold: true, keep: true)

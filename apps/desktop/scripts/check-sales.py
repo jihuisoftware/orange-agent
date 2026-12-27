@@ -66,6 +66,11 @@ def validate(root):
     assert workbook.sheetnames==['概览','月度趋势','分组排名','数据来源']
     assert workbook['概览']['B2'].data_type=='n'
     assert workbook['概览']['B2'].value==2225.000001
+    assert workbook['概览']['B2'].alignment.horizontal=='left'
+    for tab in ('月度趋势','分组排名'):
+        sheet=workbook[tab]
+        assert sheet.freeze_panes=='A2' and sheet.auto_filter.ref
+        assert sheet.conditional_formatting[f'E2:E{sheet.max_row}'][0].type=='dataBar'
     assert workbook['月度趋势']['F3'].value==225.000001
     assert workbook['月度趋势']['G3'].value==0.225
     assert workbook['分组排名']['A2'].value=='茶 & 果 <A>'
@@ -113,10 +118,12 @@ def main():
         validate(root)
         if args.sample_dir is not None:
             args.sample_dir.mkdir(mode=0o700)
+            destination=args.sample_dir/json.loads((root/'receipt.json').read_bytes())['directory']
+            destination.mkdir(mode=0o700)
             for source in root.glob('Orange-Sales-*/*'):
-                with (args.sample_dir/source.name).open('xb') as output:
+                with (destination/source.name).open('xb') as output:
                     output.write(source.read_bytes())
-                assert digest(source)==digest(args.sample_dir/source.name)
+                assert digest(source)==digest(destination/source.name)
 
 
 if __name__=='__main__':
