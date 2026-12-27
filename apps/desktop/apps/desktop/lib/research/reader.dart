@@ -1,14 +1,17 @@
 // Reader mode: user-chosen public HTTPS pages, parsed as inert data. No
-// script, image, form, cookie, authentication, redirect, or subresource load.
+// script, image, ambient form submission, cookie, redirect, or subresource load.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
 import 'package:crypto/crypto.dart';
+import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html;
 
 import 'workbook.dart';
+
+part 'page_actions.dart';
 
 typedef PageLink = ({String label, Uri url});
 const _wiki = {'zh.wikipedia.org', 'en.wikipedia.org'};
@@ -59,6 +62,8 @@ class ReadingPage {
     this.digest,
     this.blocks,
     this.links,
+    this.searchForm,
+    this.downloads,
     this.truncated,
     this.sheet,
     this.tableWarning,
@@ -67,6 +72,8 @@ class ReadingPage {
   final Uri? url;
   final List<String> blocks;
   final List<PageLink> links;
+  final SiteForm? searchForm;
+  final List<PageLink> downloads;
   final bool truncated;
   final CsvSheet? sheet;
   final String? tableWarning;
@@ -87,6 +94,8 @@ class ReadingPage {
     }
     final sections = <String>[];
     final links = <PageLink>[];
+    SiteForm? searchForm;
+    List<PageLink> downloads = const [];
     var truncated = false;
     var count = 0;
     void add(String raw) {
@@ -124,10 +133,19 @@ class ReadingPage {
     var title = _clean(name);
     if (markup) {
       final doc = html.parse(text);
-      for (final element in doc.querySelectorAll(
-        'script,style,iframe,noscript,form,object,embed,template,nav,svg,[hidden],[aria-hidden=true]',
+      if (url != null && doc.querySelector('base[href]') == null) {
+        searchForm = SiteForm._read(doc, url);
+      }
+      for (final node in doc.querySelectorAll(
+        'script,style,iframe,noscript,object,embed,template,svg,[hidden],[aria-hidden=true],form,input,textarea,select,button',
       )) {
-        element.remove();
+        node.remove();
+      }
+      if (url != null && doc.querySelector('base[href]') == null) {
+        downloads = _downloadLinks(doc, url);
+      }
+      for (final nav in doc.querySelectorAll('nav')) {
+        nav.remove();
       }
       final body = doc.querySelector('main,article') ?? doc.body;
       if (body == null) throw const FormatException('页面无可读正文。');
@@ -152,7 +170,10 @@ class ReadingPage {
           if (parsed == null) continue;
           final dest = url.resolveUri(parsed).removeFragment();
           final name = _clean(node.text);
-          if (name.isNotEmpty && permittedPage(dest) && seen.add(dest)) {
+          if (name.isNotEmpty &&
+              permittedPage(dest) &&
+              !permittedDownload(dest) &&
+              seen.add(dest)) {
             links.add((
               label: String.fromCharCodes(name.runes.take(100)),
               url: dest,
@@ -183,6 +204,8 @@ class ReadingPage {
       digest,
       List.unmodifiable(sections),
       List.unmodifiable(links),
+      searchForm,
+      downloads,
       truncated,
       sheet,
       warning,
@@ -213,7 +236,12 @@ class ResearchClient {
     _active = null;
   }
 
-  Future<List<int>> _get(Uri url, String accept) async {
+  Future<List<int>> _get(
+    Uri url,
+    String accept, {
+    int bound = _maxBytes,
+    bool utf8Only = false,
+  }) async {
     if (_active != null) throw const FormatException('请先结束上次读取。');
     final http = HttpClient()
       ..connectionTimeout = const Duration(seconds: 8)
@@ -226,15 +254,23 @@ class ResearchClient {
       request.followRedirects = false;
       request.headers.set(HttpHeaders.acceptHeader, accept);
       final response = await request.close();
+      final type = response.headers.contentType;
       if (response.statusCode != 200 ||
-          response.contentLength > _maxBytes ||
-          response.headers.contentType?.mimeType != accept) {
+          response.contentLength > bound ||
+          type == null ||
+          !accept.split(', ').contains(type.mimeType) ||
+          (utf8Only &&
+              !const {
+                null,
+                'utf-8',
+                'us-ascii',
+              }.contains(type.charset?.toLowerCase()))) {
         throw const FormatException('站点拒绝访问、要求跳转或返回了不支持的内容。');
       }
       final bytes = <int>[];
       await for (final chunk in response) {
-        if (bytes.length + chunk.length > _maxBytes) {
-          throw const FormatException('页面超过 2 MiB。');
+        if (bytes.length + chunk.length > bound) {
+          throw FormatException('读取内容超过 ${bound ~/ 1024} KiB。');
         }
         bytes.addAll(chunk);
       }
@@ -345,6 +381,25 @@ class ResearchClient {
         url: url,
       ),
     );
+  }
+
+  Future<List<PageLink>> submitSearch(SiteQuery query) async {
+    final uri = query.uri;
+    final bytes = await _get(uri, 'text/html');
+    return Isolate.run(() => query.results(utf8.decode(bytes)));
+  }
+
+  Future<TextDownload> download(Uri url) async {
+    if (!permittedDownload(url)) {
+      throw const FormatException('只支持指定文档站点的公开文本文件。');
+    }
+    final bytes = await _get(
+      url,
+      _textMedia(url),
+      bound: TextDownload.limit,
+      utf8Only: true,
+    );
+    return TextDownload.read(url, bytes);
   }
 }
 

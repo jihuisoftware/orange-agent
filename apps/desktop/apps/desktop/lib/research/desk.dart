@@ -22,6 +22,8 @@ import 'page_watch.dart';
 import 'report.dart';
 import 'sheet_view.dart';
 
+part 'desk_actions.dart';
+
 class ResearchDesk extends StatefulWidget {
   const ResearchDesk({
     super.key,
@@ -56,6 +58,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
   static const native = MethodChannel('orange_agent/platform');
   late final client = widget.client ?? ResearchClient();
   final address = TextEditingController(),
+      siteInput = TextEditingController(),
       filter = TextEditingController(),
       question = TextEditingController();
   final history = <ReadingPage>[];
@@ -65,6 +68,9 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
   int index = -1, epoch = 0, limit = 12;
   ReadingPage? get page => index < 0 ? null : history[index];
   List<PageLink> results = const [];
+  List<PageLink>? siteResults;
+  TextDownload? preview;
+  final downloadWrites = <String, bool>{};
   final selected = <int>{};
   String lang = 'zh';
   String? message;
@@ -195,6 +201,12 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
     monitor = null;
   }
 
+  void resetSiteResults() {
+    if (siteResults != null) setState(() => siteResults = null);
+  }
+
+  void discardPreview() => setState(() => preview = null);
+
   void resetPage() {
     cancelCheck();
     comparison = null;
@@ -204,6 +216,9 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
     session = null;
     pendingReading = null;
     selected.clear();
+    siteInput.clear();
+    siteResults = null;
+    preview = null;
     filter.clear();
     question.clear();
     limit = 12;
@@ -225,6 +240,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
     address.clear();
     results = const [];
     history.clear();
+    downloadWrites.clear();
     readingList.clear();
     brief.clear();
     fileIndex = null;
@@ -245,6 +261,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     clear();
     address.dispose();
+    siteInput.dispose();
     filter.dispose();
     question.dispose();
     super.dispose();
@@ -342,6 +359,10 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
         ],
       ),
     );
+    return reviewDialog(route);
+  }
+
+  Future<bool> reviewDialog(DialogRoute<bool> route) async {
     approval = route;
     try {
       return await Navigator.of(context).push(route) ?? false;
@@ -368,6 +389,8 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
       question.text.isNotEmpty ||
       pendingReading != null ||
       result != null ||
+      preview != null ||
+      siteInput.text.isNotEmpty ||
       filter.text.isNotEmpty;
 
   void applyComparison(PageComparison change) {
@@ -765,10 +788,20 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
 
   Future<void> export(int n, String text, String ext) =>
       saveBytes(n, Uint8List.fromList(utf8.encode(text)), ext);
-  Future<void> saveBytes(int n, Uint8List bytes, String ext) async {
+  Future<void> saveBytes(
+    int n,
+    Uint8List bytes,
+    String ext, {
+    String? downloadDigest,
+  }) async {
     final includesDevice = hasDeviceText;
     final reviewed = deviceTextRevision;
-    if (!await canExport(n)) return;
+    if (!await canExport(n) || !live(n)) return;
+    final digest = sha256.convert(bytes).toString();
+    if (downloadDigest != null &&
+        (downloadDigest != digest || downloadWrites.containsKey(digest))) {
+      throw const FormatException('下载内容已变更或已提交保存，请核对本机文件。');
+    }
     final bound = const {'docx', 'xlsx', 'pptx', 'pdf'}.contains(ext)
         ? 192 * 1024
         : 65536;
@@ -777,7 +810,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
       ext == 'txt'
           ? 'choosePersonalAttachmentDestination'
           : 'chooseResearchDestination',
-      {'extension': ext, 'sha256': sha256.convert(bytes).toString()},
+      {'extension': ext, 'sha256': digest},
     );
     if (token == null) return;
     if (!live(n) ||
@@ -791,11 +824,19 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
       });
       return;
     }
-    final ok = await native.invokeMethod<bool>('savePersonalAttachment', {
-      'token': token,
-      'content': bytes,
-    });
+    if (downloadDigest != null) downloadWrites[digest] = false;
+    bool? ok;
+    try {
+      ok = await native.invokeMethod<bool>('savePersonalAttachment', {
+        'token': token,
+        'content': bytes,
+      });
+    } catch (_) {
+      if (downloadDigest == null) rethrow;
+      // The write may already have finished. Never reuse this approval.
+    }
     if (live(n)) {
+      if (downloadDigest != null) downloadWrites[digest] = ok == true;
       message = ok == true
           ? '已另存为本机 ${ext.toUpperCase()} 文件。'
           : '保存结果未确认，请核对文件。';
@@ -841,6 +882,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
         : utf8.encode(doc!.extract(selected)).length;
     final url = Uri.tryParse(address.text.trim());
     final typedUrl = url?.hasScheme == true;
+    final textUrl = url != null && permittedDownload(url);
     return AlertDialog(
       title: const Text('文档与网页'),
       content: SizedBox(
@@ -920,14 +962,25 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
               FilledButton.tonalIcon(
                 onPressed: busy || address.text.trim().isEmpty
                     ? null
+                    : textUrl
+                    ? () => perform((n) => readText(n, url))
                     : typedUrl
                     ? () => navigate(url!)
                     : search,
                 icon: const Icon(Icons.travel_explore),
-                label: Text(typedUrl ? '核对并打开网页' : '核对搜索请求'),
+                label: Text(
+                  textUrl
+                      ? '核对并下载文本'
+                      : typedUrl
+                      ? '核对并打开网页'
+                      : '核对搜索请求',
+                ),
               ),
               if (doc == null)
-                Text('只读浏览，不运行脚本、不加载图片或表单。支持 ${researchHosts.join("、")}。'),
+                Text(
+                  '只读浏览，支持公开搜索表单与小型文本下载，不运行脚本或加载图片。支持 ${researchHosts.join("、")}。',
+                ),
+              if (preview case final file?) fileCard(file, locked),
               if (results.isNotEmpty)
                 ExpansionTile(
                   initiallyExpanded: doc == null,
@@ -1244,6 +1297,25 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
                     onPressed: busy ? null : () => setState(() => limit += 12),
                     child: const Text('显示更多段落'),
                   ),
+                if (doc.searchForm case final form?)
+                  sitePanel(doc, form, locked),
+                if (doc.downloads.isNotEmpty)
+                  ExpansionTile(
+                    title: Text('可下载的文本 · ${doc.downloads.length}'),
+                    children: [
+                      for (final item in doc.downloads)
+                        ListTile(
+                          leading: const Icon(Icons.file_download_outlined),
+                          title: Text(item.label),
+                          subtitle: Text(item.url.toString()),
+                          onTap: locked
+                              ? null
+                              : () => perform(
+                                  (n) => readText(n, item.url, source: doc),
+                                ),
+                        ),
+                    ],
+                  ),
                 if (doc.links.isNotEmpty)
                   ExpansionTile(
                     title: Text('可访问的页面链接 · ${doc.links.length}'),
@@ -1389,6 +1461,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
       ),
       actions: [
         if (doc != null ||
+            preview != null ||
             readingList.isNotEmpty ||
             results.isNotEmpty ||
             fileIndex != null)
