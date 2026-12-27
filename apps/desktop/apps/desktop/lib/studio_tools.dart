@@ -40,11 +40,17 @@ class StudioToolLog extends StatelessWidget {
           ListTile(
             contentPadding: EdgeInsets.zero,
             isThreeLine: true,
-            leading: Icon(
-              e.kind == 'sales' ? Icons.table_view : Icons.extension_outlined,
-            ),
+            leading: Icon(switch (e.kind) {
+              'sales' => Icons.table_view,
+              'flow' => Icons.account_tree_outlined,
+              _ => Icons.extension_outlined,
+            }),
             title: Text(
-              e.kind == 'sales' ? '销售报告 · Excel 和 Word' : 'MCP · ${e.name}',
+              switch (e.kind) {
+                'sales' => '销售报告 · Excel 和 Word',
+                'flow' => '本机工作流',
+                _ => 'MCP · ${e.name}',
+              },
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -76,6 +82,11 @@ class StudioToolLog extends StatelessWidget {
   }
 
   String _status(StudioToolEvent e) => switch ((e.kind, e.state)) {
+    ('flow', 'completed') => '工作流已完成',
+    ('flow', 'ready') => '等待批准 · 在工作流中查看进度',
+    ('flow', 'cancelled') => '已结束后续步骤',
+    ('flow', 'tool_error') => '插件报告失败，工作流已停止',
+    ('flow', _) => '工作流结果未确认，只核对原编号',
     ('sales', 'completed') => '已核对两份文件',
     ('sales', _) => '保存未确认，请到销售分析中只读核对原目录。',
     (_, 'completed') => '已收到工具结果',

@@ -14,6 +14,7 @@ import 'src/rust/api/goals.dart'
     show GoalOrigin, GoalSummary, listStudioTextGoals;
 import 'extensions_panel.dart';
 import 'studio_tools.dart' show toolScope;
+import 'tool_flow_plan.dart';
 import 'studio_sources.dart';
 import 'owned_model.dart';
 import 'owned_path.dart';
@@ -662,7 +663,7 @@ class StudioPanelState extends State<StudioPanel> {
     return true;
   }
 
-  Future<void> projectTools() async {
+  Future<void> projectTools({ToolFlowIntent? flow}) async {
     if (c.busy || c.hidden || c.project?.locked != false) return;
     if (dirty && !await _saveEditor()) return;
     if (!mounted || c.busy || c.hidden || c.project?.locked != false) return;
@@ -703,6 +704,19 @@ class StudioPanelState extends State<StudioPanel> {
     }
     if (!mounted || !current()) return;
     final gateway = widget.gateway;
+    if (flow != null) {
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => ToolFlowDialog(
+          gateway: gateway,
+          scope: scope,
+          current: current,
+          seed: flow,
+        ),
+      );
+      return;
+    }
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
@@ -3283,6 +3297,9 @@ class StudioPanelState extends State<StudioPanel> {
           } catch (e) {
             notify('未能打开协作，请重新预览以核对已有草稿。没有启动模型。');
           }
+        case TaskDestinationChoice.flow:
+          setState(() => _dispatching = false);
+          await projectTools(flow: ToolFlowIntent.suggest(text));
         case TaskDestinationChoice.tools:
           setState(() => _dispatching = false);
           await projectTools();

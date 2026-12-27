@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'src/rust/api/collaboration.dart';
 import 'studio_mission.dart';
+import 'tool_flow_plan.dart';
 
 /// Local suggestions only. Neither the classification nor a suggested step
 /// grants access to a model, a tool or an active workspace.
@@ -118,6 +119,7 @@ enum TaskDestinationChoice {
   digest,
   sales,
   tools,
+  flow,
   mission,
 }
 
@@ -162,6 +164,9 @@ class _TaskPreviewState extends State<TaskPreview> {
     final reader = intent == TaskIntent.research;
     final sales = intent == TaskIntent.sales && canAnalyzeSales;
     final tools = intent == TaskIntent.tools;
+    final flow = intent == TaskIntent.recurring
+        ? null
+        : ToolFlowIntent.suggest(text);
     void choose(TaskDestinationChoice value) =>
         Navigator.of(context).pop(value);
     if (collaboration && widget.mission != null) {
@@ -188,6 +193,18 @@ class _TaskPreviewState extends State<TaskPreview> {
           children: [
             Text(text),
             const Divider(height: 28),
+            if (flow != null) ...[
+              Text('本机工作流', style: Theme.of(context).textTheme.titleSmall),
+              Text(
+                [
+                  if (flow.names.isEmpty) '手动选择步骤',
+                  for (final name in flow.names) flowLabel(name),
+                  if (flow.summary) '本机摘要模板',
+                ].join(' → '),
+              ),
+              const Text('只建议步骤。资料需另行填写，插件逐项授权。'),
+              const Divider(height: 18),
+            ],
             Text(
               tools
                   ? '单次调用步骤'
@@ -304,6 +321,13 @@ class _TaskPreviewState extends State<TaskPreview> {
           FilledButton(
             onPressed: () => choose(TaskDestinationChoice.reader),
             child: Text(size <= 600 ? '带着问题查阅资料' : '打开文档与网页'),
+          ),
+        if (flow != null)
+          FilledButton.icon(
+            key: const ValueKey('task-to-flow'),
+            onPressed: () => choose(TaskDestinationChoice.flow),
+            icon: const Icon(Icons.account_tree_outlined),
+            label: const Text('编排工作流'),
           ),
         if (tools)
           FilledButton.icon(

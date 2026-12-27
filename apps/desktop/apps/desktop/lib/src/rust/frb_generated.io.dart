@@ -512,6 +512,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ExtensionEvent dco_decode_extension_event(dynamic raw);
 
   @protected
+  ExtensionFlow dco_decode_extension_flow(dynamic raw);
+
+  @protected
   ExtensionPlugin dco_decode_extension_plugin(dynamic raw);
 
   @protected
@@ -519,6 +522,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ExtensionTool dco_decode_extension_tool(dynamic raw);
+
+  @protected
+  FlowBinding dco_decode_flow_binding(dynamic raw);
 
   @protected
   ForkFamilyView dco_decode_fork_family_view(dynamic raw);
@@ -661,10 +667,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ExtensionEvent> dco_decode_list_extension_event(dynamic raw);
 
   @protected
+  List<ExtensionFlow> dco_decode_list_extension_flow(dynamic raw);
+
+  @protected
   List<ExtensionPlugin> dco_decode_list_extension_plugin(dynamic raw);
 
   @protected
+  List<ExtensionReview> dco_decode_list_extension_review(dynamic raw);
+
+  @protected
   List<ExtensionTool> dco_decode_list_extension_tool(dynamic raw);
+
+  @protected
+  List<FlowBinding> dco_decode_list_flow_binding(dynamic raw);
 
   @protected
   List<GoalMemoryCard> dco_decode_list_goal_memory_card(dynamic raw);
@@ -2295,6 +2310,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ExtensionEvent sse_decode_extension_event(SseDeserializer deserializer);
 
   @protected
+  ExtensionFlow sse_decode_extension_flow(SseDeserializer deserializer);
+
+  @protected
   ExtensionPlugin sse_decode_extension_plugin(SseDeserializer deserializer);
 
   @protected
@@ -2302,6 +2320,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ExtensionTool sse_decode_extension_tool(SseDeserializer deserializer);
+
+  @protected
+  FlowBinding sse_decode_flow_binding(SseDeserializer deserializer);
 
   @protected
   ForkFamilyView sse_decode_fork_family_view(SseDeserializer deserializer);
@@ -2484,7 +2505,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<ExtensionFlow> sse_decode_list_extension_flow(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<ExtensionPlugin> sse_decode_list_extension_plugin(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ExtensionReview> sse_decode_list_extension_review(
     SseDeserializer deserializer,
   );
 
@@ -2492,6 +2523,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ExtensionTool> sse_decode_list_extension_tool(
     SseDeserializer deserializer,
   );
+
+  @protected
+  List<FlowBinding> sse_decode_list_flow_binding(SseDeserializer deserializer);
 
   @protected
   List<GoalMemoryCard> sse_decode_list_goal_memory_card(
@@ -4581,6 +4615,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_extension_flow(ExtensionFlow self, SseSerializer serializer);
+
+  @protected
   void sse_encode_extension_plugin(
     ExtensionPlugin self,
     SseSerializer serializer,
@@ -4594,6 +4631,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_extension_tool(ExtensionTool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_flow_binding(FlowBinding self, SseSerializer serializer);
 
   @protected
   void sse_encode_fork_family_view(
@@ -4827,14 +4867,32 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_extension_flow(
+    List<ExtensionFlow> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_extension_plugin(
     List<ExtensionPlugin> self,
     SseSerializer serializer,
   );
 
   @protected
+  void sse_encode_list_extension_review(
+    List<ExtensionReview> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_extension_tool(
     List<ExtensionTool> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_flow_binding(
+    List<FlowBinding> self,
     SseSerializer serializer,
   );
 

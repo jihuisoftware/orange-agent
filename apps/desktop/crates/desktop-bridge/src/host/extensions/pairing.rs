@@ -146,6 +146,7 @@ impl Registry {
         self.discovered = None;
         self.catalog.clear();
         self.pending = None;
+        self.batch.clear();
         self.output = None;
         if let Some(f) = &self.flight {
             f.stop.send_replace(true);

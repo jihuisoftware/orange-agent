@@ -120,6 +120,9 @@ pub(crate) async fn tool_history(
              UNION ALL
              SELECT report,'sales','sales',NULL,CASE WHEN confirmed THEN 'completed' ELSE 'unknown' END,created
               FROM studio_sales_outputs_v1 WHERE project=?1 AND session IS ?2
+             UNION ALL
+             SELECT id,'flow','flow',NULL,state,created
+              FROM studio_extension_flows_v1 WHERE project=?1 AND session IS ?2
            ) ORDER BY state='unknown' DESC, issued DESC, id LIMIT 80").map_err(storage)?;
         let rows=q.query_map(params![project,session],|r|Ok(StudioToolEvent{
             id:r.get(0)?,kind:r.get(1)?,name:r.get(2)?,pin:r.get(3)?,state:r.get(4)?,issued_unix:r.get::<_,i64>(5)?.to_string(),

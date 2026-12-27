@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::watch;
 use uuid::Uuid;
 mod codec;
+pub(crate) mod flows;
 mod receipts;
 use super::studio::{self, tools::ToolAuthority};
 use crate::api::studio::{StudioToolEvent, StudioToolScope};
@@ -45,10 +46,12 @@ pub(super) struct Registry {
     catalog: Vec<Entry>,
     discovered: Option<Instant>,
     pending: Option<Pending>,
+    batch: std::collections::VecDeque<Pending>,
     flight: Option<Flight>,
     output: Option<Output>,
 }
 struct Pending {
+    step: Option<flows::Step>,
     authority: ToolAuthority,
     session: Option<pairing::Access>,
     issued: Instant,
@@ -72,6 +75,7 @@ struct Output {
 }
 impl Registry {
     fn revoke(&mut self, pin: &str) {
+        self.batch.clear();
         if self
             .pending
             .as_ref()
@@ -124,6 +128,7 @@ fn database(c: Connection) -> Result<Connection> {
       CHECK(state IN ('unknown','completed','tool_error')));
     CREATE INDEX IF NOT EXISTS extension_by_pin ON extension_calls_v1(pin,issued);").map_err(storage)?;
     receipts::install(&c)?;
+    flows::install(&c)?;
     Ok(c)
 }
 fn registration_table(t: &ExtensionTool) -> &'static str {
@@ -252,6 +257,7 @@ pub(crate) async fn review(
     let (plugin, entry, session, authority) = local(&handle, move |h| {
         let authority = ToolAuthority::capture(h, &db(h)?, scope)?;
         h.extensions.pending = None;
+        h.extensions.batch.clear();
         h.extensions.output = None;
         let (plugin, entry) = active(h, &p, &r)?;
         let session = h.extensions.binding(&plugin.tool)?;
@@ -287,6 +293,7 @@ pub(crate) async fn review(
             media,
         };
         h.extensions.pending = Some(Pending {
+            step: None,
             authority,
             session,
             issued: Instant::now(),
@@ -300,6 +307,9 @@ pub(crate) async fn review(
 pub(crate) async fn discard(handle: String, id: String) -> Result<()> {
     local(&handle, move |h| {
         let s = &mut h.extensions;
+        if s.batch.iter().any(|p| p.view.id == id) {
+            s.batch.clear();
+        }
         if s.pending.as_ref().is_some_and(|p| p.view.id == id) {
             s.pending = None;
         }
@@ -352,6 +362,7 @@ async fn invoke(handle: &str, pending: Pending) -> Result<ExtensionAnswer> {
             pending.view.id.clone(),
         );
         let authority = pending.authority;
+        let step = pending.step;
         let issued = pending.issued;
         let expires = pending.view.expires_unix.clone();
         local(handle, move |h| {
@@ -368,6 +379,9 @@ async fn invoke(handle: &str, pending: Pending) -> Result<ExtensionAnswer> {
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                 .map_err(storage)?;
             authority.check(h, &tx)?;
+            if let Some(step) = step {
+                flows::reserve(h, &tx, &step, authority.scope(), &id)?;
+            }
             reserve(&tx, &id, &pin, &rev, authority.scope())?;
             tx.commit().map_err(storage)
         })
@@ -399,19 +413,32 @@ pub(crate) async fn confirm(
 ) -> Result<ExtensionAnswer> {
     let ticket = id.clone();
     let (pending, mut stop) = local(&handle, move |h| {
-        if h.extensions
+        let p = if h
+            .extensions
+            .batch
+            .front()
+            .is_some_and(|p| p.view.id == ticket)
+        {
+            h.extensions.batch.pop_front().ok_or_else(changed)?
+        } else if h
+            .extensions
             .pending
             .as_ref()
-            .is_none_or(|p| p.view.id != ticket)
+            .is_some_and(|p| p.view.id == ticket)
         {
+            h.extensions.pending.take().ok_or_else(changed)?
+        } else {
             return Err(changed());
-        }
-        let p = h.extensions.pending.take().ok_or_else(changed)?;
+        };
         if p.view.digest != proof || p.authority.scope() != scope.as_ref() {
             return Err(changed());
         }
         valid(&p)?;
-        p.authority.check(h, &db(h)?)?;
+        let c = db(h)?;
+        p.authority.check(h, &c)?;
+        if let Some(step) = &p.step {
+            flows::check(h, &c, step, p.authority.scope())?;
+        }
         let plugin = &p.view.plugin;
         active(h, &plugin.tool.pin, &plugin.revision)?;
         let s = &mut h.extensions;
@@ -431,6 +458,7 @@ pub(crate) async fn confirm(
     })
     .await?;
     let authority = pending.authority.clone();
+    let step = pending.step.clone();
     let plugin = pending.view.plugin.clone();
     let result = tokio::select! {
         biased;
@@ -454,6 +482,9 @@ pub(crate) async fn confirm(
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(storage)?;
         authority.check(h, &tx)?;
+        if let Some(step) = step {
+            flows::finish(h, &tx, &step, authority.scope(), &id, state)?;
+        }
         finish(&tx, &id, pin, &plugin.revision, state)?;
         tx.commit().map_err(storage)?;
         if let Ok(answer) = &result {

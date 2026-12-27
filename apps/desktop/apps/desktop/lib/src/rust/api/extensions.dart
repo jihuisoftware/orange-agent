@@ -11,7 +11,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'personal_media.dart';
 import 'studio.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`
 
 Future<ExtensionComputeInput> previewExtensionCompute({
   required String handle,
@@ -33,6 +33,78 @@ Future<void> discardExtensionCompute({
 }) => RustLib.instance.api.crateApiExtensionsDiscardExtensionCompute(
   handle: handle,
   transferId: transferId,
+);
+
+/// Save a bounded plan, or resume its never-dispatched tail with the same
+/// material. Every returned review still needs its own one-time confirmation.
+Future<List<ExtensionReview>> reviewExtensionFlow({
+  required String handle,
+  required StudioToolScope scope,
+  required String id,
+  required List<FlowBinding> steps,
+  String? skillDigest,
+  String? skillRevision,
+  required String material,
+}) => RustLib.instance.api.crateApiExtensionsReviewExtensionFlow(
+  handle: handle,
+  scope: scope,
+  id: id,
+  steps: steps,
+  skillDigest: skillDigest,
+  skillRevision: skillRevision,
+  material: material,
+);
+
+Future<List<ExtensionFlow>> extensionFlows({
+  required String handle,
+  required StudioToolScope scope,
+}) => RustLib.instance.api.crateApiExtensionsExtensionFlows(
+  handle: handle,
+  scope: scope,
+);
+
+/// Verify transient result visibility locally. No network and no invocation.
+Future<void> checkExtensionFlowOutput({
+  required String handle,
+  required StudioToolScope scope,
+  required String id,
+  required String outputId,
+}) => RustLib.instance.api.crateApiExtensionsCheckExtensionFlowOutput(
+  handle: handle,
+  scope: scope,
+  id: id,
+  outputId: outputId,
+);
+
+Future<void> cancelExtensionFlow({
+  required String handle,
+  required StudioToolScope scope,
+  required String id,
+}) => RustLib.instance.api.crateApiExtensionsCancelExtensionFlow(
+  handle: handle,
+  scope: scope,
+  id: id,
+);
+
+/// Only the last verified, still-live tool result may enter the pinned local Skill.
+Future<String> completeExtensionFlow({
+  required String handle,
+  required StudioToolScope scope,
+  required String id,
+  required String outputId,
+  required String skillDigest,
+  required String skillRevision,
+  required String requestId,
+  required String modelId,
+}) => RustLib.instance.api.crateApiExtensionsCompleteExtensionFlow(
+  handle: handle,
+  scope: scope,
+  id: id,
+  outputId: outputId,
+  skillDigest: skillDigest,
+  skillRevision: skillRevision,
+  requestId: requestId,
+  modelId: modelId,
 );
 
 /// Only performs initialization and tool discovery on the selected local service.
@@ -319,6 +391,53 @@ class ExtensionEvent {
           issuedUnix == other.issuedUnix;
 }
 
+class ExtensionFlow {
+  final String id;
+  final List<FlowBinding> steps;
+  final String? skillDigest;
+  final String? skillRevision;
+  final int completed;
+  final List<String> calls;
+  final String state;
+  final String createdUnix;
+
+  const ExtensionFlow({
+    required this.id,
+    required this.steps,
+    this.skillDigest,
+    this.skillRevision,
+    required this.completed,
+    required this.calls,
+    required this.state,
+    required this.createdUnix,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      steps.hashCode ^
+      skillDigest.hashCode ^
+      skillRevision.hashCode ^
+      completed.hashCode ^
+      calls.hashCode ^
+      state.hashCode ^
+      createdUnix.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ExtensionFlow &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          steps == other.steps &&
+          skillDigest == other.skillDigest &&
+          skillRevision == other.skillRevision &&
+          completed == other.completed &&
+          calls == other.calls &&
+          state == other.state &&
+          createdUnix == other.createdUnix;
+}
+
 class ExtensionPlugin {
   final ExtensionTool tool;
   final String revision;
@@ -439,4 +558,33 @@ class ExtensionTool {
           outputSchema == other.outputSchema &&
           readOnlyHint == other.readOnlyHint &&
           assetType == other.assetType;
+}
+
+/// Frozen one-string plugin input. No arguments or outputs in the journal.
+class FlowBinding {
+  final String pin;
+  final String revision;
+  final String name;
+  final String field;
+
+  const FlowBinding({
+    required this.pin,
+    required this.revision,
+    required this.name,
+    required this.field,
+  });
+
+  @override
+  int get hashCode =>
+      pin.hashCode ^ revision.hashCode ^ name.hashCode ^ field.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FlowBinding &&
+          runtimeType == other.runtimeType &&
+          pin == other.pin &&
+          revision == other.revision &&
+          name == other.name &&
+          field == other.field;
 }

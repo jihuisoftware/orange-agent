@@ -598,6 +598,8 @@
         "ExtensionReview",
         "ExtensionAnswer",
         "ExtensionComputeInput",
+        "FlowBinding",
+        "ExtensionFlow",
         "ExtensionEvent"
       ],
       "functions": [
@@ -617,6 +619,11 @@
         "discardExtensionCompute",
         "discardExtensionCall",
         "extensionHistory",
+        "reviewExtensionFlow",
+        "extensionFlows",
+        "checkExtensionFlowOutput",
+        "cancelExtensionFlow",
+        "completeExtensionFlow",
         "draftExtensionInput",
         "summarizeExtensionOutput"
       ]

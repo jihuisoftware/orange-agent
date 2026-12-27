@@ -17,15 +17,27 @@ import 'owned_pool.dart';
 import 'personal_media_panel.dart' show mediaPreview;
 import 'src/rust/api/extensions.dart';
 import 'src/rust/api/studio.dart'
-    show studioToolHistory, StudioToolEvent, StudioToolScope;
+    show
+        studioToolHistory,
+        StudioToolEvent,
+        StudioToolScope,
+        validateStudioToolScope;
 import 'studio_tools.dart' show StudioToolLog;
+import 'tool_flow_plan.dart';
 import 'src/rust/api/personal_media.dart'
     show AttachmentPreview, inspectLocalMedia;
 import 'studio_routing.dart' show ModelNeed;
 import 'src/rust/api/host.dart'
     show BridgeError, LocalSkillChoice, listLocalSkills, setLocalSkillEnabled;
 
+part 'tool_flow_dialog.dart';
+part 'tool_flow_views.dart';
+
 String toolProblem(Object e) => switch (e) {
+  BridgeError(code: 'MCP_FLOW_CHANGED') => '工作流状态或版本已变化，已停止。请核对原任务。',
+  BridgeError(code: 'MCP_FLOW_INPUT') => '资料或步骤与原计划不同。请使用同一份资料继续。',
+  BridgeError(code: 'MCP_FLOW_INVALID') => '请选择一至四个不同的只读文本插件，资料不超过 16000 字节。',
+  BridgeError(code: 'MCP_FLOW_EXISTS') => '该资料已有待处理工作流，或已达待办上限。请先核对记录。',
   BridgeError(code: 'STUDIO_CHANGED' || 'STUDIO_LOCKED') =>
     '项目或会话授权已变化，请重新打开。已发出的请求请先核对原服务。',
   BridgeError(code: 'MCP_TRANSFER_CHANGED') => '工具结果或授权已失效，请重新核对来源。',
@@ -961,6 +973,25 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Text('工具与扩展', style: Theme.of(context).textTheme.titleLarge),
+                if (widget.project case final project?
+                    when p == null && t == null && !busy && !expired)
+                  TextButton.icon(
+                    key: const ValueKey('studio-flow-open'),
+                    icon: const Icon(Icons.account_tree_outlined),
+                    label: const Text('工作流'),
+                    onPressed: () async {
+                      await showDialog<void>(
+                        context: context,
+                        barrierDismissible: false,
+                        builder: (_) => ToolFlowDialog(
+                          gateway: api,
+                          scope: project.scope,
+                          current: project.current,
+                        ),
+                      );
+                      if (mounted && !expired) await refresh();
+                    },
+                  ),
                 if (widget.project != null && p == null && t == null && !busy)
                   TextButton.icon(
                     key: const ValueKey('studio-tool-log'),

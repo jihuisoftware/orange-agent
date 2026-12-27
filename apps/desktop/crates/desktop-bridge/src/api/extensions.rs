@@ -71,6 +71,94 @@ pub struct ExtensionEvent {
     pub state: String,
     pub issued_unix: String,
 }
+/// Frozen one-string plugin input. No arguments or outputs in the journal.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FlowBinding {
+    pub pin: String,
+    pub revision: String,
+    pub name: String,
+    pub field: String,
+}
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExtensionFlow {
+    pub id: String,
+    pub steps: Vec<FlowBinding>,
+    pub skill_digest: Option<String>,
+    pub skill_revision: Option<String>,
+    pub completed: u32,
+    pub calls: Vec<String>,
+    pub state: String,
+    pub created_unix: String,
+}
+/// Save a bounded plan, or resume its never-dispatched tail with the same
+/// material. Every returned review still needs its own one-time confirmation.
+pub async fn review_extension_flow(
+    handle: String,
+    scope: StudioToolScope,
+    id: String,
+    steps: Vec<FlowBinding>,
+    skill_digest: Option<String>,
+    skill_revision: Option<String>,
+    material: String,
+) -> Result<Vec<ExtensionReview>, BridgeError> {
+    ext::flows::review(
+        handle,
+        scope,
+        id,
+        steps,
+        skill_digest,
+        skill_revision,
+        material,
+    )
+    .await
+}
+pub async fn extension_flows(
+    handle: String,
+    scope: StudioToolScope,
+) -> Result<Vec<ExtensionFlow>, BridgeError> {
+    ext::flows::list(handle, scope).await
+}
+/// Verify transient result visibility locally. No network and no invocation.
+pub async fn check_extension_flow_output(
+    handle: String,
+    scope: StudioToolScope,
+    id: String,
+    output_id: String,
+) -> Result<(), BridgeError> {
+    ext::flows::visible(handle, scope, id, output_id).await
+}
+pub async fn cancel_extension_flow(
+    handle: String,
+    scope: StudioToolScope,
+    id: String,
+) -> Result<(), BridgeError> {
+    ext::flows::cancel(handle, scope, id).await
+}
+/// Only the last verified, still-live tool result may enter the pinned local Skill.
+pub async fn complete_extension_flow(
+    handle: String,
+    scope: StudioToolScope,
+    id: String,
+    output_id: String,
+    skill_digest: String,
+    skill_revision: String,
+    request_id: String,
+    model_id: String,
+) -> Result<String, BridgeError> {
+    ext::flows::summarize(
+        handle,
+        scope,
+        id,
+        output_id,
+        skill_digest,
+        skill_revision,
+        request_id,
+        model_id,
+    )
+    .await
+}
 /// Only performs initialization and tool discovery on the selected local service.
 pub async fn discover_extensions(
     handle: String,
