@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DESK = ROOT/"apps/desktop"
 WORK = ROOT/"server/.local/g5j"
 OUT = ROOT/".local/releases"
+SERIES = "0.7.0"
 sys.path.insert(0,str(ROOT/"scripts"))
 sys.path.insert(0,str(DESK/"scripts"))
 from model_bundle import binary_info, check_signature, verify_bundle, STAGED
@@ -161,6 +162,19 @@ def verify_service(folder,service):
         require(digest(folder/"Contents"/relative)==service["programs"][key],"Image changed "+key)
 
 
+def tools_kit(dest,desk):
+    """Optional foreground loopback companion. No installation or launch."""
+    dest.mkdir()
+    items={}
+    for name in ("Orange-Tools.command","orange-tools.py"):
+        path=dest/name
+        copy(desk/"scripts"/name,path)
+        path.chmod(0o755 if name.endswith(".command") else 0o644)
+        items[name]=digest(path)
+    (dest/"SHA256SUMS").write_text("".join(f"{value}  {name}\n" for name,value in items.items()))
+    return items
+
+
 def project_kit(dest,desk,tree,epoch,previous=None):
     # The external runner retains a separate user-granted directory boundary.
     # The UI cannot use its own sandbox access as a runner pairing.
@@ -265,7 +279,7 @@ def prior_programs(pin,commit,platform,scratch):
     # Read two executables only. Rebuild helpers, licenses and manifests, and
     # compare all program pins again before allowing the new app to use them.
     require(bool(re.fullmatch(r"[0-9a-f]{64}",pin)),"Expected the prior receipt SHA-256")
-    candidates=[p for p in OUT.glob("Orange-Agent-0.6.0-*-macOS-arm64-*.json")
+    candidates=[p for p in OUT.glob(f"Orange-Agent-{SERIES}-*-macOS-arm64-*.json")
                 if not p.is_symlink() and p.is_file() and digest(p)==pin]
     require(len(candidates)==1,"Expected one pinned development receipt")
     receipt=candidates[0]
@@ -305,7 +319,7 @@ def make(reuse=None):
     verify_bundle(STAGED)
     require(not any(STAGED.glob("*.gguf")),"Model weights must remain separate")
     require(shutil.disk_usage(WORK).free>20*1024**3,"Not enough build space")
-    version,=re.findall(r"^version: (0\.6\.0\+\d+)$",(DESK/"apps/desktop/pubspec.yaml").read_text(),re.M)
+    version,=re.findall(rf"^version: ({re.escape(SERIES)}\+[1-9]\d*)$",(DESK/"apps/desktop/pubspec.yaml").read_text(),re.M)
     label=f"Orange-Agent-{version.replace('+','-')}-macOS-arm64-{commit[:8]}"
     receipt=OUT/(label+".json")
     target=OUT/(label+".dmg")
@@ -337,6 +351,7 @@ def make(reuse=None):
         epoch=output("git","show","-s","--format=%ct",commit,cwd=ROOT)
         previous=prior_programs(reuse,commit,platform,scratch) if reuse else None
         project_pins=project_kit(volume/"Orange-Project",desk,tree,epoch,previous)
+        tools=tools_kit(volume/"Orange-Tools",desk)
         env={k:v for k,v in os.environ.items() if not k.startswith(("ORANGE_","CODEX_"))}
         env.update(ORANGE_CODEX_BUILD_SHA256=engine["sha256"],SOURCE_DATE_EPOCH=epoch,
                    CARGO_BUILD_JOBS="2",CARGO_NET_OFFLINE="true",RUSTUP_TOOLCHAIN="1.98.1",FLUTTER_SUPPRESS_ANALYTICS="true")
@@ -380,6 +395,9 @@ def make(reuse=None):
             run("codesign","--verify","--deep","--strict",mounted)
             require(digest(mounted/"Contents/Helpers/codex")==engine["sha256"],"Image changed engine")
             verify_service(mount/"Orange-Service",service)
+            for name,sha in tools.items():
+                require(digest(mount/"Orange-Tools"/name)==sha,"Image changed "+name)
+            run("shasum","-a","256","-c","SHA256SUMS",cwd=mount/"Orange-Tools",stdout=subprocess.DEVNULL)
             require(digest(mount/"Orange-Platform"/platform_archive.name)==platform["sha256"],"Image changed service archive")
             require(report["worker_pin"]["archive_sha256"]==platform["sha256"],"Application and platform differ")
             kit=mount/"Orange-Project"
@@ -391,7 +409,7 @@ def make(reuse=None):
         require(output("git","rev-parse","HEAD",cwd=ROOT)==commit,"Source moved during packaging")
         image.rename(target)
         atomic(receipt,dict(commit=commit,version=version,sha256=digest(target),bytes=target.stat().st_size,
-               engine=engine,project=project_pins,service=service,platform=platform,verification=report,development_only=True,
+               engine=engine,project=project_pins,tools=tools,service=service,platform=platform,verification=report,development_only=True,
                independent_clean_install=False,weights_included=False,
                reused_native=dict(receipt=reuse,source=previous["source"]) if previous else None))
         print(target)

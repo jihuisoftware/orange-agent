@@ -104,7 +104,15 @@ def main():
     mode.add_argument('--plan',action='store_true',help='One 9B-only proposal, no local inference or delegated execution')
     mode.add_argument('--repair',action='store_true',help='Use only two synthetic Dart statements in a temporary project')
     parser.add_argument('--node-sha256',required=True)
+    parser.add_argument('--orange-bridge',type=Path, help='Check the default Orange engine with the matching project runner')
+    parser.add_argument('--orange-runner',type=Path)
     args=parser.parse_args()
+    if (args.orange_bridge or args.orange_runner) and not (args.source_repair and args.orange_bridge and args.orange_runner):
+        parser.error('Packaged Orange checks require both programs and --source-repair')
+    packaged=args.orange_bridge is not None
+    if packaged:
+        args.orange_bridge=args.orange_bridge.resolve(strict=True)
+        args.orange_runner=args.orange_runner.resolve(strict=True)
     if args.from_studio and not args.mission:
         parser.error('--from-studio requires --mission')
     if args.check_delivery and not args.linked_goal:
@@ -114,7 +122,7 @@ def main():
         parser.error('A fresh --claim path is required. Never resubmit a marked execution.')
     if not device_only and not (args.runtime and args.model_host):
         parser.error('Choose --batch, --routing, --mission, --plan or --repair for an isolated 9B-only run or explicitly supply both local fixture paths')
-    if not (__debug__ and os.getenv('ORANGE_CODEX_BIN') and re.fullmatch('[a-z0-9_-]+@[A-Za-z0-9.-]+',args.host)
+    if not (__debug__ and (packaged or os.getenv('ORANGE_CODEX_BIN')) and re.fullmatch('[a-z0-9_-]+@[A-Za-z0-9.-]+',args.host)
             and args.socket.is_socket() and args.socket.stat().st_uid==os.getuid()):
         parser.error('Need a pinned engine and an authorized private SSH socket')
     os.umask(0o077)
@@ -133,11 +141,12 @@ def main():
     program=shlex.join(['python3','-IBu','-c',REMOTE,str(len(binary)),args.node_sha256,lab['NINE'],str(count)])
     def test(root,_args):
         env,tools=tool_environment()
-        env.update(ORANGE_TEST_QUEUE='1',ORANGE_QUEUE_CODEX='1',ORANGE_OWNED_FIXTURE=str(root),
-                   ORANGE_OWNED_BRIDGE=str((ROOT/'target/debug/liborange_desktop_bridge.dylib').resolve(strict=True)))
+        env.update(ORANGE_TEST_QUEUE='1',ORANGE_QUEUE_CODEX='0' if packaged else '1',ORANGE_OWNED_FIXTURE=str(root),
+                   ORANGE_OWNED_BRIDGE=str((args.orange_bridge or ROOT/'target/debug/liborange_desktop_bridge.dylib').resolve(strict=True)))
         if args.source_repair:
             import source_repair_fixture as fixture
-            original=fixture.prepare(root,env)
+            env['OA_SOURCE_ENGINE']='orange' if packaged else 'codex'
+            original=fixture.prepare(root,env,bridge=args.orange_bridge,runner=args.orange_runner)
         if args.batch:
             env.update(ORANGE_BATCH_RUNNER=str((ROOT/'target/debug/examples/orange-project').resolve(strict=True)),
                        ORANGE_DART=str((tools['flutter'].parent/'cache/dart-sdk/bin/dart').resolve(strict=True)))
@@ -197,7 +206,13 @@ def main():
                     if args.source_repair:
                         suite=['acceptance/source_device_test.dart']
                         with args.claim.open('x') as marker:
-                            json.dump(dict(node=args.node_sha256,model=lab['NINE'],tasks=1,files=2,engine='codex'),marker)
+                            evidence=dict(node=args.node_sha256,model=lab['NINE'],tasks=1,files=2,engine=env['OA_SOURCE_ENGINE'])
+                            if packaged:
+                                evidence.update(bridge=hashlib.sha256(args.orange_bridge.read_bytes()).hexdigest(),
+                                                runner=hashlib.sha256(args.orange_runner.read_bytes()).hexdigest())
+                            json.dump(evidence,marker)
+                            marker.flush()
+                            os.fsync(marker.fileno())
                     phases=('start','resume') if args.batch or args.linked_goal or args.source_repair else ('single',)
                     for phase in phases:
                         if args.linked_goal:
@@ -211,7 +226,7 @@ def main():
                                       'DEVICE_LINK recovered=1 steps=2 reissued=0 source_deleted=denied revoked=true')
                         if args.source_repair:
                             expected=('SOURCE_DEVICE confirmed=1 stale=denied duplicate=denied writes=0' if phase=='start' else
-                                      'SOURCE_DEVICE recovered=1 codex=true submissions=1 files=2 tests=3 replay=denied unapproved=denied rollback=true')
+                                      f'SOURCE_DEVICE recovered=1 codex={"false" if packaged else "true"} submissions=1 files=2 tests=3 replay=denied unapproved=denied rollback=true')
                             assert fixture.snapshot(root)==original
                         if args.plan:
                             expected='DEVICE_PLAN previews=2 submissions=1 missions=0 replay=denied private=denied'

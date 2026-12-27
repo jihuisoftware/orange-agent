@@ -61,11 +61,11 @@ def offline():
     print('DIGEST_LOCAL scope=private drawer=no-model symlink=blocked stale=denied tasks=0')
 
 
-def verify_live(root,env,tools,inputs,claim,ui):
+def verify_live(root,env,tools,inputs,claim,ui,binary=BINARY):
     """Two distinct, approved inputs. No client is running when either is due."""
     profile=root/'client'
     ui(root,env,tools,'pair')
-    with local_service(BINARY,profile) as (first,call):
+    with local_service(binary,profile) as (first,call):
         call('suspend')
         inbox=files(profile,call)
         choice,=[t for t in call('models',include_owned=True) if inputs['model'] in t['name'] and t['available']]
@@ -129,16 +129,16 @@ def verify_live(root,env,tools,inputs,claim,ui):
         assert ('GREEN613' if n==1 else 'CITRUS842') not in value
         print(f'DIGEST_TICK slot={n} confirmed=true model=9B isolated=true amount=checked',flush=True)
         return entry['job']
-    with local_service(BINARY,profile) as (second,call):
+    with local_service(binary,profile) as (second,call):
         assert first!=second
-        send(BINARY,profile,first,'approve_digest',ticket=changed['ticket'],expected='STALE_INSTANCE')
+        send(binary,profile,first,'approve_digest',ticket=changed['ticket'],expected='STALE_INSTANCE')
         if call('status')['suspended']:call('resume')
         first_job=wait(call,1)
         stopped=record(call,changed['id'])
         assert stopped['phase']=='review' and stopped['issue']=='DIGEST_CHANGED' and not stopped['occurrences']
         call('control_digest',id=stopped['id'],revision=stopped['revision'],action='revoke')
         print('DIGEST_DRIFT changed_after_approval=blocked reserved=0',flush=True)
-    with local_service(BINARY,profile) as (third,call):
+    with local_service(binary,profile) as (third,call):
         assert third not in (first,second)
         if call('status')['suspended']:call('resume')
         assert record(call,item['id'])['occurrences'][0]['job']==first_job

@@ -8,7 +8,7 @@ import tempfile
 from environment import ROOT, APP, tool_environment
 
 
-def prepare(root, env):
+def prepare(root, env, *, bridge=None, runner=None):
     repo=root/'order'
     (repo/'src').mkdir(parents=True)
     (repo/'tests').mkdir()
@@ -30,8 +30,8 @@ class Order(unittest.TestCase):
         self.assertEqual(amount_due(line_total(0, 99), 0), 0)
 """)
     env.update(ORANGE_OWNED_FIXTURE=str(root),ORANGE_PYTHON=str(Path(sys.executable).resolve(strict=True)),
-               ORANGE_OWNED_BRIDGE=str((ROOT/'target/debug/liborange_desktop_bridge.dylib').resolve(strict=True)),
-               ORANGE_BATCH_RUNNER=str((ROOT/'target/debug/examples/orange-project').resolve(strict=True)))
+               ORANGE_OWNED_BRIDGE=str((bridge or ROOT/'target/debug/liborange_desktop_bridge.dylib').resolve(strict=True)),
+               ORANGE_BATCH_RUNNER=str((runner or ROOT/'target/debug/examples/orange-project').resolve(strict=True)))
     return snapshot(root)
 
 

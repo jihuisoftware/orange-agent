@@ -17,8 +17,9 @@ import 'package:orange_desktop/src/rust/frb_generated.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  test('Codex package repair survives restart and has separate write and restore approvals', () async {
+  test('package repair survives restart and has separate write and restore approvals', () async {
     final env = Platform.environment;
+    final codex = env['OA_SOURCE_ENGINE'] != 'orange';
     final root = env['ORANGE_OWNED_FIXTURE']!, phase = env['OA_BATCH_PHASE']!;
     expect(phase, anyOf('preflight', 'start', 'resume'));
     expect(
@@ -150,8 +151,9 @@ void main() {
         );
         Future<ProjectRepairStatus?> status() =>
             projectRepairStatus(handle: h, request: req());
-        Future<node.OwnedReview> preview() =>
-            reviewCodexDeviceRepair(handle: h, request: req(), peer: peer);
+        Future<node.OwnedReview> preview() => codex
+            ? reviewCodexDeviceRepair(handle: h, request: req(), peer: peer)
+            : reviewProjectRepair(handle: h, request: req(), peer: peer);
         Future<void> submit(node.OwnedReview v) => node.confirmOwnedAction(
           handle: h,
           reviewId: v.reviewId,
@@ -172,7 +174,7 @@ void main() {
           await expectLater(preview(), denied('OWNED_CHANGED'));
           expect(await status(), isNull);
           debugPrint(
-            'SOURCE_PREFLIGHT codex=checked peer=absent private=denied baseline=1/3 calls=0',
+            'SOURCE_PREFLIGHT ${codex ? "codex" : "orange"}=checked peer=absent private=denied baseline=1/3 calls=0',
           );
           return;
         }
@@ -192,7 +194,7 @@ void main() {
           }
           expect(await status(), isNull);
           expect(await tasks(), isEmpty);
-          stage = 'codex-preview';
+          stage = codex ? 'codex-preview' : 'orange-preview';
           final view = await preview();
           expect(view.question, first.question);
           expect(view.modelSha256, LocalWeights.nine);
@@ -277,7 +279,7 @@ void main() {
         await node.forgetOwnedTask(handle: h, peer: peer, id: task.id);
         await node.revokeOwnedDevice(handle: h, peer: peer);
         debugPrint(
-          'SOURCE_DEVICE recovered=1 codex=true submissions=1 files=2 tests=3 replay=denied unapproved=denied rollback=true',
+          'SOURCE_DEVICE recovered=1 codex=$codex submissions=1 files=2 tests=3 replay=denied unapproved=denied rollback=true',
         );
       } catch (_) {
         // Only a terminal receipt from the isolated synthetic trial is safe

@@ -2,7 +2,7 @@
 
 面向个人的 AI 助手。先让一台 Mac 在断网时完成本地任务，再连接自己的 GPU，最后验证可信算力共享。
 
-**V0.6 个人版 · 开发预览**　当前源码版本为 `0.6.0+123`。请通过安装包清单中的 Git 提交识别对应源码。此仓库提供源码，模型权重、安装包、测试资料和开发机配置单独管理。
+**V0.7 个人版 · 开发预览**　当前源码版本为 `0.7.0+129`。请通过安装包清单中的 Git 提交识别对应源码。此仓库提供源码，模型权重、安装包、测试资料和开发机配置单独管理。
 
 在「项目与会话」的输入框下方选择本机或已配对设备。点星标设置项目首选，已有会话保留各自模型。输入问题后选「＋ → 后台执行这一轮」核对文本和目标，按需启用本机 Codex。标题栏「后台任务」可查看进度或回到原会话。详见[会话与多任务](apps/desktop/docs/studio-preview.md#后台执行与任务中心)。
 
@@ -10,9 +10,9 @@
 
 在「项目与会话 → 任务进度」中可[绑定个人记忆、继续已有任务](apps/desktop/docs/personal-agent.md)。[Codex 适配器开发预览](apps/desktop/docs/codex-adapter.md)支持本机与远程文本推理、五步角色协作、MCP 检索和 Flutter 局部测试驱动的自动修订。项目文件写入须单独批准。默认仍使用 Orange。可按需[独立构建稳定版 Codex](engines/codex/README.md)。
 
-在「项目与会话」点「＋ → 文档与网页」可[查阅文件和公开网页、汇总 CSV、制作带来源的报告](apps/desktop/docs/research.md)。
+在「项目与会话」点「＋ → 预览任务」，可以[逐步执行长任务、调整剩余计划或安排周期摘要](apps/desktop/docs/personal-agent.md)，也可以[编排本机插件工作流](apps/desktop/docs/local-extensions.md)。销售分析支持将 CSV 和 XLSX 汇总为 Excel 和 Word 报告。点「＋ → 文档与网页」可[查阅文件、搜索公开网页和下载小型文本](apps/desktop/docs/research.md)。
 
-项目工具还可以[隔离测试与修复 Rust、Python 和 TypeScript 工程](apps/desktop/docs/portable-projects.md)。
+项目工具还可以[隔离测试与修复 Rust、Dart、Python 和 TypeScript 工程](apps/desktop/docs/portable-projects.md)。
 
 关闭窗口时可选择隐藏到菜单栏。完全退出会结束进程内执行。需要在客户端退出后继续个人文本任务，可手动启动[独立个人服务](services/orange-agentd/README.md)。默认不开启委托，不自动安装常驻服务。
 
@@ -20,11 +20,11 @@
 
 在 Apple Silicon Mac 上准备已锁定的 Flutter、模型助手、编译依赖和通过 `./dev engine check codex` 的引擎。使用干净的已提交源码运行 `./dev package macos`。生成的私有开发映像与校验记录在 `.local/releases/`，不提交 Git。权重单独管理。见[安装与回退](apps/desktop/docs/mac-development.md)。
 
-构建 123 的单个 DMG 内含桌面、可选 Orange-Service 独立后台、Orange-Project 和配套的 Orange-Platform 服务端归档。生成前在当前干净提交上先用 `server/scripts/build-embedding-release.py --profile personal --commit <完整提交>` 独立构建并比对六个个人程序，再运行 `server/scripts/package-personal-service.py --native-source <完整提交> --vendor <锁定依赖目录>`。把最后一行 JSON 保存到本机私有回执文件，用 `./dev package macos --bind-platform <回执文件>` 验证并绑定服务端。只提交复核后的 Worker 锁和桌面改动，最后运行 `./dev package macos`。请勿上传安装包、个人资料或支付配置。
+单个 DMG 包含桌面、可选的 Orange-Service 独立后台、Orange-Project、Orange-Tools 和配套的 Orange-Platform 服务端归档。生成前在当前干净提交上先用 `server/scripts/build-embedding-release.py --profile personal --commit <完整提交>` 独立构建并比对六个个人程序，再运行 `server/scripts/package-personal-service.py --native-source <完整提交> --vendor <锁定依赖目录>`。把最后一行 JSON 保存到本机私有回执文件，用 `./dev package macos --bind-platform <回执文件>` 验证并绑定服务端。提交复核后的 Worker 锁和桌面改动，最后运行 `./dev package macos`。请勿上传安装包、个人资料或支付配置。
 
 ## 单仓开发
 
-V0.6 个人版使用根目录的 `Cargo.toml` 和 `Cargo.lock`。15 个 Rust 工程共用一套源码。Web、Admin、企业和团队仍暂停。
+V0.7 个人版使用根目录的 `Cargo.toml` 和 `Cargo.lock`。15 个 Rust 工程共用一套源码。Web、Admin、企业和团队仍暂停。
 
 | 目录 | 职责 |
 |---|---|

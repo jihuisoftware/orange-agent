@@ -88,7 +88,11 @@ def main():
     for arg in ('socket','node','claim'):
         parser.add_argument('--'+arg,required=True,type=Path)
     parser.add_argument('--node-sha256',required=True)
+    parser.add_argument('--bridge',type=Path)
+    parser.add_argument('--daemon',type=Path)
     args=parser.parse_args()
+    if (args.bridge or args.daemon) and not (args.bridge and args.daemon and args.digests):
+        parser.error('The digest trial needs a matching bridge and daemon')
     if not __debug__ or args.claim.exists() or args.claim.is_symlink():
         raise SystemExit('This trial requires assertions and a fresh claim. Do not replay a marked trial.')
     os.umask(0o077)
@@ -97,10 +101,11 @@ def main():
     env,tools=tool_environment()
     lab=runpy.run_path(str(ROOT/'scripts/check-ubuntu-relay.py'))
     remote=runpy.run_path(str(ROOT/'scripts/check-ubuntu-queue.py'))['REMOTE']
-    bridge=ROOT/'target/debug/liborange_desktop_bridge.dylib'
+    bridge=(args.bridge or ROOT/'target/debug/liborange_desktop_bridge.dylib').resolve(strict=True)
+    daemon=(args.daemon or ROOT/'target/debug/orange-agentd').resolve(strict=True)
     node=args.node.read_bytes()
     assert node.startswith(b'\x7fELF') and hashlib.sha256(node).hexdigest()==args.node_sha256
-    inputs=dict(node=args.node_sha256,model=lab['NINE'],daemon=sha(ROOT/'target/debug/orange-agentd'),
+    inputs=dict(node=args.node_sha256,model=lab['NINE'],daemon=sha(daemon),
                 bridge=sha(bridge),driver=sha(APP/'acceptance/linked_service_test.dart'),calls=1)
     if args.digests:
         inputs.update(driver=sha(APP/'acceptance/digest_service_test.dart'),calls=2,
@@ -126,7 +131,7 @@ def main():
                 deferred=None
                 with lab['tunnel'](ssh,args.host,'-L',url.port,url.port):
                     if args.digests:
-                        deferred=runpy.run_path(str(ROOT/'scripts/check-digests.py'))['verify_live'](root,env,tools,inputs,args.claim,ui)
+                        deferred=runpy.run_path(str(ROOT/'scripts/check-digests.py'))['verify_live'](root,env,tools,inputs,args.claim,ui,daemon)
                     else:
                         check(root,env,tools,inputs,args.claim)
                 p.stdin.write(b'finish\n')
