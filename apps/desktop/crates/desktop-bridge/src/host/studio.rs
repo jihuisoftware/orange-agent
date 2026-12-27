@@ -8,6 +8,7 @@ pub(crate) mod lookup;
 pub(crate) mod queue;
 pub(crate) mod recovery;
 pub(crate) mod references;
+pub(crate) mod sales;
 pub(crate) mod service;
 pub(crate) mod snapshots;
 pub(crate) mod source;

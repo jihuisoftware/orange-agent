@@ -1495,6 +1495,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StudioReferencePlan dco_decode_studio_reference_plan(dynamic raw);
 
   @protected
+  StudioSalesAnalysis dco_decode_studio_sales_analysis(dynamic raw);
+
+  @protected
   StudioSearch dco_decode_studio_search(dynamic raw);
 
   @protected
@@ -3511,6 +3514,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StudioReferencePlan sse_decode_studio_reference_plan(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  StudioSalesAnalysis sse_decode_studio_sales_analysis(
     SseDeserializer deserializer,
   );
 
@@ -6131,6 +6139,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_studio_reference_plan(
     StudioReferencePlan self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_studio_sales_analysis(
+    StudioSalesAnalysis self,
     SseSerializer serializer,
   );
 

@@ -13,6 +13,7 @@ class MainFlutterWindow: NSWindow {
   private var imageTextCancelled = false
   private var selections: [String: (URL, Bool, String)] = [:]
   private let attachments = PersonalAttachmentPicker()
+  private let sales = SalesPicker()
   private var pickerActive = false
   private var updateBusy = false
   private(set) lazy var exitMenu = DesktopExitMenu(window: self)
@@ -176,6 +177,22 @@ class MainFlutterWindow: NSWindow {
       binaryMessenger: flutterViewController.engine.binaryMessenger)
     platformChannel?.setMethodCallHandler { [weak self] call, result in
       guard let self = self else { result(FlutterError(code: "WINDOW_CLOSED", message: nil, details: nil)); return }
+      if ["discardSalesFiles","discardSalesDestination"].contains(call.method) {
+        self.sales.perform(call,on:self,result:result)
+        return
+      }
+      if ["selectSalesFiles","chooseSalesDestination","saveSalesBundle"].contains(call.method) {
+        guard !self.pickerActive, !self.updateBusy, self.attachedSheet == nil else {
+          result(FlutterError(code:"PICKER_BUSY",message:nil,details:nil))
+          return
+        }
+        self.pickerActive = true
+        self.sales.perform(call, on: self) { [weak self] response in
+          self?.pickerActive = false
+          result(response)
+        }
+        return
+      }
       if ["selectResearchFiles", "chooseResearchDestination", "chooseMissionDestination", "selectResearchDocument", "selectVisionSnapshot", "selectLocalMedia", "selectPersonalAttachment", "selectExtensionInput", "choosePersonalAttachmentDestination",
           "savePersonalAttachment", "discardPersonalAttachmentDestination"].contains(call.method) {
         guard !self.pickerActive, !self.updateBusy, self.attachedSheet == nil else {

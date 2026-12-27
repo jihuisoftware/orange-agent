@@ -2,6 +2,34 @@
 use super::host::{BridgeError, HostWorkspaceRef};
 use crate::host::studio;
 
+/// Result of a bounded, local calculation over selected table columns.
+/// Issues identify source and row without echoing cells into diagnostics.
+pub struct StudioSalesAnalysis {
+    pub report: Option<String>,
+    pub issue: Option<String>,
+    pub source: Option<u32>,
+    pub row: Option<u32>,
+}
+
+pub async fn analyze_studio_sales(
+    handle: String,
+    project_id: String,
+    project_revision: String,
+    session_id: Option<String>,
+    session_revision: Option<String>,
+    tables_json: String,
+) -> Result<StudioSalesAnalysis, BridgeError> {
+    studio::sales::analyze(
+        handle,
+        project_id,
+        project_revision,
+        session_id,
+        session_revision,
+        tables_json,
+    )
+    .await
+}
+
 #[derive(Debug, Clone)]
 pub struct StudioProject {
     pub preferred_device: Option<super::owned_node::OwnedDevice>,

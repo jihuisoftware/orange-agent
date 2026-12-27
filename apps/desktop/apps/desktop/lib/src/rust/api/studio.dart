@@ -13,6 +13,22 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
+Future<StudioSalesAnalysis> analyzeStudioSales({
+  required String handle,
+  required String projectId,
+  required String projectRevision,
+  String? sessionId,
+  String? sessionRevision,
+  required String tablesJson,
+}) => RustLib.instance.api.crateApiStudioAnalyzeStudioSales(
+  handle: handle,
+  projectId: projectId,
+  projectRevision: projectRevision,
+  sessionId: sessionId,
+  sessionRevision: sessionRevision,
+  tablesJson: tablesJson,
+);
+
 Future<List<StudioServiceLink>> studioServiceJobs({
   required String handle,
   required String projectId,
@@ -1197,6 +1213,31 @@ class StudioReferencePlan {
           fingerprint == other.fingerprint &&
           usedBytes == other.usedBytes &&
           limitBytes == other.limitBytes;
+}
+
+/// Result of a bounded, local calculation over selected table columns.
+/// Issues identify source and row without echoing cells into diagnostics.
+class StudioSalesAnalysis {
+  final String? report;
+  final String? issue;
+  final int? source;
+  final int? row;
+
+  const StudioSalesAnalysis({this.report, this.issue, this.source, this.row});
+
+  @override
+  int get hashCode =>
+      report.hashCode ^ issue.hashCode ^ source.hashCode ^ row.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StudioSalesAnalysis &&
+          runtimeType == other.runtimeType &&
+          report == other.report &&
+          issue == other.issue &&
+          source == other.source &&
+          row == other.row;
 }
 
 class StudioSearch {

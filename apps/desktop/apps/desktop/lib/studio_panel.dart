@@ -38,6 +38,7 @@ import 'studio_attachment.dart';
 import 'vision_dialog.dart';
 import 'studio_markdown.dart';
 import 'research/desk.dart';
+import 'research/sales_desk.dart';
 import 'studio_model_picker.dart';
 import 'studio_routing.dart';
 import 'studio_queue.dart';
@@ -3124,6 +3125,7 @@ class StudioPanelState extends State<StudioPanel> {
           serviceLinked: service != null,
           occupied: session.draft != null,
           canUseService: defaultTargetPlatform == TargetPlatform.macOS,
+          canAnalyzeSales: defaultTargetPlatform == TargetPlatform.macOS,
           canUseProject:
               folder != null &&
               widget.onProjectDraft != null &&
@@ -3179,6 +3181,9 @@ class StudioPanelState extends State<StudioPanel> {
         return;
       }
       switch (choice) {
+        case TaskDestinationChoice.sales:
+          setState(() => _dispatching = false);
+          await extra('sales');
         case TaskDestinationChoice.linked:
           if (linked != null && session.select(handle, linked)) {
             PersonalNavigation.jumpTo(context, PersonalSection.goal);
@@ -3273,6 +3278,45 @@ class StudioPanelState extends State<StudioPanel> {
       case 'queue':
         await enqueue();
         return;
+      case 'sales':
+        if (defaultTargetPlatform != TargetPlatform.macOS ||
+            c.room?.head.archived == true ||
+            c.room?.head.unconfirmed == true) {
+          return;
+        }
+        if (dirty && !await _saveEditor()) return;
+        if (!mounted ||
+            c.hidden ||
+            c.busy ||
+            dirty ||
+            c.project?.locked != false) {
+          return;
+        }
+        final project = c.project!,
+            head = c.room?.head,
+            handle = c.handle,
+            version = c.generation;
+        final workspace = linkedFolder;
+        bool live() =>
+            mounted &&
+            c.live(version) &&
+            c.handle == handle &&
+            c.project == project &&
+            c.room?.head == head &&
+            linkedFolder == workspace &&
+            (project.workspaceId == null || workspace != null);
+        if (!live()) return;
+        await showDialog<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => SalesDesk(
+            handle: handle,
+            project: project,
+            head: head,
+            current: live,
+          ),
+        );
+        return;
       case 'research':
         final project = c.project;
         if (project == null || project.locked) return;
@@ -3365,6 +3409,11 @@ class StudioPanelState extends State<StudioPanel> {
           if (remote == null) ('vision', '本机图片问答', Icons.image_outlined),
           if (c.project?.locked == false)
             ('research', '文档与网页', Icons.travel_explore),
+          if (defaultTargetPlatform == TargetPlatform.macOS &&
+              c.project?.locked == false &&
+              c.room?.head.unconfirmed != true &&
+              c.room?.head.archived != true)
+            ('sales', '销售分析与报告', Icons.insights_outlined),
           ('sources', '项目摘要与引用', Icons.library_books_outlined),
           ('task', '工作区任务', Icons.task_alt_outlined),
           (

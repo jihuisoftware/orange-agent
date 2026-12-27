@@ -1,0 +1,105 @@
+"""Temp-only native CSV/XLSX -> Flutter and Rust -> validated XLSX/DOCX."""
+import argparse
+import csv
+import hashlib
+import json
+import os
+from datetime import datetime
+from pathlib import Path
+from subprocess import run
+import tempfile
+from zipfile import ZipFile
+
+import docx
+import openpyxl
+import xlsxwriter
+
+from environment import APP, ROOT, tool_environment
+
+
+def digest(file):
+    return hashlib.sha256(file.read_bytes()).hexdigest()
+
+
+def sample(root):
+    with (root/'orders.csv').open('w', encoding='utf-8-sig', newline='') as stream:
+        writer=csv.writer(stream)
+        writer.writerow(['产品','日期','销售金额','币种','备注'])
+        writer.writerow(['橘子','2025-12-01','$1,000.125001','USD','PRIVATE_UNUSED'])
+        writer.writerow(['橘子','2025-12-31','(0.125001)','美元','return'])
+    with xlsxwriter.Workbook(root/'prices.xlsx') as book:
+        sheet=book.add_worksheet('订单')
+        date=book.add_format({'num_format':'yyyy-mm-dd'})
+        sheet.write_row(0,0,['产品','内部','日期','数量','单价','币种','公式备注'])
+        sheet.set_column('B:B',None,None,{'hidden':True})
+        lines=[('茶 & 果 <A>',3,400.10),('茶 & 果 <A>',-1,0.30),('=1+1',2,12.5),('微额',1,0.000001)]
+        for n,(label,quantity,price) in enumerate(lines,1):
+            sheet.write_string(n,0,label)
+            sheet.write_string(n,1,'PRIVATE_HIDDEN')
+            sheet.write_datetime(n,2,datetime(2026,1,n),date)
+            sheet.write_row(n,3,[quantity,price,'USD'])
+            sheet.write_formula(n,6,'=SUM(D2:E2)',None,1240)
+        sheet.write_row(5,0,['PRIVATE_HIDDEN','none','2026-04-30',1,999999,'USD','hide'])
+        sheet.set_row(5,None,None,{'hidden':True})
+        secret=book.add_worksheet('PRIVATE_HIDDEN')
+        secret.write_string(0,0,'PRIVATE_HIDDEN')
+        secret.hide()
+
+
+def validate(root):
+    receipt=json.loads((root/'receipt.json').read_bytes())
+    assert digest(root/'review.json')==receipt['report']
+    assert receipt['directory']=='Orange-Sales-'+receipt['report'][:12]
+    folder=root/receipt['directory']
+    files={p.suffix[1:]:p for p in folder.iterdir()}
+    assert set(files)=={'xlsx','docx'}
+    for ext,path in files.items():
+        assert digest(path)==receipt[ext] and path.stat().st_mode & 0o077==0
+        with ZipFile(path) as z:
+            assert z.testzip() is None
+            data=b' '.join(z.read(f) for f in z.namelist())
+            assert all(v not in data for v in [b'PRIVATE_',b'<f>',b'TargetMode="External"',b'vbaProject'])
+    workbook=openpyxl.load_workbook(files['xlsx'],data_only=False)
+    assert workbook.sheetnames==['概览','月度趋势','分组排名','数据来源']
+    assert workbook['概览']['B2'].data_type=='n'
+    assert workbook['概览']['B2'].value==2225.000001
+    assert workbook['月度趋势']['F3'].value==225.000001
+    assert workbook['月度趋势']['G3'].value==0.225
+    assert workbook['分组排名']['A2'].value=='茶 & 果 <A>'
+    assert workbook['分组排名']['A4'].value=='=1+1' and workbook['分组排名']['A4'].data_type=='s'
+    assert not any(c.data_type=='f' for sheet in workbook for row in sheet for c in row)
+    assert workbook['数据来源']['H2'].value==digest(root/'orders.csv')
+    assert workbook['数据来源']['H3'].value==digest(root/'prices.xlsx')
+    report=docx.Document(files['docx'])
+    text='\n'.join(p.text for p in report.paragraphs)
+    assert '销售分析报告' in text and '2225.000001' in text and '22.50%' in text
+    assert receipt['report'] in text and digest(root/'orders.csv') in text
+    assert len(report.tables)==2 and report.tables[1].rows[1].cells[0].text=='茶 & 果 <A>'
+    assert report.tables[0].rows[2].cells[2].text=='1225.000001'
+    print('SALES_OFFICE real_files=2 sheets=4 word_tables=2 net=2225.000001 rate=22.50% hidden=excluded formulas=excluded drift=blocked duplicate=blocked')
+    print(json.dumps(receipt,sort_keys=True))
+
+
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--bridge',type=Path,default=ROOT/'target/debug/liborange_desktop_bridge.dylib')
+    args=parser.parse_args()
+    if not __debug__: raise RuntimeError('Assertions required')
+    os.umask(0o077)
+    env,tools=tool_environment()
+    runner=APP/'macos/Runner'
+    with tempfile.TemporaryDirectory(dir='/private/tmp',prefix='oa-sales-') as temporary:
+        root=Path(temporary)
+        sample(root)
+        files=[runner/name for name in ('PersonalAttachment.swift','OfficeReader.swift','ResearchOffice.swift','SalesOffice.swift','SalesFiles.swift')]
+        binary=root/'check-sales'
+        run(['swiftc','-module-cache-path',root/'swift',*files,ROOT/'scripts/check-sales-office.swift','-o',binary],timeout=150,check=True)
+        run([binary,root,'scan'],timeout=20,check=True)
+        env.update(ORANGE_SALES_FIXTURE=temporary,ORANGE_GOAL_BRIDGE=str(args.bridge.resolve(strict=True)))
+        run([tools['flutter'],'--no-version-check','--suppress-analytics','test','--no-pub',
+             '--reporter','expanded','acceptance/sales_report_test.dart'],env=env,cwd=APP,timeout=270,check=True)
+        validate(root)
+
+
+if __name__=='__main__':
+    main()

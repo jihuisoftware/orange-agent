@@ -113,19 +113,19 @@ enum ResearchOffice {
     return data as Data
   }
 
-  private static func escape(_ s: String) -> String {
+  static func escape(_ s: String) -> String {
     s.replacingOccurrences(of:"&",with:"&amp;").replacingOccurrences(of:"<",with:"&lt;").replacingOccurrences(of:">",with:"&gt;")
   }
-  private static let ns = "http://schemas.openxmlformats.org"
-  private static let rel = ns + "/officeDocument/2006/relationships"
+  static let ns = "http://schemas.openxmlformats.org"
+  static let rel = ns + "/officeDocument/2006/relationships"
   private static let mime = "application/vnd.openxmlformats-officedocument."
-  private static func links(_ targets: [(String,String)]) -> String {
+  static func links(_ targets: [(String,String)]) -> String {
     let content = targets.enumerated().map { i, item in
       #"<Relationship Id="rId\#(i+1)" Type="\#(rel)/\#(item.0)" Target="\#(item.1)"/>"#
     }.joined()
     return #"<Relationships xmlns="\#(ns)/package/2006/relationships">\#(content)</Relationships>"#
   }
-  private static func package(_ root: String, _ types: [String:String], _ parts: [String:String]) throws -> Data {
+  static func package(_ root: String, _ types: [String:String], _ parts: [String:String]) throws -> Data {
     var files = parts
     files["_rels/.rels"] = links([("officeDocument", root)])
     let overrides = types.keys.sorted().map {

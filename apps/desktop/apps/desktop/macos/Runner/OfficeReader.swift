@@ -104,6 +104,9 @@ enum OfficeReader {
     enum Mode { case word, slides, slide, sheets, strings, cells, links }
     let mode: Mode
     let shared: [String]
+    let tabular: Bool
+    var date1904 = false, hiddenRows = 0, rowNumber = 0
+    var records = [[String:Any]](), cells = [String:Any]()
     var targets = [String:String]()
     var references = [(String,String)]()
     var strings = [String]()
@@ -128,9 +131,10 @@ enum OfficeReader {
       return column <= 16384 ? column : nil
     }
 
-    init(_ data: Data, mode: Mode, shared:[String] = []) throws {
+    init(_ data: Data, mode: Mode, shared:[String] = [], tabular:Bool = false) throws {
       self.mode = mode
       self.shared = shared
+      self.tabular = tabular
       super.init()
       guard let xml = String(data:data,encoding:.utf8), !xml.contains("\0"),
             !xml.contains("<!DOCTYPE"), !xml.contains("<!ENTITY") else { throw Failure.invalid }
@@ -147,6 +151,27 @@ enum OfficeReader {
       guard nodes<=150000, stack.count<96 else { blocked=true; parser.abortParsing(); return }
       stack.append(name)
       if suppressed != nil { return }
+      if mode == .sheets && name == "workbookPr" {
+        date1904 = ["1","true"].contains(attr["date1904"] ?? "")
+      }
+      if tabular && mode == .cells {
+        if name=="sheetFormatPr" && ["1","true"].contains(attr["zeroHeight"] ?? "") {
+          blocked=true;parser.abortParsing();return
+        }
+        if name=="row" {
+          guard let number=Int(attr["r"] ?? ""), number>rowNumber, number<=1048576 else {
+            blocked=true;parser.abortParsing();return
+          }
+          rowNumber=number
+          cells.removeAll(keepingCapacity:false)
+          if ["1","true"].contains(attr["hidden"] ?? "") || attr["ht"].flatMap(Double.init)==0 {
+            hiddenRows+=1
+            suppressed=stack.count
+            return
+          }
+        }
+        if name=="rPh" { suppressed=stack.count;return }
+      }
       if mode == .slide && name == "p:cNvPr" && ["1","true"].contains(attr["hidden"] ?? "") {
         guard let index = stack.lastIndex(where: { ["p:sp","p:grpSp","p:cxnSp","p:pic","p:graphicFrame","p:spTree"].contains($0) })
         else { blocked=true; parser.abortParsing(); return }
@@ -179,7 +204,8 @@ enum OfficeReader {
       case .strings:
         if name=="si" { cell="" }
       case .cells:
-        if name=="col" && ["1","true"].contains(attr["hidden"] ?? "") {
+        if name=="col" && (["1","true"].contains(attr["hidden"] ?? "") ||
+           (tabular && attr["width"].flatMap(Double.init)==0)) {
           // Reject ambiguous/late ranges instead of indexing potentially private text.
           guard !startedRows, let first=Int(attr["min"] ?? ""), let last=Int(attr["max"] ?? ""),
                 first>=1, first<=last, last<=16384 else { blocked=true; parser.abortParsing(); return }
@@ -191,9 +217,13 @@ enum OfficeReader {
           cell=""
           cellType=attr["t"] ?? "n"
           address=attr["r"] ?? ""
-          if !hiddenColumns.isEmpty {
+          if tabular || !hiddenColumns.isEmpty {
             guard let column=columnIndex(address) else { blocked=true; parser.abortParsing(); return }
             if hiddenColumns.contains(column) { suppressed=stack.count; return }
+            if tabular && (stack.dropLast().last != "row" ||
+              Int(address.drop(while: { $0.isLetter })) != rowNumber) {
+              blocked=true;parser.abortParsing();return
+            }
           }
           formula=false
         }
@@ -253,14 +283,56 @@ enum OfficeReader {
           if !cell.isEmpty {
             textBytes+=cell.utf8.count+address.utf8.count
             guard textBytes<=4*1024*1024 else {blocked=true;parser.abortParsing();return}
-            row.append(address.isEmpty ? cell : address+" "+cell)
+            if tabular {
+              guard let column=columnIndex(address), cells.count<48, cells[String(column)]==nil,
+                    cell.utf16.count<=4096 else {blocked=true;parser.abortParsing();return}
+              // Missing cells keep their original position. A formula/error is
+              // distinguishable from a blank and can never use a cached value.
+              if formula || !["n","s","inlineStr","d"].contains(cellType) {
+                cells[String(column)]=NSNull()
+              } else {
+                cells[String(column)]=cell
+              }
+            } else {
+              row.append(address.isEmpty ? cell : address+" "+cell)
+            }
           }
+        }
+        if tabular && name=="row" && !cells.isEmpty {
+          guard records.count<2001 else {blocked=true;parser.abortParsing();return}
+          records.append(["n":rowNumber,"cells":cells])
         }
         if name=="row", !row.isEmpty { result+=row.joined(separator:" | ")+"\n";row=[] }
       default: break
       }
       if result.utf8.count>512*1024 {blocked=true;parser.abortParsing()}
     }
+  }
+
+  /// Preserve cell coordinates. Plain-text snapshots are deliberately never
+  /// reparsed as tabular data, even for labels containing separators.
+  static func tables(_ data:Data) throws -> [[String:Any]] {
+    let package=try Package(data)
+    let workbook=try PartReader(package.xml("xl/workbook.xml"),mode:.sheets)
+    let targets=try PartReader(package.xml("xl/_rels/workbook.xml.rels"),mode:.links).targets
+    let shared=package.entries["xl/sharedStrings.xml"] != nil
+      ? try PartReader(package.xml("xl/sharedStrings.xml"),mode:.strings).strings : []
+    var seen=Set<String>(), titles=Set<String>(), output=[[String:Any]]()
+    var total=0
+    for ref in workbook.references {
+      guard let relative=targets[ref.0], !ref.1.isEmpty, titles.insert(ref.1).inserted else {throw Failure.invalid}
+      let path=relative.hasPrefix("/") ? String(relative.dropFirst()) : "xl/"+relative
+      guard path.hasPrefix("xl/worksheets/"),path.hasSuffix(".xml"),
+            !path.dropFirst("xl/worksheets/".count).contains("/"), seen.insert(path).inserted else {throw Failure.invalid}
+      let sheet=try PartReader(package.xml(path),mode:.cells,shared:shared,tabular:true)
+      if sheet.records.isEmpty {continue}
+      total+=sheet.textBytes
+      guard output.count<8, total<=4*1024*1024 else {throw Failure.oversize}
+      output.append(["sheet":ref.1,"rows":sheet.records,"calendar":workbook.date1904 ? "1904" : "1900",
+                     "hidden_rows":sheet.hiddenRows,"hidden_columns":sheet.hiddenColumns.count])
+    }
+    guard !output.isEmpty else {throw Failure.invalid}
+    return output
   }
 
   static func extract(_ data:Data, ext:String) throws -> String {

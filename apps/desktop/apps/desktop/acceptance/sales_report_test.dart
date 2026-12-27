@@ -1,0 +1,189 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride;
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
+    show ExternalLibrary;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orange_desktop/chat_gateway.dart';
+import 'package:orange_desktop/desktop_connection.dart';
+import 'package:orange_desktop/personal_navigation.dart';
+import 'package:orange_desktop/research/sales_table.dart';
+import 'package:orange_desktop/src/rust/api/host.dart' as host;
+import 'package:orange_desktop/src/rust/frb_generated.dart';
+import 'package:orange_desktop/studio_panel.dart';
+import 'package:orange_desktop/text_goal_session.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  final env = Platform.environment;
+  final root = env['ORANGE_SALES_FIXTURE']!;
+  late String h;
+  setUpAll(() async {
+    expect(root, matches(RegExp(r'^/private/tmp/oa-sales-[a-zA-Z0-9_-]+$')));
+    await RustLib.init(
+      externalLibrary: ExternalLibrary.open(env['ORANGE_GOAL_BRIDGE']!),
+    );
+    h = (await openPersonalProfile('$root/client')).handle;
+  });
+  tearDownAll(() async {
+    await host.closeHost(handle: h);
+    RustLib.dispose();
+  });
+
+  testWidgets(
+    'chat to selected CSV and XLSX, reviewed workbook and Word report',
+    (t) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(1340, 1080);
+      const channel = MethodChannel('orange_agent/platform');
+      final session = TextGoalSession(h);
+      final studio = GlobalKey<StudioPanelState>();
+      final calls = <String>[];
+      var stage = 'input';
+      final sheet = File('$root/snapshot.json').readAsBytesSync();
+      final sources = SalesTable.parse(sheet);
+      expect(sources, hasLength(2));
+      expect(sources.last.hiddenRows, 1);
+      expect(sources.last.hiddenColumns, 1);
+      expect(utf8.decode(sheet), isNot(contains('PRIVATE_HIDDEN')));
+      expect(utf8.decode(sheet), isNot(contains('SUM(')));
+      final projection = jsonEncode(sources.map((s) => s.project()).toList());
+      expect(projection, isNot(contains('PRIVATE_UNUSED')));
+      final copy = sources.last;
+      copy.columns[SalesColumn.unit] = copy.headers.indexOf('公式备注');
+      expect(copy.project, throwsFormatException);
+
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        calls.add(call.method);
+        if (call.method == 'selectSalesFiles') {
+          return {'token': 'test-sources', 'tables': sheet};
+        }
+        final args = call.arguments as Map;
+        expect(args['source'], 'test-sources');
+        if (call.method == 'discardSalesFiles') return null;
+        if (call.method == 'chooseSalesDestination') {
+          final body = args['content'] as Uint8List;
+          expect(args['report'], sha256.convert(body).toString());
+          final text = utf8.decode(body);
+          final result = jsonDecode(text) as Map;
+          expect(text, isNot(contains('PRIVATE_')));
+          expect(result['totals']['count'], 6);
+          expect(result['totals']['net'], '2225.000001');
+          expect(result['months'][1]['rate'], '22.50%');
+          expect(result['groups'][0]['label'], '茶 & 果 <A>');
+          expect(calls, ['selectSalesFiles', 'chooseSalesDestination']);
+          File('$root/review.json').writeAsBytesSync(body);
+          return 'destination';
+        }
+        if (call.method == 'saveSalesBundle') {
+          expect(args['token'], 'destination');
+          final out = Process.runSync('$root/check-sales', [root, 'export']);
+          if (out.exitCode != 0) {
+            debugPrint(
+              'SALES_NATIVE ${out.stderr.toString().split("\n").take(5).join(" ")}',
+            );
+            fail('native report checks failed');
+          }
+          final receipt = jsonDecode(
+            File('$root/receipt.json').readAsStringSync(),
+          );
+          expect(receipt['report'], args['report']);
+          return receipt;
+        }
+        throw StateError('unrequested action');
+      });
+      Finder key(String k) => find.byKey(ValueKey(k));
+      Future<void> wait(bool Function() condition, String name) async {
+        stage = name;
+        final start = Stopwatch()..start();
+        while (!condition()) {
+          if (start.elapsed > const Duration(seconds: 15)) {
+            final issue = key('sales-issue').evaluate().isEmpty
+                ? 'none'
+                : t.widget<Text>(key('sales-issue')).data;
+            fail('SALES_WAIT $stage $issue');
+          }
+          await t.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 25)),
+          );
+          await t.pump(const Duration(milliseconds: 40));
+        }
+      }
+
+      Future<void> tap(String k) async {
+        await wait(() => key(k).evaluate().isNotEmpty, k);
+        await t.ensureVisible(key(k));
+        await t.pump(const Duration(milliseconds: 360));
+        await t.tap(key(k).hitTestable());
+        await t.pump();
+      }
+
+      try {
+        await t.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: PersonalNavigation(
+                showModels: true,
+                workbench: true,
+                startInStudio: true,
+                child: WorkbenchPage(
+                  PersonalSection.studio,
+                  child: SectionTarget(
+                    PersonalSection.studio,
+                    child: StudioPanel(
+                      key: studio,
+                      gateway: ChatGateway(h),
+                      modelReady: false,
+                      workspaces: const [],
+                      goalSession: session,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await wait(
+          () =>
+              key('studio-input').evaluate().isNotEmpty &&
+              studio.currentState?.c.busy == false,
+          'editor',
+        );
+        const task = '请分析销售明细，生成月度趋势和 Excel 与 Word 报告';
+        await t.enterText(key('studio-input'), task);
+        await t.pump();
+        await tap('studio-preview-task');
+        expect(calls, isEmpty);
+        await tap('task-to-sales');
+        await wait(() => key('sales-export').evaluate().isNotEmpty, 'preview');
+        expect(calls, ['selectSalesFiles']);
+        expect(find.textContaining('22.50%'), findsWidgets);
+        await tap('sales-export');
+        await wait(() => key('sales-saved').evaluate().isNotEmpty, 'files');
+        expect(calls.where((s) => s == 'saveSalesBundle'), hasLength(1));
+        expect(key('sales-export'), findsNothing);
+        expect(studio.currentState!.c.room!.draft, task);
+        expect(studio.currentState!.c.room!.turns, isEmpty);
+        debugPrint('SALES_UI verified mapping=2 rows=6 calls=0');
+      } finally {
+        await t.pumpWidget(const SizedBox());
+        t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        );
+        session.dispose();
+        t.view.resetPhysicalSize();
+        t.view.resetDevicePixelRatio();
+        debugDefaultTargetPlatformOverride = null;
+      }
+    },
+  );
+}

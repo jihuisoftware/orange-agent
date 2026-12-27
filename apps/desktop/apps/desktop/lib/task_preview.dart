@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 enum TaskIntent {
   writing('写作与整理', Icons.edit_note_outlined),
   engineering('工程开发', Icons.code_outlined),
+  sales('销售分析', Icons.insights_outlined),
   research('文档与网页', Icons.travel_explore),
   recurring('定期任务', Icons.event_repeat),
   general('文本规划', Icons.account_tree_outlined);
@@ -27,6 +28,10 @@ enum TaskIntent {
     r'https?://|网页|文档|表格|网站|联网|检索|搜集|搜索|调研|查阅|\b(pdf|docx?|xlsx?|pptx?|csv|excel|word|research|search)\b',
     caseSensitive: false,
   );
+  static final _sales = RegExp(
+    r'销售|营业额|营收|销量|退货统计|收入报表|\b(sales|revenue|turnover)\b',
+    caseSensitive: false,
+  );
   static final _write = RegExp(
     r'起草|撰写|草拟|写一|总结|整理|汇总|对比|报告|方案|写出|拟定|编写|规划|\b(draft|write|summari[sz]e|report|compare|plan)\b',
     caseSensitive: false,
@@ -35,6 +40,7 @@ enum TaskIntent {
   static TaskIntent infer(String text) {
     if (_repeat.hasMatch(text)) return recurring;
     if (_code.hasMatch(text)) return engineering;
+    if (_sales.hasMatch(text)) return sales;
     if (_read.hasMatch(text)) return research;
     if (_write.hasMatch(text)) return writing;
     return general;
@@ -47,6 +53,11 @@ enum TaskIntent {
       '从目标中提取读者、要点和格式要求，列出大纲。',
       '按大纲写出初稿，缺失的信息标成待补充。',
       '对照原目标检查遗漏，修订后只输出完整定稿。',
+    ],
+    sales => const [
+      '确认销售资料、分组、金额和日期列，列出数据缺口。',
+      '根据已提供的数据比较月度与分组表现，区分正向销售和冲减。',
+      '检查结论与数字，整理销售摘要，不声称已读取或写入文件。',
     ],
     engineering => const [
       '根据需求列出待核实的问题和需要查看的源码，不假定已读文件。',
@@ -71,7 +82,15 @@ enum TaskIntent {
   };
 }
 
-enum TaskDestinationChoice { text, linked, existing, project, reader, service }
+enum TaskDestinationChoice {
+  text,
+  linked,
+  existing,
+  project,
+  reader,
+  service,
+  sales,
+}
 
 class TaskPreview extends StatelessWidget {
   const TaskPreview({
@@ -82,11 +101,12 @@ class TaskPreview extends StatelessWidget {
     this.linked = false,
     this.serviceLinked = false,
     this.canUseService = false,
+    this.canAnalyzeSales = false,
   });
 
   final String text;
   final bool serviceLinked;
-  final bool occupied, canUseProject, canUseService, linked;
+  final bool occupied, canUseProject, canUseService, linked, canAnalyzeSales;
 
   @override
   Widget build(BuildContext context) {
@@ -94,6 +114,7 @@ class TaskPreview extends StatelessWidget {
     final size = utf8.encode(text).length;
     final project = intent == TaskIntent.engineering && canUseProject;
     final reader = intent == TaskIntent.research;
+    final sales = intent == TaskIntent.sales && canAnalyzeSales;
     void choose(TaskDestinationChoice value) =>
         Navigator.of(context).pop(value);
     return AlertDialog(
@@ -113,14 +134,29 @@ class TaskPreview extends StatelessWidget {
           children: [
             Text(text),
             const Divider(height: 28),
-            Text('建议的文本步骤', style: Theme.of(context).textTheme.titleSmall),
-            for (final (i, line) in intent.outline.indexed)
+            Text(
+              sales ? '本机分析步骤' : '建议的文本步骤',
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+            for (final (i, line)
+                in (sales
+                        ? const [
+                            '选择 CSV 或 Excel 文件，核对识别出的字段。',
+                            '计算净销售额、月度趋势和分组排名，并核对总额。',
+                            '预览后选择保存位置，导出 Excel 和 Word。',
+                          ]
+                        : intent.outline)
+                    .indexed)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
                 child: Text('${i + 1}. $line'),
               ),
             const SizedBox(height: 14),
-            const Text('仅带入当前输入，原草稿保留。不会附带对话、文件或权限，也不会调用模型。'),
+            Text(
+              sales
+                  ? '销售文件只在本机处理，不传给模型。选择文件不会授权保存。'
+                  : '仅带入当前输入，原草稿保留。不会附带对话、文件或权限，也不会调用模型。',
+            ),
             if (intent == TaskIntent.engineering)
               Text(
                 project
@@ -163,9 +199,9 @@ class TaskPreview extends StatelessWidget {
           FilledButton.tonal(
             key: const ValueKey('task-to-goal'),
             onPressed: () => choose(TaskDestinationChoice.text),
-            child: const Text('带入文本目标'),
+            child: Text(sales ? '只起草文本' : '带入文本目标'),
           ),
-        if (canUseService)
+        if (canUseService && !sales)
           OutlinedButton(
             key: const ValueKey('task-to-service'),
             onPressed: () => choose(TaskDestinationChoice.service),
@@ -181,6 +217,13 @@ class TaskPreview extends StatelessWidget {
           FilledButton(
             onPressed: () => choose(TaskDestinationChoice.reader),
             child: Text(size <= 600 ? '带着问题查阅资料' : '打开文档与网页'),
+          ),
+        if (sales)
+          FilledButton.icon(
+            key: const ValueKey('task-to-sales'),
+            onPressed: () => choose(TaskDestinationChoice.sales),
+            icon: const Icon(Icons.table_view),
+            label: const Text('选择销售文件'),
           ),
       ],
     );
