@@ -64,7 +64,9 @@ fn compose(source: &Output, task: &str, excerpt: &str) -> Result<String> {
 
 impl Output {
     fn fresh(&self) -> bool {
-        self.exportable && self.issued.elapsed() < Duration::from_secs(TTL)
+        self.authority.scope().is_none()
+            && self.exportable
+            && self.issued.elapsed() < Duration::from_secs(TTL)
     }
     fn issue(
         &mut self,
@@ -217,6 +219,7 @@ mod tests {
 
     fn output() -> Output {
         Output {
+            authority: ToolAuthority::default(),
             id: key(),
             pin: key(),
             revision: key(),

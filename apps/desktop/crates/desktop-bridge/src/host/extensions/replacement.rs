@@ -109,13 +109,20 @@ pub(crate) async fn replace(
     .await
 }
 
-fn source(h: &Host, id: &str, pin: &str, revision: &str) -> Result<(ExtensionTool, String)> {
+fn source(
+    h: &Host,
+    id: &str,
+    pin: &str,
+    revision: &str,
+    scope: Option<&StudioToolScope>,
+) -> Result<(ExtensionTool, String)> {
     let out = h
         .extensions
         .output
         .as_ref()
         .filter(|o| {
-            o.id == id
+            o.authority.scope() == scope
+                && o.id == id
                 && o.pin == pin
                 && o.revision == revision
                 && o.exportable
@@ -123,6 +130,7 @@ fn source(h: &Host, id: &str, pin: &str, revision: &str) -> Result<(ExtensionToo
                 && !o.text.trim().is_empty()
         })
         .ok_or_else(changed)?;
+    out.authority.check(h, &db(h)?)?;
     let (plugin, _) = active(h, pin, revision)?;
     Ok((plugin.tool, out.text.clone()))
 }
@@ -134,10 +142,12 @@ pub(crate) async fn reference(
     id: String,
     pin: String,
     revision: String,
+    scope: Option<StudioToolScope>,
 ) -> Result<String> {
+    let initial = scope.clone();
     let (i, p, r) = (id.clone(), pin.clone(), revision.clone());
     let (tool, grant) = local(&handle, move |h| {
-        let (tool, _) = source(h, &i, &p, &r)?;
+        let (tool, _) = source(h, &i, &p, &r, initial.as_ref())?;
         let access = h.extensions.binding(&tool)?;
         Ok((tool, access))
     })
@@ -148,7 +158,7 @@ pub(crate) async fn reference(
         return Err(changed());
     }
     local(&handle, move |h| {
-        let (current, text) = source(h, &id, &pin, &revision)?;
+        let (current, text) = source(h, &id, &pin, &revision, scope.as_ref())?;
         if current != tool
             || h.extensions.binding(&tool)?.as_ref().map(|s| &s.id) != grant.as_ref().map(|s| &s.id)
         {

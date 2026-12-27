@@ -12,12 +12,14 @@ pub(crate) mod sales;
 pub(crate) mod service;
 pub(crate) mod snapshots;
 pub(crate) mod source;
+pub(crate) mod tools;
 use super::{BridgeError, Host, chat, failure, personal_jobs, runs, selected_workspace_grant};
 use crate::api::{host::HostWorkspaceRef, studio::*};
 use orange_agent_runtime::workspace::{WorkspaceGrant, WorkspaceRequest, WorkspaceResult};
 use orange_protocol::tools::{ReadFileArgs, SearchFilesArgs};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use std::path::Path;
+use tools::verify_scope;
 use uuid::Uuid;
 
 type Result<T> = std::result::Result<T, BridgeError>;

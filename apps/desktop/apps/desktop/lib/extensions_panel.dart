@@ -16,6 +16,9 @@ import 'personal_order_panel.dart';
 import 'owned_pool.dart';
 import 'personal_media_panel.dart' show mediaPreview;
 import 'src/rust/api/extensions.dart';
+import 'src/rust/api/studio.dart'
+    show studioToolHistory, StudioToolEvent, StudioToolScope;
+import 'studio_tools.dart' show StudioToolLog;
 import 'src/rust/api/personal_media.dart'
     show AttachmentPreview, inspectLocalMedia;
 import 'studio_routing.dart' show ModelNeed;
@@ -23,6 +26,8 @@ import 'src/rust/api/host.dart'
     show BridgeError, LocalSkillChoice, listLocalSkills, setLocalSkillEnabled;
 
 String toolProblem(Object e) => switch (e) {
+  BridgeError(code: 'STUDIO_CHANGED' || 'STUDIO_LOCKED') =>
+    '项目或会话授权已变化，请重新打开。已发出的请求请先核对原服务。',
   BridgeError(code: 'MCP_TRANSFER_CHANGED') => '工具结果或授权已失效，请重新核对来源。',
   BridgeError(code: 'TEXT_LOCAL_ONLY') => ModelNeed.privateNotice,
   BridgeError(code: 'MCP_SELECTION_INVALID') =>
@@ -71,6 +76,7 @@ class ExtensionsPanel extends StatefulWidget {
   final bool Function()? orderInUse;
   final ChatGateway gateway;
   final ({
+    StudioToolScope scope,
     bool Function() current,
     Future<bool> Function() verify,
     Future<void> Function(ChatReference) cite,
@@ -124,7 +130,23 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
     watchScope();
   }
 
+  List<StudioToolEvent>? receipts;
   bool expired = false;
+
+  Future<void> showReceipts() async {
+    final project = widget.project;
+    if (project == null) return;
+    await perform((n) async {
+      final rows = await studioToolHistory(
+        handle: handle,
+        scope: project.scope,
+      );
+      if (live(n) && await project.verify() && live(n)) {
+        setState(() => receipts = rows);
+      }
+    });
+  }
+
   void expireScope() {
     if (!mounted || expired) return;
     projectWatch?.cancel();
@@ -198,6 +220,7 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
     plain = false;
     field = null;
     history = [];
+    receipts = null;
     skills = [];
     bytes = Uint8List(0);
     attachment = null;
@@ -480,7 +503,11 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
   Future<void> open(ExtensionPlugin p) async {
     setState(clear);
     await perform((n) async {
-      final rows = await extensionHistory(handle: handle, pin: p.tool.pin);
+      final rows = await extensionHistory(
+        handle: handle,
+        pin: p.tool.pin,
+        scope: widget.project?.scope,
+      );
       if (live(n)) {
         setState(() {
           selected = p;
@@ -556,6 +583,11 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
         )) {
           throw const FormatException('工具授权已变化，未保存。');
         }
+        if (widget.project case final project?) {
+          if (!await project.verify() || !live(n) || answer?.id != result.id) {
+            throw const FormatException('会话已变化，未保存。');
+          }
+        }
         consumed = true;
         final ok = await channel.invokeMethod<bool>('savePersonalAttachment', {
           'token': token,
@@ -606,6 +638,7 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
     await perform((n) async {
       final r = await reviewExtensionCall(
         handle: handle,
+        scope: widget.project?.scope,
         pin: p.tool.pin,
         revision: p.revision,
         arguments: arguments.text,
@@ -638,6 +671,7 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
       try {
         final result = await confirmExtensionCall(
           handle: handle,
+          scope: widget.project?.scope,
           id: r.id,
           digest: r.digest,
         );
@@ -671,6 +705,7 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
         if (live(n)) {
           final rows = await extensionHistory(
             handle: handle,
+            scope: widget.project?.scope,
             pin: r.plugin.tool.pin,
           );
           if (live(n)) setState(() => history = rows);
@@ -758,6 +793,7 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
       modelCall(
         (id, model) => draftExtensionInput(
           handle: handle,
+          scope: widget.project?.scope,
           pin: p.tool.pin,
           revision: p.revision,
           field: name,
@@ -810,6 +846,7 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
       modelCall(
         (id, model) => summarizeExtensionOutput(
           handle: handle,
+          scope: widget.project?.scope,
           id: r.id,
           skillDigest: s.digest,
           skillRevision: s.revision,
@@ -892,6 +929,25 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
     if (expired || widget.project?.current() == false) {
       return const Text('项目或会话已变化，请关闭并重新打开。');
     }
+    if (receipts case final rows?) {
+      return Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextButton.icon(
+              onPressed: () => setState(() => receipts = null),
+              icon: const Icon(Icons.arrow_back),
+              label: const Text('返回工具列表'),
+            ),
+            StudioToolLog(
+              events: rows,
+              inSession: widget.project!.scope.sessionId != null,
+            ),
+          ],
+        ),
+      );
+    }
     final p = selected, t = installing;
     return Card(
       child: Padding(
@@ -905,6 +961,13 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Text('工具与扩展', style: Theme.of(context).textTheme.titleLarge),
+                if (widget.project != null && p == null && t == null && !busy)
+                  TextButton.icon(
+                    key: const ValueKey('studio-tool-log'),
+                    onPressed: showReceipts,
+                    icon: const Icon(Icons.receipt_long_outlined),
+                    label: const Text('工具记录'),
+                  ),
                 if (p != null || t != null || busy)
                   TextButton.icon(
                     onPressed: () =>
@@ -1264,6 +1327,9 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
       if (answer case final r?) {
         yield* showAnswer(r);
       } else if (review case final r?) {
+        if (widget.project != null) {
+          yield const Text('本次批准仅限当前项目和会话。不会附带聊天内容，返回的文字只能在本机引用。');
+        }
         yield const Text('将发送以下参数和选定附件，仅本次有效。请核对目的端口，勿发送密码、令牌或未获授权的内容。');
         yield SelectableText(r.arguments, key: const ValueKey('mcp-reviewed'));
         if (r.media case final f?) yield mediaPreview(context, f, bytes);
@@ -1422,6 +1488,7 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
       if (!live(n) || answer?.id != r.id || !await link.verify()) return false;
       final raw = await readExtensionSource(
         handle: handle,
+        scope: widget.project?.scope,
         id: r.id,
         pin: r.pin,
         revision: r.revision,

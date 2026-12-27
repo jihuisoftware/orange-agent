@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 
 import '../src/rust/api/host.dart' show BridgeError;
 import '../src/rust/api/studio.dart';
+import '../studio_tools.dart' show toolScope;
 import 'sales_table.dart';
 
 enum SalesPhase {
@@ -44,12 +45,7 @@ class SalesWorkflow extends ChangeNotifier {
   SalesPreview? preview;
   Map<String, String>? receipt;
   List<SalesDelivery> history = const [];
-  StudioToolScope get scope => StudioToolScope(
-    projectId: project.id,
-    projectRevision: project.revision,
-    sessionId: head?.id,
-    sessionRevision: head?.revision,
-  );
+  StudioToolScope get scope => toolScope(project, head);
   bool get alreadyRecorded =>
       history.any((e) => e.output.report == preview?.digest);
 

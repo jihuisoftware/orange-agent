@@ -11,7 +11,23 @@ import 'owned_node.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+
+Future<void> validateStudioToolScope({
+  required String handle,
+  required StudioToolScope scope,
+}) => RustLib.instance.api.crateApiStudioValidateStudioToolScope(
+  handle: handle,
+  scope: scope,
+);
+
+Future<List<StudioToolEvent>> studioToolHistory({
+  required String handle,
+  required StudioToolScope scope,
+}) => RustLib.instance.api.crateApiStudioStudioToolHistory(
+  handle: handle,
+  scope: scope,
+);
 
 Future<StudioSalesAnalysis> analyzeStudioSales({
   required String handle,
@@ -1472,6 +1488,46 @@ class StudioSymbolIndex {
           reused == other.reused &&
           snapshot == other.snapshot &&
           importsTruncated == other.importsTruncated;
+}
+
+/// Local receipts only. Never includes tool arguments, content or filesystem paths.
+class StudioToolEvent {
+  final String id;
+  final String kind;
+  final String name;
+  final String? pin;
+  final String state;
+  final String issuedUnix;
+
+  const StudioToolEvent({
+    required this.id,
+    required this.kind,
+    required this.name,
+    this.pin,
+    required this.state,
+    required this.issuedUnix,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      kind.hashCode ^
+      name.hashCode ^
+      pin.hashCode ^
+      state.hashCode ^
+      issuedUnix.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StudioToolEvent &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          kind == other.kind &&
+          name == other.name &&
+          pin == other.pin &&
+          state == other.state &&
+          issuedUnix == other.issuedUnix;
 }
 
 /// Snapshot of the foreground scope. This never carries a grant or a file URL.

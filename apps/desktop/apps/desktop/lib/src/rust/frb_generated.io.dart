@@ -844,6 +844,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<StudioServiceLink> dco_decode_list_studio_service_link(dynamic raw);
 
   @protected
+  List<StudioToolEvent> dco_decode_list_studio_tool_event(dynamic raw);
+
+  @protected
   List<StudioTurn> dco_decode_list_studio_turn(dynamic raw);
 
   @protected
@@ -1178,6 +1181,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StudioServiceSource? dco_decode_opt_box_autoadd_studio_service_source(
     dynamic raw,
   );
+
+  @protected
+  StudioToolScope? dco_decode_opt_box_autoadd_studio_tool_scope(dynamic raw);
 
   @protected
   StudioUsage? dco_decode_opt_box_autoadd_studio_usage(dynamic raw);
@@ -1529,6 +1535,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StudioSymbolIndex dco_decode_studio_symbol_index(dynamic raw);
+
+  @protected
+  StudioToolEvent dco_decode_studio_tool_event(dynamic raw);
 
   @protected
   StudioToolScope dco_decode_studio_tool_scope(dynamic raw);
@@ -2728,6 +2737,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<StudioToolEvent> sse_decode_list_studio_tool_event(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<StudioTurn> sse_decode_list_studio_turn(SseDeserializer deserializer);
 
   @protected
@@ -3150,6 +3164,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StudioServiceSource? sse_decode_opt_box_autoadd_studio_service_source(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  StudioToolScope? sse_decode_opt_box_autoadd_studio_tool_scope(
     SseDeserializer deserializer,
   );
 
@@ -3587,6 +3606,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StudioSymbolIndex sse_decode_studio_symbol_index(
     SseDeserializer deserializer,
   );
+
+  @protected
+  StudioToolEvent sse_decode_studio_tool_event(SseDeserializer deserializer);
 
   @protected
   StudioToolScope sse_decode_studio_tool_scope(SseDeserializer deserializer);
@@ -5150,6 +5172,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_studio_tool_event(
+    List<StudioToolEvent> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_studio_turn(
     List<StudioTurn> self,
     SseSerializer serializer,
@@ -5692,6 +5720,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_studio_service_source(
     StudioServiceSource? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_studio_tool_scope(
+    StudioToolScope? self,
     SseSerializer serializer,
   );
 
@@ -6247,6 +6281,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_studio_symbol_index(
     StudioSymbolIndex self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_studio_tool_event(
+    StudioToolEvent self,
     SseSerializer serializer,
   );
 

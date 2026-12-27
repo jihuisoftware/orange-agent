@@ -545,36 +545,6 @@ fn calculate(tables: Vec<Table>) -> Outcome<Report> {
     Ok(report)
 }
 
-fn verify_scope(
-    h: &Host,
-    c: &Connection,
-    scope: &StudioToolScope,
-) -> Result<Option<WorkspaceGrant>> {
-    let StudioToolScope {
-        project_id: project,
-        project_revision: revision,
-        session_id: sid,
-        session_revision: session_rev,
-    } = scope;
-    let guard = access(h, c, project)?;
-    if !c
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM studio_projects_v1 WHERE id=? AND revision=?)",
-            params![project, revision],
-            |r| r.get::<_, bool>(0),
-        )
-        .map_err(storage)?
-    {
-        return Err(changed());
-    }
-    match (sid,session_rev){
-            (None,None)=>{},
-            (Some(s),Some(r)) if c.query_row("SELECT EXISTS(SELECT 1 FROM studio_sessions_v1 WHERE id=? AND project=? AND revision=? AND archived=0 AND pending IS NULL)",
-                params![s,project,r],|r|r.get::<_,bool>(0)).map_err(storage)?=>{},
-            _=>return Err(changed()),
-        }
-    Ok(guard)
-}
 pub(crate) async fn analyze(
     handle: String,
     scope: StudioToolScope,

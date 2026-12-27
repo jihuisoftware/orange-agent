@@ -1,4 +1,5 @@
 //! Loopback tool plugins. No arbitrary URL, command, account credential, workspace or account handle.
+use super::studio::StudioToolScope;
 use super::{host::BridgeError, personal_media::AttachmentPreview};
 use crate::host::extensions as ext;
 
@@ -98,8 +99,9 @@ pub async fn read_extension_source(
     id: String,
     pin: String,
     revision: String,
+    scope: Option<StudioToolScope>,
 ) -> Result<String, BridgeError> {
-    ext::replacement::reference(handle, id, pin, revision).await
+    ext::replacement::reference(handle, id, pin, revision, scope).await
 }
 pub async fn list_extensions(handle: String) -> Result<Vec<ExtensionPlugin>, BridgeError> {
     ext::list(handle).await
@@ -118,15 +120,17 @@ pub async fn review_extension_call(
     revision: String,
     arguments: String,
     bytes: Vec<u8>,
+    scope: Option<StudioToolScope>,
 ) -> Result<ExtensionReview, BridgeError> {
-    ext::review(handle, pin, revision, arguments, bytes).await
+    ext::review(handle, pin, revision, arguments, bytes, scope).await
 }
 pub async fn confirm_extension_call(
     handle: String,
     id: String,
     digest: String,
+    scope: Option<StudioToolScope>,
 ) -> Result<ExtensionAnswer, BridgeError> {
-    ext::confirm(handle, id, digest).await
+    ext::confirm(handle, id, digest, scope).await
 }
 pub async fn discard_extension_call(handle: String, id: String) -> Result<(), BridgeError> {
     ext::discard(handle, id).await
@@ -134,8 +138,9 @@ pub async fn discard_extension_call(handle: String, id: String) -> Result<(), Br
 pub async fn extension_history(
     handle: String,
     pin: String,
+    scope: Option<StudioToolScope>,
 ) -> Result<Vec<ExtensionEvent>, BridgeError> {
-    ext::history(handle, pin).await
+    ext::history(handle, pin, scope).await
 }
 pub async fn draft_extension_input(
     handle: String,
@@ -145,8 +150,12 @@ pub async fn draft_extension_input(
     task: String,
     request_id: String,
     model_id: String,
+    scope: Option<StudioToolScope>,
 ) -> Result<String, BridgeError> {
-    ext::draft(handle, pin, revision, field, task, request_id, model_id).await
+    ext::draft(
+        handle, pin, revision, field, task, request_id, model_id, scope,
+    )
+    .await
 }
 pub async fn summarize_extension_output(
     handle: String,
@@ -155,6 +164,7 @@ pub async fn summarize_extension_output(
     skill_revision: String,
     request_id: String,
     model_id: String,
+    scope: Option<StudioToolScope>,
 ) -> Result<String, BridgeError> {
     ext::summarize(
         handle,
@@ -163,6 +173,7 @@ pub async fn summarize_extension_output(
         skill_revision,
         request_id,
         model_id,
+        scope,
     )
     .await
 }

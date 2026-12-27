@@ -13,6 +13,7 @@ import 'src/rust/api/memory.dart' show MemorySelection;
 import 'src/rust/api/goals.dart'
     show GoalOrigin, GoalSummary, listStudioTextGoals;
 import 'extensions_panel.dart';
+import 'studio_tools.dart' show toolScope;
 import 'studio_sources.dart';
 import 'owned_model.dart';
 import 'owned_path.dart';
@@ -669,6 +670,7 @@ class StudioPanelState extends State<StudioPanel> {
         .where((w) => w.workspaceId == project.workspaceId)
         .firstOrNull;
     final head = c.room?.head;
+    final scope = toolScope(project, head);
     bool current() =>
         mounted &&
         !c.hidden &&
@@ -682,14 +684,22 @@ class StudioPanelState extends State<StudioPanel> {
     Future<bool> verify() async {
       if (!current()) return false;
       try {
-        final projects = await studioProjects(handle: handle);
-        return current() && projects.contains(project);
+        await validateStudioToolScope(handle: handle, scope: scope);
+        return current();
       } catch (_) {
         return false;
       }
     }
 
-    if (!await verify() || !mounted || !current()) return;
+    if (!await verify()) {
+      if (mounted && current()) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(content: Text('无法核对项目或会话，请先刷新并处理未确认的请求。')),
+        );
+      }
+      return;
+    }
+    if (!mounted || !current()) return;
     final gateway = widget.gateway;
     await showDialog<void>(
       context: context,
@@ -705,7 +715,13 @@ class StudioPanelState extends State<StudioPanel> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
-                subtitle: const Text('不自动填入会话或文件。工具参数须单独批准，引用仅在本机使用。'),
+                subtitle: Text(
+                  head == null
+                      ? '仅当前项目 · 每次调用须单独批准'
+                      : '当前会话 · ${head.title} · 每次调用须单独批准',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
                 trailing: IconButton(
                   key: const ValueKey('studio-tools-close'),
                   onPressed: () => Navigator.pop(ctx),
@@ -718,6 +734,7 @@ class StudioPanelState extends State<StudioPanel> {
                   child: ExtensionsPanel(
                     gateway: gateway,
                     project: (
+                      scope: scope,
                       current: current,
                       verify: verify,
                       cite: (ref) async {
@@ -3181,6 +3198,9 @@ class StudioPanelState extends State<StudioPanel> {
         return;
       }
       switch (choice) {
+        case TaskDestinationChoice.tools:
+          setState(() => _dispatching = false);
+          await projectTools();
         case TaskDestinationChoice.sales:
           setState(() => _dispatching = false);
           await extra('sales');

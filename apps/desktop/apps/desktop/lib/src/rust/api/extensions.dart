@@ -9,6 +9,7 @@ import 'host.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'personal_media.dart';
+import 'studio.dart';
 
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`
 
@@ -70,11 +71,13 @@ Future<String> readExtensionSource({
   required String id,
   required String pin,
   required String revision,
+  StudioToolScope? scope,
 }) => RustLib.instance.api.crateApiExtensionsReadExtensionSource(
   handle: handle,
   id: id,
   pin: pin,
   revision: revision,
+  scope: scope,
 );
 
 Future<List<ExtensionPlugin>> listExtensions({required String handle}) =>
@@ -98,22 +101,26 @@ Future<ExtensionReview> reviewExtensionCall({
   required String revision,
   required String arguments,
   required List<int> bytes,
+  StudioToolScope? scope,
 }) => RustLib.instance.api.crateApiExtensionsReviewExtensionCall(
   handle: handle,
   pin: pin,
   revision: revision,
   arguments: arguments,
   bytes: bytes,
+  scope: scope,
 );
 
 Future<ExtensionAnswer> confirmExtensionCall({
   required String handle,
   required String id,
   required String digest,
+  StudioToolScope? scope,
 }) => RustLib.instance.api.crateApiExtensionsConfirmExtensionCall(
   handle: handle,
   id: id,
   digest: digest,
+  scope: scope,
 );
 
 Future<void> discardExtensionCall({
@@ -127,9 +134,11 @@ Future<void> discardExtensionCall({
 Future<List<ExtensionEvent>> extensionHistory({
   required String handle,
   required String pin,
+  StudioToolScope? scope,
 }) => RustLib.instance.api.crateApiExtensionsExtensionHistory(
   handle: handle,
   pin: pin,
+  scope: scope,
 );
 
 Future<String> draftExtensionInput({
@@ -140,6 +149,7 @@ Future<String> draftExtensionInput({
   required String task,
   required String requestId,
   required String modelId,
+  StudioToolScope? scope,
 }) => RustLib.instance.api.crateApiExtensionsDraftExtensionInput(
   handle: handle,
   pin: pin,
@@ -148,6 +158,7 @@ Future<String> draftExtensionInput({
   task: task,
   requestId: requestId,
   modelId: modelId,
+  scope: scope,
 );
 
 Future<String> summarizeExtensionOutput({
@@ -157,6 +168,7 @@ Future<String> summarizeExtensionOutput({
   required String skillRevision,
   required String requestId,
   required String modelId,
+  StudioToolScope? scope,
 }) => RustLib.instance.api.crateApiExtensionsSummarizeExtensionOutput(
   handle: handle,
   id: id,
@@ -164,6 +176,7 @@ Future<String> summarizeExtensionOutput({
   skillRevision: skillRevision,
   requestId: requestId,
   modelId: modelId,
+  scope: scope,
 );
 
 /// Ticket scopes concurrent pairing and cancellation. No session bearer leaves Rust.

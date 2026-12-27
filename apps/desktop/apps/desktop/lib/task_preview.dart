@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 enum TaskIntent {
   writing('写作与整理', Icons.edit_note_outlined),
   engineering('工程开发', Icons.code_outlined),
+  tools('工具与扩展', Icons.handyman_outlined),
   sales('销售分析', Icons.insights_outlined),
   research('文档与网页', Icons.travel_explore),
   recurring('定期任务', Icons.event_repeat),
@@ -28,6 +29,10 @@ enum TaskIntent {
     r'https?://|网页|文档|表格|网站|联网|检索|搜集|搜索|调研|查阅|\b(pdf|docx?|xlsx?|pptx?|csv|excel|word|research|search)\b',
     caseSensitive: false,
   );
+  static final _tools = RegExp(
+    r'\bmcp\b|(?:打开|使用|调用|查看)(?:本机|项目|我的)?(?:工具|插件|扩展)|工具记录|文字统计|统计字数|字数统计|Markdown\s*待办|CSV\s*列检查',
+    caseSensitive: false,
+  );
   static final _sales = RegExp(
     r'销售|营业额|营收|销量|退货统计|收入报表|\b(sales|revenue|turnover)\b',
     caseSensitive: false,
@@ -40,6 +45,7 @@ enum TaskIntent {
   static TaskIntent infer(String text) {
     if (_repeat.hasMatch(text)) return recurring;
     if (_code.hasMatch(text)) return engineering;
+    if (_tools.hasMatch(text)) return tools;
     if (_sales.hasMatch(text)) return sales;
     if (_read.hasMatch(text)) return research;
     if (_write.hasMatch(text)) return writing;
@@ -63,6 +69,11 @@ enum TaskIntent {
       '根据需求列出待核实的问题和需要查看的源码，不假定已读文件。',
       '提出修改方案、风险与验证步骤，区分推测和已知事实。',
       '整理可执行的修复与回退清单，不声称已修改或测试。',
+    ],
+    tools => const [
+      '列出所需工具、预期结果和可能产生的外部影响。',
+      '准备待核对的参数清单，不假定工具已获授权。',
+      '说明如何验收结果，不声称已经调用工具。',
     ],
     research => const [
       '拆分问题，列出需要查阅的资料和应提取的字段。',
@@ -90,6 +101,7 @@ enum TaskDestinationChoice {
   reader,
   service,
   sales,
+  tools,
 }
 
 class TaskPreview extends StatelessWidget {
@@ -115,6 +127,7 @@ class TaskPreview extends StatelessWidget {
     final project = intent == TaskIntent.engineering && canUseProject;
     final reader = intent == TaskIntent.research;
     final sales = intent == TaskIntent.sales && canAnalyzeSales;
+    final tools = intent == TaskIntent.tools;
     void choose(TaskDestinationChoice value) =>
         Navigator.of(context).pop(value);
     return AlertDialog(
@@ -135,11 +148,21 @@ class TaskPreview extends StatelessWidget {
             Text(text),
             const Divider(height: 28),
             Text(
-              sales ? '本机分析步骤' : '建议的文本步骤',
+              tools
+                  ? '单次调用步骤'
+                  : sales
+                  ? '本机分析步骤'
+                  : '建议的文本步骤',
               style: Theme.of(context).textTheme.titleSmall,
             ),
             for (final (i, line)
-                in (sales
+                in (tools
+                        ? const [
+                            '选择工具，核对服务来源和权限。',
+                            '手动填写参数，预览后单独批准本次调用。',
+                            '查看返回结果或只读核对调用记录。',
+                          ]
+                        : sales
                         ? const [
                             '选择销售文件或目录，核对识别出的字段。',
                             '计算净销售额、月度趋势和分组排名，并核对总额。',
@@ -153,7 +176,9 @@ class TaskPreview extends StatelessWidget {
               ),
             const SizedBox(height: 14),
             Text(
-              sales
+              tools
+                  ? '打开工具时不带入草稿、会话或文件，也不会自动连接工具服务。'
+                  : sales
                   ? '销售文件只在本机处理，不传给模型。选择文件不会授权保存。'
                   : '仅带入当前输入，原草稿保留。不会附带对话、文件或权限，也不会调用模型。',
             ),
@@ -199,9 +224,9 @@ class TaskPreview extends StatelessWidget {
           FilledButton.tonal(
             key: const ValueKey('task-to-goal'),
             onPressed: () => choose(TaskDestinationChoice.text),
-            child: Text(sales ? '只起草文本' : '带入文本目标'),
+            child: Text(sales || tools ? '只起草文本' : '带入文本目标'),
           ),
-        if (canUseService && !sales)
+        if (canUseService && !sales && !tools)
           OutlinedButton(
             key: const ValueKey('task-to-service'),
             onPressed: () => choose(TaskDestinationChoice.service),
@@ -217,6 +242,13 @@ class TaskPreview extends StatelessWidget {
           FilledButton(
             onPressed: () => choose(TaskDestinationChoice.reader),
             child: Text(size <= 600 ? '带着问题查阅资料' : '打开文档与网页'),
+          ),
+        if (tools)
+          FilledButton.icon(
+            key: const ValueKey('task-to-tools'),
+            onPressed: () => choose(TaskDestinationChoice.tools),
+            icon: const Icon(Icons.handyman_outlined),
+            label: const Text('选择工具或查看记录'),
           ),
         if (sales)
           FilledButton.icon(

@@ -17,6 +17,7 @@ import 'package:orange_desktop/src/rust/api/host.dart' as host;
 import 'package:orange_desktop/src/rust/api/studio.dart';
 import 'package:orange_desktop/src/rust/frb_generated.dart';
 import 'package:orange_desktop/studio_panel.dart';
+import 'package:orange_desktop/studio_tools.dart';
 import 'package:orange_desktop/text_goal_session.dart';
 
 void main() {
@@ -187,15 +188,26 @@ void main() {
         await tap('task-to-sales');
         Future<SalesDelivery> record() async {
           final c = studio.currentState!.c;
-          return (await studioSalesDeliveries(
+          final scope = toolScope(c.project!, c.room!.head);
+          final entry = (await studioSalesDeliveries(
             handle: h,
-            scope: StudioToolScope(
-              projectId: c.projectId,
-              projectRevision: c.project!.revision,
-              sessionId: c.room!.head.id,
-              sessionRevision: c.room!.head.revision,
-            ),
+            scope: scope,
           )).single;
+          final event = (await studioToolHistory(
+            handle: h,
+            scope: scope,
+          )).single;
+          expect(event.id, entry.output.report);
+          expect(event.kind, 'sales');
+          expect(event.state, entry.confirmed ? 'completed' : 'unknown');
+          expect(
+            await studioToolHistory(
+              handle: h,
+              scope: toolScope(c.project!, null),
+            ),
+            isEmpty,
+          );
+          return entry;
         }
 
         if (reopen) {

@@ -12,12 +12,35 @@ pub struct StudioSalesAnalysis {
 }
 
 /// Snapshot of the foreground scope. This never carries a grant or a file URL.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct StudioToolScope {
     pub project_id: String,
     pub project_revision: String,
     pub session_id: Option<String>,
     pub session_revision: Option<String>,
+}
+
+/// Local receipts only. Never includes tool arguments, content or filesystem paths.
+pub struct StudioToolEvent {
+    pub id: String,
+    pub kind: String,
+    pub name: String,
+    pub pin: Option<String>,
+    pub state: String,
+    pub issued_unix: String,
+}
+
+pub async fn validate_studio_tool_scope(
+    handle: String,
+    scope: StudioToolScope,
+) -> Result<(), BridgeError> {
+    studio::tools::validate(handle, scope).await
+}
+pub async fn studio_tool_history(
+    handle: String,
+    scope: StudioToolScope,
+) -> Result<Vec<StudioToolEvent>, BridgeError> {
+    crate::host::extensions::tool_history(handle, scope).await
 }
 
 #[derive(Clone, Debug)]
