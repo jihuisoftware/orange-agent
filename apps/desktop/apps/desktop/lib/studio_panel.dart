@@ -1171,6 +1171,14 @@ class StudioPanelState extends State<StudioPanel> {
       context: context,
       builder: (_) => StudioModelPicker(
         need: modelNeed(draft.text),
+        purpose: switch (TaskIntent.infer(draft.text)) {
+          TaskIntent.research => RoutePurpose.reading,
+          TaskIntent.engineering => RoutePurpose.project,
+          TaskIntent.collaboration => RoutePurpose.collaboration,
+          TaskIntent.sales => RoutePurpose.sales,
+          TaskIntent.tools => RoutePurpose.tools,
+          _ => RoutePurpose.chat,
+        },
         selected: before,
         projectName: activeProject?.locked == false
             ? activeProject?.title

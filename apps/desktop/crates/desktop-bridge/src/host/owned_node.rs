@@ -463,15 +463,13 @@ pub(super) async fn preflight(handle: &str, peer: &str, sha: &str) -> Result<()>
                 e
             }
         })?;
-    if !available.iter().any(|p| p.model_sha256 == sha) {
-        return Err(failure("STUDIO_MODEL_MISSING"));
-    }
+    let chosen = available
+        .iter()
+        .find(|p| p.model_sha256 == sha && p.peer == peer)
+        .ok_or_else(|| failure("STUDIO_MODEL_MISSING"))?;
     for attempt in 0..2 {
         let state = pool::readiness(handle.into(), peer.into()).await?;
-        match state.state.as_str() {
-            "idle" if sha == QWEN35_9B && state.free_mib.is_none_or(|free| free < 10500) => {
-                return Err(failure("STUDIO_GPU_MEMORY"));
-            }
+        match directory::eligibility(chosen, &state.state, state.free_mib) {
             "idle" | "unsupported" | "owner_wait" => return Ok(()),
             "probe_unavailable" if attempt == 0 => {
                 tokio::time::sleep(Duration::from_millis(200)).await

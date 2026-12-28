@@ -34,17 +34,63 @@ void main() {
     final handle = (await host.initializeHost(
       applicationDataDirectory: '$root/client',
     )).handle;
-    var stage = 'pair';
+    final phase = Platform.environment['OA_ROUTE_PHASE'] ?? 'single';
+    expect(phase, isIn(['single', 'pair', 'offline', 'recover']));
+    final saved = File('$root/route-session');
+    const sample = 'Reply only with the verification label MANGO342.';
+    var stage = phase;
     try {
-      final pair = await node.reviewOwnedModelPair(
-        handle: handle,
-        offerJson: raw,
-      );
-      await node.confirmOwnedAction(
-        handle: handle,
-        reviewId: pair.reviewId,
-        digest: pair.digest,
-      );
+      final String expectedPeer;
+      if (phase == 'pair' || phase == 'single') {
+        final pair = await node.reviewOwnedModelPair(
+          handle: handle,
+          offerJson: raw,
+        );
+        await node.confirmOwnedAction(
+          handle: handle,
+          reviewId: pair.reviewId,
+          digest: pair.digest,
+        );
+        expectedPeer = pair.peer;
+      } else {
+        final prior = await studio.openStudioSession(
+          handle: handle,
+          id: saved.readAsStringSync(),
+        );
+        final pinned = prior.preferences!.device!;
+        expect(prior.draft, sample);
+        expect(pinned.modelSha256, LocalWeights.nine);
+        expect(pinned.endpoint, offer['endpoint']);
+        expectedPeer = pinned.peer;
+        if (phase == 'offline') {
+          final disconnected = await studio.studioModelDirectoryV2(
+            handle: handle,
+            includeOwned: true,
+          );
+          expect(disconnected.single.device, pinned);
+          expect(disconnected.single.availability, 'unreachable');
+          expect(
+            const ModelNeed().suggest(
+              disconnected,
+              RoutePreference.task,
+              pinned,
+            ),
+            isNull,
+          );
+          expect(await studio.studioJobs(handle: handle), isEmpty);
+          final after = await studio.openStudioSession(
+            handle: handle,
+            id: prior.head.id,
+          );
+          expect(after.preferences!.device, pinned);
+          expect(after.draft, sample);
+          expect(after.turns, isEmpty);
+          debugPrint(
+            'ROUTE_OFFLINE pinned=true draft=true queued=0 fallback=0',
+          );
+          return;
+        }
+      }
       stage = 'catalog';
       final list = await studio.studioModelDirectoryV2(
         handle: handle,
@@ -58,7 +104,37 @@ void main() {
       expect(pick?.availability, 'idle');
       expect(pick?.freeMib, greaterThanOrEqualTo(10500));
       final device = pick!.device!;
-      expect(device.peer, pair.peer);
+      expect(device.peer, expectedPeer);
+      if (phase == 'pair') {
+        final initial = await studio.checkpointStudioEditor(
+          handle: handle,
+          projectId: 'personal',
+          draft: sample,
+          preferences: studio.StudioPreferences(
+            device: device,
+            localProfile: 'current',
+            protocol: 'chat_completions',
+            outputLimit: 128,
+            recentDevice: false,
+          ),
+        );
+        expect(initial.preferences!.device, device);
+        saved.writeAsStringSync(initial.head.id, flush: true);
+        debugPrint('ROUTE_SAVED pinned=9B sent=0');
+        return;
+      }
+      if (phase == 'recover') {
+        final prior = await studio.openStudioSession(
+          handle: handle,
+          id: saved.readAsStringSync(),
+        );
+        expect(prior.preferences!.device, device);
+        expect(prior.turns, isEmpty);
+        expect(
+          await node.listOwnedTasks(handle: handle, peer: device.peer),
+          isEmpty,
+        );
+      }
       expect(
         const ModelNeed(localOnly: true)
             .suggest(list, RoutePreference.quality, device),
@@ -181,7 +257,7 @@ void main() {
         userId: 'testbuyer',
         ownerId: 'personal',
         budgetId: 'budget',
-        modelVersion: 'qwen-9b',
+        modelVersion: 'qwen35-9b-q4km-text-v1',
         modelSha256: device.modelSha256,
         region: 'us',
         prompt: blocked,
@@ -223,11 +299,16 @@ void main() {
         'NATIVE_POLICY denials=$refusals queue=0 tasks=0 local_draft=preserved',
       );
       stage = 'question';
-      final room = await studio.createStudioSession(
-        handle: handle,
-        projectId: 'personal',
-      );
-      const prompt = 'Reply only with the verification label MANGO342.';
+      final room = phase == 'recover'
+          ? await studio.openStudioSession(
+              handle: handle,
+              id: saved.readAsStringSync(),
+            )
+          : await studio.createStudioSession(
+              handle: handle,
+              projectId: 'personal',
+            );
+      const prompt = sample;
       final review = await studio.reviewStudioDevice(
         handle: handle,
         id: room.head.id,
@@ -248,6 +329,24 @@ void main() {
         digest: review.digest,
       );
       stage = 'receipt';
+      if (phase == 'recover') {
+        final active = await studio.studioModelDirectoryV2(
+          handle: handle,
+          includeOwned: true,
+        );
+        expect(active.single.device, device);
+        expect(active.single.availability, 'busy');
+        expect(
+          const ModelNeed().suggest(active, RoutePreference.task, device),
+          isNull,
+        );
+        final prior = await studio.openStudioSession(
+          handle: handle,
+          id: saved.readAsStringSync(),
+        );
+        expect(prior.preferences!.device, device);
+        debugPrint('ROUTE_BUSY original=true recommended=0');
+      }
       final end = DateTime.now().add(const Duration(seconds: 110));
       while (session.pendingPeer != null && DateTime.now().isBefore(end)) {
         await Future<void>.delayed(const Duration(milliseconds: 900));
@@ -265,6 +364,24 @@ void main() {
       )).single;
       expect(task.id, review.reviewId);
       expect(task.approval, review.digest);
+      if (phase == 'recover') {
+        final ready = await studio.studioModelDirectoryV2(
+          handle: handle,
+          includeOwned: true,
+        );
+        expect(
+          const ModelNeed()
+              .suggest(
+                ready,
+                RoutePreference.task,
+                device,
+                purpose: RoutePurpose.reading,
+              )
+              ?.device,
+          device,
+        );
+        debugPrint('ROUTE_RESTORED peer=same model=9B tasks=1');
+      }
       await node.forgetOwnedTask(
         handle: handle,
         peer: device.peer,

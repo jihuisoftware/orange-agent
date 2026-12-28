@@ -47,7 +47,7 @@ pub struct Capacity {
 }
 impl Capacity {
     fn consistent(&self) -> bool {
-        use super::wire::{MODEL, QWEN3_14B, QWEN35_9B, supported_model};
+        use super::wire::{gpu_floor_mib, supported_model};
         if self.protocol != POOL_PROTOCOL
             || !supported_model(&self.device.backend, &self.device.model_sha256)
         {
@@ -59,11 +59,8 @@ impl Capacity {
             (Availability::GpuBusy | Availability::MemoryLow | Availability::Idle, Some(m))
                 if gpu =>
             {
-                let minimum = match self.device.model_sha256.as_str() {
-                    MODEL => 1024,
-                    QWEN35_9B => 10500,
-                    QWEN3_14B => 13500,
-                    _ => return false,
+                let Some(minimum) = gpu_floor_mib(&self.device.model_sha256) else {
+                    return false;
                 };
                 m.free_mib <= m.total_mib
                     && (1..=1048576).contains(&m.total_mib)

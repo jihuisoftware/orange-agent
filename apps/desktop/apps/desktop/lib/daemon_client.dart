@@ -623,13 +623,19 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
           clearReview();
           notice = localState == 'ready' ? '本机模型已启动。' : '空闲模型已释放。';
         case 'models':
+          final previous = selected;
           models = [];
           target = null;
           models = DaemonModel.directory(
             v as List,
             includeOwned: cmd['include_owned'] == true,
           );
-          if (models.isEmpty) notice = '后台未连接可用模型。';
+          target = previous?.retainIn(models);
+          if (previous != null && target == null) {
+            notice = '原模型或授权已变化，请重新选择。未切换到其他设备。';
+          } else if (models.isEmpty) {
+            notice = '后台未连接可用模型。';
+          }
         case 'preview':
           if (v['target'] != target ||
               selected == null ||
@@ -874,6 +880,8 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
               : (v) => setState(() => target = v),
         ),
         if (reason != null) Text(reason),
+        if (selected case final m?)
+          if (memoryLabel(m.option) case final memory?) Text(memory),
         if (selected case final m? when reason == null)
           Text(
             '${m.option.device == null ? "本机" : "自有设备"} · 不计费 · 上下文 ${m.option.contextTokens} tokens',

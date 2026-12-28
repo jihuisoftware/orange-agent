@@ -70,7 +70,28 @@ class DaemonModel {
 
   String? restriction(ModelNeed need) =>
       need.restriction(option) ??
-      (option.availability == 'idle' ? null : availabilityLabel(option));
+      switch (option.availability) {
+        'idle' => null,
+        'owner_wait' => '显卡忙碌，独立后台需等空闲后刷新',
+        'unsupported' => '独立后台无法核对该设备状态',
+        _ => availabilityLabel(option),
+      };
+
+  /// A directory refresh may keep the selection, never an old approval.
+  /// A missing or changed target must be picked again.
+  String? retainIn(List<DaemonModel> refreshed) {
+    for (final model in refreshed) {
+      final next = model.option;
+      if (target == model.target &&
+          next.device == option.device &&
+          next.modelSha256 == option.modelSha256 &&
+          next.networkReview == option.networkReview &&
+          next.pathLabel == option.pathLabel) {
+        return target;
+      }
+    }
+    return null;
+  }
 
   static ModelNeed need(String text, int limit) => ModelNeed.fromTurn(
     text,

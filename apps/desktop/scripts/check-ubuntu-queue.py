@@ -99,6 +99,8 @@ def main():
     mode.add_argument('--source-repair',action='store_true',help='Two source files, one approved Codex turn and a fresh client for verification')
     mode.add_argument('--batch',action='store_true',help='Recover a two-file device repair on 9B, without write permission')
     mode.add_argument('--routing',action='store_true',help='Check native text privacy fences and one 9B-only recommendation')
+    parser.add_argument('--route-recovery', action='store_true',
+                        help='With --routing and a fresh --claim, remove only the test tunnel between desktop sessions')
     parser.add_argument('--from-studio',action='store_true',help='Exercise an origin-bound mission with one-use dispatch tracking')
     mode.add_argument('--mission',action='store_true',help='Three approved 9B-only text assignments with read-only recovery')
     mode.add_argument('--plan',action='store_true',help='One 9B-only proposal, no local inference or delegated execution')
@@ -107,6 +109,8 @@ def main():
     parser.add_argument('--orange-bridge',type=Path, help='Check the default Orange engine with the matching project runner')
     parser.add_argument('--orange-runner',type=Path)
     args=parser.parse_args()
+    if args.route_recovery and not args.routing:
+        parser.error('--route-recovery requires --routing')
     if (args.orange_bridge or args.orange_runner) and not (args.source_repair and args.orange_bridge and args.orange_runner):
         parser.error('Packaged Orange checks require both programs and --source-repair')
     packaged=args.orange_bridge is not None
@@ -118,7 +122,7 @@ def main():
     if args.check_delivery and not args.linked_goal:
         parser.error('--check-delivery requires --linked-goal')
     device_only=args.source_repair or args.batch or args.plan or args.mission or args.repair or args.routing or args.linked_goal
-    if (args.linked_goal or args.source_repair or args.from_studio) and (args.claim is None or args.claim.exists() or args.claim.is_symlink()):
+    if (args.linked_goal or args.source_repair or args.from_studio or args.route_recovery) and (args.claim is None or args.claim.exists() or args.claim.is_symlink()):
         parser.error('A fresh --claim path is required. Never resubmit a marked execution.')
     if not device_only and not (args.runtime and args.model_host):
         parser.error('Choose --batch, --routing, --mission, --plan or --repair for an isolated 9B-only run or explicitly supply both local fixture paths')
@@ -136,7 +140,7 @@ def main():
     binary=args.node.read_bytes()
     assert binary.startswith(b'\x7fELF') and hashlib.sha256(binary).hexdigest()==args.node_sha256
     count=2 if args.linked_goal else 3 if args.mission or args.batch else 1
-    if args.linked_goal or args.source_repair or args.from_studio:
+    if args.linked_goal or args.source_repair or args.from_studio or args.route_recovery:
         ssh.append('-oProxyCommand=false')
     program=shlex.join(['python3','-IBu','-c',REMOTE,str(len(binary)),args.node_sha256,lab['NINE'],str(count)])
     def test(root,_args):
@@ -181,6 +185,34 @@ def main():
                 url=urlsplit(offer['endpoint'])
                 assert url.hostname=='127.0.0.1' and url.scheme=='https' and url.port>=1024
                 (root/'pair.json').write_text(json.dumps(offer))
+                if args.route_recovery:
+                    # Only the disposable data tunnel is cycled. The SSH control
+                    # connection and the user's running node remain untouched.
+                    def observe(phase, expected):
+                        result = subprocess.run([
+                            tools['flutter'], '--no-version-check', '--suppress-analytics', 'test',
+                            '--no-pub', '--reporter', 'expanded', '--dart-define=ORANGE_CODEX_PREVIEW=true',
+                            'acceptance/device_routing_test.dart'],
+                            cwd=APP, env=dict(env, OA_ROUTE_PHASE=phase),
+                            timeout=100, capture_output=True, text=True)
+                        if result.returncode or expected not in result.stdout or 'All tests passed!' not in result.stdout:
+                            for line in result.stdout.splitlines():
+                                if any(s in line for s in ('DEVICE_FAILURE', 'Expected:', 'Actual:', 'device_routing_test.dart:', 'Error:')):
+                                    print(line[:180])
+                            raise RuntimeError('Read-only route check failed: '+phase)
+                        print(expected, flush=True)
+                    with lab['tunnel'](ssh,args.host,'-L',url.port,url.port):
+                        observe('pair', 'ROUTE_SAVED pinned=9B sent=0')
+                    observe('offline', 'ROUTE_OFFLINE pinned=true draft=true queued=0 fallback=0')
+                    with args.claim.open('x') as marker:
+                        json.dump(dict(node=args.node_sha256,model=lab['NINE'],tasks=1,
+                            bridge=hashlib.sha256(Path(env['ORANGE_OWNED_BRIDGE']).read_bytes()).hexdigest(),
+                            route_recovery=True),marker)
+                        marker.flush()
+                        os.fsync(marker.fileno())
+                    env['OA_ROUTE_PHASE']='recover'
+                else:
+                    env.pop('OA_ROUTE_PHASE', None)
                 with lab['tunnel'](ssh,args.host,'-L',url.port,url.port):
                     suite=['acceptance/project_desk_test.dart','--name','bounded Flutter scope'] if args.repair else ['acceptance/studio_device_test.dart']
                     if args.linked_goal:
@@ -252,6 +284,11 @@ def main():
                                 assert receipt==b'GPU_QUEUE 9B=true tasks=1 slot=idle grant=released peers=unchanged scratch=removed'
                                 print(receipt.decode(),flush=True)
                             raise RuntimeError('Isolated GPU turn not verified')
+                        if args.route_recovery:
+                            for observed in ('ROUTE_BUSY original=true recommended=0',
+                                             'ROUTE_RESTORED peer=same model=9B tasks=1'):
+                                assert observed in result.stdout
+                                print(observed,flush=True)
                         if args.from_studio:
                             check='STUDIO_DEVICE_MISSION assign=explicit stale=denied archive=paused budget=384 accepted=true delete=hidden'
                             assert check in result.stdout

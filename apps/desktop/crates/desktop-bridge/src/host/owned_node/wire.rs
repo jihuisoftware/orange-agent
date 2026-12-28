@@ -8,6 +8,17 @@ pub const MODEL: &str = "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7
 pub const QWEN3_14B: &str = "a8cc1361f3145dc01f6d77c6c82c9116b9ffe3c97b34716fe20418455876c40e";
 pub const QWEN35_9B: &str = "02d45dc1cf451ba2475ac33b301c2dd8f985abe4c182ce04a1f2f5bf0260278d";
 
+/// The worker can impose a higher floor. Never turn a negative readiness
+/// observation into an idle one by applying this lower bound.
+pub fn gpu_floor_mib(sha: &str) -> Option<u32> {
+    match sha {
+        MODEL => Some(1024),
+        QWEN35_9B => Some(10500),
+        QWEN3_14B => Some(13500),
+        _ => None,
+    }
+}
+
 // Legacy offers and pair requests could only refer to the original 0.5B.
 fn default_model() -> String {
     MODEL.to_owned()

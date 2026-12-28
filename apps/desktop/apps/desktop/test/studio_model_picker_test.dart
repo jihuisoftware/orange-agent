@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:orange_desktop/owned_model.dart';
+import 'package:orange_desktop/daemon_models.dart';
 import 'package:orange_desktop/owned_path.dart';
 import 'package:orange_desktop/studio_routing.dart';
 
@@ -58,6 +59,7 @@ Future<void> open(
   ValueChanged<Object?> capture, {
   bool waitForCatalog = true,
   ModelNeed need = const ModelNeed(),
+  RoutePurpose purpose = RoutePurpose.chat,
   OwnedDevice? preferred,
   OwnedDevice? selected,
 }) async {
@@ -71,6 +73,7 @@ Future<void> open(
                 context: context,
                 builder: (_) => StudioModelPicker(
                   need: need,
+                  purpose: purpose,
                   localName: '通用 0.5B',
                   selected: selected,
                   projectName: 'sample',
@@ -99,6 +102,149 @@ Future<void> open(
 }
 
 void main() {
+  StudioModelOption card(
+    String id,
+    int? free, {
+    int latency = 20,
+    String state = 'idle',
+    String sha = LocalWeights.nine,
+  }) => paired(
+    id,
+    digest: sha,
+    freeMib: free,
+    state: state,
+    latency: latency,
+    backend: 'nvidia-llama.cpp',
+  );
+
+  test(
+    'task support precedes a pin and free GPU memory breaks equal model ties',
+    () {
+      const need = ModelNeed(task: TextTask.reasoning);
+      final large = card('big', 13500, sha: LocalWeights.large);
+      final tight = card('tight', 10500, latency: 2);
+      final roomy = card('roomy', 16003);
+      final options = [large, tight, roomy];
+      expect(need.suggest(options, RoutePreference.quality, null), large);
+      for (final task in [
+        RoutePurpose.reading,
+        RoutePurpose.collaboration,
+        RoutePurpose.project,
+      ]) {
+        expect(
+          need.suggest(
+            options,
+            RoutePreference.task,
+            large.device,
+            purpose: task,
+          ),
+          roomy,
+        );
+        expect(
+          need.suggest(options, RoutePreference.latency, null, purpose: task),
+          tight,
+        );
+        expect(
+          need.suggest(
+            options,
+            RoutePreference.task,
+            tight.device,
+            purpose: task,
+          ),
+          tight,
+        );
+      }
+      expect(
+        need.suggest(
+          options,
+          RoutePreference.task,
+          large.device,
+          purpose: RoutePurpose.tools,
+        ),
+        isNull,
+      );
+      expect(
+        need.restriction(card('bad', 13499, sha: LocalWeights.large)),
+        isNotNull,
+      );
+      expect(need.restriction(card('missing', null)), isNotNull);
+      expect(
+        need.restriction(card('denied', 16003, state: 'denied')),
+        contains('授权'),
+      );
+      expect(memoryLabel(card('low', 10499)), contains('还差 1 MiB'));
+    },
+  );
+
+  test(
+    'daemon refresh keeps the exact target without offering a manual wait',
+    () {
+      DaemonModel read(String state, {String? review}) =>
+          DaemonModel.directory([
+            {
+              'target': 'peer-${"a" * 64}',
+              'available': state == 'idle',
+              'name': 'lab',
+              'directory': {
+                'model_sha256': LocalWeights.nine,
+                'context_tokens': 4096,
+                'availability': state,
+                'free_mib': state == 'idle' ? 16003 : null,
+                'network_review': review,
+                'path_label': review == null ? '局域网' : '指定中继',
+                'device': {
+                  'peer': 'lab',
+                  'device': 'original',
+                  'state': 'ready',
+                  'endpoint': 'https://127.0.0.1:1414',
+                  'backend': 'nvidia-llama.cpp',
+                  'model_sha256': LocalWeights.nine,
+                },
+              },
+            },
+          ], includeOwned: true).single;
+      final active = read('idle'), wait = read('owner_wait');
+      expect(active.retainIn([wait]), active.target);
+      expect(wait.restriction(const ModelNeed()), contains('刷新'));
+      expect(active.retainIn([read('idle', review: 'b' * 64)]), isNull);
+      expect(active.retainIn(const []), isNull);
+    },
+  );
+
+  testWidgets(
+    'busy, offline and restored snapshots keep the same device until an explicit tap',
+    (t) async {
+      var device = card('original', null, state: 'busy');
+      final choices = <Object?>[];
+      await open(
+        t,
+        (include) async => [if (include) device],
+        choices.add,
+        selected: device.device,
+        purpose: RoutePurpose.reading,
+      );
+      expect(key('studio-task-guidance'), findsOneWidget);
+      for (final state in ['busy', 'unreachable', 'owner_wait', 'idle']) {
+        device = card('original', state == 'idle' ? 16003 : null, state: state);
+        await t.tap(find.byTooltip('刷新可用性'));
+        await t.pumpAndSettle();
+        expect(choices, isEmpty);
+        expect(
+          t.widget<ListTile>(key('studio-recommend')).enabled,
+          state == 'idle',
+        );
+        final row = t.widget<ListTile>(
+          key('studio-device-original-${LocalWeights.nine}'),
+        );
+        expect(row.enabled, ['idle', 'owner_wait'].contains(state));
+        expect(find.byIcon(Icons.check_circle_outline), findsOneWidget);
+      }
+      await t.tap(key('studio-recommend'));
+      await t.pumpAndSettle();
+      expect(choices, [device]);
+    },
+  );
+
   test('same outbound policy as Rust on raw and quoted selections', () {
     final samples = jsonDecode(
       File('../../config/personal-text-privacy.json').readAsStringSync(),

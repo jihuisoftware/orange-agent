@@ -163,11 +163,8 @@ impl Wait {
                 free_mib,
                 minimum_mib,
             } => {
-                let min = match model {
-                    super::wire::QWEN3_14B => 13500,
-                    super::wire::QWEN35_9B => 10500,
-                    super::wire::MODEL => 1024,
-                    _ => return false,
+                let Some(min) = super::wire::gpu_floor_mib(model) else {
+                    return false;
                 };
                 !future
                     && backend == "nvidia-llama.cpp"

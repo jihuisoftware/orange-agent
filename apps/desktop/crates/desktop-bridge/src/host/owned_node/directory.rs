@@ -27,12 +27,23 @@ fn local_entry(h: &Host, id: &str) -> Result<Entry> {
     })
 }
 
+pub(super) fn eligibility<'a>(d: &OwnedDevice, state: &'a str, free: Option<u32>) -> &'a str {
+    if d.state != "ready" || !supported_model(&d.backend, &d.model_sha256) {
+        return "invalid";
+    }
+    match (state, d.backend.as_str()) {
+        ("idle", "nvidia-llama.cpp") => match (free, gpu_floor_mib(&d.model_sha256)) {
+            (Some(value), Some(min)) if value >= min => "idle",
+            (Some(_), Some(_)) => "memory_low",
+            _ => "probe_unavailable",
+        },
+        ("owner_wait", backend) if backend != "nvidia-llama.cpp" => "invalid",
+        _ => state,
+    }
+}
+
 fn observed(d: OwnedDevice, state: &str, free: Option<u32>, latency: Option<u32>) -> Entry {
-    let availability = match state {
-        "idle" if d.model_sha256 == QWEN35_9B && free.is_none_or(|m| m < 10500) => "memory_low",
-        "idle" if d.state != "ready" || !supported_model(&d.backend, &d.model_sha256) => "invalid",
-        state => state,
-    };
+    let availability = eligibility(&d, state, free);
     Entry {
         path_label: None,
         network_review: None,
@@ -167,6 +178,32 @@ mod tests {
             Some(free),
             Some(40),
         )
+    }
+    #[test]
+    fn profile_floors_do_not_override_queue_or_driver_state() {
+        let mut d = gpu("owner", 16003).device.unwrap();
+        for (sha, minimum) in [(MODEL, 1024), (QWEN35_9B, 10500), (QWEN3_14B, 13500)] {
+            d.model_sha256 = sha.to_owned();
+            assert_eq!(eligibility(&d, "idle", Some(minimum)), "idle");
+            assert_eq!(eligibility(&d, "idle", Some(minimum - 1)), "memory_low");
+            assert_eq!(eligibility(&d, "idle", None), "probe_unavailable");
+            for state in [
+                "paused",
+                "owner_wait",
+                "busy",
+                "scheduled",
+                "quarantined",
+                "memory_low",
+                "unreachable",
+            ] {
+                assert_eq!(eligibility(&d, state, Some(16003)), state);
+            }
+        }
+        d.backend = "cpu-llama.cpp".into();
+        assert_eq!(eligibility(&d, "idle", Some(16003)), "invalid");
+        d.model_sha256 = MODEL.into();
+        assert_eq!(eligibility(&d, "idle", None), "idle");
+        assert_eq!(eligibility(&d, "owner_wait", None), "invalid");
     }
     #[test]
     fn local_first_excludes_low_memory_and_has_stable_ties() {

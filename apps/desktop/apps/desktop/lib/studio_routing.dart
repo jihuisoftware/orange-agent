@@ -18,6 +18,60 @@ enum RoutePreference {
 
 enum TextTask { simple, coding, reasoning }
 
+/// Task entry points have narrower capabilities than ordinary chat. A
+/// suggestion never grants a tool permission or changes the active device.
+enum RoutePurpose {
+  chat,
+  reading,
+  collaboration,
+  project,
+  sales,
+  tools;
+
+  String? get guidance => switch (this) {
+    chat => null,
+    reading => '网页查找无需模型。分析选段可用本机通用模型或自有 9B，发送前另行预览。',
+    collaboration => '协作分工可用本机通用模型或自有 9B。任务页仍需核对设备和预算。',
+    project => '编译和隔离复测在本机执行。设备修复需在工程页另选自有 9B。',
+    sales => '销售统计与报告在本机完成，无需模型。下方选择只用于对话。',
+    tools => '插件在本机执行，结果摘要仅用本机模型。下方选择不会转发插件结果。',
+  };
+
+  String? mismatch(StudioModelOption option) {
+    final device = option.device;
+    return switch (this) {
+      reading || collaboration when device != null && !isOwnedNine(device) =>
+        '可用于聊天，当前任务的设备分析需自有 9B',
+      reading || collaboration
+          when device == null && option.modelSha256 != LocalWeights.small =>
+        '可用于聊天，当前任务需本机通用模型',
+      project when device != null && !isOwnedNine(device) =>
+        '可用于代码问答，设备修复需自有 9B',
+      tools when device != null => '可用于聊天，插件摘要仅限本机',
+      _ => null,
+    };
+  }
+}
+
+int? gpuFloor(StudioModelOption option) =>
+    option.device?.backend != 'nvidia-llama.cpp'
+    ? null
+    : switch (option.modelSha256) {
+        LocalWeights.small => 1024,
+        LocalWeights.nine => 10500,
+        LocalWeights.large => 13500,
+        _ => null,
+      };
+
+String? memoryLabel(StudioModelOption option) {
+  final floor = gpuFloor(option);
+  final free = option.freeMib;
+  if (floor == null) return null;
+  if (free == null) return '至少需 $floor MiB 显存';
+  if (free < floor) return '空闲显存 $free MiB，还差 ${floor - free} MiB';
+  return '空闲显存 $free MiB · 最低 $floor MiB';
+}
+
 class ModelNeed {
   const ModelNeed({
     this.task = TextTask.simple,
@@ -88,7 +142,7 @@ class ModelNeed {
   }
 
   static final _code = RegExp(
-    r'```|编程|代码|单元测试|调试|编译|修复.*错误|\b(?:rust|python|typescript|flutter|debug|cargo|refactor|stacktrace)\b',
+    r'```|编程|代码|单元测试|调试|编译|重构|修复.*(?:错误|报错|故障)|\b(?:rust|python|typescript|dart|flutter|debug|cargo|refactor|stacktrace)\b',
     caseSensitive: false,
   );
   static final _complex = RegExp(
@@ -141,11 +195,15 @@ class ModelNeed {
         return '配对、模型或运行环境不匹配';
       }
       if (OwnedPath.fromOption(entry) == null) return '网络授权待核对';
-      if (entry.availability == 'idle' &&
-          entry.modelSha256 == LocalWeights.nine &&
-          (entry.freeMib ?? 0) < 10500) {
-        return '9B 需要确认至少 10500 MiB 空闲显存';
+      final floor = gpuFloor(entry);
+      if (entry.availability == 'idle' && floor != null) {
+        if (entry.freeMib == null) return '未取得显存读数，请刷新';
+        if (entry.freeMib! < floor) return '可用显存不足';
       }
+    }
+    if (entry.availability == 'owner_wait' &&
+        device?.backend != 'nvidia-llama.cpp') {
+      return '当前设备不支持等待显卡';
     }
     if (!fits(entry)) return '请减少引用内容或降低输出上限';
     return switch (entry.availability) {
@@ -160,11 +218,15 @@ class ModelNeed {
   StudioModelOption? suggest(
     Iterable<StudioModelOption> options,
     RoutePreference preference,
-    OwnedDevice? preferred,
-  ) {
+    OwnedDevice? preferred, {
+    RoutePurpose purpose = RoutePurpose.chat,
+  }) {
     final usable = options
         .where(
-          (entry) => entry.availability == 'idle' && restriction(entry) == null,
+          (entry) =>
+              entry.availability == 'idle' &&
+              restriction(entry) == null &&
+              purpose.mismatch(entry) == null,
         )
         .toList();
     if (usable.isEmpty) return null;
@@ -174,10 +236,21 @@ class ModelNeed {
     }
     int tier(StudioModelOption v) {
       if (localOnly) return 0;
-      if (preference == RoutePreference.local ||
-          preference == RoutePreference.latency ||
-          (preference == RoutePreference.task && task == TextTask.simple)) {
+      if (preference == RoutePreference.task &&
+          purpose == RoutePurpose.collaboration) {
+        return v.device == null ? 1 : 0;
+      }
+      if (preference == RoutePreference.latency) {
         return v.device == null ? 0 : 1;
+      }
+      if (preference == RoutePreference.local ||
+          (preference == RoutePreference.task && task == TextTask.simple)) {
+        if (v.device == null) return 0;
+        return switch (v.modelSha256) {
+          LocalWeights.nine => 1,
+          LocalWeights.large => 2,
+          _ => 3,
+        };
       }
       if (preference == RoutePreference.task &&
           task == TextTask.coding &&
@@ -196,16 +269,15 @@ class ModelNeed {
       final weight = tier(a).compareTo(tier(b));
       if (weight != 0) return weight;
       if (preference != RoutePreference.latency) {
-        final native = b.recommended == a.recommended
-            ? 0
-            : (a.recommended ? -1 : 1);
-        if (native != 0) return native;
+        final spare = (b.freeMib ?? 0).compareTo(a.freeMib ?? 0);
+        if (spare != 0) return spare;
       }
       final speed = (a.latencyMs ?? 0x7fffffff).compareTo(
         b.latencyMs ?? 0x7fffffff,
       );
       if (speed != 0) return speed;
-      return (a.device?.peer ?? '').compareTo(b.device?.peer ?? '');
+      final peer = (a.device?.peer ?? '').compareTo(b.device?.peer ?? '');
+      return peer != 0 ? peer : a.modelSha256.compareTo(b.modelSha256);
     });
     return usable.first;
   }
@@ -224,6 +296,8 @@ String availabilityLabel(StudioModelOption option) =>
       'probe_unavailable' => '显卡状态待核对',
       'closing' => '正在关闭',
       'link_pending' => '请先完成网络授权或撤销',
+      'denied' => '设备拒绝访问，请核对配对授权',
+      'invalid' => '设备状态不一致，请刷新',
       'unreachable' => '暂时无法连接',
       _ => '状态异常',
     };

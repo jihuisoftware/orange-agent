@@ -37,11 +37,13 @@ class StudioModelPicker extends StatefulWidget {
     required this.localCompatible,
     this.sharedTasks = false,
     this.need = const ModelNeed(),
+    this.purpose = RoutePurpose.chat,
     this.projectName,
     this.preferred,
     super.key,
   });
   final ModelNeed need;
+  final RoutePurpose purpose;
   final StudioDirectoryLoader load;
   final OwnedDevice? selected;
   final String? projectName;
@@ -88,12 +90,12 @@ class _PickerState extends State<StudioModelPicker> {
     final selected = d == null ? widget.selected == null : d == widget.selected;
     final restriction = widget.need.restriction(option);
     final enabled = restriction == null;
-    final free = option.freeMib;
     final info = [
       if (!nested) place(option),
       restriction ?? availabilityLabel(option),
-      if (free != null) '空闲显存 $free MiB',
+      ?memoryLabel(option),
       '上下文 ${option.contextTokens} tokens',
+      if (enabled) ?widget.purpose.mismatch(option),
     ].join(' · ');
     final pinned = d != null && d == widget.preferred;
     return ListTile(
@@ -138,7 +140,25 @@ class _PickerState extends State<StudioModelPicker> {
               e.device == null ? widget.localCompatible : owned && !localOnly,
         )
         .toList();
-    final best = widget.need.suggest(visible, preference, widget.preferred);
+    final best = widget.need.suggest(
+      visible,
+      preference,
+      widget.preferred,
+      purpose: widget.purpose,
+    );
+    final matching = visible.where((v) => widget.purpose.mismatch(v) == null);
+    final waiting = matching
+        .where(
+          (v) =>
+              v.availability == 'owner_wait' &&
+              widget.need.restriction(v) == null,
+        )
+        .length;
+    final idle = matching
+        .where(
+          (v) => v.availability == 'idle' && widget.need.restriction(v) == null,
+        )
+        .length;
     final preferred = widget.preferred;
     final skipped =
         owned &&
@@ -151,10 +171,16 @@ class _PickerState extends State<StudioModelPicker> {
         : null;
     final pinned = best?.device != null && best?.device == widget.preferred;
     final reason = switch (preference) {
-      RoutePreference.task => switch (widget.need.task) {
-        TextTask.coding => '代码任务',
-        TextTask.reasoning => '分析任务',
-        TextTask.simple => '日常问答',
+      RoutePreference.task => switch (widget.purpose) {
+        RoutePurpose.reading => '选段分析',
+        RoutePurpose.collaboration => '协作规划',
+        RoutePurpose.project => '工程开发',
+        RoutePurpose.tools => '本机摘要',
+        _ => switch (widget.need.task) {
+          TextTask.coding => '代码任务',
+          TextTask.reasoning => '分析任务',
+          TextTask.simple => '日常问答',
+        },
       },
       _ => preference.title,
     };
@@ -170,10 +196,20 @@ class _PickerState extends State<StudioModelPicker> {
     final blocked = current == null
         ? '未找到原设备或模型'
         : widget.need.restriction(current);
+    final status = [
+      '$reason · $idle 个空闲',
+      if (waiting > 0) '$waiting 个可手动等待',
+    ].join(' · ');
     final colors = Theme.of(context).colorScheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (widget.purpose.guidance case final hint?
+            when !widget.need.localOnly)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(hint, key: const ValueKey('studio-task-guidance')),
+          ),
         if (selected != null && owned && !localOnly && blocked != null)
           Text(
             '当前设备 · ${ownedModelLabel(selected.modelSha256)} · $blocked。仍保留原选择，可刷新或手动改选。',
@@ -193,12 +229,14 @@ class _PickerState extends State<StudioModelPicker> {
             ),
             subtitle: Text(
               best == null
-                  ? owned
+                  ? waiting > 0
+                        ? '$status。点选设备最多等待 30 秒。'
+                        : owned
                         ? '请启动本机模型或检查设备状态'
                         : '可启动本机模型，或查看已配对设备'
                   : best.device == null
-                  ? '$reason · 本机处理 · 不计费'
-                  : '$reason · ${place(best)} · 自有设备，不计费',
+                  ? '$status · 本机处理 · 不计费'
+                  : '$status · ${place(best)} · 自有设备，不计费',
             ),
             enabled: best != null,
             onTap: best == null ? null : () => Navigator.pop(context, best),
@@ -210,7 +248,7 @@ class _PickerState extends State<StudioModelPicker> {
             child: Text(
               saved == null
                   ? '项目首选设备不在当前清单中，未自动切换。'
-                  : '项目首选暂不可推荐 · ${widget.need.restriction(saved) ?? availabilityLabel(saved)}。未自动切换。',
+                  : '项目首选暂不可推荐 · ${widget.need.restriction(saved) ?? widget.purpose.mismatch(saved) ?? availabilityLabel(saved)}。未自动切换。',
               key: const ValueKey('studio-preferred-skipped'),
             ),
           ),
