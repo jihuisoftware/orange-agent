@@ -149,6 +149,7 @@ void main() {
       await t.pump(const Duration(milliseconds: 700));
       expect(t.widget<TextField>(field).controller!.value, composing);
       expect(focus.hasPrimaryFocus, isTrue, reason: 'IME composition');
+      expect(key('studio-preview-task'), findsNothing);
       t.testTextInput.enterText('你');
       await t.pump();
       await t.pump(const Duration(milliseconds: 700));
@@ -162,6 +163,8 @@ void main() {
       t.testTextInput.enterText('你好');
       await t.pump();
       expect(input('studio-input'), '你好');
+      expect(find.text('预览任务'), findsOneWidget);
+      expect(workbench.currentState!.c.room!.turns, isEmpty);
 
       Future<void> preview(String text) async {
         await t.enterText(key('studio-input'), text);
@@ -187,13 +190,14 @@ void main() {
       await tap('studio-preview-task');
       await wait(() => key('task-to-goal').evaluate().isNotEmpty, 'review');
       final stale = workbench.currentState!.c.room!;
+      const revised = '起草一份新版销售简报';
       await t.runAsync(
         () => studio.checkpointStudioEditor(
           handle: handle,
           projectId: stale.head.projectId,
           id: stale.head.id,
           revision: stale.head.revision,
-          draft: '起草一份新版简报',
+          draft: revised,
           preferences: stale.preferences!,
         ),
       );
@@ -206,13 +210,22 @@ void main() {
       expect(key('goal-objective'), findsNothing);
       await t.runAsync(() => workbench.currentState!.c.open(stale.head.id));
       await t.pump();
-      await preview('起草一份新版简报');
+      await preview(revised);
+      expect(find.text('预览销售分析'), findsOneWidget);
+      await tap('task-change-intent');
+      await t.tap(find.text('写作与整理').last);
+      await t.pumpAndSettle();
+      expect(
+        find.text('1. ${TaskIntent.writing.outline.first}'),
+        findsOneWidget,
+      );
+      expect(key('task-to-sales'), findsNothing);
       await tap('task-to-goal');
       await wait(
         () => key('goal-objective').evaluate().isNotEmpty,
         'draft handoff',
       );
-      expect(input('goal-objective'), '起草一份新版简报');
+      expect(input('goal-objective'), revised);
       expect(await t.runAsync(journal.list), isEmpty);
       expect(session.draft, isNull);
       await tap('goal-use-outline');

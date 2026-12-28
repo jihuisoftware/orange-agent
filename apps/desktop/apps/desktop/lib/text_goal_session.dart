@@ -5,7 +5,11 @@ import 'src/rust/api/collaboration.dart' show MissionSummary;
 
 typedef GoalLink = ({String id, String revision});
 typedef GoalTarget = ({GoalLink link, bool mission});
-typedef StudioGoalInput = ({String text, GoalOrigin origin});
+typedef StudioGoalInput = ({
+  String text,
+  GoalOrigin origin,
+  List<String> outline,
+});
 
 /// One foreground host only. No journal writes, model results or approvals.
 /// The goal panel is disposed on navigation, so text edits live here instead.

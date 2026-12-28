@@ -2934,6 +2934,14 @@ class StudioPanelState extends State<StudioPanel> {
                       '引用 ${choices.plan(turns, draft.text).selection.ordinals.length} 轮',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
+                  if (widget.goalSession != null && draft.text.isNotEmpty)
+                    Flexible(
+                      child: StudioTaskShortcut(
+                        draft: draft,
+                        enabled: () => _canPlan,
+                        onPreview: previewTask,
+                      ),
+                    ),
                   if (dirty && !c.savingEditor)
                     TextButton(
                       key: const ValueKey('studio-save'),
@@ -3284,7 +3292,7 @@ class StudioPanelState extends State<StudioPanel> {
           PersonalNavigation.current(context) != PersonalSection.studio) {
         return;
       }
-      final route = DialogRoute<TaskDestinationChoice>(
+      final route = DialogRoute<TaskSelection>(
         context: context,
         builder: (_) => TaskPreview(
           text: text,
@@ -3315,7 +3323,7 @@ class StudioPanelState extends State<StudioPanel> {
 
       final lifecycle = AppLifecycleListener(onInactive: close, onHide: close);
       c.addListener(onChange);
-      TaskDestinationChoice? choice;
+      TaskSelection? choice;
       try {
         choice = await Navigator.of(context).push(route);
       } finally {
@@ -3349,7 +3357,8 @@ class StudioPanelState extends State<StudioPanel> {
           PersonalNavigation.current(context) != PersonalSection.studio) {
         return;
       }
-      switch (choice) {
+      final selection = choice;
+      switch (selection.destination) {
         case TaskDestinationChoice.mission:
           if (driver == null || driver != widget.missions || !driver.visible) {
             return;
@@ -3401,6 +3410,7 @@ class StudioPanelState extends State<StudioPanel> {
             () => current()
                 ? (
                     text: text,
+                    outline: selection.intent.outline,
                     origin: GoalOrigin(
                       projectId: project.id,
                       projectRevision: project.revision,
@@ -3739,15 +3749,6 @@ class StudioPanelState extends State<StudioPanel> {
                       child: modelPicker(),
                     ),
                   ),
-                  if (widget.goalSession != null &&
-                      draft.text.trim().isNotEmpty &&
-                      TaskIntent.infer(draft.text) != TaskIntent.general)
-                    IconButton(
-                      key: const ValueKey('studio-preview-task'),
-                      tooltip: '预览任务 · ${TaskIntent.infer(draft.text).title}',
-                      icon: const Icon(Icons.account_tree_outlined, size: 19),
-                      onPressed: _canPlan ? previewTask : null,
-                    ),
                   if (remote != null && linkedFolder != null)
                     Tooltip(
                       message: '预览需求后在本机查找源码',

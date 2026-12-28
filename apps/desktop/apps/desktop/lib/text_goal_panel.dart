@@ -5,7 +5,6 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 
 import 'personal_navigation.dart';
 import 'personal_task.dart';
-import 'task_preview.dart';
 import 'text_goal_session.dart';
 
 import 'chat_gateway.dart';
@@ -65,7 +64,7 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
   late bool save = widget.panel.journal != null;
   int epoch = 0;
   bool opened = false, fromStudio = false, edited = false;
-  String? studioInput;
+  List<String>? studioOutline;
   GoalOrigin? source;
   bool returning = false, delivering = false;
   TextGoalSession? get session {
@@ -576,7 +575,7 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
     }
     final input = session?.takeStudioInput(widget.panel.gateway.handle);
     if (input != null) {
-      studioInput = input.text;
+      studioOutline = input.outline;
       source = input.origin;
       task.text = input.text;
       fromStudio = true;
@@ -604,7 +603,7 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
   }
 
   void clear() {
-    studioInput = null;
+    studioOutline = null;
     source = null;
     delivering = false;
     closeTransfer();
@@ -834,8 +833,8 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
                     key: const ValueKey('goal-objective'),
                     onChanged: (_) {
                       rememberDraft();
-                      if (studioInput != null) {
-                        setState(() => studioInput = null);
+                      if (studioOutline != null) {
+                        setState(() => studioOutline = null);
                       }
                     },
                     controller: task,
@@ -861,13 +860,11 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
                   Wrap(
                     spacing: 12,
                     children: [
-                      if (studioInput case final input?)
+                      if (studioOutline case final outline?)
                         FilledButton.tonal(
                           key: const ValueKey('goal-use-outline'),
-                          onPressed: () => begin(
-                            manual: true,
-                            outline: TaskIntent.infer(input).outline,
-                          ),
+                          onPressed: () =>
+                              begin(manual: true, outline: outline),
                           child: Text(save ? '保存目标并编辑建议步骤' : '编辑建议步骤'),
                         ),
                       FilledButton(

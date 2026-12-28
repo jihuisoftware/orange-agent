@@ -35,7 +35,7 @@ enum TaskIntent {
     caseSensitive: false,
   );
   static final _tools = RegExp(
-    r'\bmcp\b|(?:打开|使用|调用|查看)(?:本机|项目|我的)?(?:工具|插件|扩展)|工具记录|文字统计|统计字数|字数统计|Markdown\s*待办|CSV\s*列检查',
+    r'\b(?:mcp|workflow)\b|工作流|(?:打开|使用|调用|查看)(?:本机|项目|我的)?(?:工具|插件|扩展)|工具记录|文字统计|统计字数|字数统计|Markdown\s*待办|CSV\s*列检查',
     caseSensitive: false,
   );
   static final _sales = RegExp(
@@ -123,6 +123,55 @@ enum TaskDestinationChoice {
   mission,
 }
 
+typedef TaskSelection = ({
+  TaskDestinationChoice destination,
+  TaskIntent intent,
+});
+
+/// Describes the preview only. The workbench still checks the live draft,
+/// project, session and privacy policy when the user requests it.
+class StudioTaskShortcut extends StatelessWidget {
+  const StudioTaskShortcut({
+    super.key,
+    required this.draft,
+    required this.onPreview,
+    required this.enabled,
+  });
+
+  final TextEditingController draft;
+  final VoidCallback onPreview;
+  final bool Function() enabled;
+
+  @override
+  Widget build(BuildContext context) =>
+      ValueListenableBuilder<TextEditingValue>(
+        valueListenable: draft,
+        builder: (context, value, _) {
+          if (value.text.trim().isEmpty ||
+              value.composing.isValid && !value.composing.isCollapsed) {
+            return const SizedBox.shrink();
+          }
+          final intent = TaskIntent.infer(value.text);
+          final label = switch (intent) {
+            TaskIntent.general => '预览任务',
+            TaskIntent.tools when ToolFlowIntent.suggest(value.text) != null =>
+              '预览工作流',
+            _ => '预览${intent.title}',
+          };
+          return TextButton(
+            key: const ValueKey('studio-preview-task'),
+            onPressed: enabled() ? onPreview : null,
+            style: TextButton.styleFrom(
+              minimumSize: const Size(0, 28),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+            ),
+            child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+          );
+        },
+      );
+}
+
 class TaskPreview extends StatefulWidget {
   const TaskPreview({
     super.key,
@@ -147,6 +196,8 @@ class TaskPreview extends StatefulWidget {
 }
 
 class _TaskPreviewState extends State<TaskPreview> {
+  late final inferred = TaskIntent.infer(widget.text);
+  late TaskIntent intent = inferred;
   late bool collaboration = TaskIntent._collaboration.hasMatch(widget.text);
 
   @override
@@ -158,17 +209,16 @@ class _TaskPreviewState extends State<TaskPreview> {
         linked = widget.linked,
         canAnalyzeSales = widget.canAnalyzeSales,
         serviceLinked = widget.serviceLinked;
-    final intent = TaskIntent.infer(text);
     final size = utf8.encode(text).length;
     final project = intent == TaskIntent.engineering && canUseProject;
     final reader = intent == TaskIntent.research;
     final sales = intent == TaskIntent.sales && canAnalyzeSales;
     final tools = intent == TaskIntent.tools;
-    final flow = intent == TaskIntent.recurring
-        ? null
-        : ToolFlowIntent.suggest(text);
+    final flow = intent != TaskIntent.recurring && (intent == inferred || tools)
+        ? ToolFlowIntent.suggest(text)
+        : null;
     void choose(TaskDestinationChoice value) =>
-        Navigator.of(context).pop(value);
+        Navigator.of(context).pop((destination: value, intent: intent));
     if (collaboration && widget.mission != null) {
       return StudioMissionPreview(
         plan: widget.mission!,
@@ -181,7 +231,35 @@ class _TaskPreviewState extends State<TaskPreview> {
         children: [
           Icon(intent.icon),
           const SizedBox(width: 10),
-          Expanded(child: Text(intent.title)),
+          Expanded(
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<TaskIntent>(
+                key: const ValueKey('task-change-intent'),
+                value: intent,
+                isExpanded: true,
+                style: Theme.of(context).textTheme.titleLarge,
+                hint: const Text('任务类型'),
+                items: [
+                  for (final option in TaskIntent.values)
+                    DropdownMenuItem(
+                      value: option,
+                      child: Text(
+                        option.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: (option) {
+                  if (option == null) return;
+                  setState(() {
+                    intent = option;
+                    collaboration = option == TaskIntent.collaboration;
+                  });
+                },
+              ),
+            ),
+          ),
         ],
       ),
       scrollable: true,
