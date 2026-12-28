@@ -76,6 +76,87 @@ void main() {
     12,
     (i) => StudioTurn(question: 'q$i', answer: 'a$i'),
   );
+  test('fixed constraints survive twelve turns and reserve bytes first', () {
+    var options = TurnChoices();
+    options.togglePin(turns.take(1).toList(), 1);
+    for (int length = 2; length <= turns.length; length++) {
+      final rows = turns.take(length).toList();
+      options = TurnChoices()..inheritPins(options, rows);
+      final next = options.plan(rows, '接着改');
+      expect(next.valid, isTrue);
+      expect(next.selection.ordinals.first, 1);
+      expect(next.selection.ordinals.last, length);
+      expect(next.selection.ordinals.length, lessThanOrEqualTo(8));
+    }
+    expect(options.plan(turns, '写定稿').selection.ordinals, [
+      1,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+    ]);
+    options.localContextTokens = 770;
+    final over = options.plan(turns, '写定稿');
+    expect(over.selection.ordinals, [1]);
+    expect(over.valid, isFalse);
+    final changed = [...turns]
+      ..[0] = const StudioTurn(question: 'other', answer: 'other');
+    expect(options.plan(changed, '').valid, isFalse);
+    expect(options.plan(changed, '').selection.ordinals, isEmpty);
+    expect((TurnChoices()..inheritPins(options, changed)).pins, isEmpty);
+    options.useRecentDevice(false);
+    expect(options.pins, isEmpty);
+    expect(options.plan(turns, '写定稿').selection.ordinals, isEmpty);
+  });
+
+  test(
+    'paired pins require continuous consent on the exact peer and model',
+    () {
+      const a = 'owned:a:9b';
+      const b = 'owned:b:9b';
+      StudioTurn row(String peer) => StudioTurn(
+        question: 'q',
+        answer: 'a',
+        usage: StudioUsage(
+          elapsedMs: 1,
+          selection: StudioContext(
+            protocol: peer,
+            outputLimit: 256,
+            ordinals: Uint32List(0),
+          ),
+        ),
+      );
+      final rows = [row(a), row(b), ...List.generate(10, (_) => row(a))];
+      final options = TurnChoices()..recentSource = a;
+      options.togglePin(rows, 3);
+      expect(options.pins, isEmpty);
+      options.useRecentDevice(true);
+      options.togglePin(rows, 1);
+      expect(options.pins, isEmpty);
+      options.togglePin(rows, 3);
+      expect(options.plan(rows, 'next').selection.ordinals, [
+        3,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+      ]);
+      expect(options.plan([...rows, row(b)], 'next').valid, isFalse);
+      final switched = TurnChoices()
+        ..recentSource = b
+        ..useRecentDevice(true);
+      switched.inheritPins(options, rows);
+      expect(switched.pins, isEmpty);
+      options.useRecentDevice(false);
+      expect(options.pins, isEmpty);
+    },
+  );
   test('output reserve shrinks the local window, never silently drops a manual pick', () {
     final options = TurnChoices(localContextTokens: 1024)..outputLimit = 64;
     final rows = [
@@ -197,8 +278,33 @@ void main() {
         await t.pumpAndSettle();
       }
 
+      await t.scrollUntilVisible(
+        find.byKey(const ValueKey('studio-pin-turn-1')),
+        80,
+      );
+      await tap(find.byKey(const ValueKey('studio-pin-turn-1')));
+      expect(choices.pins, [1]);
+      expect(choices.plan(turns, 'hello').selection.ordinals, [
+        1,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+      ]);
+      await t.scrollUntilVisible(find.text('不引用历史'), -80);
       await tap(find.text('不引用历史'));
+      expect(choices.pins, isEmpty);
       expect(choices.manual, isEmpty);
+      // Removing the pin summary shrinks the list above the first turn.
+      t.state<ScrollableState>(find.byType(Scrollable)).position.jumpTo(0);
+      await t.pumpAndSettle();
+      await t.scrollUntilVisible(
+        find.byKey(const ValueKey('studio-pick-12')),
+        80,
+      );
       await tap(find.byKey(const ValueKey('studio-pick-12')));
       expect(choices.manual, {12});
       await t.scrollUntilVisible(find.text('自动选最近几轮'), -90);

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 
 import 'chat_routes.dart';
@@ -36,11 +37,80 @@ class TurnChoices {
   }
 
   Set<int>? manual;
+  // Bind each pinned ordinal to its original text and provenance. Never
+  // serialize pins into preferences, handoffs, or a separate history store.
+  final _pins = <int, String>{};
+  List<int> get pins => _pins.keys.toList()..sort();
+  void clearPins() => _pins.clear();
+
+  static String _identity(StudioTurn turn) {
+    final source = turn.usage?.selection;
+    return sha256
+        .convert(
+          utf8.encode(
+            jsonEncode([
+              turn.question,
+              turn.answer,
+              source?.protocol,
+              source?.ordinals,
+            ]),
+          ),
+        )
+        .toString();
+  }
+
+  int firstEligible(List<StudioTurn> turns) {
+    if (recentSource == null) return 1;
+    int first = turns.length + 1;
+    if (recentDevice) {
+      while (first > 1 &&
+          turns[first - 2].usage?.selection.protocol == recentSource) {
+        first--;
+      }
+    }
+    return first;
+  }
+
+  bool pinsCurrent(List<StudioTurn> turns) {
+    if (_pins.isEmpty) return true;
+    final first = firstEligible(turns);
+    return _pins.entries.every(
+      (e) =>
+          e.key >= first &&
+          e.key <= turns.length &&
+          _identity(turns[e.key - 1]) == e.value,
+    );
+  }
+
+  void togglePin(List<StudioTurn> turns, int n) {
+    if (_pins.remove(n) != null) return;
+    if (manual != null ||
+        n < firstEligible(turns) ||
+        n > turns.length ||
+        _pins.length >= StudioBudget.maxTurns) {
+      return;
+    }
+    _pins[n] = _identity(turns[n - 1]);
+  }
+
+  /// Called only for an append to the same open conversation.
+  void inheritPins(TurnChoices prior, List<StudioTurn> turns) {
+    if (prior.recentSource != recentSource ||
+        prior.protocol != protocol ||
+        prior.manual != null ||
+        manual != null ||
+        !prior.pinsCurrent(turns)) {
+      return;
+    }
+    _pins.addAll(prior._pins);
+  }
+
   // A durable remote history choice may include only contiguous turns made
   // by the same peer and weight. One-off manual picks are never persisted.
   String? recentSource;
   bool recentDevice = false;
   void useRecentDevice(bool enabled) {
+    clearPins();
     recentDevice = enabled;
     manual = enabled ? null : <int>{};
   }
@@ -59,7 +129,11 @@ class TurnChoices {
         indices.add(n);
         used += cost(turns[n - 1]);
       }
-    } else {
+    } else if (pinsCurrent(turns)) {
+      for (final n in pins) {
+        indices.add(n);
+        used += cost(turns[n - 1]);
+      }
       for (
         int i = turns.length;
         i > 0 && indices.length < StudioBudget.maxTurns;
@@ -70,11 +144,23 @@ class TurnChoices {
                 turns[i - 1].usage?.selection.protocol != recentSource)) {
           break;
         }
+        if (_pins.containsKey(i)) continue;
         final delta = cost(turns[i - 1]);
         if (used + delta > inputLimit) break;
-        indices.insert(0, i);
+        indices.add(i);
         used += delta;
       }
+      indices.sort();
+    } else {
+      return (
+        selection: StudioContext(
+          ordinals: Uint32List(0),
+          protocol: protocol,
+          outputLimit: outputLimit,
+        ),
+        bytes: used,
+        valid: false,
+      );
     }
     final selection = StudioContext(
       ordinals: Uint32List.fromList(indices),
@@ -129,6 +215,8 @@ class ContextPicker extends StatelessWidget {
   Widget build(BuildContext context) {
     final plan = options.plan(turns, draft);
     final picks = plan.selection.ordinals;
+    final pinned = options.pins;
+    final first = options.firstEligible(turns);
     final omitted = omittedHistory(turns.length, picks);
     final theme = Theme.of(context);
     return ListView(
@@ -195,6 +283,19 @@ class ContextPicker extends StatelessWidget {
             '未引用第 $omitted 轮',
             key: const ValueKey('studio-context-omitted'),
           ),
+        if (pinned.isNotEmpty)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text('已固定第 ${pinned.join("、")} 轮'),
+            subtitle: const Text('优先引用完整问答，剩余额度留给最近几轮。切换会话、模型或改为手选时清除。'),
+            trailing: TextButton(
+              onPressed: () {
+                options.clearPins();
+                onUpdate();
+              },
+              child: const Text('清除固定'),
+            ),
+          ),
         if (draft.trim().isNotEmpty || picks.isNotEmpty)
           ExpansionTile(
             key: const ValueKey('studio-context-preview'),
@@ -216,7 +317,9 @@ class ContextPicker extends StatelessWidget {
           ),
         if (!plan.valid)
           Text(
-            '请减少引用或缩短问题，超限时不会发送。',
+            options.pinsCurrent(turns)
+                ? '请减少引用或缩短问题，超限时不会发送。'
+                : '固定的问答或设备已变化，请清除固定后重新核对。',
             style: TextStyle(color: theme.colorScheme.error),
           ),
         if (turns.isNotEmpty) ...[
@@ -252,6 +355,7 @@ class ContextPicker extends StatelessWidget {
                   ? null
                   : (v) {
                       final picked = options.manual ??= picks.toSet();
+                      options.clearPins();
                       options.recentDevice = false;
                       if (v == true) {
                         picked.add(n);
@@ -270,6 +374,25 @@ class ContextPicker extends StatelessWidget {
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),
+              secondary: options.manual == null && n >= first
+                  ? IconButton(
+                      key: ValueKey('studio-pin-turn-$n'),
+                      tooltip: pinned.contains(n) ? '取消固定第 $n 轮' : '优先引用第 $n 轮',
+                      onPressed:
+                          pinned.length >= StudioBudget.maxTurns &&
+                              !pinned.contains(n)
+                          ? null
+                          : () {
+                              options.togglePin(turns, n);
+                              onUpdate();
+                            },
+                      icon: Icon(
+                        pinned.contains(n)
+                            ? Icons.push_pin
+                            : Icons.push_pin_outlined,
+                      ),
+                    )
+                  : null,
             ),
         ],
       ],

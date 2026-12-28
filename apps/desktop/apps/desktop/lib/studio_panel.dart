@@ -1312,6 +1312,7 @@ class StudioPanelState extends State<StudioPanel> {
         widget.coder != oldWidget.coder) {
       if (remote == null) {
         choices.manual = null;
+        choices.clearPins();
         choosing = false;
       }
       unawaited(inspectModel());
@@ -1358,7 +1359,19 @@ class StudioPanelState extends State<StudioPanel> {
             count != (room?.turns.length ?? 0) ||
             room?.head.unconfirmed == true)) {
       _saveTimer?.cancel();
+      final previous = choices;
+      final previousDevice = remote;
       _restoreDefaults(room?.preferences);
+      if (room != null &&
+          room.head.id == displayed &&
+          room.head.projectId == c.projectId &&
+          c.project?.locked == false &&
+          !room.head.archived &&
+          !room.head.unconfirmed &&
+          previousDevice == remote &&
+          room.turns.length > count) {
+        choices.inheritPins(previous, room.turns);
+      }
       displayed = room?.head.id;
       count = room?.turns.length ?? 0;
       editingModel = null;
@@ -2958,6 +2971,11 @@ class StudioPanelState extends State<StudioPanel> {
                     Text(
                       '引用 ${choices.plan(turns, draft.text).selection.ordinals.length} 轮',
                       style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  if (choices.pins.isNotEmpty)
+                    Tooltip(
+                      message: '优先引用第 ${choices.pins.join("、")} 轮',
+                      child: const Icon(Icons.push_pin, size: 16),
                     ),
                   if (widget.goalSession != null && draft.text.isNotEmpty)
                     Flexible(
