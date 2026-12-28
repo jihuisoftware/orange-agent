@@ -212,11 +212,16 @@ class StudioPanelState extends State<StudioPanel> {
       return;
     }
     final session = item.head;
+    final service =
+        item.kind == 'service' &&
+        session != null &&
+        defaultTargetPlatform == TargetPlatform.macOS;
     final canCheck =
         item.kind == 'sales' &&
         item.state == 'unknown' &&
         defaultTargetPlatform == TargetPlatform.macOS;
-    if (!canCheck &&
+    if (!service &&
+        !canCheck &&
         !(item.kind == 'flow' &&
             const {'ready', 'skill', 'tool_error'}.contains(item.state))) {
       return;
@@ -260,6 +265,31 @@ class StudioPanelState extends State<StudioPanel> {
         revision: project.revision,
       );
       if (!mounted || !current() || !rows.tools.contains(item)) return;
+      if (service) {
+        final links = await studioServiceJobs(
+          handle: handle,
+          projectId: project.id,
+          projectRevision: project.revision,
+          sessionId: session.id,
+        );
+        if (!mounted || !current()) return;
+        final link = links
+            .where(
+              (row) =>
+                  row.tag == item.id &&
+                  row.sessionId == session.id &&
+                  row.phase == item.state,
+            )
+            .firstOrNull;
+        if (link == null) {
+          ScaffoldMessenger.maybeOf(
+            context,
+          )?.showSnackBar(const SnackBar(content: Text('后台记录已变化，请刷新后重新核对。')));
+          return;
+        }
+        await openServiceTask(link);
+        return;
+      }
       await showDialog<void>(
         context: context,
         barrierDismissible: false,
@@ -278,6 +308,12 @@ class StudioPanelState extends State<StudioPanel> {
                 focus: item.id,
               ),
       );
+      if (mounted) {
+        setState(() {
+          if (canCheck) salesRevision++;
+          serviceRevision++;
+        });
+      }
     } catch (_) {
       if (mounted && current()) {
         ScaffoldMessenger.maybeOf(context)
@@ -804,6 +840,7 @@ class StudioPanelState extends State<StudioPanel> {
           seed: flow,
         ),
       );
+      if (mounted) setState(() => serviceRevision++);
       return;
     }
     await showDialog<void>(
@@ -856,6 +893,7 @@ class StudioPanelState extends State<StudioPanel> {
         ),
       ),
     );
+    if (mounted) setState(() => serviceRevision++);
   }
 
   Future<void> openSources({ChatReference? tool}) async {
@@ -2599,7 +2637,10 @@ class StudioPanelState extends State<StudioPanel> {
             )),
             host: c.handle,
             project: c.project!,
-            sessionId: h.id,
+            head: h,
+            resume: c.busy || dirty || _dispatching || _pickingFolder
+                ? null
+                : recoverTool,
             open: c.busy || _dispatching || _pickingFolder
                 ? null
                 : openServiceTask,

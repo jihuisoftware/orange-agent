@@ -95,7 +95,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1534076994;
+  int get rustContentHash => 1349699832;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -614,11 +614,12 @@ abstract class RustLibApi extends BaseApi {
     required String task,
   });
 
-  Future<void> crateApiExtensionsCheckExtensionFlowOutput({
+  Future<void> crateApiExtensionsCheckExtensionFlowOutputV2({
     required String handle,
     required StudioToolScope scope,
     required String id,
     required String outputId,
+    String? supplied,
   });
 
   Future<void> crateApiExtensionsCheckExtensionSession({
@@ -717,7 +718,7 @@ abstract class RustLibApi extends BaseApi {
     required OrderDraft draft,
   });
 
-  Future<String> crateApiExtensionsCompleteReviewedFlow({
+  Future<String> crateApiExtensionsCompleteReviewedFlowV2({
     required String handle,
     required StudioToolScope scope,
     required String id,
@@ -727,6 +728,7 @@ abstract class RustLibApi extends BaseApi {
     required String requestId,
     required String modelId,
     required bool codex,
+    String? supplied,
   });
 
   Future<ModelServiceView> crateApiHostConfigureModelService({
@@ -6214,11 +6216,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateApiExtensionsCheckExtensionFlowOutput({
+  Future<void> crateApiExtensionsCheckExtensionFlowOutputV2({
     required String handle,
     required StudioToolScope scope,
     required String id,
     required String outputId,
+    String? supplied,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -6228,6 +6231,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_box_autoadd_studio_tool_scope(scope, serializer);
           sse_encode_String(id, serializer);
           sse_encode_String(outputId, serializer);
+          sse_encode_opt_String(supplied, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -6239,17 +6243,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_bridge_error,
         ),
-        constMeta: kCrateApiExtensionsCheckExtensionFlowOutputConstMeta,
-        argValues: [handle, scope, id, outputId],
+        constMeta: kCrateApiExtensionsCheckExtensionFlowOutputV2ConstMeta,
+        argValues: [handle, scope, id, outputId, supplied],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiExtensionsCheckExtensionFlowOutputConstMeta =>
+  TaskConstMeta get kCrateApiExtensionsCheckExtensionFlowOutputV2ConstMeta =>
       const TaskConstMeta(
-        debugName: "check_extension_flow_output",
-        argNames: ["handle", "scope", "id", "outputId"],
+        debugName: "check_extension_flow_output_v2",
+        argNames: ["handle", "scope", "id", "outputId", "supplied"],
       );
 
   @override
@@ -6917,7 +6921,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<String> crateApiExtensionsCompleteReviewedFlow({
+  Future<String> crateApiExtensionsCompleteReviewedFlowV2({
     required String handle,
     required StudioToolScope scope,
     required String id,
@@ -6927,6 +6931,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required String requestId,
     required String modelId,
     required bool codex,
+    String? supplied,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -6941,6 +6946,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(requestId, serializer);
           sse_encode_String(modelId, serializer);
           sse_encode_bool(codex, serializer);
+          sse_encode_opt_String(supplied, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -6952,7 +6958,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_String,
           decodeErrorData: sse_decode_bridge_error,
         ),
-        constMeta: kCrateApiExtensionsCompleteReviewedFlowConstMeta,
+        constMeta: kCrateApiExtensionsCompleteReviewedFlowV2ConstMeta,
         argValues: [
           handle,
           scope,
@@ -6963,15 +6969,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           requestId,
           modelId,
           codex,
+          supplied,
         ],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiExtensionsCompleteReviewedFlowConstMeta =>
+  TaskConstMeta get kCrateApiExtensionsCompleteReviewedFlowV2ConstMeta =>
       const TaskConstMeta(
-        debugName: "complete_reviewed_flow",
+        debugName: "complete_reviewed_flow_v2",
         argNames: [
           "handle",
           "scope",
@@ -6982,6 +6989,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           "requestId",
           "modelId",
           "codex",
+          "supplied",
         ],
       );
 

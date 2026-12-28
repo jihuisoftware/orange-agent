@@ -625,9 +625,9 @@
         "flowCapabilities",
         "reviseExtensionFlow",
         "extensionFlows",
-        "checkExtensionFlowOutput",
+        "checkExtensionFlowOutputV2",
         "cancelExtensionFlow",
-        "completeReviewedFlow",
+        "completeReviewedFlowV2",
         "draftExtensionInput",
         "summarizeExtensionOutput"
       ]

@@ -29,6 +29,7 @@ class _FlowState extends State<ToolFlowDialog> with WidgetsBindingObserver {
   ExtensionFlow? adjusting;
   String? stoppedId;
   bool codex = false;
+  bool restoringSummary = false;
   List<String> unresolved = [];
   List<ExtensionFlow> history = [];
   List<FlowBinding> steps = [];
@@ -65,11 +66,12 @@ class _FlowState extends State<ToolFlowDialog> with WidgetsBindingObserver {
   Future<void> visible(int n) async {
     await verify(n);
     if (answers.isNotEmpty) {
-      await checkExtensionFlowOutput(
+      await checkExtensionFlowOutputV2(
         handle: handle,
         scope: scope,
         id: runId!,
         outputId: answers.last.$2,
+        supplied: restoringSummary ? answers.last.$3 : null,
       );
       if (!live(n)) throw StateError('inactive');
     }
@@ -116,7 +118,7 @@ class _FlowState extends State<ToolFlowDialog> with WidgetsBindingObserver {
     expiry?.cancel();
     for (final id in {
       ...reviews.map((r) => r.id),
-      ...answers.map((a) => a.$2),
+      if (!restoringSummary) ...answers.map((a) => a.$2),
     }) {
       unawaited(discard(id));
     }
@@ -125,6 +127,7 @@ class _FlowState extends State<ToolFlowDialog> with WidgetsBindingObserver {
     approved = 0;
     reviews = [];
     answers.clear();
+    restoringSummary = false;
     material.clear();
     summary = null;
   }
@@ -329,16 +332,44 @@ class _FlowState extends State<ToolFlowDialog> with WidgetsBindingObserver {
       if (resume) {
         runId = flow.id;
         offset = flow.completed;
+        restoringSummary = flow.needsSummary;
       }
       steps = flow.steps.toList();
       skill = choice;
       skillNeeded = choice != null;
-      notice = resume ? '请重新提供原资料，只预览尚未派发的步骤。' : '已复制步骤，请另行填写资料。没有复制输入或批准。';
+      if (restoringSummary) {
+        expiry = Timer(const Duration(seconds: 115), hide);
+      } else {
+        notice = resume ? '请重新提供原资料，只预览尚未派发的步骤。' : '已复制步骤，请另行填写资料。没有复制输入或批准。';
+      }
     });
   }
 
+  Future<void> verifyCopy() => perform((n) async {
+    final row = run;
+    if (!restoringSummary || row == null || !row.needsSummary) return;
+    final last = plugin(row.steps.last);
+    if (last == null) throw const FormatException('原插件不可用，请核对版本。');
+    final copy = material.text;
+    if (copy.trim().isEmpty || utf8.encode(copy).length > 2900) {
+      throw const FormatException('请提供最后一步的完整返回文本，最多 2900 字节。');
+    }
+    await checkExtensionFlowOutputV2(
+      handle: handle,
+      scope: scope,
+      id: row.id,
+      outputId: row.calls.last,
+      supplied: copy,
+    );
+    if (!live(n)) return;
+    offset = row.steps.length - 1;
+    answers.add((last, row.calls.last, copy));
+    material.clear();
+    notice = '原结果已匹配，尚未调用模型。请核对后单独批准本机摘要。';
+  });
+
   Future<void> preview() => perform((n) async {
-    if (adjusting != null || unresolved.isNotEmpty) return;
+    if (restoringSummary || adjusting != null || unresolved.isNotEmpty) return;
     final input = material.text;
     if (ModelNeed.requiresLocal(input)) {
       throw const FormatException(ModelNeed.privateNotice);
@@ -458,12 +489,13 @@ class _FlowState extends State<ToolFlowDialog> with WidgetsBindingObserver {
       return;
     }
     modelRequest = id;
-    final result = await completeReviewedFlow(
+    final result = await completeReviewedFlowV2(
       codex: codex,
       handle: handle,
       scope: scope,
       id: runId!,
       outputId: answer.$2,
+      supplied: restoringSummary ? answer.$3 : null,
       skillDigest: s.digest,
       skillRevision: s.revision,
       requestId: id,

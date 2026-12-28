@@ -20,7 +20,28 @@ extension _FlowViews on _FlowState {
               ...reviewWidgets()
             else if (answers.isNotEmpty)
               ...resultWidgets()
-            else ...[
+            else if (restoringSummary && run != null) ...[
+              Text(
+                '已完成 ${run!.completed} 步 · ${flowLabel(run!.steps.last.name)}',
+              ),
+              SelectableText('原调用编号 ${run!.calls.last}'),
+              const Text('关闭原窗口后临时内容已清除。请粘贴最后一步的原结果，保留空格和换行。只在本机核对，不会重跑插件。'),
+              TextField(
+                key: const ValueKey('flow-result-copy'),
+                controller: material,
+                enabled: !busy,
+                minLines: 2,
+                maxLines: 7,
+                autocorrect: false,
+                enableSuggestions: false,
+                decoration: const InputDecoration(labelText: '最后一步的原结果'),
+              ),
+              FilledButton.tonal(
+                key: const ValueKey('flow-verify-copy'),
+                onPressed: busy ? null : verifyCopy,
+                child: const Text('仅核对原结果'),
+              ),
+            ] else ...[
               if (widget.focus == null || runId != null) ...editor(),
               if (widget.focus == null || runId != null)
                 const Divider(height: 30),
@@ -336,6 +357,14 @@ extension _FlowViews on _FlowState {
             onPressed: locked ? null : () => adjust(row),
             child: Text(row.state == 'tool_error' ? '跳过失败项，核对后续步骤' : '调整未派发步骤'),
           ),
+        if (row.needsSummary) ...[
+          const Text('工作流仅保存校验值，临时结果已清除。没有保留原文时可结束后续步骤。'),
+          OutlinedButton(
+            key: ValueKey('flow-restore-summary-${row.id}'),
+            onPressed: locked ? null : () => restore(row, resume: true),
+            child: const Text('提供原结果，继续本机摘要'),
+          ),
+        ],
         if (row.state == 'ready' ||
             row.state == 'tool_error' && row.remainingPlugins > 0)
           Wrap(

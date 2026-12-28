@@ -24,6 +24,7 @@ const draft = SessionRecovery(
 );
 
 class Journal implements RustLibApi {
+  List<ToolRecovery> tools = const [];
   bool changed = false;
   bool locked = false;
   int reads = 0;
@@ -39,7 +40,7 @@ class Journal implements RustLibApi {
     if (locked) throw StateError('revoked');
     return StudioRecovery(
       sessions: const [draft],
-      tools: const [],
+      tools: tools,
       goals: const [],
       missions: const [],
       runs: const [
@@ -69,6 +70,60 @@ class Journal implements RustLibApi {
 }
 
 void main() {
+  testWidgets(
+    'an independent job stays bound to the original session and status',
+    (t) async {
+      final tag = 'abcd' * 16;
+      ToolRecovery link(String state) => ToolRecovery(
+        kind: 'service',
+        head: draft.head,
+        state: state,
+        id: tag,
+        completed: 0,
+        total: 1,
+      );
+      final api = Journal()..tools = [link('unconfirmed')];
+      RustLib.initMock(api: api);
+      addTearDown(RustLib.dispose);
+      final opened = <ToolRecovery>[];
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: RecoveryIndex(
+                handle: 'h',
+                project: const StudioProject(
+                  id: 'p',
+                  revision: 'r',
+                  title: 'current',
+                  pinned: false,
+                  locked: false,
+                  sessions: 1,
+                ),
+                current: () => true,
+                tool: opened.add,
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.tap(find.byKey(const ValueKey('resume-index')));
+      await t.pumpAndSettle();
+      expect(find.textContaining('D-abcdabcdab'), findsOneWidget);
+      expect(find.textContaining(tag), findsNothing);
+      final entry = find.text('独立后台 · 保留草稿');
+      api.tools = [link('review')];
+      await t.tap(entry);
+      await t.pumpAndSettle();
+      expect(opened, isEmpty);
+      expect(find.textContaining('重新批准'), findsOneWidget);
+      await t.ensureVisible(entry);
+      await t.tap(entry);
+      await t.pumpAndSettle();
+      expect(opened, [link('review')]);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
   test(
     'same queue reservation, isolated source scopes, unknown stays unresolved',
     () {

@@ -318,6 +318,30 @@ mod tests {
         let c = db(&h.root).unwrap();
         assert!(check_link(h, &c, &offer.scope, &id).is_ok());
         assert!(check_link(h, &c, "another", &id).is_err());
+        let pending = || super::super::recovery::tools(&c, "personal").unwrap();
+        let rows = pending();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].kind, "service");
+        assert_eq!(rows[0].state, "unconfirmed");
+        assert_eq!(rows[0].id, id);
+        assert_eq!(rows[0].head.as_ref().unwrap().id, sid);
+        assert!(rows[0].pending_call.is_none());
+        assert!(
+            super::super::recovery::tools(&c, "other")
+                .unwrap()
+                .is_empty()
+        );
+        c.execute(
+            "UPDATE studio_sessions_v1 SET archived=1 WHERE id=?",
+            [&sid],
+        )
+        .unwrap();
+        assert!(pending().is_empty());
+        c.execute(
+            "UPDATE studio_sessions_v1 SET archived=0 WHERE id=?",
+            [&sid],
+        )
+        .unwrap();
         let stored: String = c
             .query_row(
                 "SELECT tag||scope||session||input_key||phase FROM studio_service_links_v1",
@@ -351,9 +375,11 @@ mod tests {
         update("unknown");
         update("queued");
         assert_eq!(state(), "unknown");
+        assert_eq!(pending()[0].state, "unknown");
         update("done");
         update("running");
         assert_eq!(state(), "done");
+        assert!(pending().is_empty());
         c.execute(
             "UPDATE studio_sessions_v1 SET revision='later' WHERE id=?",
             [&sid],

@@ -242,7 +242,7 @@ void main() {
     );
     expect((await flow(last)).completed, 1);
     expect((await flow(last)).state, 'ready');
-    Future<void> visible() => checkExtensionFlowOutput(
+    Future<void> visible() => checkExtensionFlowOutputV2(
       handle: h,
       scope: scope,
       id: last,
@@ -252,7 +252,7 @@ void main() {
     await setEnabled(skill, false);
     await expectLater(visible(), denied('MCP_SKILL'));
     await expectLater(
-      completeReviewedFlow(
+      completeReviewedFlowV2(
         codex: false,
         handle: h,
         scope: scope,
@@ -407,6 +407,12 @@ void main() {
         await t.enterText(key('flow-material'), 'temporary copy');
         await tap(key('flow-preview'));
         await wait(key('flow-approve-0'));
+        await tap(key('flow-close'));
+        await t.pump(const Duration(milliseconds: 400));
+        await tap(key('studio-flow-link'));
+        await wait(find.text('继续未派发的步骤'));
+        expect(key('flow-approve-0'), findsNothing);
+        expect(count(), 6);
         await tap(key('flow-close'));
         await t.pump(const Duration(milliseconds: 400));
         await tap(key('studio-activity'));
@@ -642,6 +648,117 @@ void main() {
           log.where((e) => e.kind == 'mcp').map((e) => e.id),
           unorderedEquals([...failed.calls, saved.calls.last]),
         );
+      });
+      stdout.writeln(
+        'FLOW_ADJUST retained=1 error=1 remaining=1 approvals=fresh used=3/3 replay=0',
+      );
+
+      final summaryId = freshFlowId();
+      final original = (await t.runAsync(() async {
+        Future<host.LocalSkillChoice> choice() async =>
+            (await host.listLocalSkills(handle: h))
+                .firstWhere((s) => s.skillId == 'orange.text-summary');
+        final before = await choice();
+        if (!before.enabled) {
+          await host.setLocalSkillEnabled(
+            handle: h,
+            skillId: before.skillId,
+            version: before.version,
+            digest: before.digest,
+            expectedRevision: before.revision,
+            enabled: true,
+          );
+        }
+        final skill = await choice();
+        await readBindings();
+        final ticket = (await reviewExtensionFlow(
+          handle: h,
+          scope: scope,
+          id: summaryId,
+          steps: [bindings.first],
+          material: 'summary recovery input',
+          skillDigest: skill.digest,
+          skillRevision: skill.revision,
+        )).single;
+        final result = await confirmExtensionCall(
+          handle: h,
+          scope: scope,
+          id: ticket.id,
+          digest: ticket.digest,
+        );
+        final value = result.text.trim().isEmpty
+            ? result.structured!
+            : result.text;
+        await host.closeHost(handle: h);
+        await connect();
+        Future<void> check(StudioToolScope source, [String? copy]) =>
+            checkExtensionFlowOutputV2(
+              handle: h,
+              scope: source,
+              id: summaryId,
+              outputId: ticket.id,
+              supplied: copy,
+            );
+        await expectLater(check(scope), denied('MCP_FLOW_CHANGED'));
+        await expectLater(
+          check(toolScope(await project(), null), value),
+          denied('MCP_FLOW_CHANGED'),
+        );
+        await expectLater(
+          check(scope, '$value '),
+          denied('MCP_FLOW_COPY_MISMATCH'),
+        );
+        await expectLater(
+          completeReviewedFlowV2(
+            handle: h,
+            scope: scope,
+            id: summaryId,
+            outputId: ticket.id,
+            skillDigest: skill.digest,
+            skillRevision: skill.revision,
+            requestId: 'no-model',
+            modelId: 'no-model',
+            codex: false,
+            supplied: 'wrong',
+          ),
+          denied('MCP_FLOW_COPY_MISMATCH'),
+        );
+        await check(scope, value);
+        await expectLater(check(scope), denied('MCP_FLOW_CHANGED'));
+        return value;
+      }))!;
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ToolFlowDialog(
+              gateway: ChatGateway(h),
+              scope: scope,
+              current: () => true,
+              focus: summaryId,
+            ),
+          ),
+        ),
+      );
+      await tap(key('flow-restore-summary-$summaryId'));
+      expect(
+        t.widget<TextField>(key('flow-result-copy')).controller!.text,
+        isEmpty,
+      );
+      await t.enterText(key('flow-result-copy'), original);
+      await tap(key('flow-verify-copy'));
+      await wait(key('flow-output-0'));
+      expect(t.widget<SelectableText>(key('flow-output-0')).data, original);
+      expect(find.text('批准 Orange 本机摘要一次'), findsOneWidget);
+      expect(key('flow-run'), findsNothing);
+      expect(count(), 10);
+      await t.pumpWidget(const SizedBox());
+      await t.runAsync(() async {
+        final record = (await extensionFlows(
+          handle: h,
+          scope: scope,
+        )).singleWhere((row) => row.id == summaryId);
+        expect(record.calls.length, 1);
+        expect(record.needsSummary, isTrue);
         await changeStudioSession(
           handle: h,
           id: scope.sessionId!,
@@ -651,7 +768,7 @@ void main() {
         );
       });
       stdout.writeln(
-        'FLOW_ADJUST retained=1 error=1 remaining=1 approvals=fresh used=3/3 replay=0',
+        'FLOW_SUMMARY reopened=true exact=true mismatch=denied cross_scope=denied replay=0 model=0',
       );
     },
   );

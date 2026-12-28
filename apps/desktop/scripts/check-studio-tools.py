@@ -21,6 +21,8 @@ def verify_flow_journal(root):
             "SELECT project,session,source,state,record FROM studio_extension_flows_v1 WHERE state='completed'")
         copy, = conn.execute(
             "SELECT session,state,record FROM studio_extension_flows_v1 WHERE state!='completed'")
+        if conn.execute('SELECT count(*) FROM studio_flow_summary_v1').fetchone()[0]:
+            raise RuntimeError('deleted session left a summary commitment')
         project, session, source, state, record = row
         data = json.loads(record)
         if not session or not project or len(source) != 64 or state != 'completed':
@@ -77,11 +79,11 @@ def main():
                  '--no-pub', '--reporter', 'expanded', '--concurrency=1',
                  'acceptance/tool_flow_test.dart' if flows else 'acceptance/studio_tools_test.dart'],
                 cwd=APP, env=env, check=True, timeout=150)
-        if receipts.read_text() != ('111111111' if flows else '1111'):
+        if receipts.read_text() != ('1111111111' if flows else '1111'):
             raise RuntimeError('unexpected dispatch count')
         if flows:
             verify_flow_journal(root)
-            print('TOOL_FLOWS local_companion=9 cross_scope=0 replay=0 model=0')
+            print('TOOL_FLOWS local_companion=10 cross_scope=0 replay=0 model=0')
         else:
             print('STUDIO_TOOLS local_companion=4 cross_scope=0 replay=0 model=0')
 

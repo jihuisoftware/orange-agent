@@ -157,13 +157,14 @@ pub async fn extension_flows(
     ext::flows::list(handle, scope).await
 }
 /// Verify transient result visibility locally. No network and no invocation.
-pub async fn check_extension_flow_output(
+pub async fn check_extension_flow_output_v2(
     handle: String,
     scope: StudioToolScope,
     id: String,
     output_id: String,
+    supplied: Option<String>,
 ) -> Result<(), BridgeError> {
-    ext::flows::visible(handle, scope, id, output_id).await
+    ext::flows::visible(handle, scope, id, output_id, supplied).await
 }
 pub async fn cancel_extension_flow(
     handle: String,
@@ -172,8 +173,8 @@ pub async fn cancel_extension_flow(
 ) -> Result<(), BridgeError> {
     ext::flows::cancel(handle, scope, id).await
 }
-/// Only the last verified, still-live tool result may enter the pinned local Skill.
-pub async fn complete_reviewed_flow(
+/// Only a live result or a freshly verified exact copy enters the pinned local Skill.
+pub async fn complete_reviewed_flow_v2(
     handle: String,
     scope: StudioToolScope,
     id: String,
@@ -183,6 +184,7 @@ pub async fn complete_reviewed_flow(
     request_id: String,
     model_id: String,
     codex: bool,
+    supplied: Option<String>,
 ) -> Result<String, BridgeError> {
     ext::flows::summarize(
         handle,
@@ -194,6 +196,7 @@ pub async fn complete_reviewed_flow(
         request_id,
         model_id,
         codex,
+        supplied,
     )
     .await
 }

@@ -1,6 +1,6 @@
 //! Foreground analysis recipes. A journal entry is not permission. The
-//! material and live results stay in memory; only their input commitment,
-//! pinned plan and call identities survive reopening the personal profile.
+//! material and live results stay in memory. A final text commitment permits
+//! an exact, user-supplied copy to be reviewed for the local summary only.
 use super::*;
 use orange_agent_adapter::Engine;
 mod changes;
@@ -22,7 +22,10 @@ pub(super) fn install(c: &Connection) -> Result<()> {
         source TEXT NOT NULL, commitment TEXT NOT NULL, created INTEGER NOT NULL,
         state TEXT NOT NULL CHECK(state IN ('ready','unknown','completed','tool_error','cancelled')),
         record TEXT NOT NULL);
-        CREATE INDEX IF NOT EXISTS studio_flows_scope_v1 ON studio_extension_flows_v1(project,session,state,created);")
+        CREATE INDEX IF NOT EXISTS studio_flows_scope_v1 ON studio_extension_flows_v1(project,session,state,created);
+        CREATE TABLE IF NOT EXISTS studio_flow_summary_v1(
+          flow TEXT PRIMARY KEY REFERENCES studio_extension_flows_v1(id) ON DELETE CASCADE,
+          commitment TEXT NOT NULL);")
         .map_err(storage)
 }
 
@@ -260,6 +263,7 @@ pub(super) fn finish(
     scope: Option<&StudioToolScope>,
     id: &str,
     state: &str,
+    output: Option<&str>,
 ) -> Result<()> {
     let mut run = pin(h, c, step, scope, "unknown")?;
     if run.calls.last().is_none_or(|v| v != id) {
@@ -268,6 +272,15 @@ pub(super) fn finish(
     run.state = match state {
         "completed" => {
             run.completed += 1;
+            if run.skill_digest.is_some() && run.completed as usize == run.steps.len() {
+                if let Some(text) = output.filter(|s| !s.trim().is_empty() && s.len() <= 2900) {
+                    c.execute(
+                        "INSERT INTO studio_flow_summary_v1(flow,commitment) VALUES(?,?)",
+                        params![run.id, output_key(&run.id, id, text)?],
+                    )
+                    .map_err(storage)?;
+                }
+            }
             if run.completed as usize == total(&run) {
                 "completed"
             } else {
@@ -298,11 +311,50 @@ pub(crate) async fn list(handle: String, scope: StudioToolScope) -> Result<Vec<E
     }).await
 }
 
+fn output_key(flow: &str, output: &str, text: &str) -> Result<String> {
+    hash(&("local-flow-summary-v1", flow, output, text))
+}
+
+// A supplied copy is never inserted in Registry.output, so it cannot become
+// a new tool response, attachment, marketplace transfer or generic skill input.
+fn restored_prompt(
+    h: &Host,
+    c: &Connection,
+    run: &ExtensionFlow,
+    output: &str,
+    text: &str,
+) -> Result<String> {
+    let (Some(digest), Some(revision)) = (&run.skill_digest, &run.skill_revision) else {
+        return Err(stale());
+    };
+    if (run.completed as usize) < run.steps.len()
+        || run.calls.get(run.steps.len() - 1).map(String::as_str) != Some(output)
+        || text.len() > 2900
+        || text.trim().is_empty()
+    {
+        return Err(stale());
+    }
+    let expected: Option<String> = c
+        .query_row(
+            "SELECT commitment FROM studio_flow_summary_v1 WHERE flow=?",
+            [&run.id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(storage)?;
+    if expected.ok_or_else(|| failure("MCP_FLOW_NO_COPY"))? != output_key(&run.id, output, text)? {
+        return Err(failure("MCP_FLOW_COPY_MISMATCH"));
+    }
+    bindings(h, c, run)?;
+    skill_prompt(h, digest, revision, text)
+}
+
 pub(crate) async fn visible(
     handle: String,
     scope: StudioToolScope,
     id: String,
     output: String,
+    supplied: Option<String>,
 ) -> Result<()> {
     local(&handle, move |h| {
         let c = db(h)?;
@@ -315,6 +367,11 @@ pub(crate) async fn visible(
                 != Some(&output)
         {
             return Err(stale());
+        }
+        if let Some(text) = supplied {
+            let authority = ToolAuthority::capture(h, &c, Some(scope))?;
+            restored_prompt(h, &c, &run, &output, &text)?;
+            return authority.check(h, &c);
         }
         let out = h
             .extensions
@@ -532,11 +589,12 @@ pub(crate) async fn summarize(
     request: String,
     model: String,
     codex: bool,
+    supplied: Option<String>,
 ) -> Result<String> {
     let source = scope.clone();
     let args = (output, digest, revision);
     let receipt = request.clone();
-    let (prompt, step, proof) = local(&handle, move |h| {
+    let (prompt, step, proof, renewed) = local(&handle, move |h| {
         let mut c = db(h)?;
         let (commitment, run) = load(&c, &source, &id)?.ok_or_else(stale)?;
         if run.state != "ready"
@@ -547,7 +605,13 @@ pub(crate) async fn summarize(
         {
             return Err(stale());
         }
-        let prompt = skill(h, &args.0, &args.1, &args.2, Some(&source))?;
+        let (prompt, renewed) = if let Some(text) = supplied {
+            let grant = ToolAuthority::capture(h, &c, Some(source.clone()))?;
+            let prompt = restored_prompt(h, &c, &run, &args.0, &text)?;
+            (prompt, Some(grant))
+        } else {
+            (skill(h, &args.0, &args.1, &args.2, Some(&source))?, None)
+        };
         let engine = if codex { Engine::Codex } else { Engine::Orange };
         let profile = engine.text_profile();
         engine
@@ -564,9 +628,12 @@ pub(crate) async fn summarize(
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(storage)?;
         studio::tools::verify_scope(h, &tx, &source)?;
+        if let Some(grant) = &renewed {
+            grant.check(h, &tx)?;
+        }
         reserve(h, &tx, &step, Some(&source), &receipt)?;
         tx.commit().map_err(storage)?;
-        Ok((prompt, step, args))
+        Ok((prompt, step, args, renewed))
     })
     .await?;
     let answer = if codex {
@@ -584,13 +651,18 @@ pub(crate) async fn summarize(
         chat::answer(handle.clone(), request.clone(), model, vec![], prompt).await?
     };
     local(&handle, move |h| {
-        skill(h, &proof.0, &proof.1, &proof.2, Some(&scope))?;
+        if renewed.is_none() {
+            skill(h, &proof.0, &proof.1, &proof.2, Some(&scope))?;
+        }
         let mut c = db(h)?;
         let tx = c
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(storage)?;
         studio::tools::verify_scope(h, &tx, &scope)?;
-        finish(h, &tx, &step, Some(&scope), &request, "completed")?;
+        if let Some(grant) = renewed {
+            grant.check(h, &tx)?;
+        }
+        finish(h, &tx, &step, Some(&scope), &request, "completed", None)?;
         tx.commit().map_err(storage)?;
         Ok(answer)
     })

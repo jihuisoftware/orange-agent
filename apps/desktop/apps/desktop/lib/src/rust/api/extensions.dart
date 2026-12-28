@@ -85,16 +85,18 @@ Future<List<ExtensionFlow>> extensionFlows({
 );
 
 /// Verify transient result visibility locally. No network and no invocation.
-Future<void> checkExtensionFlowOutput({
+Future<void> checkExtensionFlowOutputV2({
   required String handle,
   required StudioToolScope scope,
   required String id,
   required String outputId,
-}) => RustLib.instance.api.crateApiExtensionsCheckExtensionFlowOutput(
+  String? supplied,
+}) => RustLib.instance.api.crateApiExtensionsCheckExtensionFlowOutputV2(
   handle: handle,
   scope: scope,
   id: id,
   outputId: outputId,
+  supplied: supplied,
 );
 
 Future<void> cancelExtensionFlow({
@@ -107,8 +109,8 @@ Future<void> cancelExtensionFlow({
   id: id,
 );
 
-/// Only the last verified, still-live tool result may enter the pinned local Skill.
-Future<String> completeReviewedFlow({
+/// Only a live result or a freshly verified exact copy enters the pinned local Skill.
+Future<String> completeReviewedFlowV2({
   required String handle,
   required StudioToolScope scope,
   required String id,
@@ -118,7 +120,8 @@ Future<String> completeReviewedFlow({
   required String requestId,
   required String modelId,
   required bool codex,
-}) => RustLib.instance.api.crateApiExtensionsCompleteReviewedFlow(
+  String? supplied,
+}) => RustLib.instance.api.crateApiExtensionsCompleteReviewedFlowV2(
   handle: handle,
   scope: scope,
   id: id,
@@ -128,6 +131,7 @@ Future<String> completeReviewedFlow({
   requestId: requestId,
   modelId: modelId,
   codex: codex,
+  supplied: supplied,
 );
 
 /// Only performs initialization and tool discovery on the selected local service.

@@ -50,7 +50,7 @@ fn sessions(host: &Host, c: &Connection, project: &str) -> Result<Vec<SessionRec
 
 /// Keep each parent once. The child receipt remains addressable in the
 /// original journal, including while a lost reply is being investigated.
-fn tools(c: &Connection, project: &str) -> Result<Vec<ToolRecovery>> {
+pub(super) fn tools(c: &Connection, project: &str) -> Result<Vec<ToolRecovery>> {
     let mut visible = std::collections::HashMap::new();
     let mut q = c
         .prepare(&format!(
@@ -62,6 +62,15 @@ fn tools(c: &Connection, project: &str) -> Result<Vec<ToolRecovery>> {
         visible.insert(item.id.clone(), item);
     }
     let mut queries = Vec::new();
+    if exists(c, "studio_service_links_v1")? {
+        // Only a local observation. The profile, socket and remote job id never
+        // enter this index. There is no timestamp on the link, so order it last.
+        queries.push(
+            "SELECT 'service' kind,l.tag id,l.session,l.phase state,NULL record,0 created
+            FROM studio_service_links_v1 l JOIN studio_sessions_v1 s ON s.id=l.session
+            WHERE s.project=?1 AND l.phase NOT IN ('done','cancelled','failed')",
+        );
+    }
     if exists(c, "studio_extension_flows_v1")? {
         queries.push("SELECT 'flow' kind,id,session,state,record,created FROM studio_extension_flows_v1 WHERE project=?1 AND state IN ('unknown','ready','tool_error')");
     }
@@ -80,7 +89,7 @@ fn tools(c: &Connection, project: &str) -> Result<Vec<ToolRecovery>> {
     let mut grouped = std::collections::HashSet::new();
     let mut q = c
         .prepare(&format!(
-            "SELECT * FROM ({}) ORDER BY state='unknown' DESC,created DESC,id",
+            "SELECT * FROM ({}) ORDER BY state IN ('unknown','unconfirmed') DESC,created DESC,id",
             queries.join(" UNION ALL ")
         ))
         .map_err(storage)?;

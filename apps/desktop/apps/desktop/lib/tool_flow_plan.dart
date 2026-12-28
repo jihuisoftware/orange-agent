@@ -125,6 +125,12 @@ class FlowInventory {
 }
 
 extension FlowBudget on ExtensionFlow {
+  bool get needsSummary =>
+      state == 'ready' &&
+      skillDigest != null &&
+      steps.isNotEmpty &&
+      completed == steps.length &&
+      calls.length == completed;
   int get chargedFailures =>
       adjustments.where((a) => a.failedCall != null).length;
   int get usedCalls => calls.length + chargedFailures;
@@ -196,7 +202,7 @@ FlowBinding? flowBinding(ExtensionPlugin plugin) {
 }
 
 String flowState(ExtensionFlow run) => switch (run.state) {
-  'ready' when run.completed == run.steps.length => '等待本机摘要 · 需原窗口的临时结果',
+  'ready' when run.completed == run.steps.length => '等待本机摘要 · 可重新核对最后一步的原结果',
   'ready' => '待批准',
   'completed' => '已完成',
   'tool_error' => '插件报告失败，已停止',

@@ -10,28 +10,53 @@ class StudioServiceStrip extends StatefulWidget {
     super.key,
     required this.host,
     required this.project,
-    required this.sessionId,
+    required this.head,
     required this.open,
+    required this.resume,
   });
-  final String host, sessionId;
+  final String host;
+  final SessionHead head;
   final StudioProject project;
   final ValueChanged<StudioServiceLink>? open;
+  final ValueChanged<ToolRecovery>? resume;
 
   @override
   State<StudioServiceStrip> createState() => _ServiceStrip();
 }
 
+typedef _Links = ({List<StudioServiceLink> services, List<ToolRecovery> flows});
+
 class _ServiceStrip extends State<StudioServiceStrip>
     with WidgetsBindingObserver {
-  Future<List<StudioServiceLink>>? rows;
+  Future<_Links>? rows;
   int index = 0;
-  void load() {
-    rows = studioServiceJobs(
-      handle: widget.host,
-      projectId: widget.project.id,
-      projectRevision: widget.project.revision,
-      sessionId: widget.sessionId,
+
+  Future<_Links> read() async {
+    final host = widget.host, project = widget.project, head = widget.head;
+    final services = await studioServiceJobs(
+      handle: host,
+      projectId: project.id,
+      projectRevision: project.revision,
+      sessionId: head.id,
     );
+    if (!mounted || head.unconfirmed) {
+      return (services: services, flows: <ToolRecovery>[]);
+    }
+    final snapshot = await studioTaskRecovery(
+      handle: host,
+      projectId: project.id,
+      revision: project.revision,
+    );
+    return (
+      services: services,
+      flows: snapshot.tools
+          .where((r) => r.kind == 'flow' && r.head == head)
+          .toList(),
+    );
+  }
+
+  void load() {
+    rows = read();
     index = 0;
   }
 
@@ -59,47 +84,67 @@ class _ServiceStrip extends State<StudioServiceStrip>
   }
 
   @override
-  Widget build(BuildContext context) => FutureBuilder<List<StudioServiceLink>>(
+  Widget build(BuildContext context) => FutureBuilder<_Links>(
     key: ObjectKey(rows),
     future: rows,
     builder: (context, snapshot) {
       final items = snapshot.data;
-      if (items == null || items.isEmpty || index >= items.length) {
+      if (items == null ||
+          index >= items.services.length + items.flows.length) {
         return const SizedBox.shrink();
       }
-      final row = items[index];
-      if (row.sessionId != widget.sessionId) return const SizedBox.shrink();
-      final label = PersonalTask.serviceLabel(row);
-      final status = PersonalTask.serviceStatus(row);
-      final detail =
-          '${row.codex ? "Codex" : "Orange"} · ${row.device ? "自有设备" : "本机"} · 上限 ${row.outputLimit} tokens';
+      final count = items.services.length + items.flows.length;
+      final Widget entry;
+      if (index < items.services.length) {
+        final row = items.services[index];
+        if (row.sessionId != widget.head.id) return const SizedBox.shrink();
+        final label = PersonalTask.serviceLabel(row);
+        final status = PersonalTask.serviceStatus(row);
+        final next = PersonalTask.serviceNext(row.phase);
+        final detail =
+            '${row.codex ? "Codex" : "Orange"} · ${row.device ? "自有设备" : "本机"} · 上限 ${row.outputLimit} tokens';
+        entry = Tooltip(
+          message: '$detail\n选择原后台资料目录，$next。',
+          child: TextButton.icon(
+            key: const ValueKey('studio-daemon-link'),
+            style: TextButton.styleFrom(alignment: Alignment.centerLeft),
+            onPressed: widget.open == null ? null : () => widget.open!(row),
+            icon: const Icon(Icons.dns_outlined, size: 17),
+            label: Text(
+              '独立后台 · 上次记录 $status · $label · $next · $detail',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        );
+      } else {
+        final row = items.flows[index - items.services.length];
+        final status = PersonalTask.flowNext(row);
+        entry = row.state == 'unknown'
+            ? SelectableText('插件工作流 · $status\n${row.pendingCall ?? row.id}')
+            : TextButton.icon(
+                key: const ValueKey('studio-flow-link'),
+                style: TextButton.styleFrom(alignment: Alignment.centerLeft),
+                onPressed: widget.resume == null
+                    ? null
+                    : () => widget.resume!(row),
+                icon: const Icon(Icons.account_tree_outlined, size: 17),
+                label: Text(
+                  '插件工作流 · $status',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              );
+      }
       return Material(
         color: Theme.of(context).colorScheme.surfaceContainerLow,
         child: Row(
           children: [
-            Expanded(
-              child: Tooltip(
-                message: '$detail\n选择原后台资料目录，按原编号核对进度或管理任务。',
-                child: TextButton.icon(
-                  key: const ValueKey('studio-daemon-link'),
-                  style: TextButton.styleFrom(alignment: Alignment.centerLeft),
-                  onPressed: widget.open == null
-                      ? null
-                      : () => widget.open!(row),
-                  icon: const Icon(Icons.dns_outlined, size: 17),
-                  label: Text(
-                    '独立后台 · 上次记录 $status · $label · $detail',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ),
-            ),
-            if (items.length > 1)
+            Expanded(child: entry),
+            if (count > 1)
               TextButton(
-                onPressed: () =>
-                    setState(() => index = (index + 1) % items.length),
-                child: Text('${index + 1}/${items.length} 下一项'),
+                onPressed: () => setState(() => index = (index + 1) % count),
+                child: Text('${index + 1}/$count 下一项'),
               ),
           ],
         ),

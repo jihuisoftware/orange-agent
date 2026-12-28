@@ -87,7 +87,9 @@ class PersonalTask {
     this.nativeId,
     this.stage, {
     this.scope = '',
+    this._serviceTag,
   });
+  final String? _serviceTag;
   final TaskSource source;
   final String nativeId, scope;
   final TaskStage stage;
@@ -109,8 +111,38 @@ class PersonalTask {
     _ => TaskStage.uncertain,
   }, scope: jsonEncode([scope.projectId, scope.sessionId, kind]));
 
-  static String serviceLabel(StudioServiceLink link) =>
-      'D-${link.tag.substring(0, 10)}';
+  static String _linkLabel(String tag) => 'D-${tag.substring(0, 10)}';
+  static String serviceLabel(StudioServiceLink link) => _linkLabel(link.tag);
+
+  factory PersonalTask.link(ToolRecovery item) => PersonalTask._(
+    TaskSource.service,
+    item.id,
+    item.state == 'review'
+        ? TaskStage.approval
+        : TaskStage.dispatch(item.state),
+    scope: item.head?.id ?? '',
+    serviceTag: item.id,
+  );
+
+  static String serviceNext(String phase) => switch (phase) {
+    'unconfirmed' || 'unknown' => '只按原编号核对，勿重复提交',
+    'review' => '核对内容和执行位置后重新批准',
+    'paused' => '查看暂停原因，决定继续或取消',
+    'queued' || 'running' => '查看进度或请求取消',
+    'stopping' => '等待取消回执',
+    'done' => '从原后台查看回答或保存文件',
+    'failed' || 'cancelled' => '核对原记录，任务已结束',
+    _ => '核对原记录',
+  };
+
+  static String flowNext(ToolRecovery row) => switch (row.state) {
+    'ready' =>
+      '${row.completed}/${row.total} 步 · 重新提供原资料，核对第 ${row.completed + 1} 步后批准',
+    'skill' => '已完成 ${row.completed} 步 · 提供最后一步的原结果，核对后可批准本机摘要',
+    'tool_error' =>
+      '已完成 ${row.completed} 步 · 第 ${row.completed + 1} 步失败，可调整未派发的步骤',
+    _ => '已完成 ${row.completed} 步 · 结果未确认，按原编号核对，不重发',
+  };
 
   static String serviceStatus(StudioServiceLink link) => switch (link.phase) {
     'unconfirmed' => '提交待核对',
@@ -133,6 +165,7 @@ class PersonalTask {
   };
 
   String get label {
+    if (_serviceTag case final tag?) return _linkLabel(tag);
     final bytes = utf8.encode(jsonEncode([source.name, scope, nativeId]));
     return '${source.prefix}-${sha256.convert(bytes).toString().substring(0, 10)}';
   }

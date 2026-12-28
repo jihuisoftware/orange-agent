@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1534076994;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1349699832;
 
 // Section: executor
 
@@ -3393,7 +3393,7 @@ fn wire__crate__api__goals__check_device_goal_plan_impl(
         },
     )
 }
-fn wire__crate__api__extensions__check_extension_flow_output_impl(
+fn wire__crate__api__extensions__check_extension_flow_output_v2_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -3401,7 +3401,7 @@ fn wire__crate__api__extensions__check_extension_flow_output_impl(
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "check_extension_flow_output",
+            debug_name: "check_extension_flow_output_v2",
             port: Some(port_),
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
@@ -3419,15 +3419,17 @@ fn wire__crate__api__extensions__check_extension_flow_output_impl(
             let api_scope = <crate::api::studio::StudioToolScope>::sse_decode(&mut deserializer);
             let api_id = <String>::sse_decode(&mut deserializer);
             let api_output_id = <String>::sse_decode(&mut deserializer);
+            let api_supplied = <Option<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, crate::api::host::BridgeError>(
                     (move || async move {
-                        let output_ok = crate::api::extensions::check_extension_flow_output(
+                        let output_ok = crate::api::extensions::check_extension_flow_output_v2(
                             api_handle,
                             api_scope,
                             api_id,
                             api_output_id,
+                            api_supplied,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)
@@ -4171,7 +4173,7 @@ fn wire__crate__api__gateway__codex_shared_offers_impl(
         },
     )
 }
-fn wire__crate__api__extensions__complete_reviewed_flow_impl(
+fn wire__crate__api__extensions__complete_reviewed_flow_v2_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -4179,7 +4181,7 @@ fn wire__crate__api__extensions__complete_reviewed_flow_impl(
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "complete_reviewed_flow",
+            debug_name: "complete_reviewed_flow_v2",
             port: Some(port_),
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
@@ -4202,11 +4204,12 @@ fn wire__crate__api__extensions__complete_reviewed_flow_impl(
             let api_request_id = <String>::sse_decode(&mut deserializer);
             let api_model_id = <String>::sse_decode(&mut deserializer);
             let api_codex = <bool>::sse_decode(&mut deserializer);
+            let api_supplied = <Option<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, crate::api::host::BridgeError>(
                     (move || async move {
-                        let output_ok = crate::api::extensions::complete_reviewed_flow(
+                        let output_ok = crate::api::extensions::complete_reviewed_flow_v2(
                             api_handle,
                             api_scope,
                             api_id,
@@ -4216,6 +4219,7 @@ fn wire__crate__api__extensions__complete_reviewed_flow_impl(
                             api_request_id,
                             api_model_id,
                             api_codex,
+                            api_supplied,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)
@@ -29053,7 +29057,7 @@ fn pde_ffi_dispatcher_primary_impl(
         76 => {
             wire__crate__api__goals__check_device_goal_plan_impl(port, ptr, rust_vec_len, data_len)
         }
-        77 => wire__crate__api__extensions__check_extension_flow_output_impl(
+        77 => wire__crate__api__extensions__check_extension_flow_output_v2_impl(
             port,
             ptr,
             rust_vec_len,
@@ -29115,7 +29119,7 @@ fn pde_ffi_dispatcher_primary_impl(
         95 => {
             wire__crate__api__gateway__codex_shared_offers_impl(port, ptr, rust_vec_len, data_len)
         }
-        96 => wire__crate__api__extensions__complete_reviewed_flow_impl(
+        96 => wire__crate__api__extensions__complete_reviewed_flow_v2_impl(
             port,
             ptr,
             rust_vec_len,

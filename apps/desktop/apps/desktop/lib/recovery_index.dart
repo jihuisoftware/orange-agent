@@ -173,23 +173,25 @@ class _IndexState extends State<RecoveryIndex> with WidgetsBindingObserver {
   List<_Entry> collect(StudioRecovery data) => [
     for (final item in data.tools)
       _Entry(
-        PersonalTask.tool(
-          toolScope(widget.project, item.head),
-          item.kind,
-          item.id,
-          item.state,
-        ),
+        item.kind == 'service'
+            ? PersonalTask.link(item)
+            : PersonalTask.tool(
+                toolScope(widget.project, item.head),
+                item.kind,
+                item.id,
+                item.state,
+              ),
         '${switch (item.kind) {
+          'service' => '独立后台',
           'flow' => '插件工作流',
           'sales' => '销售报告',
           _ => 'MCP 调用',
         }} · ${item.head?.title ?? "项目"}',
         switch ((item.kind, item.state)) {
+          ('service', _) =>
+            '上次记录 · 选择原后台资料目录，${PersonalTask.serviceNext(item.state)}',
           ('sales', _) => '只读核对原目录中的 Excel 和 Word 文件',
-          ('flow', 'ready') =>
-            '${item.completed}/${item.total} 步 · 继续前需重新提供资料并批准',
-          ('flow', 'skill') => '模板需要原窗口的临时结果，可结束后续步骤',
-          ('flow', 'tool_error') => '插件失败 · 已完成 ${item.completed} 步，可调整未派发的步骤',
+          ('flow', _) => PersonalTask.flowNext(item),
           _ => '结果未确认，按原编号核对，不重发',
         },
         (r) => r.tools.contains(item),
@@ -198,7 +200,9 @@ class _IndexState extends State<RecoveryIndex> with WidgetsBindingObserver {
                 item.kind == 'flow' && item.state == 'unknown'
             ? null
             : () => widget.tool!(item),
-        receipt: item.state == 'unknown' ? item.pendingCall ?? item.id : null,
+        receipt: item.state == 'unknown' && item.kind != 'service'
+            ? item.pendingCall ?? item.id
+            : null,
       ),
     for (final item in data.sessions)
       _Entry(
