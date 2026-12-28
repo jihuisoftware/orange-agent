@@ -183,12 +183,14 @@ class TaskPreview extends StatefulWidget {
     this.canUseService = false,
     this.canAnalyzeSales = false,
     this.mission,
+    this.loadTools,
     this.missionLinked = false,
   });
 
   final String text;
   final bool serviceLinked, missionLinked;
   final MissionPlan? mission;
+  final Future<FlowInventory> Function()? loadTools;
   final bool occupied, canUseProject, canUseService, linked, canAnalyzeSales;
 
   @override
@@ -198,6 +200,7 @@ class TaskPreview extends StatefulWidget {
 class _TaskPreviewState extends State<TaskPreview> {
   late final inferred = TaskIntent.infer(widget.text);
   late TaskIntent intent = inferred;
+  late final inventory = widget.loadTools?.call();
   late bool collaboration = TaskIntent._collaboration.hasMatch(widget.text);
 
   @override
@@ -280,7 +283,35 @@ class _TaskPreviewState extends State<TaskPreview> {
                   if (flow.summary) '本机摘要模板',
                 ].join(' → '),
               ),
-              const Text('只建议步骤。资料需另行填写，插件逐项授权。'),
+              if (widget.loadTools != null)
+                FutureBuilder<FlowInventory>(
+                  future: inventory,
+                  builder: (_, snapshot) {
+                    final catalog = snapshot.data;
+                    if (catalog == null) {
+                      return Text(
+                        snapshot.hasError ? '无法核对工具权限，请打开项目工具检查。' : '正在核对本机工具…',
+                      );
+                    }
+                    final plan = catalog.suggest(flow);
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          flow.names.isEmpty
+                              ? '本机有 ${catalog.available.length} 个可选文本插件 · 未发起连接'
+                              : '本机配置匹配 ${plan.steps.length} / ${flow.names.length} · 未发起连接',
+                          key: const ValueKey('task-tool-status'),
+                        ),
+                        for (final issue in plan.issues) Text(issue),
+                        Text(
+                          '逐项批准后最多调用 ${flow.names.isEmpty ? 4 : flow.names.length} 次插件。${flow.summary ? "摘要另需批准 1 次，最多 256 个输出 token。" : ""}',
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              const Text('资料需另行填写。预览不执行插件或模型。'),
               const Divider(height: 18),
             ],
             Text(
@@ -407,7 +438,7 @@ class _TaskPreviewState extends State<TaskPreview> {
             icon: const Icon(Icons.account_tree_outlined),
             label: const Text('编排工作流'),
           ),
-        if (tools)
+        if (tools || flow != null)
           FilledButton.icon(
             key: const ValueKey('task-to-tools'),
             onPressed: () => choose(TaskDestinationChoice.tools),

@@ -189,6 +189,7 @@ class _IndexState extends State<RecoveryIndex> with WidgetsBindingObserver {
           ('flow', 'ready') =>
             '${item.completed}/${item.total} 步 · 继续前需重新提供资料并批准',
           ('flow', 'skill') => '模板需要原窗口的临时结果，可结束后续步骤',
+          ('flow', 'tool_error') => '插件失败 · 已完成 ${item.completed} 步，可调整未派发的步骤',
           _ => '结果未确认，按原编号核对，不重发',
         },
         (r) => r.tools.contains(item),

@@ -56,6 +56,8 @@ extension _FlowViews on _FlowState {
 
   Iterable<Widget> editor() sync* {
     final saved = runId != null;
+    final revision = adjusting;
+    final freeSlots = revision?.remainingPlugins ?? 4;
     if (!saved) {
       yield TextField(
         key: const ValueKey('flow-description'),
@@ -82,6 +84,34 @@ extension _FlowViews on _FlowState {
       );
     }
     yield const Text('各插件按顺序读取同一份资料，前一步结果不会自动传给其他插件。仅在窗口打开时执行。');
+    if (unresolved.isNotEmpty) {
+      for (final issue in unresolved) {
+        yield Text(issue);
+      }
+      yield TextButton(
+        key: const ValueKey('flow-confirm-subset'),
+        onPressed: busy || steps.isEmpty || skillNeeded && skill == null
+            ? null
+            : () => change(() => unresolved = []),
+        child: const Text('确认采用下方步骤，不执行缺失的工具'),
+      );
+    }
+    if (revision != null) {
+      yield const Divider();
+      yield Text('已完成 $offset 步，最多还能调用 $freeSlots 次插件。每步都需重新批准。');
+      if (revision.state == 'tool_error') {
+        yield Text(
+          '已排除失败步骤「${flowLabel(revision.steps[offset].name)}」，本次失败计入上限。',
+        );
+      }
+      for (final b in revision.steps.skip(revision.calls.length)) {
+        if (plugin(b) == null) yield Text('原版本不可用 · ${flowLabel(b.name)}');
+      }
+      yield Text(
+        '原后续步骤 · ${revision.steps.skip(offset).map((s) => flowLabel(s.name)).join(" → ")}',
+      );
+      yield const Text('调整后');
+    }
     if (steps.isEmpty) {
       yield Text(
         catalog.isEmpty ? '请先在项目工具中安装并启用只读文本插件。' : '可根据描述生成步骤，或从下方手动选择。',
@@ -98,7 +128,7 @@ extension _FlowViews on _FlowState {
         subtitle: Text(
           '${p?.tool.server} · 127.0.0.1:${p?.tool.port} · ${b.name}',
         ),
-        trailing: saved
+        trailing: i < offset || saved && revision == null
             ? null
             : IconButton(
                 tooltip: '移除步骤',
@@ -107,13 +137,14 @@ extension _FlowViews on _FlowState {
               ),
       );
     }
-    if (!saved && steps.length < 4) {
+    if ((!saved || revision != null) && steps.length - offset < freeSlots) {
       yield Wrap(
         spacing: 6,
         runSpacing: 6,
         children: [
           for (final p in catalog)
-            if (!steps.contains(flowBinding(p)))
+            if (!steps.contains(flowBinding(p)) &&
+                !(revision?.spentNames.contains(p.tool.name) ?? false))
               ActionChip(
                 label: Text('+ ${flowLabel(p.tool.name)} · ${p.tool.port}'),
                 onPressed: busy
@@ -157,6 +188,23 @@ extension _FlowViews on _FlowState {
       );
     }
     if (skill case final s?) yield skillDescription(s);
+    if (revision != null) {
+      yield FilledButton(
+        key: const ValueKey('flow-save-adjustment'),
+        onPressed:
+            busy ||
+                steps.length <= offset ||
+                (steps.length == revision.steps.length &&
+                    steps.indexed.every((p) => p.$2 == revision.steps[p.$1]))
+            ? null
+            : () => commitAdjustment(revision),
+        child: const Text('保存调整，不执行'),
+      );
+      return;
+    }
+    yield Text(
+      '本次最多调用 ${steps.length - offset} 次插件${skill == null ? "" : "，另有 1 次本机模板处理"}。',
+    );
     yield TextField(
       key: const ValueKey('flow-material'),
       controller: material,
@@ -173,7 +221,11 @@ extension _FlowViews on _FlowState {
     yield const Text('仅保存步骤、输入摘要值和回执编号。恢复时需重新填写同一份资料。');
     yield FilledButton.tonal(
       key: const ValueKey('flow-preview'),
-      onPressed: busy || steps.isEmpty || skillNeeded && skill == null
+      onPressed:
+          busy ||
+              unresolved.isNotEmpty ||
+              steps.isEmpty ||
+              skillNeeded && skill == null
           ? null
           : preview,
       child: Text(saved ? '预览剩余步骤' : '保存工作流并预览'),
@@ -188,6 +240,9 @@ extension _FlowViews on _FlowState {
   );
 
   Iterable<Widget> reviewWidgets() sync* {
+    if (run case final row?) {
+      yield Text('已用 ${row.usedCalls} / ${row.callLimit} 次调用，已勾选 $approved 步。');
+    }
     yield const Text('依次勾选本次允许的步骤。只执行勾选的部分，失败或结果未确认时停止。只读是插件声明，请核对来源和参数。');
     for (final (i, item) in reviews.indexed) {
       final t = item.plugin.tool;
@@ -228,9 +283,17 @@ extension _FlowViews on _FlowState {
     if (skill case final s?
         when run?.completed == steps.length && run?.state == 'ready') {
       yield skillDescription(s);
+      if (const bool.fromEnvironment('ORANGE_CODEX_PREVIEW')) {
+        yield SwitchListTile(
+          value: codex,
+          onChanged: busy ? null : (v) => change(() => codex = v),
+          title: const Text('仅此次摘要使用 Codex'),
+          subtitle: const Text('默认 Orange。仅处理最后一项结果，不授予工具权限。'),
+        );
+      }
       yield FilledButton(
         onPressed: busy ? null : summarize,
-        child: const Text('仅批准本机模板处理最后一项结果'),
+        child: Text('批准 ${codex ? "Codex" : "Orange"} 本机摘要一次'),
       );
     }
     if (summary != null) yield SelectableText(summary!);
@@ -244,21 +307,40 @@ extension _FlowViews on _FlowState {
     ].join(' → ');
     return ExpansionTile(
       key: ValueKey('flow-history-${row.id}'),
-      initiallyExpanded: widget.focus == row.id,
+      initiallyExpanded: widget.focus == row.id || stoppedId == row.id,
       title: Text(text),
       subtitle: Text(
         '${flowState(row)} · ${row.completed}/$count · ${PersonalTask.tool(scope, "flow", row.id, row.state).label}',
       ),
       children: [
         SelectableText('工作流 ${row.id}'),
+        Text(
+          '已用 ${row.usedCalls} / ${row.callLimit} 次调用 · 调整 ${row.adjustments.length} 次',
+        ),
+        if (row.summaryEngine case final engine?)
+          Text('摘要引擎 · ${engine.startsWith("codex.") ? "Codex" : "Orange"}'),
+        for (final edit in row.adjustments) ...[
+          Text(
+            '保留前 ${edit.completed} 步，替换了 ${edit.previous.map((p) => flowLabel(p.name)).join(" → ")}',
+          ),
+          if (edit.failedCall case final failed?)
+            SelectableText('失败回执 · $failed'),
+        ],
         for (final (i, call) in row.calls.indexed)
           SelectableText(
             '${i + 1}. ${i < row.completed ? "已完成" : flowState(row)} · $call',
           ),
-        if (row.state == 'ready')
+        if (row.canRevise)
+          OutlinedButton(
+            key: ValueKey('flow-adjust-${row.id}'),
+            onPressed: locked ? null : () => adjust(row),
+            child: Text(row.state == 'tool_error' ? '跳过失败项，核对后续步骤' : '调整未派发步骤'),
+          ),
+        if (row.state == 'ready' ||
+            row.state == 'tool_error' && row.remainingPlugins > 0)
           Wrap(
             children: [
-              if (row.completed < row.steps.length)
+              if (row.state == 'ready' && row.completed < row.steps.length)
                 TextButton(
                   onPressed: busy ? null : () => restore(row, resume: true),
                   child: const Text('继续未派发的步骤'),

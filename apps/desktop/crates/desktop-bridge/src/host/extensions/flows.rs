@@ -2,12 +2,17 @@
 //! material and live results stay in memory; only their input commitment,
 //! pinned plan and call identities survive reopening the personal profile.
 use super::*;
+use orange_agent_adapter::Engine;
+mod changes;
+pub(crate) use changes::revise;
 
 #[derive(Clone, serde::Serialize)]
 pub(super) struct Step {
     run: String,
     ordinal: usize,
+    generation: usize,
     commitment: String,
+    summary_engine: Option<String>,
 }
 
 pub(super) fn install(c: &Connection) -> Result<()> {
@@ -39,7 +44,10 @@ pub(in crate::host) fn decode(id: String, state: String, record: String) -> Resu
     let count = flow.completed as usize;
     let valid = match state.as_str() {
         "completed" => count == total(&flow) && count == flow.calls.len(),
-        "ready" | "cancelled" => count < total(&flow) && count == flow.calls.len(),
+        "cancelled" => {
+            count < total(&flow) && (flow.calls.len() == count || flow.calls.len() == count + 1)
+        }
+        "ready" => count < total(&flow) && count == flow.calls.len(),
         "unknown" | "tool_error" => count < total(&flow) && count + 1 == flow.calls.len(),
         _ => false,
     };
@@ -47,6 +55,7 @@ pub(in crate::host) fn decode(id: String, state: String, record: String) -> Resu
         || state != flow.state
         || !(1..=4).contains(&flow.steps.len())
         || flow.skill_digest.is_some() != flow.skill_revision.is_some()
+        || !changes::valid(&flow)
         || !valid
     {
         return Err(stale());
@@ -92,6 +101,73 @@ fn update(c: &Connection, scope: &StudioToolScope, run: &ExtensionFlow, old: &st
     Ok(())
 }
 
+// A schema match is a local planning hint only. The transport still
+// checks the exact descriptor and pairing at each actual invocation.
+fn text_field<'a>(
+    p: &ExtensionPlugin,
+    entry: &'a Entry,
+) -> std::result::Result<&'a str, &'static str> {
+    let schema = &entry.raw["inputSchema"];
+    let hints = &entry.raw["annotations"];
+    if !p.enabled {
+        return Err("disabled");
+    }
+    if !p.tool.read_only_hint
+        || hints["openWorldHint"] != false
+        || hints["destructiveHint"] != false
+    {
+        return Err("permissions");
+    }
+    let field = schema["required"]
+        .get(0)
+        .and_then(Value::as_str)
+        .ok_or("schema")?;
+    if p.tool.asset_type.is_some()
+        || schema["additionalProperties"] != false
+        || schema["properties"]
+            .as_object()
+            .is_none_or(|o| o.len() != 1)
+        || schema["required"] != json!([field])
+        || schema["properties"][field]["type"] != "string"
+        || field.is_empty()
+        || field.len() > 64
+        || !field
+            .bytes()
+            .all(|v| v.is_ascii_alphanumeric() || v == b'_')
+    {
+        return Err("schema");
+    }
+    Ok(field)
+}
+
+pub(crate) async fn capabilities(
+    handle: String,
+    scope: StudioToolScope,
+) -> Result<Vec<FlowCapability>> {
+    local(&handle, move |h| {
+        let mut c = db(h)?;
+        let tx = c.transaction().map_err(storage)?;
+        let authority = ToolAuthority::capture(h, &tx, Some(scope))?;
+        let mut q = tx
+            .prepare("SELECT pin FROM extension_inventory ORDER BY server,name,port")
+            .map_err(storage)?;
+        let mut rows = q.query([]).map_err(storage)?;
+        let mut out = vec![];
+        while let Some(row) = rows.next().map_err(storage)? {
+            let pin: String = row.get(0).map_err(storage)?;
+            let (plugin, entry) = read(&tx, &pin)?;
+            let reason = text_field(&plugin, &entry)
+                .err()
+                .or_else(|| h.extensions.binding(&plugin.tool).err().map(|_| "pairing"))
+                .map(str::to_owned);
+            out.push(FlowCapability { plugin, reason });
+        }
+        authority.check(h, &tx)?;
+        Ok(out)
+    })
+    .await
+}
+
 fn bindings(
     h: &Host,
     c: &Connection,
@@ -101,28 +177,10 @@ fn bindings(
     let mut pins = std::collections::HashSet::new();
     for b in &flow.steps {
         let (p, entry) = read(c, &b.pin)?;
-        let schema = &entry.raw["inputSchema"];
-        let hints = &entry.raw["annotations"];
         if !pins.insert(&b.pin)
-            || !p.enabled
             || p.revision != b.revision
             || p.tool.name != b.name
-            || !p.tool.read_only_hint
-            || p.tool.asset_type.is_some()
-            || hints["openWorldHint"] != false
-            || hints["destructiveHint"] != false
-            || schema["additionalProperties"] != false
-            || schema["properties"]
-                .as_object()
-                .is_none_or(|o| o.len() != 1)
-            || schema["required"] != json!([b.field])
-            || schema["properties"][&b.field]["type"] != "string"
-            || b.field.is_empty()
-            || b.field.len() > 64
-            || !b
-                .field
-                .bytes()
-                .all(|v| v.is_ascii_alphanumeric() || v == b'_')
+            || text_field(&p, &entry) != Ok(b.field.as_str())
         {
             return Err(stale());
         }
@@ -157,7 +215,10 @@ fn pin(
     state: &str,
 ) -> Result<ExtensionFlow> {
     let (commitment, run) = load(c, scope.ok_or_else(stale)?, &step.run)?.ok_or_else(stale)?;
-    if run.state != state || commitment != step.commitment || run.completed as usize != step.ordinal
+    if run.state != state
+        || commitment != step.commitment
+        || run.adjustments.len() != step.generation
+        || run.completed as usize != step.ordinal
     {
         return Err(stale());
     }
@@ -183,6 +244,10 @@ pub(super) fn reserve(
     id: &str,
 ) -> Result<()> {
     let mut run = pin(h, c, step, scope, "ready")?;
+    if step.summary_engine.is_some() != (step.ordinal == run.steps.len()) {
+        return Err(stale());
+    }
+    run.summary_engine = step.summary_engine.clone();
     run.calls.push(id.to_owned());
     run.state = "unknown".into();
     update(c, scope.ok_or_else(stale)?, &run, "ready")
@@ -222,7 +287,7 @@ pub(crate) async fn list(handle: String, scope: StudioToolScope) -> Result<Vec<E
         let tx=c.transaction().map_err(storage)?;
         let authority=ToolAuthority::capture(h,&tx,Some(scope.clone()))?;
         let mut statement=tx.prepare("SELECT id,state,record FROM studio_extension_flows_v1
-          WHERE project=? AND session IS ? ORDER BY state='unknown' DESC,state='ready' DESC,rowid DESC LIMIT 80").map_err(storage)?;
+          WHERE project=? AND session IS ? ORDER BY state='unknown' DESC,state='ready' DESC,state='tool_error' DESC,rowid DESC LIMIT 80").map_err(storage)?;
         let mut rows=statement.query(params![scope.project_id,scope.session_id]).map_err(storage)?;
         let mut data=vec![];
         while let Some(row)=rows.next().map_err(storage)? {
@@ -280,11 +345,11 @@ pub(crate) async fn cancel(handle: String, scope: StudioToolScope, id: String) -
         if run.state == "cancelled" {
             return Ok(());
         }
-        if run.state != "ready" {
+        if !matches!(run.state.as_str(), "ready" | "tool_error") {
             return Err(stale());
         }
-        run.state = "cancelled".into();
-        update(&tx, &scope, &run, "ready")?;
+        let old = std::mem::replace(&mut run.state, "cancelled".into());
+        update(&tx, &scope, &run, &old)?;
         authority.check(h, &tx)?;
         tx.commit().map_err(storage)?;
         if h.extensions
@@ -370,6 +435,8 @@ pub(crate) async fn review(
             state: "ready".into(),
             completed: 0,
             calls: vec![],
+            adjustments: vec![],
+            summary_engine: None,
             created_unix: runs::now()?.to_string(),
         });
         let items = bindings(h, &c, &run)?;
@@ -387,7 +454,9 @@ pub(crate) async fn review(
         let (arguments, body, media) = entry.input(data.to_string(), vec![]).await?;
         let step = Step {
             run: run.id.clone(),
+            generation: run.adjustments.len(),
             ordinal,
+            summary_engine: None,
             commitment: commitment.clone(),
         };
         let id = key();
@@ -426,7 +495,7 @@ pub(crate) async fn review(
         let tx=c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(storage)?;
         authority.check(h,&tx)?;
         let current=existing(&tx,&scope,&run.id,&commitment)?;
-        if current.is_none()!=new || current.is_some_and(|r|r.calls!=run.calls){return Err(stale());}
+        if current.is_none()!=new || current.is_some_and(|r|r!=run){return Err(stale());}
         let fresh=bindings(h,&tx,&run)?;
         for (pending,(_,_,access)) in queue.iter().zip(fresh.iter().skip(run.completed as usize)) {
             valid(pending)?;
@@ -462,6 +531,7 @@ pub(crate) async fn summarize(
     revision: String,
     request: String,
     model: String,
+    codex: bool,
 ) -> Result<String> {
     let source = scope.clone();
     let args = (output, digest, revision);
@@ -478,8 +548,15 @@ pub(crate) async fn summarize(
             return Err(stale());
         }
         let prompt = skill(h, &args.0, &args.1, &args.2, Some(&source))?;
+        let engine = if codex { Engine::Codex } else { Engine::Orange };
+        let profile = engine.text_profile();
+        engine
+            .verify_text_profile(&profile)
+            .map_err(|_| failure("CODEX_UNAVAILABLE"))?;
         let step = Step {
             run: id,
+            summary_engine: Some(profile),
+            generation: run.adjustments.len(),
             ordinal: run.steps.len(),
             commitment,
         };
@@ -492,7 +569,20 @@ pub(crate) async fn summarize(
         Ok((prompt, step, args))
     })
     .await?;
-    let answer = chat::answer(handle.clone(), request.clone(), model, vec![], prompt).await?;
+    let answer = if codex {
+        chat::codex(
+            handle.clone(),
+            request.clone(),
+            model,
+            super::super::gateway::CHAT.into(),
+            256,
+            prompt,
+        )
+        .await?
+        .text
+    } else {
+        chat::answer(handle.clone(), request.clone(), model, vec![], prompt).await?
+    };
     local(&handle, move |h| {
         skill(h, &proof.0, &proof.1, &proof.2, Some(&scope))?;
         let mut c = db(h)?;

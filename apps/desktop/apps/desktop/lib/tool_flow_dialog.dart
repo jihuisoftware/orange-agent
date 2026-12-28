@@ -23,8 +23,13 @@ class _FlowState extends State<ToolFlowDialog> with WidgetsBindingObserver {
   StudioToolScope get scope => widget.scope;
   final request = TextEditingController();
   final material = TextEditingController();
-  List<ExtensionPlugin> catalog = [];
-  List<LocalSkillChoice> skills = [];
+  FlowInventory inventory = const FlowInventory([], []);
+  List<ExtensionPlugin> get catalog => inventory.available;
+  List<LocalSkillChoice> get skills => inventory.skills;
+  ExtensionFlow? adjusting;
+  String? stoppedId;
+  bool codex = false;
+  List<String> unresolved = [];
   List<ExtensionFlow> history = [];
   List<FlowBinding> steps = [];
   LocalSkillChoice? skill;
@@ -135,8 +140,9 @@ class _FlowState extends State<ToolFlowDialog> with WidgetsBindingObserver {
       steps = [];
       history = [];
       skill = null;
-      skills = [];
-      catalog = [];
+      inventory = const FlowInventory([], []);
+      adjusting = null;
+      unresolved = [];
       watch?.cancel();
     });
   }
@@ -172,12 +178,16 @@ class _FlowState extends State<ToolFlowDialog> with WidgetsBindingObserver {
     } catch (e) {
       if (!mounted || epoch != n) return;
       final sensitive = reviews.isNotEmpty || answers.isNotEmpty;
-      if (sensitive) reset();
+      final prior = runId;
+      if (sensitive || adjusting != null) reset();
       notice = toolProblem(e);
       try {
         await verify(n);
         final rows = await extensionFlows(handle: handle, scope: scope);
-        if (live(n)) history = scopedRows(rows);
+        if (live(n)) {
+          history = scopedRows(rows);
+          stoppedId = prior;
+        }
       } catch (_) {
         if (mounted && epoch == n) hide();
       }
@@ -204,12 +214,10 @@ class _FlowState extends State<ToolFlowDialog> with WidgetsBindingObserver {
   }
 
   Future<void> reload({ToolFlowIntent? seed}) => perform((n) async {
-    final plugins = await listExtensions(handle: handle);
-    final choices = await listLocalSkills(handle: handle);
+    final snapshot = await FlowInventory.read(handle, scope);
     await records(n);
     if (!live(n)) return;
-    catalog = plugins.where((p) => flowBinding(p) != null).toList();
-    skills = choices.where((s) => s.enabled && s.tools.isEmpty).toList();
+    inventory = snapshot;
     if (seed != null) propose(seed);
   });
 
@@ -223,30 +231,21 @@ class _FlowState extends State<ToolFlowDialog> with WidgetsBindingObserver {
       WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
 
   void propose(ToolFlowIntent intent) {
-    final unresolved = <String>[];
-    final plan = <FlowBinding>[];
-    for (final name in intent.names) {
-      final matches = catalog.where((p) => p.tool.name == name);
-      if (matches.length != 1) {
-        unresolved.add(flowLabel(name));
-      } else {
-        plan.add(flowBinding(matches.single)!);
-      }
-    }
     reset();
+    final plan = inventory.suggest(intent);
+    steps = plan.steps;
+    unresolved = plan.issues;
     skillNeeded = intent.summary;
-    final defaults = skills.where((s) => s.skillId == 'orange.text-summary');
-    if (skillNeeded && defaults.length == 1) skill = defaults.single;
-    if (unresolved.isNotEmpty) {
-      notice = '缺少插件或存在多个来源，请手动确认全部步骤。${unresolved.join("、")}';
-    } else {
-      steps = plan;
-      if (plan.isEmpty) notice = '未识别明确的工具步骤，请手动选择。';
-    }
+    if (skillNeeded) skill = inventory.summary;
+    if (intent.names.isEmpty) notice = '未识别明确的工具步骤，请手动选择。';
   }
 
   void reset() {
     forget();
+    adjusting = null;
+    stoppedId = null;
+    unresolved = [];
+    codex = false;
     steps = [];
     skill = null;
     skillNeeded = false;
@@ -254,6 +253,62 @@ class _FlowState extends State<ToolFlowDialog> with WidgetsBindingObserver {
     offset = 0;
     notice = null;
   }
+
+  Future<void> adjust(ExtensionFlow flow) => perform((n) async {
+    if (!flow.canRevise) return;
+    final snapshot = await FlowInventory.read(handle, scope);
+    if (!live(n)) return;
+    reset();
+    request.clear();
+    inventory = snapshot;
+    final s = skills
+        .where(
+          (s) =>
+              s.digest == flow.skillDigest && s.revision == flow.skillRevision,
+        )
+        .firstOrNull;
+    if (flow.steps.take(flow.completed).any((b) => plugin(b) == null) ||
+        flow.skillDigest != null && s == null) {
+      notice = '已完成步骤或模板的授权已变更，不能沿用。可以结束后续步骤。';
+      return;
+    }
+    adjusting = flow;
+    offset = flow.completed;
+    runId = flow.id;
+    skill = s;
+    skillNeeded = s != null;
+    steps = [
+      ...flow.steps.take(offset),
+      for (final b in flow.steps.skip(flow.calls.length))
+        if (plugin(b) != null && !flow.spentNames.contains(b.name)) b,
+    ];
+  });
+
+  Future<void> commitAdjustment(ExtensionFlow source) => perform((n) async {
+    if (!identical(adjusting, source) ||
+        !source.canRevise ||
+        steps.length <= offset) {
+      return;
+    }
+    final next = await reviseExtensionFlow(
+      handle: handle,
+      scope: scope,
+      expected: source,
+      remaining: steps.skip(offset).toList(),
+    );
+    if (!live(n)) return;
+    await records(n);
+    if (!live(n)) return;
+    if (next.id != runId ||
+        next.completed != offset ||
+        next.state != 'ready' ||
+        run?.adjustments.length != next.adjustments.length) {
+      throw const FormatException('原工作流已变化，请重新打开。');
+    }
+    adjusting = null;
+    steps = next.steps.toList();
+    notice = '已保存调整，未执行。重新提供原资料并逐项批准后才能继续。';
+  });
 
   void restore(ExtensionFlow flow, {required bool resume}) {
     if (locked) return;
@@ -283,6 +338,7 @@ class _FlowState extends State<ToolFlowDialog> with WidgetsBindingObserver {
   }
 
   Future<void> preview() => perform((n) async {
+    if (adjusting != null || unresolved.isNotEmpty) return;
     final input = material.text;
     if (ModelNeed.requiresLocal(input)) {
       throw const FormatException(ModelNeed.privateNotice);
@@ -402,7 +458,8 @@ class _FlowState extends State<ToolFlowDialog> with WidgetsBindingObserver {
       return;
     }
     modelRequest = id;
-    final result = await completeExtensionFlow(
+    final result = await completeReviewedFlow(
+      codex: codex,
       handle: handle,
       scope: scope,
       id: runId!,

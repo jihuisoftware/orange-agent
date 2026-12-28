@@ -131,6 +131,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ExportOutcomeView dco_decode_box_autoadd_export_outcome_view(dynamic raw);
 
   @protected
+  ExtensionFlow dco_decode_box_autoadd_extension_flow(dynamic raw);
+
+  @protected
   ForkRunRequest dco_decode_box_autoadd_fork_run_request(dynamic raw);
 
   @protected
@@ -532,7 +535,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ExtensionTool dco_decode_extension_tool(dynamic raw);
 
   @protected
+  FlowAdjustment dco_decode_flow_adjustment(dynamic raw);
+
+  @protected
   FlowBinding dco_decode_flow_binding(dynamic raw);
+
+  @protected
+  FlowCapability dco_decode_flow_capability(dynamic raw);
 
   @protected
   ForkFamilyView dco_decode_fork_family_view(dynamic raw);
@@ -702,7 +711,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ExtensionTool> dco_decode_list_extension_tool(dynamic raw);
 
   @protected
+  List<FlowAdjustment> dco_decode_list_flow_adjustment(dynamic raw);
+
+  @protected
   List<FlowBinding> dco_decode_list_flow_binding(dynamic raw);
+
+  @protected
+  List<FlowCapability> dco_decode_list_flow_capability(dynamic raw);
 
   @protected
   List<GoalAmendment> dco_decode_list_goal_amendment(dynamic raw);
@@ -1848,6 +1863,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ExtensionFlow sse_decode_box_autoadd_extension_flow(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ForkRunRequest sse_decode_box_autoadd_fork_run_request(
     SseDeserializer deserializer,
   );
@@ -2375,7 +2395,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ExtensionTool sse_decode_extension_tool(SseDeserializer deserializer);
 
   @protected
+  FlowAdjustment sse_decode_flow_adjustment(SseDeserializer deserializer);
+
+  @protected
   FlowBinding sse_decode_flow_binding(SseDeserializer deserializer);
+
+  @protected
+  FlowCapability sse_decode_flow_capability(SseDeserializer deserializer);
 
   @protected
   ForkFamilyView sse_decode_fork_family_view(SseDeserializer deserializer);
@@ -2593,7 +2619,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<FlowAdjustment> sse_decode_list_flow_adjustment(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<FlowBinding> sse_decode_list_flow_binding(SseDeserializer deserializer);
+
+  @protected
+  List<FlowCapability> sse_decode_list_flow_capability(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<GoalAmendment> sse_decode_list_goal_amendment(
@@ -4045,6 +4081,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_extension_flow(
+    ExtensionFlow self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_fork_run_request(
     ForkRunRequest self,
     SseSerializer serializer,
@@ -4747,7 +4789,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_extension_tool(ExtensionTool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_flow_adjustment(
+    FlowAdjustment self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_flow_binding(FlowBinding self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_flow_capability(
+    FlowCapability self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_fork_family_view(
@@ -5023,8 +5077,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_flow_adjustment(
+    List<FlowAdjustment> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_flow_binding(
     List<FlowBinding> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_flow_capability(
+    List<FlowCapability> self,
     SseSerializer serializer,
   );
 

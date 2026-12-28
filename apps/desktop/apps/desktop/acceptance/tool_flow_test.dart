@@ -9,6 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/chat_gateway.dart';
 import 'package:orange_desktop/desktop_connection.dart';
+import 'package:orange_desktop/extensions_panel.dart';
 import 'package:orange_desktop/personal_navigation.dart';
 import 'package:orange_desktop/src/rust/api/extensions.dart';
 import 'package:orange_desktop/src/rust/api/host.dart' as host;
@@ -159,6 +160,15 @@ void main() {
     await host.closeHost(handle: h);
     await connect();
     final unknown = await flow(lost);
+    await expectLater(
+      reviseExtensionFlow(
+        handle: h,
+        scope: scope,
+        expected: unknown,
+        remaining: [bindings.last],
+      ),
+      denied('MCP_FLOW_CHANGED'),
+    );
     expect(unknown.state, 'unknown');
     expect(unknown.calls, [pending.first.id]);
     final grouped = (await pendingTools()).single;
@@ -242,7 +252,8 @@ void main() {
     await setEnabled(skill, false);
     await expectLater(visible(), denied('MCP_SKILL'));
     await expectLater(
-      completeExtensionFlow(
+      completeReviewedFlow(
+        codex: false,
         handle: h,
         scope: scope,
         id: last,
@@ -344,6 +355,9 @@ void main() {
         await t.enterText(key('studio-input'), request);
         await t.pump();
         await tap(key('studio-preview-task'));
+        await wait(key('task-tool-status'));
+        expect(t.widget<Text>(key('task-tool-status')).data, contains('2 / 2'));
+        expect(count(), 4);
         await tap(key('task-to-flow'));
         await wait(key('flow-step-1'));
         expect(
@@ -426,6 +440,219 @@ void main() {
         t.view.resetDevicePixelRatio();
         debugDefaultTargetPlatformOverride = null;
       }
+    },
+  );
+
+  testWidgets(
+    'confirmed CSV failure can only spend the unused slot after a fresh review',
+    (t) async {
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(1200, 1120);
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      final scope = (await t.runAsync(() async {
+        final session = await createStudioSession(
+          handle: h,
+          projectId: (await project()).id,
+        );
+        final scope = toolScope(await project(), session.head);
+        final tools = await discoverExtensions(handle: h, port: port);
+        final md = tools.singleWhere((t) => t.name == 'markdown_tasks');
+        final plugin = await installExtension(handle: h, pin: md.pin);
+        final before = await FlowInventory.read(h, scope);
+        final blocked = before.suggest(
+          const ToolFlowIntent([
+            'text_metrics',
+            'markdown_tasks',
+            'calendar_events',
+          ], false),
+        );
+        expect(blocked.steps.single.name, 'text_metrics');
+        expect(blocked.issues, [contains('未启用'), contains('未安装')]);
+        await changeExtension(
+          handle: h,
+          pin: md.pin,
+          revision: plugin.revision,
+          action: 'enable',
+        );
+        return scope;
+      }))!;
+      final intent = ToolFlowIntent.suggest(
+        '先统计字数，再检查 CSV 表头，最后提取 Markdown 待办',
+      )!;
+      expect(intent.names, ['text_metrics', 'csv_profile', 'markdown_tasks']);
+      const material = 'item,qty\n- [ ] confirm oranges';
+      Finder key(String k) => find.byKey(ValueKey(k));
+      Future<void> wait(Finder target) async {
+        final timer = Stopwatch()..start();
+        while (target.evaluate().isEmpty ||
+            find.byType(LinearProgressIndicator).evaluate().isNotEmpty) {
+          if (timer.elapsed > const Duration(seconds: 10)) {
+            fail(
+              'Missing $target ${t.widgetList<Text>(find.byType(Text)).map((w) => w.data).toList().reversed.take(12)}',
+            );
+          }
+          await t.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 25)),
+          );
+          await t.pump(const Duration(milliseconds: 50));
+        }
+      }
+
+      Future<void> tap(Finder f) async {
+        await wait(f);
+        await t.ensureVisible(f);
+        await t.pump(const Duration(milliseconds: 310));
+        await t.tap(f.hitTestable());
+        await t.pump();
+      }
+
+      Future<ExtensionFlow> read() async =>
+          (await extensionFlows(handle: h, scope: scope)).single;
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ToolFlowDialog(
+              gateway: ChatGateway(h),
+              scope: scope,
+              current: () => true,
+              seed: intent,
+            ),
+          ),
+        ),
+      );
+      await wait(key('flow-step-2'));
+      await t.enterText(key('flow-material'), material);
+      await tap(key('flow-preview'));
+      for (var i = 0; i < 3; i++) {
+        await tap(key('flow-approve-$i'));
+      }
+      expect(count(), 6);
+      await tap(key('flow-run'));
+      await wait(find.text('跳过失败项，核对后续步骤'));
+      final failed = (await t.runAsync(read))!;
+      expect(
+        (failed.completed, failed.state, failed.calls.length),
+        (1, 'tool_error', 2),
+      );
+      expect(count(), 8);
+      await t.runAsync(() async {
+        final recovery = await studioTaskRecovery(
+          handle: h,
+          projectId: scope.projectId,
+          revision: scope.projectRevision,
+        );
+        expect(
+          recovery.tools.singleWhere((r) => r.id == failed.id).state,
+          'tool_error',
+        );
+        Future<ExtensionFlow> change(List<FlowBinding> remaining) =>
+            reviseExtensionFlow(
+              handle: h,
+              scope: scope,
+              expected: failed,
+              remaining: remaining,
+            );
+        await expectLater(
+          change(failed.steps.skip(1).toList()),
+          denied('MCP_FLOW_LIMIT'),
+        );
+        await expectLater(
+          change([failed.steps.first]),
+          denied('MCP_FLOW_REPLAY'),
+        );
+        await expectLater(change([failed.steps[1]]), denied('MCP_FLOW_REPLAY'));
+      });
+      await tap(key('flow-adjust-${failed.id}'));
+      await tap(key('flow-save-adjustment'));
+      await wait(key('flow-material'));
+      expect(
+        t.widget<TextField>(key('flow-material')).controller!.text,
+        isEmpty,
+      );
+      expect(count(), 8);
+      await t.runAsync(() async {
+        await host.closeHost(handle: h);
+        await connect();
+        final saved = await read();
+        expect(saved.calls, [failed.calls.first]);
+        expect(saved.adjustments.single.failedCall, failed.calls.last);
+        expect((saved.usedCalls, saved.callLimit), (2, 3));
+        await expectLater(
+          reviseExtensionFlow(
+            handle: h,
+            scope: scope,
+            expected: failed,
+            remaining: [failed.steps.last],
+          ),
+          denied('MCP_FLOW_CHANGED'),
+        );
+        await expectLater(
+          reviewExtensionFlow(
+            handle: h,
+            scope: scope,
+            id: saved.id,
+            steps: saved.steps,
+            material: 'edited',
+          ),
+          denied('MCP_FLOW_INPUT'),
+        );
+      });
+      await t.pumpWidget(const SizedBox());
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ToolFlowDialog(
+              gateway: ChatGateway(h),
+              scope: scope,
+              current: () => true,
+              focus: failed.id,
+            ),
+          ),
+        ),
+      );
+      await tap(find.text('继续未派发的步骤'));
+      await t.enterText(key('flow-material'), material);
+      await tap(key('flow-preview'));
+      await wait(key('flow-approve-0'));
+      expect(key('flow-approve-1'), findsNothing);
+      expect(t.widget<FilledButton>(key('flow-run')).onPressed, isNull);
+      expect(
+        jsonDecode(t.widget<SelectableText>(key('flow-arguments-0')).data!),
+        {'markdown': material},
+      );
+      await tap(key('flow-approve-0'));
+      await tap(key('flow-run'));
+      await wait(key('flow-output-0'));
+      expect(
+        t.widget<SelectableText>(key('flow-output-0')).data!,
+        contains('confirm oranges'),
+      );
+      expect(count(), 9);
+      await t.pumpWidget(const SizedBox());
+      await t.runAsync(() async {
+        final saved = await read();
+        expect(
+          (saved.state, saved.completed, saved.usedCalls, saved.callLimit),
+          ('completed', 2, 3, 3),
+        );
+        final log = await studioToolHistory(handle: h, scope: scope);
+        expect(
+          log.where((e) => e.kind == 'mcp').map((e) => e.id),
+          unorderedEquals([...failed.calls, saved.calls.last]),
+        );
+        await changeStudioSession(
+          handle: h,
+          id: scope.sessionId!,
+          revision: scope.sessionRevision!,
+          action: 'delete',
+          value: '',
+        );
+      });
+      stdout.writeln(
+        'FLOW_ADJUST retained=1 error=1 remaining=1 approvals=fresh used=3/3 replay=0',
+      );
     },
   );
 }

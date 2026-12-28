@@ -63,7 +63,7 @@ fn tools(c: &Connection, project: &str) -> Result<Vec<ToolRecovery>> {
     }
     let mut queries = Vec::new();
     if exists(c, "studio_extension_flows_v1")? {
-        queries.push("SELECT 'flow' kind,id,session,state,record,created FROM studio_extension_flows_v1 WHERE project=?1 AND state IN ('unknown','ready')");
+        queries.push("SELECT 'flow' kind,id,session,state,record,created FROM studio_extension_flows_v1 WHERE project=?1 AND state IN ('unknown','ready','tool_error')");
     }
     // The journal may predate scoped tools, or the user may never have
     // opened that panel. Inspection must never install or migrate tables.
@@ -114,6 +114,9 @@ fn tools(c: &Connection, project: &str) -> Result<Vec<ToolRecovery>> {
             )?;
             item.completed = run.completed;
             item.total = run.steps.len() as u32 + u32::from(run.skill_digest.is_some());
+            if item.state == "tool_error" && run.calls.len() >= run.steps.len() {
+                continue;
+            }
             if item.state == "unknown" {
                 let call = run.calls.last().ok_or_else(changed)?.clone();
                 grouped.insert((session, call.clone()));

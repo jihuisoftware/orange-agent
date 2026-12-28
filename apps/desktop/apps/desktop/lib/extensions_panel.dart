@@ -35,6 +35,9 @@ part 'tool_flow_dialog.dart';
 part 'tool_flow_views.dart';
 
 String toolProblem(Object e) => switch (e) {
+  BridgeError(code: 'MCP_FLOW_LIMIT') => '调整不能增加调用次数、清空后续步骤或重复保存同一计划。',
+  BridgeError(code: 'MCP_FLOW_REPLAY') => '已调用过的工具不能再次加入本次流程。',
+  BridgeError(code: 'CODEX_UNAVAILABLE') => '固定版本 Codex 不可用，未切换到其他引擎。',
   BridgeError(code: 'MCP_FLOW_CHANGED') => '工作流状态或版本已变化，已停止。请核对原任务。',
   BridgeError(code: 'MCP_FLOW_INPUT') => '资料或步骤与原计划不同。请使用同一份资料继续。',
   BridgeError(code: 'MCP_FLOW_INVALID') => '请选择一至四个不同的只读文本插件，资料不超过 16000 字节。',

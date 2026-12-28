@@ -11,7 +11,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'personal_media.dart';
 import 'studio.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`
 
 Future<ExtensionComputeInput> previewExtensionCompute({
   required String handle,
@@ -33,6 +33,27 @@ Future<void> discardExtensionCompute({
 }) => RustLib.instance.api.crateApiExtensionsDiscardExtensionCompute(
   handle: handle,
   transferId: transferId,
+);
+
+Future<List<FlowCapability>> flowCapabilities({
+  required String handle,
+  required StudioToolScope scope,
+}) => RustLib.instance.api.crateApiExtensionsFlowCapabilities(
+  handle: handle,
+  scope: scope,
+);
+
+/// Update the unclaimed suffix only. No new input or grant is accepted here.
+Future<ExtensionFlow> reviseExtensionFlow({
+  required String handle,
+  required StudioToolScope scope,
+  required ExtensionFlow expected,
+  required List<FlowBinding> remaining,
+}) => RustLib.instance.api.crateApiExtensionsReviseExtensionFlow(
+  handle: handle,
+  scope: scope,
+  expected: expected,
+  remaining: remaining,
 );
 
 /// Save a bounded plan, or resume its never-dispatched tail with the same
@@ -87,7 +108,7 @@ Future<void> cancelExtensionFlow({
 );
 
 /// Only the last verified, still-live tool result may enter the pinned local Skill.
-Future<String> completeExtensionFlow({
+Future<String> completeReviewedFlow({
   required String handle,
   required StudioToolScope scope,
   required String id,
@@ -96,7 +117,8 @@ Future<String> completeExtensionFlow({
   required String skillRevision,
   required String requestId,
   required String modelId,
-}) => RustLib.instance.api.crateApiExtensionsCompleteExtensionFlow(
+  required bool codex,
+}) => RustLib.instance.api.crateApiExtensionsCompleteReviewedFlow(
   handle: handle,
   scope: scope,
   id: id,
@@ -105,6 +127,7 @@ Future<String> completeExtensionFlow({
   skillRevision: skillRevision,
   requestId: requestId,
   modelId: modelId,
+  codex: codex,
 );
 
 /// Only performs initialization and tool discovery on the selected local service.
@@ -400,6 +423,8 @@ class ExtensionFlow {
   final List<String> calls;
   final String state;
   final String createdUnix;
+  final List<FlowAdjustment> adjustments;
+  final String? summaryEngine;
 
   const ExtensionFlow({
     required this.id,
@@ -410,6 +435,8 @@ class ExtensionFlow {
     required this.calls,
     required this.state,
     required this.createdUnix,
+    required this.adjustments,
+    this.summaryEngine,
   });
 
   @override
@@ -421,7 +448,9 @@ class ExtensionFlow {
       completed.hashCode ^
       calls.hashCode ^
       state.hashCode ^
-      createdUnix.hashCode;
+      createdUnix.hashCode ^
+      adjustments.hashCode ^
+      summaryEngine.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -435,7 +464,9 @@ class ExtensionFlow {
           completed == other.completed &&
           calls == other.calls &&
           state == other.state &&
-          createdUnix == other.createdUnix;
+          createdUnix == other.createdUnix &&
+          adjustments == other.adjustments &&
+          summaryEngine == other.summaryEngine;
 }
 
 class ExtensionPlugin {
@@ -560,6 +591,31 @@ class ExtensionTool {
           assetType == other.assetType;
 }
 
+class FlowAdjustment {
+  final int completed;
+  final List<FlowBinding> previous;
+  final String? failedCall;
+
+  const FlowAdjustment({
+    required this.completed,
+    required this.previous,
+    this.failedCall,
+  });
+
+  @override
+  int get hashCode =>
+      completed.hashCode ^ previous.hashCode ^ failedCall.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FlowAdjustment &&
+          runtimeType == other.runtimeType &&
+          completed == other.completed &&
+          previous == other.previous &&
+          failedCall == other.failedCall;
+}
+
 /// Frozen one-string plugin input. No arguments or outputs in the journal.
 class FlowBinding {
   final String pin;
@@ -587,4 +643,24 @@ class FlowBinding {
           revision == other.revision &&
           name == other.name &&
           field == other.field;
+}
+
+/// The descriptor and pairing are checked locally. This cannot prove that
+/// the endpoint is reachable and never establishes a transport session.
+class FlowCapability {
+  final ExtensionPlugin plugin;
+  final String? reason;
+
+  const FlowCapability({required this.plugin, this.reason});
+
+  @override
+  int get hashCode => plugin.hashCode ^ reason.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FlowCapability &&
+          runtimeType == other.runtimeType &&
+          plugin == other.plugin &&
+          reason == other.reason;
 }

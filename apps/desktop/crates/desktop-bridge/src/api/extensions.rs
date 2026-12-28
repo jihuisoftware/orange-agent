@@ -80,7 +80,22 @@ pub struct FlowBinding {
     pub name: String,
     pub field: String,
 }
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+/// The descriptor and pairing are checked locally. This cannot prove that
+/// the endpoint is reachable and never establishes a transport session.
+pub struct FlowCapability {
+    pub plugin: ExtensionPlugin,
+    pub reason: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FlowAdjustment {
+    pub completed: u32,
+    pub previous: Vec<FlowBinding>,
+    pub failed_call: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExtensionFlow {
     pub id: String,
@@ -91,6 +106,27 @@ pub struct ExtensionFlow {
     pub calls: Vec<String>,
     pub state: String,
     pub created_unix: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub adjustments: Vec<FlowAdjustment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary_engine: Option<String>,
+}
+
+pub async fn flow_capabilities(
+    handle: String,
+    scope: StudioToolScope,
+) -> Result<Vec<FlowCapability>, BridgeError> {
+    ext::flows::capabilities(handle, scope).await
+}
+
+/// Update the unclaimed suffix only. No new input or grant is accepted here.
+pub async fn revise_extension_flow(
+    handle: String,
+    scope: StudioToolScope,
+    expected: ExtensionFlow,
+    remaining: Vec<FlowBinding>,
+) -> Result<ExtensionFlow, BridgeError> {
+    ext::flows::revise(handle, scope, expected, remaining).await
 }
 /// Save a bounded plan, or resume its never-dispatched tail with the same
 /// material. Every returned review still needs its own one-time confirmation.
@@ -137,7 +173,7 @@ pub async fn cancel_extension_flow(
     ext::flows::cancel(handle, scope, id).await
 }
 /// Only the last verified, still-live tool result may enter the pinned local Skill.
-pub async fn complete_extension_flow(
+pub async fn complete_reviewed_flow(
     handle: String,
     scope: StudioToolScope,
     id: String,
@@ -146,6 +182,7 @@ pub async fn complete_extension_flow(
     skill_revision: String,
     request_id: String,
     model_id: String,
+    codex: bool,
 ) -> Result<String, BridgeError> {
     ext::flows::summarize(
         handle,
@@ -156,6 +193,7 @@ pub async fn complete_extension_flow(
         skill_revision,
         request_id,
         model_id,
+        codex,
     )
     .await
 }

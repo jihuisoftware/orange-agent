@@ -214,7 +214,7 @@ class StudioPanelState extends State<StudioPanel> {
         defaultTargetPlatform == TargetPlatform.macOS;
     if (!canCheck &&
         !(item.kind == 'flow' &&
-            const {'ready', 'skill'}.contains(item.state))) {
+            const {'ready', 'skill', 'tool_error'}.contains(item.state))) {
       return;
     }
     if (session != null &&
@@ -3296,6 +3296,7 @@ class StudioPanelState extends State<StudioPanel> {
         context: context,
         builder: (_) => TaskPreview(
           text: text,
+          loadTools: () => FlowInventory.read(handle, toolScope(project, head)),
           linked: linked != null,
           mission: proposal,
           missionLinked: collaboration != null,

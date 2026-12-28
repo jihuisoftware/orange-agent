@@ -599,6 +599,8 @@
         "ExtensionAnswer",
         "ExtensionComputeInput",
         "FlowBinding",
+        "FlowCapability",
+        "FlowAdjustment",
         "ExtensionFlow",
         "ExtensionEvent"
       ],
@@ -620,10 +622,12 @@
         "discardExtensionCall",
         "extensionHistory",
         "reviewExtensionFlow",
+        "flowCapabilities",
+        "reviseExtensionFlow",
         "extensionFlows",
         "checkExtensionFlowOutput",
         "cancelExtensionFlow",
-        "completeExtensionFlow",
+        "completeReviewedFlow",
         "draftExtensionInput",
         "summarizeExtensionOutput"
       ]

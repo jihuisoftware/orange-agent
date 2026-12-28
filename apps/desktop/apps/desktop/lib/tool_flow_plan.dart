@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'src/rust/api/extensions.dart';
+import 'src/rust/api/host.dart' show LocalSkillChoice, listLocalSkills;
+import 'src/rust/api/studio.dart' show StudioToolScope, validateStudioToolScope;
 
 /// Offline recognition produces only capability names, never plugin arguments.
 /// Tool descriptions and file contents do not participate in planning.
@@ -49,15 +51,96 @@ class ToolFlowIntent {
     }
     matches.sort((a, b) => a.$1.compareTo(b.$1));
     final summary = _skill.hasMatch(input);
-    if (!_flow.hasMatch(input) &&
-        matches.length < 2 &&
-        !(matches.isNotEmpty && summary)) {
+    if (!_flow.hasMatch(input) && matches.isEmpty) {
       return null;
     }
     // Negation and compound qualifications require manual selection.
     if (_negative.hasMatch(input)) return const ToolFlowIntent([], false);
     return ToolFlowIntent([for (final m in matches) m.$2], summary);
   }
+}
+
+/// An offline inventory is not a connectivity check. The native host repeats
+/// schema and grant checks when a user actually prepares or sends a call.
+class FlowInventory {
+  const FlowInventory(this.entries, this.skills);
+  final List<FlowCapability> entries;
+  final List<LocalSkillChoice> skills;
+
+  static Future<FlowInventory> read(
+    String handle,
+    StudioToolScope scope,
+  ) async {
+    final rows = await flowCapabilities(handle: handle, scope: scope);
+    final skills = await listLocalSkills(handle: handle);
+    await validateStudioToolScope(handle: handle, scope: scope);
+    return FlowInventory(
+      rows,
+      skills.where((s) => s.enabled && s.tools.isEmpty).toList(),
+    );
+  }
+
+  List<ExtensionPlugin> get available => [
+    for (final entry in entries)
+      if (entry.reason == null && flowBinding(entry.plugin) != null)
+        entry.plugin,
+  ];
+
+  LocalSkillChoice? get summary {
+    final defaults = skills.where((s) => s.skillId == 'orange.text-summary');
+    return defaults.length == 1 ? defaults.single : null;
+  }
+
+  String? problem(FlowCapability row) => switch (row.reason) {
+    'disabled' => '插件未启用',
+    'pairing' => '需重新配对',
+    'permissions' => '未声明只读且不访问外部资源',
+    'schema' => '不支持单字段文本输入',
+    null when flowBinding(row.plugin) != null => null,
+    _ => '无法核对输入规则',
+  };
+
+  ({List<FlowBinding> steps, List<String> issues}) suggest(
+    ToolFlowIntent intent,
+  ) {
+    final steps = <FlowBinding>[];
+    final issues = <String>[];
+    for (final name in intent.names) {
+      final rows = entries.where((r) => r.plugin.tool.name == name).toList();
+      final matches = rows.where((r) => problem(r) == null).toList();
+      if (matches.length == 1) {
+        steps.add(flowBinding(matches.single.plugin)!);
+      } else {
+        final reason = matches.isNotEmpty
+            ? '多个来源，请手选'
+            : rows.isEmpty
+            ? '未安装'
+            : rows.map(problem).toSet().join('、');
+        issues.add('${flowLabel(name)} · $reason');
+      }
+    }
+    if (intent.summary && summary == null) issues.add('本机摘要模板 · 需手选或启用');
+    return (steps: steps, issues: issues);
+  }
+}
+
+extension FlowBudget on ExtensionFlow {
+  int get chargedFailures =>
+      adjustments.where((a) => a.failedCall != null).length;
+  int get usedCalls => calls.length + chargedFailures;
+  int get callLimit =>
+      steps.length + chargedFailures + (skillDigest == null ? 0 : 1);
+  int get remainingPlugins =>
+      steps.length - completed - (state == 'tool_error' ? 1 : 0);
+  bool get canRevise =>
+      const {'ready', 'tool_error'}.contains(state) &&
+      remainingPlugins > 0 &&
+      adjustments.length < 8;
+  Set<String> get spentNames => {
+    for (final step in steps.take(calls.length)) step.name,
+    for (final item in adjustments)
+      if (item.failedCall != null) item.previous.first.name,
+  };
 }
 
 String freshFlowId() {

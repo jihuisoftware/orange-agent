@@ -77,11 +77,11 @@ def main():
                  '--no-pub', '--reporter', 'expanded', '--concurrency=1',
                  'acceptance/tool_flow_test.dart' if flows else 'acceptance/studio_tools_test.dart'],
                 cwd=APP, env=env, check=True, timeout=150)
-        if receipts.read_text() != ('111111' if flows else '1111'):
+        if receipts.read_text() != ('111111111' if flows else '1111'):
             raise RuntimeError('unexpected dispatch count')
         if flows:
             verify_flow_journal(root)
-            print('TOOL_FLOWS local_companion=6 cross_scope=0 replay=0 model=0')
+            print('TOOL_FLOWS local_companion=9 cross_scope=0 replay=0 model=0')
         else:
             print('STUDIO_TOOLS local_companion=4 cross_scope=0 replay=0 model=0')
 
