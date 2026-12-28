@@ -875,6 +875,7 @@ class StudioPanelState extends State<StudioPanel> {
       context: context,
       builder: (_) => StudioSources(
         gateway: widget.gateway,
+        activeSession: c.room?.head.id,
         project: project,
         tool: tool,
         scope: workspace == null

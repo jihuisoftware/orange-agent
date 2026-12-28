@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'chat_gateway.dart';
 import 'chat_reference.dart';
 import 'goal_memory_panel.dart';
+import 'history_digest.dart';
 import 'memory_purpose.dart';
 import 'project_finder.dart';
 import 'project_recall.dart';
@@ -82,6 +83,7 @@ class StudioSources extends StatefulWidget {
     required this.localIdentity,
     this.localContextTokens,
     required this.protocol,
+    this.activeSession,
     this.scope,
     this.memory,
     this.memoryAccess,
@@ -96,6 +98,7 @@ class StudioSources extends StatefulWidget {
   final String? localIdentity;
   final int? localContextTokens;
   final String protocol;
+  final String? activeSession;
   final ChatReference? Function()? memory, knowledge;
   final MemorySelection? Function()? memoryAccess;
   final KnowledgeScope? Function()? knowledgeAccess;
@@ -111,6 +114,8 @@ class _StudioSourcesState extends State<StudioSources>
     text: '根据所选资料，归纳项目进展、已确认的决定和待办。标注来源编号，不确定的内容请说明。',
   );
   List<SourceItem> items = [];
+  final digestRows = <int>{};
+  int sessionCount = 0;
   final selected = <int>{};
   bool selectedOnly = false;
   String? answer, notice, request, reviewedInput;
@@ -158,6 +163,8 @@ class _StudioSourcesState extends State<StudioSources>
     request = null;
     if (id != null) unawaited(cancel(id));
     selected.clear();
+    digestRows.clear();
+    sessionCount = 0;
     selectedOnly = false;
     reviewedInput = null;
     answer = null;
@@ -197,7 +204,10 @@ class _StudioSourcesState extends State<StudioSources>
       // Recheck selected turns too. A preview may outlive a session edit.
       final valid = await validate(n, [
         for (final (i, item) in items.indexed)
-          if (item.head == null || selected.contains(i)) item,
+          if (item.head == null ||
+              selected.contains(i) ||
+              digestRows.contains(i))
+            item,
       ]);
       if (!live(n)) return;
       if (!valid) {
@@ -206,6 +216,74 @@ class _StudioSourcesState extends State<StudioSources>
       }
       watch(n);
     });
+  }
+
+  Future<SourceItem> sessionSource(SessionHead row, bool digest) async {
+    final project = widget.project.id;
+    final session = await openStudioSession(handle: handle, id: row.id);
+    if (digest) {
+      final quote = HistoryDigest.from(project, row, session);
+      if (quote == null) throw const FormatException();
+      final skipped = row.turnCount - quote.ordinals.length;
+      return SourceItem(
+        ChatReference('${row.title} · 历史摘要与待办', quote.body, () async {
+          final now = await openStudioSession(handle: handle, id: row.id);
+          return HistoryDigest.from(project, row, now)?.body == quote.body;
+        }),
+        head: row,
+        coverage: [
+          '摘录第 ${quote.ordinals.join("、")} 轮，略过 $skipped 轮',
+          '待核对 ${quote.pending} 条',
+          if (quote.omitted > 0) '另有 ${quote.omitted} 条待办未列出',
+        ].join(' · '),
+      );
+    }
+    final excerpt = ProjectExcerpt.from(project, row, session);
+    if (excerpt == null) throw const FormatException();
+    return SourceItem(
+      ChatReference(
+        '${row.title} · 第 ${row.turnCount} 轮',
+        excerpt.body,
+        () async {
+          final now = await openStudioSession(handle: handle, id: row.id);
+          return ProjectExcerpt.from(project, row, now)?.body == excerpt.body;
+        },
+      ),
+      head: row,
+      coverage: excerpt.coverage,
+    );
+  }
+
+  Future<void> toggleDigest(int index) async {
+    if (asking || loading || !widget.isCurrent() || index >= sessionCount) {
+      return;
+    }
+    final n = epoch;
+    final digest = !digestRows.contains(index);
+    final head = items[index].head!;
+    setState(() {
+      loading = true;
+      selected.remove(index);
+      selectedOnly = false;
+      reviewedInput = answer = notice = null;
+    });
+    try {
+      final next = await sessionSource(head, digest);
+      if (!await validate(n, [next])) throw const FormatException();
+      if (!live(n)) return;
+      setState(() {
+        items[index] = next;
+        if (digest) {
+          digestRows.add(index);
+        } else {
+          digestRows.remove(index);
+        }
+        loading = false;
+      });
+      watch(n);
+    } catch (_) {
+      if (live(n)) clear('会话或资料权限已变化，请重新读取。');
+    }
   }
 
   Future<void> load() async {
@@ -224,27 +302,22 @@ class _StudioSourcesState extends State<StudioSources>
         archived: false,
       );
       final available = <SourceItem>[];
-      for (final row
-          in rows.where((r) => r.turnCount > 0 && !r.unconfirmed).take(8)) {
+      final digests = <int>{};
+      final eligible = rows.where(
+        (r) => r.turnCount > 0 && !r.unconfirmed && !r.archived,
+      );
+      final ordered = [
+        ...eligible.where((r) => r.id == widget.activeSession),
+        ...eligible.where((r) => r.id != widget.activeSession),
+      ];
+      for (final row in ordered.take(8)) {
         if (!live(n)) return;
-        final session = await openStudioSession(handle: handle, id: row.id);
-        final excerpt = ProjectExcerpt.from(project, row, session);
-        if (excerpt == null) throw const FormatException();
-        available.add(
-          SourceItem(
-            ChatReference(
-              '${row.title} · 第 ${row.turnCount} 轮',
-              excerpt.body,
-              () async {
-                final now = await openStudioSession(handle: handle, id: row.id);
-                return ProjectExcerpt.from(project, row, now)?.body ==
-                    excerpt.body;
-              },
-            ),
-            head: row,
-            coverage: excerpt.coverage,
-          ),
-        );
+        final digest =
+            widget.tool == null &&
+            row.id == widget.activeSession &&
+            row.turnCount > 1;
+        if (digest) digests.add(available.length);
+        available.add(await sessionSource(row, digest));
       }
       if (widget.tool case final ref?) {
         if (utf8.encode(ref.text).length > 2000 ||
@@ -255,13 +328,15 @@ class _StudioSourcesState extends State<StudioSources>
         }
         available.insert(0, SourceItem(ref));
       }
-      if (!await validate(n, const [])) {
+      if (!await validate(n, [for (final i in digests) available[i]])) {
         if (live(n)) clear('当前项目已变化，请关闭后重新打开。');
         return;
       }
       if (!live(n)) return;
       setState(() {
         items = available;
+        sessionCount = widget.tool == null ? available.length : 0;
+        digestRows.addAll(digests);
         if (widget.tool != null) selected.add(0);
         loading = false;
       });
@@ -623,6 +698,22 @@ class _StudioSourcesState extends State<StudioSources>
                           ],
                         ),
                       ),
+                      if (i < sessionCount && source.head!.turnCount > 1)
+                        Wrap(
+                          alignment: WrapAlignment.end,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            if (digestRows.contains(i))
+                              const Text('本机按标记摘录，待办请对照原文核实。'),
+                            TextButton(
+                              key: ValueKey('history-digest-$i'),
+                              onPressed: busy ? null : () => toggleDigest(i),
+                              child: Text(
+                                digestRows.contains(i) ? '只看最后一轮' : '查看历史摘要与待办',
+                              ),
+                            ),
+                          ],
+                        ),
                       if (source.head case final head? when widget.tool == null)
                         Align(
                           alignment: Alignment.centerRight,
