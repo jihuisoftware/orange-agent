@@ -120,6 +120,49 @@ void main() {
             workbench.currentState?.c.busy == false,
         'studio',
       );
+      // Tap once. WidgetTester.enterText would refocus a replaced editor.
+      await tap('studio-input');
+      final field = key('studio-input');
+      final focus = t.widget<TextField>(field).focusNode!;
+      expect(focus.hasPrimaryFocus, isTrue);
+      await t.pump();
+      t.testTextInput.enterText('a');
+      await t.pump();
+      await t.pump();
+      expect(focus.hasPrimaryFocus, isTrue, reason: 'first letter');
+      expect(t.testTextInput.hasAnyClients, isTrue);
+      t.testTextInput.enterText('ab');
+      await t.pump();
+      expect(input('studio-input'), 'ab');
+      t.testTextInput.enterText('');
+      await t.pump();
+      await t.pump();
+      expect(focus.hasPrimaryFocus, isTrue, reason: 'last letter removed');
+      expect(input('studio-input'), isEmpty);
+      const composing = TextEditingValue(
+        text: 'ni',
+        selection: TextSelection.collapsed(offset: 2),
+        composing: TextRange(start: 0, end: 2),
+      );
+      t.testTextInput.updateEditingValue(composing);
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 700));
+      expect(t.widget<TextField>(field).controller!.value, composing);
+      expect(focus.hasPrimaryFocus, isTrue, reason: 'IME composition');
+      t.testTextInput.enterText('你');
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 700));
+      await wait(
+        () =>
+            !workbench.currentState!.c.busy &&
+            workbench.currentState!.c.room?.draft == '你',
+        'first autosave',
+      );
+      expect(focus.hasPrimaryFocus, isTrue, reason: 'first autosave');
+      t.testTextInput.enterText('你好');
+      await t.pump();
+      expect(input('studio-input'), '你好');
+
       Future<void> preview(String text) async {
         await t.enterText(key('studio-input'), text);
         await t.pump();

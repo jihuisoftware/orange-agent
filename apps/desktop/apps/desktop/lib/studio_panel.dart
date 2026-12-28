@@ -3694,6 +3694,8 @@ class StudioPanelState extends State<StudioPanel> {
   );
 
   Widget composer() => Padding(
+    // Keep the text input connection when the draft status row appears.
+    key: const ValueKey('studio-composer'),
     padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
     child: DecoratedBox(
       decoration: BoxDecoration(
