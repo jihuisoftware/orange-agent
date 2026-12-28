@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show ExternalLibrary;
 import 'package:flutter_test/flutter_test.dart';
@@ -150,6 +151,20 @@ void main() {
       expect(t.widget<TextField>(field).controller!.value, composing);
       expect(focus.hasPrimaryFocus, isTrue, reason: 'IME composition');
       expect(key('studio-preview-task'), findsNothing);
+      await t.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await t.sendKeyEvent(LogicalKeyboardKey.keyN);
+      await t.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await t.pump(const Duration(milliseconds: 200));
+      await wait(
+        () => !workbench.currentState!.c.busy,
+        'composition protected',
+      );
+      expect(
+        t.widget<TextField>(field).controller!.value,
+        composing,
+        reason: 'do not switch chats while choosing the first character',
+      );
+      expect(workbench.currentState!.c.room, isNull);
       t.testTextInput.enterText('你');
       await t.pump();
       await t.pump(const Duration(milliseconds: 700));
@@ -186,6 +201,13 @@ void main() {
       await t.pump(const Duration(milliseconds: 400));
       await t.tap(find.text('取消'));
       await t.pumpAndSettle();
+      expect(focus.hasPrimaryFocus, isTrue, reason: 'return from task preview');
+      expect(t.testTextInput.hasAnyClients, isTrue);
+      t.testTextInput.enterText('$original。');
+      await t.pump();
+      expect(input('studio-input'), '$original。');
+      t.testTextInput.enterText(original);
+      await t.pump();
       session.remember('', '');
       await tap('studio-preview-task');
       await wait(() => key('task-to-goal').evaluate().isNotEmpty, 'review');

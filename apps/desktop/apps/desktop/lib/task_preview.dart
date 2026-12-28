@@ -52,8 +52,39 @@ enum TaskIntent {
     caseSensitive: false,
   );
 
+  static final _schedule = RegExp(
+    r'自动|定时|定期|每隔|提醒|推送|发送|发给|执行|安排|\b(?:schedule|automatically|send|remind)\b',
+    caseSensitive: false,
+  );
+  static final _salesPeriod = RegExp(
+    r'(?:统计|分析|比较|对比|汇总|查看|计算).{0,16}每(?:日|天|周|月)|每(?:日|天|周|月)(?:的)?(?:销售额|营业额|收入|销量)|\b(?:daily|weekly|monthly) sales\b',
+    caseSensitive: false,
+  );
+  static final _documentation = RegExp(
+    r'查阅|查找|阅读|检索|调研|搜索|参考|官方文档|\b(?:read|search|research|documentation)\b',
+    caseSensitive: false,
+  );
+  static final _codeAction = RegExp(
+    r'修复|报错|编译|调试|重构|单元测试|运行测试|\b(?:fix|debug|refactor|compile)\b',
+    caseSensitive: false,
+  );
+
   static TaskIntent infer(String text) {
-    if (_repeat.hasMatch(text)) return recurring;
+    if (_repeat.hasMatch(text)) {
+      if (_sales.hasMatch(text) &&
+          _salesPeriod.hasMatch(text) &&
+          !_schedule.hasMatch(text)) {
+        return sales;
+      }
+      return recurring;
+    }
+    if (_read.hasMatch(text) &&
+        _documentation.hasMatch(text) &&
+        !_codeAction.hasMatch(text) &&
+        !_sales.hasMatch(text) &&
+        !_tools.hasMatch(text)) {
+      return research;
+    }
     if (_code.hasMatch(text)) return engineering;
     if (_tools.hasMatch(text)) return tools;
     if (_sales.hasMatch(text)) return sales;

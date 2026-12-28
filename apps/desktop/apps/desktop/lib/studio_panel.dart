@@ -613,6 +613,7 @@ class StudioPanelState extends State<StudioPanel> {
       sourceModel != null &&
       sourceModel != connection!.modelId;
   bool get canSend =>
+      !_composing &&
       !_unavailable &&
       !_wrongProfile &&
       draft.text.trim() != ModelNeed.localMarker.trim() &&
@@ -717,6 +718,7 @@ class StudioPanelState extends State<StudioPanel> {
   }
 
   Future<bool> _saveEditor() async {
+    if (_composing) return false;
     _saveTimer?.cancel();
     if (c.busy ||
         c.hidden ||
@@ -1312,6 +1314,21 @@ class StudioPanelState extends State<StudioPanel> {
   int count = 0;
   ColorScheme get colors => Theme.of(context).colorScheme;
   bool get dirty => draft.text != (c.room?.draft ?? '');
+  bool get _composing =>
+      draft.value.composing.isValid && !draft.value.composing.isCollapsed;
+  bool _wasComposing = false;
+
+  void _compositionChanged() {
+    // Accepting an IME candidate can change only the composing range. In
+    // that case TextField.onChanged won't refresh the action buttons.
+    if (_wasComposing == _composing) return;
+    _wasComposing = _composing;
+    if (!_composing && dirty) _scheduleSave();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !c.hidden) setState(() {});
+    });
+  }
+
   List<WorkspaceView> get scopes => widget.workspaces
       .where(
         (w) => w.sessionAccess && w.permissionActive && w.sessionToken != null,
@@ -1323,6 +1340,7 @@ class StudioPanelState extends State<StudioPanel> {
     super.initState();
 
     HardwareKeyboard.instance.addHandler(shortcuts);
+    draft.addListener(_compositionChanged);
     c.addListener(sync);
     queue.addListener(_queueChanged);
     unawaited(queue.refresh());
@@ -1466,6 +1484,7 @@ class StudioPanelState extends State<StudioPanel> {
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(shortcuts);
+    draft.removeListener(_compositionChanged);
 
     debounce?.cancel();
     _saveTimer?.cancel();
@@ -1510,6 +1529,7 @@ class StudioPanelState extends State<StudioPanel> {
   }
 
   Future<bool> leave() async {
+    if (_composing) return false;
     if (activeJob != null && !dirty) return true;
     if (c.room?.head.unconfirmed == true || c.room?.head.archived == true) {
       return true;
@@ -2226,6 +2246,7 @@ class StudioPanelState extends State<StudioPanel> {
         keyboard.isShiftPressed) {
       return false;
     }
+    if (_composing) return false;
     if (event.logicalKey == LogicalKeyboardKey.keyF) {
       focusSearch();
       return true;
@@ -3039,7 +3060,9 @@ class StudioPanelState extends State<StudioPanel> {
                     TextButton(
                       key: const ValueKey('studio-save'),
                       onPressed:
-                          c.busy || (differentModel && c.room?.modelId == null)
+                          _composing ||
+                              c.busy ||
+                              (differentModel && c.room?.modelId == null)
                           ? null
                           : () => compose(false),
                       style: TextButton.styleFrom(
@@ -3261,7 +3284,7 @@ class StudioPanelState extends State<StudioPanel> {
       !_dispatching &&
       !c.busy &&
       !_pickingFolder &&
-      (!draft.value.composing.isValid || draft.value.composing.isCollapsed);
+      !_composing;
 
   Future<void> previewTask() async {
     final session = widget.goalSession;
@@ -3425,10 +3448,13 @@ class StudioPanelState extends State<StudioPanel> {
         lifecycle.dispose();
       }
       if (closed ||
-          choice == null ||
           !mounted ||
           !current() ||
           PersonalNavigation.current(context) != PersonalSection.studio) {
+        return;
+      }
+      if (choice == null) {
+        editor.requestFocus();
         return;
       }
       // Verify both native revisions again. A project can be revoked or a
