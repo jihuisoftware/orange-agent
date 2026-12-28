@@ -2,6 +2,46 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/project_location.dart';
 
 void main() {
+  test('only matching compiler output from known relative paths can suggest a file', () {
+    const first = 'src/item.ts';
+    const second = 'src/tax.ts';
+    const header = 'typescript compilation failed';
+    const row = 'src/item.ts:12:4: TS2322 Type mismatch';
+    final hits = compilerHints(
+      'typescript',
+      '$header\n$row\n$row\nsrc/tax.ts:3:1: TS2304 Unknown identifier',
+      [first, second],
+    );
+    expect(hits.keys, [first, second]);
+    expect(hits[first]!.single.line, 12);
+    expect(hits[first]!.single.column, 4);
+    for (final path in [
+      '../src/item.ts',
+      '/src/item.ts',
+      'src/../item.ts',
+      'src/.keys.ts',
+      'src/item.py',
+    ]) {
+      expect(
+        compilerHints(
+          'typescript',
+          '$header\n${row.replaceFirst(first, path)}',
+          [path],
+        ),
+        isEmpty,
+      );
+    }
+    expect(compilerHints('typescript', '$header\n$row', [second]), isEmpty);
+    expect(compilerHints('typescript', 'tests failed\n$row', [first]), isEmpty);
+    expect(
+      compilerHints(
+        'typescript',
+        '$header\n${row.replaceFirst("TS2322", "SyntaxError")}',
+        [first],
+      ),
+      isEmpty,
+    );
+  });
   test('Rust unit assertions stay within the failed harness and module', () {
     const path = 'core/src/input/units/mod.rs';
     const target = 'core/src/lib.rs';

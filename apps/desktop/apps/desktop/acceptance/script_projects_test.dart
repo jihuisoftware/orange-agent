@@ -9,6 +9,9 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
 import 'package:orange_desktop/src/rust/api/host.dart';
 import 'package:orange_desktop/src/rust/api/checks.dart';
 import 'package:orange_desktop/src/rust/frb_generated.dart';
+import 'package:orange_desktop/project_location.dart';
+import 'package:orange_desktop/project_report_panel.dart'
+    show canPatchProjectSource;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -153,6 +156,26 @@ void main() {
             ],
           };
           final blocked = throwsA(isA<BridgeError>());
+          final issues = compilerHints(
+            lang,
+            original.diagnostics,
+            original.paths.where((p) => canPatchProjectSource(lang, p)),
+          );
+          expect(
+            issues.keys,
+            unorderedEquals(changes.map((c) => c['key'])),
+            reason: original.diagnostics,
+          );
+          for (final file in issues.entries) {
+            final lines = File('$dir/${file.key}').readAsLinesSync();
+            for (final hint in file.value) {
+              expect(hint.line, inInclusiveRange(1, lines.length));
+              expect(hint.column, greaterThan(0));
+            }
+          }
+          stdout.writeln(
+            'COMPILE_HINTS $lang files=${issues.length} lines=verified',
+          );
           await expectLater(run('repair', ref: original.fingerprint), blocked);
           final partial = await run(
             'patch_sources',

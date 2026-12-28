@@ -259,6 +259,17 @@ void main() {
         await wait(() => key('sales-export').evaluate().isNotEmpty, 'preview');
         expect(calls, ['selectSalesFiles']);
         expect(find.textContaining('22.50%'), findsWidgets);
+        await tap('sales-source-breakdown');
+        await t.pump(const Duration(milliseconds: 350));
+        for (final (i, amount) in ['1000.00', '1225.000001'].indexed) {
+          final details = t
+              .widget<SelectableText>(key('sales-subtotal-$i'))
+              .data!;
+          expect(details, contains('净额 USD $amount'));
+          expect(details, isNot(contains('PRIVATE_')));
+          expect(details, contains('SHA-256 '));
+        }
+        expect(calls, ['selectSalesFiles']);
         await tap('sales-export');
         await wait(
           () => key(lost ? 'sales-issue' : 'sales-saved').evaluate().isNotEmpty,

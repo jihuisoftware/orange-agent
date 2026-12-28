@@ -64,6 +64,16 @@ void main() {
         question: 'summarize',
       );
       report.add(first);
+      expect(first.match([source, local]), same(local));
+      expect(first.match([source]), isNull);
+      final changed = readDocument({
+        'name': 'agenda.md',
+        'text': 'Replaced text',
+        'sha256': 'b' * 64,
+        'extension': 'md',
+      });
+      expect(first.match([changed]), isNull);
+      expect(first.paragraphs, [0]);
       expect(() => report.add(first), throwsFormatException);
       report.add(ResearchNote(source, [0]));
       expect(report.render(), contains('    ![pixel]'));

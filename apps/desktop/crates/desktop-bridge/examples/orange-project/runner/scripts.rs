@@ -52,13 +52,18 @@ pub(super) fn diagnostic(
 // No bytecode caches and no application-controlled syntax diagnostics.
 const SYNTAX: &str = r#"
 import json,sys
+issues=[]
 for path in sys.argv[1:]:
     with open(path, "rb") as f:
         try:
             compile(f.read(),path,"exec",dont_inherit=True)
         except SyntaxError as problem:
-            print(json.dumps([path,problem.lineno or 1,max(1,problem.offset or 1),problem.msg]))
-            sys.exit(3)
+            issues.append([path,problem.lineno or 1,max(1,problem.offset or 1),problem.msg[:160]])
+            if len(issues)==6:
+                break
+if issues:
+    print(json.dumps(issues))
+    sys.exit(3)
 "#;
 fn python(work: &Path, files: &Files) -> Result<Outcome> {
     let python = tool("ORANGE_PYTHON", "python3.12")?;
@@ -71,12 +76,19 @@ fn python(work: &Path, files: &Files) -> Result<Outcome> {
     );
     let syntax = run(work, &python, &args, false)?;
     if syntax.status == Some(3) {
-        let (name, line, col, detail): (String, usize, usize, String) =
-            serde_json::from_str(&syntax.log)?;
-        let issue = diagnostic(&name, line, col, "SyntaxError", &detail, files)
-            .ok_or("invalid syntax error")?;
+        let errors: Vec<(String, usize, usize, String)> = serde_json::from_str(&syntax.log)?;
+        if !(1..=6).contains(&errors.len()) {
+            return Err("invalid syntax error count".into());
+        }
+        let issues = errors
+            .iter()
+            .map(|(name, line, col, detail)| {
+                diagnostic(name, *line, *col, "SyntaxError", detail, files)
+                    .ok_or("invalid syntax error")
+            })
+            .collect::<std::result::Result<Vec<_>, _>>()?;
         return Err(Box::new(compiler::Failure(
-            vec![issue],
+            issues,
             "python compilation failed",
         )));
     }

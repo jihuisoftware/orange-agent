@@ -291,6 +291,31 @@ class _SalesDesk extends State<SalesDesk> with WidgetsBindingObserver {
         ],
       ),
       const SizedBox(height: 12),
+      ExpansionTile(
+        key: const ValueKey('sales-source-breakdown'),
+        title: Text('核对净额来源 · ${p.sources.length} 张表'),
+        tilePadding: EdgeInsets.zero,
+        children: [
+          for (final (i, entry) in p.sources.indexed)
+            ListTile(
+              title: Text('${entry["name"]} · ${entry["sheet"]}'),
+              subtitle: SelectableText(
+                [
+                  '${entry["totals"]["count"]} 条 · 净额 USD ${entry["totals"]["net"]}',
+                  '销售 ${entry["totals"]["positive"]} · 冲减 ${entry["totals"]["refund"]}',
+                  [
+                    for (final col in SalesColumn.values)
+                      if (entry["mapping"][col.name] case final header?)
+                        '${col.label} = $header',
+                  ].join('、'),
+                  '已排除隐藏行 ${entry["hidden_rows"]}、隐藏列 ${entry["hidden_columns"]}',
+                  'SHA-256 ${entry["digest"]}',
+                ].join('\n'),
+                key: ValueKey('sales-subtotal-$i'),
+              ),
+            ),
+        ],
+      ),
       for (final finding in p.findings)
         Padding(
           padding: const EdgeInsets.only(bottom: 6),

@@ -1032,20 +1032,42 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
                   title: Text('多来源报告 · ${brief.items.length} 条'),
                   children: [
                     for (final (i, note) in brief.items.indexed)
-                      ListTile(
+                      ExpansionTile(
+                        key: ObjectKey(note),
                         title: Text(note.name),
                         subtitle: Text(
-                          note.evidence,
+                          '段 ${note.paragraphs.map((p) => p + 1).join("、")} · 摘要 ${note.digest.substring(0, 12)}',
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                         ),
-                        trailing: IconButton(
+                        leading: IconButton(
                           tooltip: '移除摘录',
                           onPressed: busy
                               ? null
                               : () => setState(() => brief.remove(i)),
                           icon: const Icon(Icons.remove_circle_outline),
                         ),
+                        expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          SelectableText(
+                            '${note.source}\nSHA-256 ${note.digest}',
+                          ),
+                          if (note.match(history) case final snapshot?) ...[
+                            const Text('原快照核对 · 相邻段落仅供查看，不随摘录导出。'),
+                            SelectableText(
+                              snapshot.extract([
+                                for (final p in note.paragraphs) ...[
+                                  if (p > 0) p - 1,
+                                  p,
+                                  if (p + 1 < snapshot.blocks.length) p + 1,
+                                ],
+                              ]),
+                            ),
+                          ] else ...[
+                            const Text('对应的原快照已不在阅读窗口中。仅显示已收录的摘录。'),
+                            SelectableText(note.evidence),
+                          ],
+                        ],
                       ),
                     SelectableText(brief.render()),
                     TextButton(

@@ -213,6 +213,7 @@ class SalesPreview {
   final String json, digest;
   final Map<String, dynamic> data;
   Map get totals => data['totals'] as Map;
+  List<Map> get sources => (data['sources'] as List).cast<Map>();
   List<Map> get months => (data['months'] as List).cast<Map>();
   List<Map> get groups => (data['groups'] as List).cast<Map>();
   List<String> get findings => (data['findings'] as List).cast<String>();

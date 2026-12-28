@@ -166,6 +166,20 @@ class _ScopeEditorState extends State<_ScopeEditor> {
         )
         .toList();
     if (candidates.isEmpty) return const SizedBox.shrink();
+    final issues =
+        fullProject &&
+            widget.report.phase == 'checked' &&
+            widget.report.passed + widget.report.failed == 0
+        ? compilerHints(
+            widget.report.language,
+            widget.report.diagnostics,
+            candidates,
+          )
+        : const <String, List<CompilerHint>>{};
+    final ordered = [
+      ...issues.keys,
+      ...candidates.where((p) => !issues.containsKey(p)),
+    ];
     final encoded = jsonEncode([
       for (final pair in edits.entries)
         {
@@ -189,7 +203,12 @@ class _ScopeEditorState extends State<_ScopeEditor> {
       key: const ValueKey('scope-editor'),
       initiallyExpanded: widget.checkedDeviceBatch != null || edits.isNotEmpty,
       title: Text(fullProject ? '手动修订并复测' : '准备局部补丁'),
-      subtitle: Text('${candidates.length} 个候选文件 · 已选 ${edits.length}/8'),
+      subtitle: Text(
+        [
+          if (issues.isNotEmpty) '编译器定位到 ${issues.length} 个文件',
+          '${candidates.length} 个候选文件 · 已选 ${edits.length}/8',
+        ].join(' · '),
+      ),
       expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const Text('每个文件填写一段唯一的原文和替换内容。测试、导入与清单不可改。通过后再审阅差异。'),
@@ -222,10 +241,18 @@ class _ScopeEditorState extends State<_ScopeEditor> {
               });
             },
           ),
-        for (final path in candidates) ...[
+        for (final path in ordered) ...[
           CheckboxListTile(
             key: ValueKey('scope-select-$path'),
             title: Text(path),
+            subtitle: issues.containsKey(path)
+                ? Text(
+                    [
+                      for (final error in issues[path]!)
+                        '第 ${error.line} 行，第 ${error.column} 列 · ${error.code} · ${error.detail}',
+                    ].join('\n'),
+                  )
+                : null,
             value: edits.containsKey(path),
             onChanged: !edits.containsKey(path) && edits.length >= 8
                 ? null
@@ -243,28 +270,37 @@ class _ScopeEditorState extends State<_ScopeEditor> {
                     }
                   }),
           ),
-          if (edits.containsKey(path)) ...[
-            if (fullProject && widget.project != null) ...[
-              TextButton.icon(
-                onPressed: reading == null ? () => inspect(path) : null,
-                icon: const Icon(Icons.code),
-                label: Text(
-                  reading == path
-                      ? '核对中…'
-                      : sourcePath == path
-                      ? '收起源码'
-                      : '查看已核对的源码',
-                ),
+          if (fullProject &&
+              widget.project != null &&
+              (edits.containsKey(path) || issues.containsKey(path))) ...[
+            TextButton.icon(
+              key: ValueKey('scope-source-$path'),
+              onPressed: reading == null ? () => inspect(path) : null,
+              icon: const Icon(Icons.code),
+              label: Text(
+                reading == path
+                    ? '核对中…'
+                    : sourcePath == path
+                    ? '收起源码'
+                    : issues.containsKey(path)
+                    ? '只读核对报错行'
+                    : '查看已核对的源码',
               ),
-              if (sourcePath == path && sourceNote != null) Text(sourceNote!),
-              if (sourcePath == path && source != null) ...[
+            ),
+            if (sourcePath == path && sourceNote != null) Text(sourceNote!),
+            if (sourcePath == path && source != null) ...[
+              if (issues[path] case final errors?)
+                _DiagnosticExcerpt(file: source!, errors: errors)
+              else
                 SelectableText(
                   source!.text,
                   style: const TextStyle(fontFamily: 'monospace'),
                 ),
-                if (source!.truncated) const Text('仅显示文件开头。'),
-              ],
+              if (source!.truncated && !issues.containsKey(path))
+                const Text('仅显示文件开头。'),
             ],
+          ],
+          if (edits.containsKey(path)) ...[
             if (!fullProject &&
                 ChatGateway(widget.handle).codexPreview &&
                 widget.project != null &&
@@ -318,6 +354,50 @@ class _ScopeEditorState extends State<_ScopeEditor> {
               ? () => widget.onPreview(encoded)
               : null,
           child: const Text('在隔离副本中验证补丁'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Only the current, revalidated attachment is displayed. A clipped final
+/// line cannot be used as if it were a complete source line.
+class _DiagnosticExcerpt extends StatelessWidget {
+  const _DiagnosticExcerpt({required this.file, required this.errors});
+  final studio.StudioAttachment file;
+  final List<CompilerHint> errors;
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = const LineSplitter().convert(file.text);
+    if (file.truncated && !file.text.endsWith('\n') && rows.isNotEmpty) {
+      rows.removeLast();
+    }
+    final numbers = errors.map((e) => e.line).toSet();
+    final visible = <int>{};
+    for (final n in numbers) {
+      if (n > rows.length) continue;
+      for (int i = n - 1; i <= n + 1; i++) {
+        if (i > 0 && i <= rows.length) visible.add(i);
+      }
+    }
+    final ordered = visible.toList()..sort();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (ordered.isNotEmpty)
+          SelectableText(
+            [
+              for (final n in ordered)
+                '${numbers.contains(n) ? "▶" : " "} $n  ${rows[n - 1]}',
+            ].join('\n'),
+            style: const TextStyle(fontFamily: 'monospace'),
+          ),
+        if (numbers.any((n) => n > rows.length))
+          const Text('部分报错行超出可核对的源码片段，请按上方行号在原工程查看。'),
+        Text(
+          'SHA-256  ${file.sha256}',
+          style: Theme.of(context).textTheme.bodySmall,
         ),
       ],
     );

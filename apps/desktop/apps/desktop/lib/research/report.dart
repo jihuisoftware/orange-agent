@@ -12,8 +12,26 @@ class ResearchNote {
   }) : name = page.name,
        source = page.url?.toString() ?? '本机文件',
        digest = page.digest,
+       paragraphs = List.unmodifiable(indexes.toSet().toList()..sort()),
        evidence = page.extract(indexes);
   final String name, source, digest, evidence;
+  final List<int> paragraphs;
+
+  /// No page is kept alive by a note. Only an exact, still-open snapshot
+  /// may supply the adjacent paragraphs for a local read-only comparison.
+  ReadingPage? match(Iterable<ReadingPage> history) {
+    for (final page in history) {
+      if (page.digest == digest &&
+          page.name == name &&
+          (page.url?.toString() ?? '本机文件') == source &&
+          paragraphs.every((i) => i >= 0 && i < page.blocks.length) &&
+          page.extract(paragraphs) == evidence) {
+        return page;
+      }
+    }
+    return null;
+  }
+
   final String? answer, question;
   final String? deviceExpiry;
   String get origin => deviceExpiry == null ? '本机分析' : '自有设备 · Qwen3.5 9B';

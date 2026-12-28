@@ -228,3 +228,66 @@ ProjectLocation? assertionSource(AssertionLocation failure, String row) {
     symbols: symbols.toList(growable: false),
   );
 }
+
+/// Navigation hints only. Only the first block printed by the isolated
+/// compiler is eligible; ordinary test output is not a file locator.
+typedef CompilerHint = ({String code, int line, int column, String detail});
+
+Map<String, List<CompilerHint>> compilerHints(
+  String language,
+  String diagnostics,
+  Iterable<String> candidates,
+) {
+  final header = switch (language) {
+    'dart' => 'dart analysis or compilation failed',
+    'rust' => 'cargo compilation or execution failed',
+    'typescript' => 'typescript compilation failed',
+    'python' => 'python compilation failed',
+    _ => null,
+  };
+  if (header == null || diagnostics.length > 8192) return {};
+  final lines = diagnostics.split('\n');
+  if (lines.first.trimRight() != header) return {};
+  final allowed = candidates.toSet();
+  final pattern = RegExp(
+    r'^([a-zA-Z0-9_./-]{1,220}):([1-9][0-9]{0,5}):([1-9][0-9]{0,4})(:?) ([A-Za-z0-9_]{1,96}) (.+)$',
+  );
+  final result = <String, List<CompilerHint>>{};
+  for (final raw in lines.skip(1).take(6)) {
+    final m = pattern.firstMatch(raw.trimRight());
+    if (m == null) break;
+    final path = m[1]!, code = m[5]!;
+    if (!allowed.contains(path) ||
+        path.split('/').any((s) => s.isEmpty || s.startsWith('.'))) {
+      continue;
+    }
+    if ((m[4] == ':') != (language == 'typescript' || language == 'python')) {
+      continue;
+    }
+    final match = switch (language) {
+      'typescript' =>
+        path.endsWith('.ts') && RegExp(r'^TS[0-9]+$').hasMatch(code),
+      'python' => path.endsWith('.py') && code == 'SyntaxError',
+      'rust' =>
+        path.endsWith('.rs') &&
+            (code == 'rustc' || RegExp(r'^E[0-9]{4}$').hasMatch(code)),
+      'dart' =>
+        path.endsWith('.dart') && RegExp(r'^[a-z0-9_]+$').hasMatch(code),
+      _ => false,
+    };
+    if (!match ||
+        RegExp(r'[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]')
+            .hasMatch(m[6]!)) {
+      continue;
+    }
+    final issue = (
+      line: int.parse(m[2]!),
+      column: int.parse(m[3]!),
+      code: code,
+      detail: m[6]!,
+    );
+    final list = result.putIfAbsent(path, () => []);
+    if (!list.contains(issue)) list.add(issue);
+  }
+  return result;
+}
