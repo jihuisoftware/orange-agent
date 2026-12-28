@@ -19,9 +19,9 @@ ROOT = Path(__file__).resolve().parents[1]
 DESK = ROOT/"apps/desktop"
 WORK = ROOT/"server/.local/g5j"
 OUT = ROOT/".local/releases"
-SERIES = "0.8.0"
 sys.path.insert(0,str(ROOT/"scripts"))
 sys.path.insert(0,str(DESK/"scripts"))
+from personal_version import desktop_version
 from model_bundle import binary_info, check_signature, verify_bundle, STAGED
 from rust_release_paths import bind_sources, reject_private_paths
 from export_shared_workspace import export
@@ -279,7 +279,8 @@ def prior_programs(pin,commit,platform,scratch):
     # Read two executables only. Rebuild helpers, licenses and manifests, and
     # compare all program pins again before allowing the new app to use them.
     require(bool(re.fullmatch(r"[0-9a-f]{64}",pin)),"Expected the prior receipt SHA-256")
-    candidates=[p for p in OUT.glob(f"Orange-Agent-{SERIES}-*-macOS-arm64-*.json")
+    series = desktop_version().split('+')[0]
+    candidates=[p for p in OUT.glob(f"Orange-Agent-{series}-*-macOS-arm64-*.json")
                 if not p.is_symlink() and p.is_file() and digest(p)==pin]
     require(len(candidates)==1,"Expected one pinned development receipt")
     receipt=candidates[0]
@@ -314,12 +315,12 @@ def prior_programs(pin,commit,platform,scratch):
 def make(reuse=None):
     require(sys.platform=="darwin" and os.uname().machine=="arm64" and __debug__,"Requires Apple Silicon and Python assertions")
     commit=output("git","rev-parse","HEAD",cwd=ROOT)
-    require(not output("git","status","--porcelain","--","apps/desktop","core","engines","dev","services/orange-agentd","scripts/engine.py","scripts/package_personal_mac.py","scripts/personal_platform.py",cwd=ROOT),"Commit and review inputs first")
+    require(not output("git","status","--porcelain","--","apps/desktop","core","engines","dev","services/orange-agentd","scripts/engine.py","scripts/package_personal_mac.py","scripts/personal_platform.py","scripts/personal_version.py",cwd=ROOT),"Commit and review inputs first")
     platform_archive,platform=platform_kit.paired()
     verify_bundle(STAGED)
     require(not any(STAGED.glob("*.gguf")),"Model weights must remain separate")
     require(shutil.disk_usage(WORK).free>20*1024**3,"Not enough build space")
-    version,=re.findall(rf"^version: ({re.escape(SERIES)}\+[1-9]\d*)$",(DESK/"apps/desktop/pubspec.yaml").read_text(),re.M)
+    version=desktop_version()
     label=f"Orange-Agent-{version.replace('+','-')}-macOS-arm64-{commit[:8]}"
     receipt=OUT/(label+".json")
     target=OUT/(label+".dmg")
