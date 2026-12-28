@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DESK = ROOT/"apps/desktop"
 WORK = ROOT/"server/.local/g5j"
 OUT = ROOT/".local/releases"
-SERIES = "0.7.0"
+SERIES = "0.8.0"
 sys.path.insert(0,str(ROOT/"scripts"))
 sys.path.insert(0,str(DESK/"scripts"))
 from model_bundle import binary_info, check_signature, verify_bundle, STAGED

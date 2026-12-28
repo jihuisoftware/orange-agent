@@ -1,7 +1,7 @@
 name: orange_desktop
 description: "Orange Agent desktop application."
 publish_to: 'none'
-version: 0.7.0+129
+version: 0.8.0+130
 
 environment:
   sdk: ">=3.13.7 <3.14.0"

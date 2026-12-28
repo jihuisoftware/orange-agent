@@ -1,5 +1,5 @@
 #!/usr/bin/env python3.12
-"""Check one immutable V0.7 Mac candidate. Never install it or use a real profile."""
+"""Check one immutable V0.8 Mac candidate. Never install it or use a real profile."""
 import argparse
 from contextlib import contextmanager
 import hashlib
@@ -14,7 +14,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 DESK = ROOT / 'apps/desktop'
 OUT = ROOT / '.local/releases'
-EVIDENCE = ROOT / 'services_plan/execution/evidence/v07-personal'
+EVIDENCE = ROOT / 'services_plan/execution/evidence/v08-personal'
 NODE = '8b0f73b61e5260db80b075a5037c2646d77c88b3906fbe88cf0c6d7b7888837f'
 MODEL = '02d45dc1cf451ba2475ac33b301c2dd8f985abe4c182ce04a1f2f5bf0260278d'
 
@@ -43,14 +43,14 @@ def source():
 
 def authorise(receipt_pin):
     require(re.fullmatch('[a-f0-9]{64}',receipt_pin),'Supply the exact local packaging receipt SHA-256')
-    receipt, = [p for p in OUT.glob('Orange-Agent-0.7.0-*-macOS-arm64-*.json') if sha(p)==receipt_pin]
+    receipt, = [p for p in OUT.glob('Orange-Agent-0.8.0-*-macOS-arm64-*.json') if sha(p)==receipt_pin]
     payload=receipt.read_bytes()
     require(hashlib.sha256(payload).hexdigest()==receipt_pin,'Receipt changed')
     meta=json.loads(payload)
     require(meta['commit']==source() and meta['development_only'] is True and
             meta['weights_included'] is False and not meta['independent_clean_install'],
             'Wrong source, scope or install assertion')
-    require(re.fullmatch(r'0\.7\.0\+[1-9]\d*',meta['version']) and
+    require(re.fullmatch(r'0\.8\.0\+[1-9]\d*',meta['version']) and
             receipt.stem=='Orange-Agent-'+meta['version'].replace('+','-')+'-macOS-arm64-'+meta['commit'][:8],
             'Wrong candidate version')
     image=receipt.with_suffix('.dmg')
@@ -157,7 +157,7 @@ def main():
     EVIDENCE.mkdir(parents=True,exist_ok=True)
     report=EVIDENCE/(name+'.json')
     claim=EVIDENCE/(name+'.claim')
-    log=ROOT/'server/.local/g8-personal'/(name+'.log')
+    log=ROOT/'server/.local/v08'/(name+'.log')
     log.parent.mkdir(parents=True,exist_ok=True)
     require(all(not p.exists() and not p.is_symlink() for p in [report,claim,log]),
             'Prior result, log or one-use marker exists. Inspect it; do not replay.')
