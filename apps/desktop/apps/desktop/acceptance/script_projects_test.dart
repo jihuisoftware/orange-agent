@@ -8,10 +8,11 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show ExternalLibrary;
 import 'package:orange_desktop/src/rust/api/host.dart';
 import 'package:orange_desktop/src/rust/api/checks.dart';
+import 'package:orange_desktop/src/rust/api/studio.dart' as studio;
 import 'package:orange_desktop/src/rust/frb_generated.dart';
 import 'package:orange_desktop/project_location.dart';
 import 'package:orange_desktop/project_report_panel.dart'
-    show canPatchProjectSource;
+    show canPatchProjectSource, prepareCompilerDrafts;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -125,7 +126,7 @@ void main() {
               _ => 'dart analysis',
             }),
           );
-          final changes = switch (lang) {
+          final expected = switch (lang) {
             'typescript' => [
               for (final name in ['pricing', 'limit'])
                 {
@@ -163,7 +164,7 @@ void main() {
           );
           expect(
             issues.keys,
-            unorderedEquals(changes.map((c) => c['key'])),
+            unorderedEquals(expected.map((c) => c['key'])),
             reason: original.diagnostics,
           );
           for (final file in issues.entries) {
@@ -175,6 +176,43 @@ void main() {
           }
           stdout.writeln(
             'COMPILE_HINTS $lang files=${issues.length} lines=verified',
+          );
+          final project = await studio.createStudioProject(
+            handle: handle,
+            title: '隔离修订 $lang',
+            workspace: scope,
+          );
+          final suggested = await prepareCompilerDrafts(
+            handle: handle,
+            project: project,
+            scope: scope,
+            session: session.id,
+            report: original,
+            current: () => true,
+          );
+          expect(
+            suggested.keys,
+            unorderedEquals(expected.map((e) => e['key'])),
+            reason: original.diagnostics,
+          );
+          final changes = <Map<String, String>>[];
+          for (final sample in expected) {
+            final path = sample['key']!;
+            final patch = suggested[path]!;
+            final text = File('$dir/$path').readAsStringSync();
+            expect(
+              text.replaceFirst(patch.before, patch.after),
+              text.replaceFirst(sample['before']!, sample['after']!),
+            );
+            changes.add({
+              'key': path,
+              'before': patch.before,
+              'after': patch.after,
+            });
+          }
+          expect((await inspect()).patch, isEmpty);
+          stdout.writeln(
+            'COMPILE_DRAFTS $lang staged=${changes.length} writes=0',
           );
           await expectLater(run('repair', ref: original.fingerprint), blocked);
           final partial = await run(

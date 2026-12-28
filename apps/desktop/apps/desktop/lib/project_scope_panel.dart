@@ -61,6 +61,71 @@ bool _sourceRepair(ProjectReportView? r) =>
     (r.failed > 0 || r.passed == 0) &&
     const {'checked', 'unresolved'}.contains(r.phase);
 
+/// Only read the compiler's own source paths from this verified project.
+/// No edit grant, model, or test execution is involved in preparing drafts.
+Future<Map<String, CompilerEdit>> prepareCompilerDrafts({
+  required String handle,
+  required String project,
+  required HostWorkspaceRef scope,
+  required String session,
+  required ProjectReportView report,
+  required bool Function() current,
+}) async {
+  if (!_sourceRepair(report) ||
+      report.phase != 'checked' ||
+      report.passed != 0 ||
+      report.failed != 0) {
+    throw const FormatException('请先核对原编译报告。');
+  }
+  final issues = compilerHints(
+    report.language,
+    report.diagnostics,
+    report.paths.where((path) => canPatchProjectSource(report.language, path)),
+  );
+  Future<void> validate() async {
+    if (!current()) throw StateError('inactive');
+    final fresh = await runProjectDesk(
+      handle: handle,
+      request: ProjectDeskRequest(
+        scope: scope,
+        session: session,
+        operation: 'validate',
+        reviewed: report.fingerprint,
+        goal: '',
+        declarations: '',
+      ),
+    );
+    if (!current() ||
+        fresh.fingerprint != report.fingerprint ||
+        fresh.phase != report.phase ||
+        fresh.diagnostics != report.diagnostics) {
+      throw StateError('stale');
+    }
+  }
+
+  await validate();
+  final proposed = <String, CompilerEdit>{};
+  for (final entry in issues.entries) {
+    if (!current()) throw StateError('inactive');
+    final file = await studio.studioAttachment(
+      handle: handle,
+      projectId: project,
+      scope: scope,
+      path: entry.key,
+    );
+    if (!current() || file.path != entry.key) throw StateError('stale');
+    if (file.truncated) continue;
+    final change = compilerDraft(
+      report.language,
+      file.text,
+      entry.value,
+    );
+    if (change != null) proposed[entry.key] = change;
+  }
+  await validate();
+  return proposed;
+}
+
 /// The helper and host independently derive the immutable test/dependency set.
 /// This editor only stages candidate replacements; it never receives edit tokens.
 class _ScopeEditor extends StatefulWidget {
@@ -93,8 +158,56 @@ class _ScopeEditorState extends State<_ScopeEditor> {
   final drafts = <String>{};
   final Map<String, ({String before, String after})> edits = {};
   String? reading, sourcePath, sourceNote;
+  String? draftNotice;
+  bool preparing = false;
   studio.StudioAttachment? source;
   bool get fullProject => !_scoped(widget.report);
+
+  Future<void> propose(int files) async {
+    if (preparing ||
+        reading != null ||
+        edits.isNotEmpty ||
+        widget.project == null) {
+      return;
+    }
+    final initial = widget;
+    bool current() =>
+        mounted &&
+        widget.session == initial.session &&
+        widget.scope == initial.scope &&
+        widget.project == initial.project &&
+        widget.handle == initial.handle &&
+        widget.report.fingerprint == initial.report.fingerprint &&
+        edits.isEmpty;
+    setState(() {
+      preparing = true;
+      draftNotice = null;
+    });
+    try {
+      final proposed = await prepareCompilerDrafts(
+        handle: initial.handle,
+        project: initial.project!,
+        scope: initial.scope,
+        session: initial.session,
+        report: initial.report,
+        current: current,
+      );
+      if (!current()) return;
+      setState(() {
+        edits.addAll(proposed);
+        drafts.addAll(proposed.keys);
+        draftNotice = proposed.isEmpty
+            ? '未找到能唯一定位的修改，请对照报错手动修订。'
+            : '已准备 ${proposed.length}/$files 份草稿。请核对返回类型是否符合预期，未覆盖的错误需手动修订。';
+      });
+    } catch (_) {
+      if (current()) {
+        setState(() => draftNotice = '无法核对源码、报告或权限。未填入草稿，请重新运行测试。');
+      }
+    } finally {
+      if (mounted) setState(() => preparing = false);
+    }
+  }
 
   @override
   void initState() {
@@ -201,8 +314,17 @@ class _ScopeEditorState extends State<_ScopeEditor> {
         utf8.encode(encoded).length <= 16000;
     return ExpansionTile(
       key: const ValueKey('scope-editor'),
-      initiallyExpanded: widget.checkedDeviceBatch != null || edits.isNotEmpty,
-      title: Text(fullProject ? '手动修订并复测' : '准备局部补丁'),
+      initiallyExpanded:
+          widget.checkedDeviceBatch != null ||
+          edits.isNotEmpty ||
+          issues.isNotEmpty,
+      title: Text(
+        issues.isNotEmpty
+            ? '根据编译错误修订并复测'
+            : fullProject
+            ? '手动修订并复测'
+            : '准备局部补丁',
+      ),
       subtitle: Text(
         [
           if (issues.isNotEmpty) '编译器定位到 ${issues.length} 个文件',
@@ -212,6 +334,19 @@ class _ScopeEditorState extends State<_ScopeEditor> {
       expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const Text('每个文件填写一段唯一的原文和替换内容。测试、导入与清单不可改。通过后再审阅差异。'),
+        if (issues.isNotEmpty && widget.project != null) ...[
+          OutlinedButton.icon(
+            key: const ValueKey('compiler-drafts'),
+            onPressed: preparing || reading != null || edits.isNotEmpty
+                ? null
+                : () => propose(issues.length),
+            icon: const Icon(Icons.rule_outlined),
+            label: Text(
+              preparing ? '核对编译报告与源码…' : '读取 ${issues.length} 份报错源码，准备本机草稿',
+            ),
+          ),
+          if (draftNotice != null) Text(draftNotice!),
+        ],
         if (!fullProject &&
             ChatGateway(widget.handle).codexPreview &&
             widget.project != null &&
@@ -254,12 +389,14 @@ class _ScopeEditorState extends State<_ScopeEditor> {
                   )
                 : null,
             value: edits.containsKey(path),
-            onChanged: !edits.containsKey(path) && edits.length >= 8
+            onChanged:
+                preparing || !edits.containsKey(path) && edits.length >= 8
                 ? null
                 : (v) => setState(() {
                     if (v == true) {
                       edits[path] = (before: '', after: '');
                     } else {
+                      draftNotice = null;
                       edits.remove(path);
                       drafts.remove(path);
                       if (sourcePath == path) {
@@ -275,7 +412,9 @@ class _ScopeEditorState extends State<_ScopeEditor> {
               (edits.containsKey(path) || issues.containsKey(path))) ...[
             TextButton.icon(
               key: ValueKey('scope-source-$path'),
-              onPressed: reading == null ? () => inspect(path) : null,
+              onPressed: reading == null && !preparing
+                  ? () => inspect(path)
+                  : null,
               icon: const Icon(Icons.code),
               label: Text(
                 reading == path

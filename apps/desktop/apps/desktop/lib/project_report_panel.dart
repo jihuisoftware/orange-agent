@@ -10,6 +10,7 @@ import 'package:flutter/services.dart'
 import 'owned_path.dart';
 import 'chat_gateway.dart';
 import 'codex_repair_loop.dart';
+import 'compiler_draft.dart';
 import 'personal_navigation.dart';
 import 'project_location.dart';
 import 'project_batch.dart';
