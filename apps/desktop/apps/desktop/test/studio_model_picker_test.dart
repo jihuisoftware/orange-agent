@@ -59,6 +59,7 @@ Future<void> open(
   bool waitForCatalog = true,
   ModelNeed need = const ModelNeed(),
   OwnedDevice? preferred,
+  OwnedDevice? selected,
 }) async {
   await t.pumpWidget(
     MaterialApp(
@@ -71,7 +72,7 @@ Future<void> open(
                 builder: (_) => StudioModelPicker(
                   need: need,
                   localName: '通用 0.5B',
-                  selected: null,
+                  selected: selected,
                   projectName: 'sample',
                   preferred: preferred,
                   localConnected: true,
@@ -279,6 +280,30 @@ void main() {
       expect(key('model-center'), findsNothing);
       expect(find.textContaining('其他设备'), findsNothing);
       expect(key('studio-local-model'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'an offline selected device stays selected without a paid fallback',
+    (t) async {
+      final gpu = paired('original', state: 'unreachable');
+      final choices = <Object?>[];
+      await open(
+        t,
+        (owned) async => [local, if (owned) gpu],
+        choices.add,
+        selected: gpu.device,
+      );
+      expect(key('studio-current-unavailable'), findsOneWidget);
+      expect(find.textContaining('仍保留原选择'), findsOneWidget);
+      expect(find.textContaining('仅用沙盒余额'), findsOneWidget);
+      expect(find.textContaining('不带入会话历史'), findsOneWidget);
+      await t.tap(find.byTooltip('刷新可用性'));
+      await t.pumpAndSettle();
+      expect(choices, isEmpty);
+      await t.tap(find.byTooltip('关闭'));
+      await t.pumpAndSettle();
+      expect(choices, [null]);
     },
   );
 

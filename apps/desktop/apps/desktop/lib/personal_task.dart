@@ -56,6 +56,31 @@ enum TaskStage {
       };
 }
 
+/// UI policy for live desktop and independent service jobs only. Cached
+/// service links and recovery rows must resolve the original job first.
+class DispatchProgress {
+  DispatchProgress(String phase, String? issue)
+    : stage = TaskStage.dispatch(phase, expired: issue == 'APPROVAL_EXPIRED');
+
+  factory DispatchProgress.queue(StudioJob job) =>
+      DispatchProgress(job.phase, job.issue);
+
+  final TaskStage stage;
+  bool get review => stage == TaskStage.approval;
+  bool get canPause => stage == TaskStage.queued;
+  bool get canResume => stage == TaskStage.paused;
+  bool get canCancel =>
+      canPause || canResume || review || stage == TaskStage.running;
+
+  String? get hint => switch (stage) {
+    TaskStage.approval => '授权已失效，请重新核对原内容和执行位置。',
+    TaskStage.stopping => '取消请求已发出，正在等待结果。',
+    TaskStage.uncertain => '结果待核对，只查询原任务，不会重发。',
+    TaskStage.paused => '继续后仍使用原来的模型和位置。',
+    _ => null,
+  };
+}
+
 class PersonalTask {
   const PersonalTask._(
     this.source,
@@ -115,7 +140,7 @@ class PersonalTask {
   factory PersonalTask.queue(StudioJob job) => PersonalTask._(
     TaskSource.queue,
     job.id,
-    TaskStage.dispatch(job.phase, expired: job.issue == 'APPROVAL_EXPIRED'),
+    DispatchProgress.queue(job).stage,
     scope: job.project,
   );
 
@@ -127,7 +152,7 @@ class PersonalTask {
   }) => PersonalTask._(
     TaskSource.service,
     id,
-    TaskStage.dispatch(phase, expired: issue == 'APPROVAL_EXPIRED'),
+    DispatchProgress(phase, issue).stage,
     scope: profile,
   );
 

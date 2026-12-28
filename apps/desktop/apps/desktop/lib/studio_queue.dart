@@ -18,8 +18,7 @@ import 'src/rust/api/host.dart'
     show BridgeError, watchHostActivity, controlHostDispatch;
 
 const workingPhases = {'queued', 'running', 'stopping', 'paused'};
-bool needsQueueReview(StudioJob job) =>
-    job.phase == 'paused' && job.issue == 'APPROVAL_EXPIRED';
+bool needsQueueReview(StudioJob job) => DispatchProgress.queue(job).review;
 
 Future<void> reviewPausedJob(
   BuildContext context,
@@ -58,6 +57,77 @@ String jobPhase(StudioJob job) => switch (PersonalTask.queue(job).stage) {
   TaskStage.uncertain => '结果待核对',
   final stage => stage.label,
 };
+
+String jobDetails(StudioJob job) => [
+  PersonalTask.queue(job).label,
+  job.device ? '自有设备 · ${ownedModelLabel(job.model)}' : '本机',
+  job.codex ? 'Codex' : 'Orange',
+  '上限 ${job.outputLimit} tokens',
+].join(' · ');
+
+/// The active conversation and queue dialog use the same host commands.
+/// Only the queue dialog additionally offers priority and record management.
+class ConversationJob extends StatelessWidget {
+  const ConversationJob({
+    super.key,
+    required this.queue,
+    required this.job,
+    required this.open,
+    required this.enabled,
+  });
+  final StudioQueue queue;
+  final StudioJob job;
+  final VoidCallback open;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    final progress = DispatchProgress.queue(job);
+    final actionable = enabled && queue.current(job) && !queue.controlling(job);
+    final status =
+        queue.issue ??
+        progress.hint ??
+        (progress.canPause && queue.dispatchPaused ? '新任务调度已暂停。' : job.preview);
+    return ListTile(
+      title: Text('桌面队列 · ${jobPhase(job)}'),
+      subtitle: Text(
+        [jobDetails(job), ?status].join('\n'),
+        maxLines: 3,
+        overflow: TextOverflow.ellipsis,
+      ),
+      onTap: enabled ? open : null,
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (progress.review)
+            TextButton(
+              onPressed: actionable
+                  ? () => reviewPausedJob(context, queue, job)
+                  : null,
+              child: const Text('重新核对'),
+            )
+          else if (progress.canPause || progress.canResume)
+            IconButton(
+              tooltip: progress.canPause ? '暂停排队' : '继续排队',
+              onPressed: actionable
+                  ? () => queue.control(
+                      job,
+                      progress.canPause ? 'pause' : 'resume',
+                    )
+                  : null,
+              icon: Icon(progress.canPause ? Icons.pause : Icons.play_arrow),
+            ),
+          if (progress.canCancel)
+            IconButton(
+              tooltip: progress.review ? '移出队列，保留草稿' : '请求取消',
+              onPressed: actionable ? () => queue.control(job, 'cancel') : null,
+              icon: const Icon(Icons.stop_circle_outlined),
+            ),
+        ],
+      ),
+    );
+  }
+}
 
 /// This view follows host events. A lost cursor reloads authorized snapshots;
 /// no read, timer or widget lifecycle decision can claim a pending turn.
@@ -191,7 +261,26 @@ class StudioQueue extends ChangeNotifier {
     }
   }
 
+  final _controls = <String>{};
+  bool controlling(StudioJob job) => _controls.contains(job.id);
+  bool current(StudioJob job) =>
+      _live &&
+      jobs.any(
+        (j) =>
+            j.id == job.id &&
+            j.project == job.project &&
+            j.session == job.session &&
+            j.phase == job.phase &&
+            j.issue == job.issue &&
+            j.priority == job.priority &&
+            j.model == job.model &&
+            j.device == job.device &&
+            j.codex == job.codex,
+      );
+
   Future<void> control(StudioJob job, String action) async {
+    if (!current(job) || !_controls.add(job.id)) return;
+    notifyListeners();
     try {
       await controlStudioJob(handle: handle, id: job.id, action: action);
       await refresh();
@@ -202,8 +291,10 @@ class StudioQueue extends ChangeNotifier {
       }
       if (_live) {
         issue = '无法执行该操作。请刷新，或打开原会话核对。';
-        notifyListeners();
       }
+    } finally {
+      _controls.remove(job.id);
+      if (_live) notifyListeners();
     }
   }
 
@@ -400,23 +491,22 @@ class _StudioQueueDialogState extends State<StudioQueueDialog> {
                     separatorBuilder: (_, _) => const Divider(height: 1),
                     itemBuilder: (_, index) {
                       final j = visible[index];
-                      final waiting =
-                          j.phase == 'queued' || j.phase == 'paused';
-                      final expired = needsQueueReview(j);
+                      final progress = DispatchProgress.queue(j);
+                      final expired = progress.review;
                       final closeable = const {
                         'done',
                         'failed',
                         'cancelled',
                       }.contains(j.phase);
                       final actions = <String, String>{
-                        if (j.phase == 'queued') 'pause': '暂停排队',
-                        if (j.phase == 'paused' && !expired) 'resume': '继续排队',
+                        if (progress.canPause) 'pause': '暂停排队',
+                        if (progress.canResume) 'resume': '继续排队',
                         if (expired) 'review': '核对并重新批准',
-                        if (waiting && !expired)
+                        if (progress.canPause || progress.canResume)
                           (j.priority ? 'normal' : 'prioritize'): j.priority
                               ? '取消优先'
                               : '优先处理',
-                        if (waiting || j.phase == 'running')
+                        if (progress.canCancel)
                           'cancel': expired ? '移出队列，保留草稿' : '取消任务',
                         if (closeable &&
                             !queue.jobs.any(
@@ -426,7 +516,6 @@ class _StudioQueueDialogState extends State<StudioQueueDialog> {
                             ))
                           'dismiss': '移除记录',
                       };
-                      final source = j.device ? ownedModelLabel(j.model) : '本机';
                       return ListTile(
                         key: ValueKey('job-${j.id}'),
                         contentPadding: EdgeInsets.zero,
@@ -446,11 +535,10 @@ class _StudioQueueDialogState extends State<StudioQueueDialog> {
                         ),
                         subtitle: Text(
                           [
-                            '${PersonalTask.queue(j).label} · ${jobPhase(j)} · ${j.codex ? "Codex · " : ""}$source · 上限 ${j.outputLimit} tokens',
+                            '${jobPhase(j)} · ${jobDetails(j)}',
+                            ?progress.hint,
                             if (j.after case final parent?)
                               '前置任务 · ${queue.jobs.where((v) => v.id == parent).firstOrNull?.title ?? "已移除"}',
-                            if (expired) '授权已失效，点此核对原内容和当前路径。',
-                            if (j.phase == 'unknown') '打开原会话核对，未自动重发。',
                             if (j.phase == 'failed' && j.issue != null)
                               j.issue!,
                             ?j.preview,
@@ -461,6 +549,7 @@ class _StudioQueueDialogState extends State<StudioQueueDialog> {
                         trailing: actions.isEmpty
                             ? null
                             : PopupMenuButton<String>(
+                                enabled: !queue.controlling(j),
                                 tooltip: '管理后台任务',
                                 onSelected: (v) => v == 'review'
                                     ? reviewPausedJob(context, queue, j)

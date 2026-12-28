@@ -109,7 +109,9 @@ class StudioPanelState extends State<StudioPanel> {
   StudioJob? get activeJob => queue.jobs
       .where(
         (job) =>
-            job.session == c.room?.head.id && workingPhases.contains(job.phase),
+            job.project == c.projectId &&
+            job.session == c.room?.head.id &&
+            workingPhases.contains(job.phase),
       )
       .firstOrNull;
 
@@ -2855,16 +2857,11 @@ class StudioPanelState extends State<StudioPanel> {
             label: const Text('查询原设备回答'),
           ),
         if (background != null && !locked)
-          ListTile(
-            leading: const Icon(Icons.playlist_play),
-            title: Text('后台任务 · ${jobPhase(background)}'),
-            subtitle: Text(
-              background.preview ?? '可切换会话，结果将保存到这里。',
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-            ),
-            onTap: openQueue,
-            trailing: const Icon(Icons.chevron_right),
+          ConversationJob(
+            queue: queue,
+            job: background,
+            enabled: !c.busy && !c.hidden && !_dispatching,
+            open: openQueue,
           )
         else if (h?.unconfirmed == true && !c.sending)
           TextButton(

@@ -79,7 +79,7 @@ class _ServiceStrip extends State<StudioServiceStrip>
           children: [
             Expanded(
               child: Tooltip(
-                message: '$detail\n选择原后台资料目录，核对最新进度。',
+                message: '$detail\n选择原后台资料目录，按原编号核对进度或管理任务。',
                 child: TextButton.icon(
                   key: const ValueKey('studio-daemon-link'),
                   style: TextButton.styleFrom(alignment: Alignment.centerLeft),
@@ -88,7 +88,7 @@ class _ServiceStrip extends State<StudioServiceStrip>
                       : () => widget.open!(row),
                   icon: const Icon(Icons.dns_outlined, size: 17),
                   label: Text(
-                    '独立后台 · 上次记录 $status · $label',
+                    '独立后台 · 上次记录 $status · $label · $detail',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),

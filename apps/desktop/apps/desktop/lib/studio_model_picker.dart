@@ -163,10 +163,23 @@ class _PickerState extends State<StudioModelPicker> {
       (groups[(entry.modelSha256, entry.contextTokens)] ??= []).add(entry);
     }
     final hasLocal = visible.any((e) => e.device == null);
+    final selected = widget.selected;
+    final current = selected == null
+        ? null
+        : visible.where((e) => e.device == selected).firstOrNull;
+    final blocked = current == null
+        ? '未找到原设备或模型'
+        : widget.need.restriction(current);
     final colors = Theme.of(context).colorScheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (selected != null && owned && !localOnly && blocked != null)
+          Text(
+            '当前设备 · ${ownedModelLabel(selected.modelSha256)} · $blocked。仍保留原选择，可刷新或手动改选。',
+            key: const ValueKey('studio-current-unavailable'),
+            style: TextStyle(color: colors.error),
+          ),
         Material(
           color: colors.primaryContainer.withValues(alpha: .42),
           borderRadius: BorderRadius.circular(12),
@@ -232,7 +245,7 @@ class _PickerState extends State<StudioModelPicker> {
             onTap: () => Navigator.pop(context, ModelSetup.local),
           ),
         if (owned && !localOnly && !visible.any((e) => e.device != null))
-          const ListTile(title: Text('还没有已配对设备')),
+          const ListTile(title: Text('当前未查到可列出的配对设备')),
       ],
     );
   }
@@ -245,7 +258,7 @@ class _PickerState extends State<StudioModelPicker> {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       if (failed)
-        const Text('暂时无法核对其他设备，请刷新重试。')
+        const Text('暂时无法核对其他设备，请刷新重试。保留原选择，不自动切换。')
       else ...[
         const LinearProgressIndicator(),
         const Text('正在查询已配对设备…'),
@@ -303,7 +316,9 @@ class _PickerState extends State<StudioModelPicker> {
                   key: const ValueKey('studio-owned-scope'),
                   contentPadding: EdgeInsets.zero,
                   title: const Text('查看我的其他设备'),
-                  subtitle: Text(owned ? '仅查询配对设备的模型和状态，不发送对话' : '当前仅查看本机'),
+                  subtitle: Text(
+                    owned ? '查询不发送对话。使用时仅发送本轮内容与所选历史，不计费。' : '当前仅查看本机',
+                  ),
                   value: owned,
                   onChanged: reload,
                 ),
@@ -368,7 +383,8 @@ class _PickerState extends State<StudioModelPicker> {
                     style: Theme.of(context).textTheme.titleSmall,
                   ),
                   const SizedBox(height: 4),
-                  const Text('单条文本任务。先核对提供者与费用，不发送会话历史。'),
+                  const Text('只发送单次确认的文本，不带入会话历史。提供者可读取文本。'),
+                  const Text('好友需先授权，可免费或付费。公共算力需有可用报价。付费前单独确认美元上限，仅用沙盒余额。'),
                   const SizedBox(height: 8),
                   Wrap(
                     spacing: 8,
@@ -394,7 +410,7 @@ class _PickerState extends State<StudioModelPicker> {
               ],
               const Divider(),
               Text(
-                '选定后保持当前模型，设备断线不会自动切换。',
+                '内置本机模型在本机处理，不计费。断线不自动换机或下单。',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ],

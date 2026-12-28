@@ -84,8 +84,9 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
   String? instance, notice, answer, target;
   Map? review;
   bool get renewing => review?['renewal'] == true;
-  bool expired(Map job) =>
-      job['phase'] == 'paused' && job['issue'] == 'APPROVAL_EXPIRED';
+  DispatchProgress progress(Map job) =>
+      DispatchProgress(job['phase'] as String, job['issue'] as String?);
+  bool expired(Map job) => progress(job).review;
   void clearReview() {
     expiry?.cancel();
     review = null;
@@ -1251,7 +1252,7 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
                       for (final j in jobs)
                         ListTile(
                           title: Text(
-                            '${task(j).stage.label} · ${j["device"] == true ? ownedModelLabel(j["model"] as String) : "本机"}',
+                            '${task(j).stage.label} · ${j["device"] == true ? "自有设备 · ${ownedModelLabel(j["model"] as String)}" : "本机"}',
                           ),
                           subtitle: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1260,8 +1261,8 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
                                 '${task(j).label} · ${j["codex"] == true ? "Codex" : "Orange"}${j["limit"] is int ? " · 上限 ${j["limit"]} tokens" : ""} · ${j["id"]}',
                                 overflow: TextOverflow.ellipsis,
                               ),
+                              if (progress(j).hint case final hint?) Text(hint),
                               if (expired(j)) ...[
-                                const Text('授权已失效，未派发。请重新核对原内容和当前路径。'),
                                 TextButton(
                                   key: ValueKey('daemon-renew-${j["id"]}'),
                                   onPressed:
@@ -1276,14 +1277,12 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
                                         }),
                                   child: const Text('核对原任务'),
                                 ),
-                              ] else if (const {
-                                'paused',
-                                'queued',
-                              }.contains(j['phase']))
+                              ] else if (progress(j).canPause ||
+                                  progress(j).canResume)
                                 Wrap(
                                   children: [
                                     for (final action in [
-                                      if (j['phase'] == 'queued')
+                                      if (progress(j).canPause)
                                         ('pause', '暂停')
                                       else
                                         ('resume', '继续'),
@@ -1305,7 +1304,6 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
                                   ],
                                 ),
                               if (j['phase'] == 'unknown') ...[
-                                const Text('未确认结果，不能自动重试。'),
                                 if (j['device'] == true && owned)
                                   TextButton(
                                     key: ValueKey('daemon-query-${j["id"]}'),
@@ -1332,11 +1330,7 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
                                         }),
                                   child: const Text('查看回答'),
                                 )
-                              : const {
-                                  'running',
-                                  'queued',
-                                  'paused',
-                                }.contains(j['phase'])
+                              : progress(j).canCancel
                               ? TextButton(
                                   onPressed: busy
                                       ? null
