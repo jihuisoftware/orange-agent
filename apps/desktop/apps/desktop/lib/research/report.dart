@@ -7,6 +7,7 @@ class ResearchNote {
     ReadingPage page,
     List<int> indexes, {
     this.answer,
+    this.highlight,
     this.question,
     this.deviceExpiry,
   }) : name = page.name,
@@ -33,6 +34,7 @@ class ResearchNote {
   }
 
   final String? answer, question;
+  final String? highlight;
   final String? deviceExpiry;
   String get origin => deviceExpiry == null ? '本机分析' : '自有设备 · Qwen3.5 9B';
 }
@@ -40,6 +42,14 @@ class ResearchNote {
 class ResearchReport {
   final _items = <ResearchNote>[];
   List<ResearchNote> get items => List.unmodifiable(_items);
+
+  void addAll(List<ResearchNote> additions) {
+    final edit = ResearchReport().._items.addAll(_items);
+    for (final note in additions) {
+      edit.add(note);
+    }
+    _items.addAll(additions);
+  }
 
   void add(ResearchNote item) {
     if (_items.length >= 12) throw const FormatException('一份报告最多收录 12 条摘录。');
@@ -81,7 +91,11 @@ class ResearchReport {
               note.source,
               note.digest,
               note.question ?? '',
-              note.answer == null ? '' : '${note.origin}\n${note.answer}',
+              note.highlight != null
+                  ? '原文要点\n${note.highlight}'
+                  : note.answer == null
+                  ? ''
+                  : '${note.origin}\n${note.answer}',
               note.evidence,
             ]
             .map(
@@ -112,6 +126,15 @@ class ResearchReport {
     final out = StringBuffer(
       '# 资料研究报告\n\n共 ${notes.length} 条摘录，${notes.map((v) => v.digest).toSet().length} 份不同内容。\n',
     );
+    if (notes.any((note) => note.highlight != null)) {
+      out.writeln('\n## 主题与原文要点\n');
+      for (final (i, note) in notes.indexed) {
+        if (note.highlight case final excerpt?) {
+          out.writeln(_literal('[资料 ${i + 1}] ${note.question}\n$excerpt'));
+        }
+      }
+      out.writeln('\n要点仅摘录所选段落，未核实资料中的主张。');
+    }
     for (final (i, n) in notes.indexed) {
       out.writeln('\n## 资料 ${i + 1}\n');
       out.writeln(_literal('${n.name}\n${n.source}\nSHA-256 ${n.digest}'));

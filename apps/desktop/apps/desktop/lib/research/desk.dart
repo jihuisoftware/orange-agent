@@ -21,6 +21,7 @@ import 'reader.dart';
 import 'page_watch.dart';
 import 'report.dart';
 import 'sheet_view.dart';
+import 'web_brief_dialog.dart';
 
 part 'desk_actions.dart';
 
@@ -64,6 +65,8 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
   final history = <ReadingPage>[];
   final readingList = <Uri>{};
   final brief = ResearchReport();
+  int briefRevision = 0;
+  final pendingReports = <String>{};
   String? fileIndex;
   int index = -1, epoch = 0, limit = 12;
   ReadingPage? get page => index < 0 ? null : history[index];
@@ -243,6 +246,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
     downloadWrites.clear();
     readingList.clear();
     brief.clear();
+    briefRevision = 0;
     fileIndex = null;
     index = -1;
     busy = false;
@@ -756,6 +760,44 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
     if (live(n)) fileIndex = content;
   }
 
+  Future<void> organizePages(int n) async {
+    if (!await verifyStudio(n) || !mounted || !live(n)) return;
+    final pages = history.where((p) => p.url != null).toList(growable: false);
+    if (pages.isEmpty) return;
+    final source = widget.studioQuestion;
+    final topic =
+        source != null &&
+            source.current() &&
+            source.count == 0 &&
+            utf8.encode(source.text).length <= 600
+        ? source.text
+        : '';
+    List<ResearchNote> notes = const [];
+    final accepted = await reviewDialog(
+      DialogRoute<bool>(
+        context: context,
+        builder: (_) => WebBriefDialog(
+          pages: pages,
+          initialTopic: topic,
+          reviewed: (reviewed) => notes = reviewed,
+        ),
+      ),
+    );
+    if (!accepted || !live(n) || !await canExport(n) || !live(n)) return;
+    if (notes.isEmpty ||
+        notes.any((note) {
+          final latest = history.reversed
+              .where((page) => page.url?.toString() == note.source)
+              .firstOrNull;
+          return latest == null || note.match([latest]) == null;
+        })) {
+      throw const FormatException('来源已变化，请重新核对网页。');
+    }
+    brief.addAll(notes);
+    briefRevision++;
+    message = '已整理 ${notes.length} 份网页，核对下方报告后可另存。';
+  }
+
   Future<void> collect(int n) async {
     final doc = page!;
     if (!await canExport(n)) return;
@@ -786,18 +828,23 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
     await saveBytes(n, bytes, 'txt');
   }
 
-  Future<void> export(int n, String text, String ext) =>
-      saveBytes(n, Uint8List.fromList(utf8.encode(text)), ext);
+  Future<void> export(int n, String text, String ext, {bool report = false}) =>
+      saveBytes(n, Uint8List.fromList(utf8.encode(text)), ext, report: report);
   Future<void> saveBytes(
     int n,
     Uint8List bytes,
     String ext, {
     String? downloadDigest,
+    bool report = false,
   }) async {
     final includesDevice = hasDeviceText;
     final reviewed = deviceTextRevision;
     if (!await canExport(n) || !live(n)) return;
     final digest = sha256.convert(bytes).toString();
+    final key = '$ext-$digest';
+    if (report && pendingReports.contains(key)) {
+      throw const FormatException('此报告的保存结果未确认，请核对原文件。本次不会重复写入。');
+    }
     if (downloadDigest != null &&
         (downloadDigest != digest || downloadWrites.containsKey(digest))) {
       throw const FormatException('下载内容已变更或已提交保存，请核对本机文件。');
@@ -825,6 +872,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
       return;
     }
     if (downloadDigest != null) downloadWrites[digest] = false;
+    if (report) pendingReports.add(key);
     bool? ok;
     try {
       ok = await native.invokeMethod<bool>('savePersonalAttachment', {
@@ -832,10 +880,11 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
         'content': bytes,
       });
     } catch (_) {
-      if (downloadDigest == null) rethrow;
+      if (downloadDigest == null && !report) rethrow;
       // The write may already have finished. Never reuse this approval.
     }
     if (live(n)) {
+      if (report && ok == true) pendingReports.remove(key);
       if (downloadDigest != null) downloadWrites[digest] = ok == true;
       message = ok == true
           ? '已另存为本机 ${ext.toUpperCase()} 文件。'
@@ -1027,8 +1076,19 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
                     ),
                   ],
                 ),
+              if (history.any((p) => p.url != null))
+                OutlinedButton.icon(
+                  key: const ValueKey('reader-web-brief'),
+                  onPressed: locked || monitor != null
+                      ? null
+                      : () => perform(organizePages),
+                  icon: const Icon(Icons.article_outlined),
+                  label: const Text('按主题整理已打开的网页'),
+                ),
               if (brief.items.isNotEmpty)
                 ExpansionTile(
+                  key: ValueKey(('brief', briefRevision)),
+                  initiallyExpanded: briefRevision > 0,
                   title: Text('多来源报告 · ${brief.items.length} 条'),
                   children: [
                     for (final (i, note) in brief.items.indexed)
@@ -1073,8 +1133,10 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
                     TextButton(
                       onPressed: busy
                           ? null
-                          : () =>
-                                perform((n) => export(n, brief.render(), 'md')),
+                          : () => perform(
+                              (n) =>
+                                  export(n, brief.render(), 'md', report: true),
+                            ),
                       child: const Text('另存报告 Markdown'),
                     ),
                     if (Platform.isMacOS) ...[
@@ -1092,7 +1154,12 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
                               onPressed: busy
                                   ? null
                                   : () => perform(
-                                      (n) => export(n, brief.office(), fmt.key),
+                                      (n) => export(
+                                        n,
+                                        brief.office(),
+                                        fmt.key,
+                                        report: true,
+                                      ),
                                     ),
                               child: Text(fmt.value),
                             ),

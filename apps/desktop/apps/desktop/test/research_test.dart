@@ -6,6 +6,9 @@ import 'package:orange_desktop/research/analysis.dart';
 import 'package:orange_desktop/research/desk.dart';
 import 'package:orange_desktop/research/page_watch.dart';
 import 'package:orange_desktop/research/reader.dart';
+import 'package:orange_desktop/research/report.dart';
+import 'package:orange_desktop/research/web_brief.dart';
+import 'package:flutter/services.dart';
 import 'package:orange_desktop/src/rust/api/gateway.dart';
 
 import 'chat_gateway_test.dart' show Fixture;
@@ -70,6 +73,119 @@ class _Site extends ResearchClient {
 }
 
 void main() {
+  test('web brief ranks only current web snapshots and never partially adds duplicates', () {
+    final old = sample();
+    final updated = ReadingPage.snapshot(
+      name: 'latest',
+      url: base,
+      digest: 'b' * 64,
+      text: '价格 15。\n不相关内容',
+    );
+    final second = ReadingPage.snapshot(
+      name: 'second',
+      url: Uri.parse('https://docs.python.org/3/'),
+      digest: 'c' * 64,
+      text: '价格变化为 20。\n秘密材料',
+    );
+    final local = ReadingPage.snapshot(
+      name: 'private',
+      text: '价格变化 private',
+      digest: 'd' * 64,
+    );
+    final pages = [old, updated, second, local];
+    final plan = WebBrief.prepare('请比较价格变化，生成报告', pages);
+    expect(plan.passages.map((p) => p.page), [second, updated]);
+    expect(() => plan.notes({1}, [...pages, old]), throwsFormatException);
+    expect(() => WebBrief.prepare('absent', pages), throwsFormatException);
+    final notes = plan.notes({0, 1}, pages);
+    final report = ResearchReport()..add(notes.last);
+    expect(() => report.addAll(notes), throwsFormatException);
+    expect(report.items, [notes.last]);
+    report.clear();
+    report.addAll(notes);
+    for (final body in [report.render(), report.office()]) {
+      expect(body, contains('价格变化为 20'));
+      expect(body, contains('价格 15'));
+      expect(body, isNot(contains('private')));
+      expect(body, isNot(contains('秘密材料')));
+      expect(body, contains('[段 1]'));
+    }
+    report.remove(0);
+    expect(report.render(), isNot(contains('价格变化为 20')));
+    expect(report.render(), isNot(contains('[资料 2]')));
+  });
+
+  testWidgets(
+    'review topic, exclude a paragraph, then protect an unconfirmed export',
+    (t) async {
+      final site = _Site();
+      const channel = MethodChannel('orange_agent/platform');
+      final writes = <String>[];
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        if (call.method == 'chooseResearchDestination') return 'approved';
+        expect(call.method, 'savePersonalAttachment');
+        writes.add(
+          utf8.decode((call.arguments as Map)['content'] as Uint8List),
+        );
+        throw PlatformException(code: 'LOST_ACK');
+      });
+      addTearDown(
+        () => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        ),
+      );
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ResearchDesk(
+              gateway: Fixture(),
+              model: null,
+              client: site,
+              current: () => true,
+              studioQuestion: (
+                text: 'prices',
+                count: 0,
+                current: () => true,
+                verify: () async => true,
+              ),
+            ),
+          ),
+        ),
+      );
+      Finder key(String name) => find.byKey(ValueKey(name));
+      Future<void> tap(Finder button) async {
+        await t.ensureVisible(button);
+        await t.pumpAndSettle();
+        await t.tap(button);
+        await t.pumpAndSettle();
+      }
+
+      await t.enterText(key('reader-address'), base.toString());
+      await t.pump();
+      await tap(find.text('核对并打开网页'));
+      await tap(find.text('仅允许此次访问'));
+      await tap(key('reader-web-brief'));
+      expect(
+        t.widget<TextField>(key('web-brief-topic')).controller!.text,
+        'prices',
+      );
+      await tap(key('web-brief-pick-1'));
+      await tap(key('web-brief-pick-0'));
+      await tap(key('web-brief-add'));
+      expect(writes, isEmpty);
+      await tap(find.text('另存报告 Markdown'));
+      expect(writes.single, contains('[资料 1] prices'));
+      expect(writes.single, contains('[段 2] Prices start at 12.'));
+      expect(writes.single, isNot(contains('For details see prices')));
+      await tap(find.text('另存报告 Markdown'));
+      expect(writes, hasLength(1));
+      expect(site.reads, 1);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
   test('foreground page watches stop on a keyword hit, lateness or the approved bound', () {
     final start = DateTime.utc(2026, 12, 27);
     final source = sample();

@@ -358,7 +358,7 @@ class _TaskPreviewState extends State<TaskPreview> {
             if (reader)
               Text(
                 size <= 600
-                    ? '工作台问题只带入第一份资料的提问框。请自行选择文件或输入网址，不会用草稿搜索网页。'
+                    ? '问题可带入首份资料的提问框和本机报告主题。请自行选择文件或输入网址，不会用草稿搜索网页。'
                     : '问题超过 600 字节，打开资料时不带入草稿。',
               ),
             if (intent == TaskIntent.recurring)
