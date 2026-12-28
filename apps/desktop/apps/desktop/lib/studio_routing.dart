@@ -1,4 +1,5 @@
 import 'owned_model.dart';
+import 'studio_budget.dart';
 import 'owned_path.dart';
 import 'src/rust/api/owned_node.dart';
 import 'src/rust/api/studio.dart';
@@ -120,9 +121,8 @@ class ModelNeed {
   bool fits(StudioModelOption option) =>
       valid &&
       bytes >= 0 &&
-      bytes <= 3000 &&
-      output > 0 &&
-      option.contextTokens >= bytes + output + 64;
+      StudioBudget.input(option.contextTokens, output) > 0 &&
+      bytes <= StudioBudget.input(option.contextTokens, output);
 
   /// Only idle options are recommended. Manual waits are limited to the
   /// existing owner GPU path; an invalid model or network pin is never a wait.

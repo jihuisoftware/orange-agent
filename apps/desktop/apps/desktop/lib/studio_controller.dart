@@ -7,6 +7,7 @@ import 'chat_gateway.dart';
 import 'owned_path.dart';
 import 'personal_inference.dart';
 import 'studio_context.dart';
+import 'studio_budget.dart';
 import 'src/rust/api/host.dart' show BridgeError, HostWorkspaceRef;
 import 'src/rust/api/studio.dart';
 import 'studio_routing.dart' show ModelNeed;
@@ -680,6 +681,15 @@ class StudioController extends ChangeNotifier {
     }
     final model = send ? await gateway.localModel() : null;
     if (!live(n)) return;
+    if (model != null &&
+        plan.bytes >
+            StudioBudget.input(
+              model.contextTokens,
+              plan.selection.outputLimit,
+            )) {
+      notice = '本机模型容量不足，请减少引用或降低输出上限。';
+      return;
+    }
     if (model != null &&
         ((expectedModel != null && expectedModel != model.modelId) ||
             (room?.modelId != null &&

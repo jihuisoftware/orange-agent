@@ -76,6 +76,55 @@ void main() {
     12,
     (i) => StudioTurn(question: 'q$i', answer: 'a$i'),
   );
+  test('output reserve shrinks the local window, never silently drops a manual pick', () {
+    final options = TurnChoices(localContextTokens: 1024)..outputLimit = 64;
+    final rows = [
+      for (int i = 1; i <= 3; i++) StudioTurn(question: '橙', answer: 'a' * 100),
+    ];
+    expect(options.inputLimit, 512);
+    expect(options.plan(rows, 'hi').selection.ordinals, [1, 2, 3]);
+    options.outputLimit = 256;
+    expect(options.inputLimit, 320);
+    expect(options.plan(rows, 'hi').selection.ordinals, [3]);
+    options.manual = {1, 3};
+    final draft = options.plan(rows, 'hi');
+    expect(draft.selection.ordinals, [1, 3]);
+    expect(draft.valid, isFalse);
+    options.localContextTokens = 8192;
+    expect(options.inputLimit, 3000);
+    options.localContextTokens = 1024;
+    options.recentSource = 'owned:a:9b';
+    expect(options.inputLimit, 3000);
+    expect(omittedHistory(12, [1, 4, 5, 9, 11]), '2–3、6–8、10、12');
+  });
+
+  testWidgets(
+    'preview shows exact selected pairs and identifies omitted ranges',
+    (t) async {
+      final options = TurnChoices(localContextTokens: 4096)..manual = {2};
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ContextPicker(
+              turns: turns,
+              draft: '  next  ',
+              options: options,
+              onUpdate: () {},
+              onClose: () {},
+            ),
+          ),
+        ),
+      );
+      expect(find.text('未引用第 1、3–12 轮'), findsOneWidget);
+      final panel = find.byKey(const ValueKey('studio-context-preview'));
+      await t.tap(panel);
+      await t.pumpAndSettle();
+      final texts = t.widgetList<SelectableText>(
+        find.descendant(of: panel, matching: find.byType(SelectableText)),
+      );
+      expect(texts.map((t) => t.data), ['问：q1\n答：a1', 'next']);
+    },
+  );
   test(
     'automatic selection stops at the first gap and never fragments UTF-8',
     () {

@@ -38,6 +38,7 @@ import 'src/rust/api/host.dart';
 import 'src/rust/api/studio.dart';
 import 'studio_controller.dart';
 import 'studio_context.dart';
+import 'studio_budget.dart';
 import 'studio_attachment.dart';
 import 'vision_dialog.dart';
 import 'studio_markdown.dart';
@@ -703,7 +704,7 @@ class StudioPanelState extends State<StudioPanel> {
   void _restoreDefaults(StudioPreferences? saved) {
     _setDestination(saved?.device);
     _preferredLocal = saved?.localProfile ?? 'current';
-    choices = TurnChoices();
+    choices = TurnChoices(localContextTokens: connection?.contextTokens);
     choosing = false;
     if (saved != null) {
       choices.outputLimit = saved.outputLimit;
@@ -886,6 +887,7 @@ class StudioPanelState extends State<StudioPanel> {
             (workspace == null || scopes.contains(workspace)) &&
             (identity == null || connection?.modelId == identity),
         localIdentity: identity,
+        localContextTokens: identity == null ? null : connection?.contextTokens,
         protocol: choices.protocol,
         memory: widget.memoryReference,
         memoryAccess: widget.memoryAccess,
@@ -1095,7 +1097,8 @@ class StudioPanelState extends State<StudioPanel> {
         turns,
         plan.selection,
         plan.bytes,
-        plan.valid,
+        plan.bytes <= StudioBudget.wireLimit &&
+            plan.selection.ordinals.length <= StudioBudget.maxTurns,
       );
     } on FormatException {
       return const ModelNeed(valid: false, localOnly: true);
@@ -1223,6 +1226,7 @@ class StudioPanelState extends State<StudioPanel> {
   Future<void> inspectModel() async {
     final ticket = ++identityTicket;
     connection = null;
+    choices.localContextTokens = null;
     inspecting = widget.modelReady;
     if (!inspecting) return;
     try {
@@ -1231,6 +1235,7 @@ class StudioPanelState extends State<StudioPanel> {
       if ((actual.displayName == 'orange-local-qwen-coder-v1') ==
           widget.coder) {
         connection = actual;
+        choices.localContextTokens = actual.contextTokens;
       }
     } catch (_) {
       // Keep the draft available. Only a verified connection enables sending.
@@ -1244,7 +1249,7 @@ class StudioPanelState extends State<StudioPanel> {
   TurnChoices choices = TurnChoices();
   void resetChoices() {
     choosing = false;
-    choices = TurnChoices();
+    choices = TurnChoices(localContextTokens: connection?.contextTokens);
     if (remote case final d?) {
       choices.recentSource = 'owned:${d.peer}:${d.modelSha256}';
       choices.useRecentDevice(false);

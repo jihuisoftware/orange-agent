@@ -13,7 +13,8 @@ import 'src/rust/api/memory.dart';
 import 'src/rust/api/studio.dart';
 
 class SourceItem {
-  const SourceItem(this.ref, {this.head, this.ordinal});
+  const SourceItem(this.ref, {this.head, this.ordinal, this.coverage});
+  final String? coverage;
   final ChatReference ref;
   final SessionHead? head;
   final int? ordinal;

@@ -66,6 +66,8 @@ void main() {
       expect(source.body, isNot(contains('private draft')));
       expect(source.body, isNot(contains('�')));
       expect(utf8.encode(source.body).length, lessThan(600));
+      expect(source.coverage, contains('[0, 156) / 400'));
+      expect(source.coverage, contains('[0, 420) / 900'));
       expect(ProjectExcerpt.from('b', h, session), isNull);
       expect(ProjectExcerpt.from('a', head(revision: 'new'), session), isNull);
       for (final no in [head(pending: true), head(archived: true)]) {
@@ -111,6 +113,12 @@ void main() {
       }
       expect(find.text('private note'), findsOneWidget);
       expect(find.text('private page'), findsOneWidget);
+      final preview = find.byKey(const ValueKey('sources-preview'));
+      await t.ensureVisible(preview);
+      await t.tap(preview);
+      await t.pumpAndSettle();
+      final wire = find.byKey(const ValueKey('sources-wire'));
+      expect(t.widget<SelectableText>(wire).data, contains('private note'));
       expect(
         t
             .widget<FilledButton>(find.byKey(const ValueKey('sources-ask')))
@@ -121,6 +129,7 @@ void main() {
       await t.pump(const Duration(seconds: 3));
       await t.pumpAndSettle();
       expect(find.text('private note'), findsNothing);
+      expect(wire, findsNothing);
       expect(find.text('private page'), findsNothing);
       expect(find.textContaining('授权已变化'), findsOneWidget);
       await t.pumpWidget(const SizedBox());

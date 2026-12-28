@@ -1,0 +1,17 @@
+/// Conservative UTF-8 allowance. Rust still checks the actual request.
+/// The studio journal and the personal device wire both cap input at 3000.
+abstract final class StudioBudget {
+  static const wireLimit = 3000;
+  static const maxTurns = 8;
+  static const pairedContext = 4096;
+  // chat::request reserves 256 and frames both system and user messages.
+  // Allow 128 for the default system text. Each history pair adds 64
+  // separately, so this reserve is independent of the number of turns.
+  static const overhead = 256 + 2 * 32 + 128;
+
+  static int input(int? context, int output) {
+    if (!const {64, 128, 256, 512}.contains(output)) return 0;
+    if (context == null) return wireLimit;
+    return (context - overhead - output).clamp(0, wireLimit);
+  }
+}

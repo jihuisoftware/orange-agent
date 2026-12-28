@@ -12,19 +12,26 @@ import 'project_recall.dart';
 import 'src/rust/api/memory.dart' show MemorySelection;
 import 'src/rust/api/studio.dart';
 import 'studio_markdown.dart';
+import 'studio_budget.dart';
 import 'studio_search.dart';
 import 'src/rust/api/host.dart' show HostWorkspaceRef;
 
 /// Only committed turns from this exact project and revision are eligible.
 class ProjectExcerpt {
-  const ProjectExcerpt(this.head, this.body);
+  const ProjectExcerpt(this.head, this.body, this.coverage);
   final SessionHead head;
   final String body;
+  final String coverage;
 
-  static String _clip(String text, int limit) {
+  static ({String value, String range}) _clip(String text, int limit) {
     final out = StringBuffer();
     var size = 0;
-    for (final rune in text.trim().runes) {
+    final trimmed = text.trim();
+    final start = utf8
+        .encode(text.substring(0, text.length - text.trimLeft().length))
+        .length;
+    final total = utf8.encode(text).length;
+    for (final rune in trimmed.runes) {
       final n = rune < 128
           ? 1
           : rune < 2048
@@ -39,7 +46,7 @@ class ProjectExcerpt {
       out.writeCharCode(rune);
       size += n;
     }
-    return out.toString();
+    return (value: out.toString(), range: '[$start, ${start + size}) / $total');
   }
 
   static ProjectExcerpt? from(
@@ -56,9 +63,12 @@ class ProjectExcerpt {
       return null;
     }
     final turn = session.turns.last;
+    final q = _clip(turn.question, 156);
+    final a = _clip(turn.answer, 420);
     return ProjectExcerpt(
       expected,
-      '问：${_clip(turn.question, 156)}\n答：${_clip(turn.answer, 420)}',
+      '问：${q.value}\n答：${a.value}',
+      '取用字节范围 · 问 ${q.range} · 答 ${a.range}',
     );
   }
 }
@@ -70,6 +80,7 @@ class StudioSources extends StatefulWidget {
     required this.project,
     required this.isCurrent,
     required this.localIdentity,
+    this.localContextTokens,
     required this.protocol,
     this.scope,
     this.memory,
@@ -83,6 +94,7 @@ class StudioSources extends StatefulWidget {
   final StudioProject project;
   final bool Function() isCurrent;
   final String? localIdentity;
+  final int? localContextTokens;
   final String protocol;
   final ChatReference? Function()? memory, knowledge;
   final MemorySelection? Function()? memoryAccess;
@@ -101,7 +113,7 @@ class _StudioSourcesState extends State<StudioSources>
   List<SourceItem> items = [];
   final selected = <int>{};
   bool selectedOnly = false;
-  String? answer, notice, request;
+  String? answer, notice, request, reviewedInput;
   bool loading = true, asking = false;
   int epoch = 0;
   Timer? monitor;
@@ -147,6 +159,7 @@ class _StudioSourcesState extends State<StudioSources>
     if (id != null) unawaited(cancel(id));
     selected.clear();
     selectedOnly = false;
+    reviewedInput = null;
     answer = null;
     items = [];
     asking = false;
@@ -181,11 +194,11 @@ class _StudioSourcesState extends State<StudioSources>
     monitor?.cancel();
     monitor = Timer(const Duration(seconds: 2), () async {
       if (!live(n)) return;
-      // The project revision covers edits, archiving, and deletion.
-      final valid = await validate(
-        n,
-        items.where((i) => i.head == null).toList(),
-      );
+      // Recheck selected turns too. A preview may outlive a session edit.
+      final valid = await validate(n, [
+        for (final (i, item) in items.indexed)
+          if (item.head == null || selected.contains(i)) item,
+      ]);
       if (!live(n)) return;
       if (!valid) {
         clear('来源、项目或授权已变化，请重新读取。');
@@ -229,6 +242,7 @@ class _StudioSourcesState extends State<StudioSources>
               },
             ),
             head: row,
+            coverage: excerpt.coverage,
           ),
         );
       }
@@ -349,6 +363,7 @@ class _StudioSourcesState extends State<StudioSources>
       }
       if (focusSelection) selectedOnly = true;
       answer = null;
+      reviewedInput = null;
     });
     watch(n);
   }
@@ -357,21 +372,50 @@ class _StudioSourcesState extends State<StudioSources>
       .map((i) => '[${i + 1}] ${items[i].ref.text}')
       .join('\n\n');
 
+  ChatInput input() => ChatInput.compose(
+    widget.localIdentity ?? '',
+    const [],
+    question.text,
+    remote: false,
+    includeHistory: false,
+    localReference: references,
+  );
+  int get inputLimit => StudioBudget.input(widget.localContextTokens, 256);
   bool get promptTooLong {
     if (selected.isEmpty || question.text.trim().isEmpty) return false;
     try {
-      ChatInput.compose(
-        widget.localIdentity ?? '',
-        const [],
-        question.text,
-        remote: false,
-        includeHistory: false,
-        localReference: references,
-      );
-      return false;
+      return utf8.encode(input().wire).length > inputLimit;
     } on FormatException {
       return true;
     }
+  }
+
+  Future<void> previewSummary() async {
+    if (loading ||
+        asking ||
+        memoryOverBudget ||
+        promptTooLong ||
+        selected.isEmpty ||
+        question.text.trim().isEmpty) {
+      return;
+    }
+    if (reviewedInput != null) {
+      setState(() => reviewedInput = null);
+      return;
+    }
+    final n = epoch;
+    final payload = input().wire;
+    final sources = [for (final i in selected) items[i]];
+    setState(() => loading = true);
+    if (!await validate(n, sources)) {
+      if (live(n)) clear('来源、项目或授权已变化，请重新读取。');
+      return;
+    }
+    if (!live(n)) return;
+    setState(() {
+      loading = false;
+      reviewedInput = payload;
+    });
   }
 
   bool get memoryOverBudget {
@@ -399,16 +443,17 @@ class _StudioSourcesState extends State<StudioSources>
       answer = null;
     });
     try {
-      final prompt = ChatInput.compose(
-        identity,
-        const [],
-        question.text,
-        remote: false,
-        includeHistory: false,
-        localReference: references,
-      );
+      final prompt = input();
+      if (reviewedInput != null && prompt.wire != reviewedInput) {
+        clear('资料已变化，请重新核对。');
+        return;
+      }
       final model = await widget.gateway.localModel();
       if (!live(n)) return;
+      if (utf8.encode(prompt.wire).length >
+          StudioBudget.input(model.contextTokens, 256)) {
+        throw const FormatException('当前模型容量不足，请精简问题或取消部分选择。');
+      }
       if (model.modelId != identity || !await validate(n, sources)) {
         if (live(n)) clear('模型、来源或权限已变化。');
         return;
@@ -522,6 +567,7 @@ class _StudioSourcesState extends State<StudioSources>
                           ? null
                           : () => setState(() {
                               selected.clear();
+                              reviewedInput = null;
                               selectedOnly = false;
                               answer = null;
                               notice = null;
@@ -560,6 +606,7 @@ class _StudioSourcesState extends State<StudioSources>
                                   if (selected.isEmpty) selectedOnly = false;
                                 }
                                 answer = null;
+                                reviewedInput = null;
                               }),
                       ),
                       Padding(
@@ -567,7 +614,14 @@ class _StudioSourcesState extends State<StudioSources>
                           horizontal: 16,
                           vertical: 8,
                         ),
-                        child: SelectableText(source.ref.text),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (source.coverage case final coverage?)
+                              Text(coverage, style: theme.textTheme.bodySmall),
+                            SelectableText(source.ref.text),
+                          ],
+                        ),
                       ),
                       if (source.head case final head? when widget.tool == null)
                         Align(
@@ -629,7 +683,7 @@ class _StudioSourcesState extends State<StudioSources>
                 const Text('每次最多引用 5 条任务记忆，合计 1200 字节。请取消部分选择。'),
               if (tooLong) const Text('问题与资料合计超出本机输入上限，请精简问题或取消部分选择。'),
               Text(
-                '已选 ${selected.length} 条 · ${utf8.encode(references).length} 字节',
+                '已选 ${selected.length} 条 · 未选 ${items.length - selected.length} 条 · 资料 ${utf8.encode(references).length} 字节',
                 style: theme.textTheme.labelLarge,
               ),
               const Text('仅在本机临时处理。不会写入会话、长期记忆或发送给远程设备。'),
@@ -644,8 +698,24 @@ class _StudioSourcesState extends State<StudioSources>
                 onChanged: (_) => setState(() {
                   answer = null;
                   notice = null;
+                  reviewedInput = null;
                 }),
               ),
+              if (selected.isNotEmpty && question.text.trim().isNotEmpty) ...[
+                TextButton(
+                  key: const ValueKey('sources-preview'),
+                  onPressed: busy || memoryOverBudget || promptTooLong
+                      ? null
+                      : previewSummary,
+                  child: Text(reviewedInput == null ? '核对摘要输入' : '收起摘要输入'),
+                ),
+                if (reviewedInput case final text?) ...[
+                  Text(
+                    '本机输入 ${utf8.encode(text).length} / $inputLimit 字节 · 输出上限 256 tokens',
+                  ),
+                  SelectableText(text, key: const ValueKey('sources-wire')),
+                ],
+              ],
               if (notice != null)
                 Text(
                   notice!,

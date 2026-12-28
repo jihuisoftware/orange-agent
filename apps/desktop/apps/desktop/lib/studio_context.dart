@@ -6,9 +6,15 @@ import 'package:flutter/material.dart';
 import 'chat_routes.dart';
 import 'owned_model.dart';
 import 'src/rust/api/studio.dart';
+import 'studio_budget.dart';
 
 /// Draft-only choices. Rust resolves the ordinal list against the journal revision.
 class TurnChoices {
+  TurnChoices({this.localContextTokens});
+  int? localContextTokens;
+  int? get capacity =>
+      recentSource == null ? localContextTokens : StudioBudget.pairedContext;
+  int get inputLimit => StudioBudget.input(capacity, outputLimit);
   static const defaultProtocol = 'chat_completions';
   static const defaultOutputLimit = 256;
   String protocol = defaultProtocol;
@@ -54,14 +60,18 @@ class TurnChoices {
         used += cost(turns[n - 1]);
       }
     } else {
-      for (int i = turns.length; i > 0 && indices.length < 8; i--) {
+      for (
+        int i = turns.length;
+        i > 0 && indices.length < StudioBudget.maxTurns;
+        i--
+      ) {
         if (recentSource != null &&
             (!recentDevice ||
                 turns[i - 1].usage?.selection.protocol != recentSource)) {
           break;
         }
         final delta = cost(turns[i - 1]);
-        if (used + delta > 3000) break;
+        if (used + delta > inputLimit) break;
         indices.insert(0, i);
         used += delta;
       }
@@ -74,9 +84,27 @@ class TurnChoices {
     return (
       selection: selection,
       bytes: used,
-      valid: used <= 3000 && indices.length <= 8,
+      valid:
+          inputLimit > 0 &&
+          used <= inputLimit &&
+          indices.length <= StudioBudget.maxTurns,
     );
   }
+}
+
+/// Only render ranges for excluded turns. No omitted content is copied.
+String omittedHistory(int count, List<int> selected) {
+  final included = selected.toSet();
+  final ranges = <String>[];
+  for (int n = 1; n <= count; n++) {
+    if (included.contains(n)) continue;
+    final start = n;
+    while (n < count && !included.contains(n + 1)) {
+      n++;
+    }
+    ranges.add(start == n ? '$n' : '$start–$n');
+  }
+  return ranges.join('、');
 }
 
 class ContextPicker extends StatelessWidget {
@@ -101,6 +129,7 @@ class ContextPicker extends StatelessWidget {
   Widget build(BuildContext context) {
     final plan = options.plan(turns, draft);
     final picks = plan.selection.ordinals;
+    final omitted = omittedHistory(turns.length, picks);
     final theme = Theme.of(context);
     return ListView(
       key: const ValueKey('studio-context-editor'),
@@ -152,11 +181,39 @@ class ContextPicker extends StatelessWidget {
           },
         ),
         Text(
-          '引用 ${picks.length} / 8 轮 · 问题和历史 ${plan.bytes} / 3000 字节',
+          '引用 ${picks.length} / ${StudioBudget.maxTurns} 轮 · 问题和历史 ${plan.bytes} / ${options.inputLimit} 字节',
           style: theme.textTheme.labelLarge?.copyWith(
             color: plan.valid ? null : theme.colorScheme.error,
           ),
         ),
+        if (options.capacity case final capacity?)
+          Text(
+            '模型上下文 $capacity tokens · 预留输出 ${options.outputLimit} tokens · 按 UTF-8 保守估算',
+          ),
+        if (omitted.isNotEmpty)
+          Text(
+            '未引用第 $omitted 轮',
+            key: const ValueKey('studio-context-omitted'),
+          ),
+        if (draft.trim().isNotEmpty || picks.isNotEmpty)
+          ExpansionTile(
+            key: const ValueKey('studio-context-preview'),
+            tilePadding: EdgeInsets.zero,
+            title: Text(remote ? '核对本轮设备输入' : '核对本轮本机输入'),
+            children: [
+              for (final i in picks)
+                ListTile(
+                  title: Text('第 $i 轮'),
+                  subtitle: SelectableText(
+                    '问：${turns[i - 1].question}\n答：${turns[i - 1].answer}',
+                  ),
+                ),
+              ListTile(
+                title: const Text('本轮问题'),
+                subtitle: SelectableText(draft.trim()),
+              ),
+            ],
+          ),
         if (!plan.valid)
           Text(
             '请减少引用或缩短问题，超限时不会发送。',
@@ -190,7 +247,8 @@ class ContextPicker extends StatelessWidget {
               key: ValueKey('studio-pick-$n'),
               contentPadding: EdgeInsets.zero,
               value: picks.contains(n),
-              onChanged: !picks.contains(n) && picks.length >= 8
+              onChanged:
+                  !picks.contains(n) && picks.length >= StudioBudget.maxTurns
                   ? null
                   : (v) {
                       final picked = options.manual ??= picks.toSet();
