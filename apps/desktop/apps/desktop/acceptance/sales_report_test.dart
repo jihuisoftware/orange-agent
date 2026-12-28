@@ -74,7 +74,11 @@ void main() {
         if (call.method == 'verifySalesBundle') {
           final proof = Process.runSync('$root/check-sales', [root, 'verify']);
           expect(proof.exitCode, 0);
-          return jsonDecode(proof.stdout as String);
+          final result = jsonDecode(proof.stdout as String) as Map;
+          for (final field in ['report', 'xlsx', 'docx']) {
+            expect(args[field], result[field]);
+          }
+          return result;
         }
         expect(args['source'], 'test-sources');
         if (call.method == 'discardSalesFiles') return null;
@@ -199,10 +203,33 @@ void main() {
           expect(key('sales-files'), findsNothing);
           expect(calls, isEmpty);
           stdout.writeln('SALES_INDEX recovery=true write_controls=0');
+        } else if (reopen) {
+          await tap('studio-sales-history');
+          await wait(
+            () => find.textContaining('仅核对原报告').evaluate().isNotEmpty,
+            'confirmed report readback',
+          );
+          expect(key('sales-files'), findsNothing);
+          expect(calls, isEmpty);
         } else {
           await tap('studio-preview-task');
           expect(calls, isEmpty);
           await tap('task-to-sales');
+          await wait(
+            () =>
+                key('sales-request').evaluate().isNotEmpty &&
+                t.widget<TextField>(key('sales-request')).enabled == true,
+            'requirements',
+          );
+          expect(
+            t.widget<TextField>(key('sales-request')).controller!.text,
+            task,
+          );
+          await t.enterText(key('sales-request'), '按产品分组，$task');
+          await t.pump();
+          expect(find.textContaining('建议按产品分组 · 需要月度趋势'), findsOneWidget);
+          expect(calls, isEmpty);
+          await tap('sales-files');
         }
         Future<SalesDelivery> record() async {
           final c = studio.currentState!.c;
@@ -245,9 +272,18 @@ void main() {
           expect(entry.confirmed, !lost);
           await tap('sales-verify-${entry.output.report}');
           await wait(
-            () => find.text('已确认保存').evaluate().isNotEmpty,
+            () => key('sales-readback-net').evaluate().isNotEmpty,
             'verify original',
           );
+          expect(find.text('已确认保存'), findsOneWidget);
+          expect(
+            t.widget<SelectableText>(key('sales-readback-net')).data,
+            '净额 USD 2225.000001 · 6 条',
+          );
+          expect(find.text('2 条 · 净额 USD 1000.00'), findsOneWidget);
+          expect(find.text('4 条 · 净额 USD 1225.000001'), findsOneWidget);
+          expect(find.text('orders.csv · CSV'), findsOneWidget);
+          expect(find.text('prices.xlsx · 订单'), findsOneWidget);
           expect((await t.runAsync(record))!.confirmed, isTrue);
           expect(calls, ['verifySalesBundle']);
           expect(key('sales-export'), findsNothing);

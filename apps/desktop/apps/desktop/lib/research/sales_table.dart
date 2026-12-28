@@ -207,6 +207,48 @@ class SalesTable {
   }
 }
 
+/// Only populated after the selected pair of files matches its receipt.
+class SalesReadback {
+  SalesReadback._(this.report, this.net, this.count, this.sources);
+  final String report, net, count;
+  final List<
+    ({
+      String name,
+      String sheet,
+      String count,
+      String net,
+      String fields,
+      String digest,
+    })
+  >
+  sources;
+
+  factory SalesReadback.parse(String report, String? summary) {
+    if (summary == null || summary.length > 65536) {
+      throw const FormatException('缺少报告概览。');
+    }
+    final data = jsonDecode(summary) as Map;
+    final rows = data['sources'] as List;
+    if (rows.isEmpty || rows.length > 8) throw const FormatException('来源数量异常。');
+    return SalesReadback._(
+      report,
+      data['net'] as String,
+      data['count'] as String,
+      [
+        for (final row in rows.cast<List>())
+          (
+            name: row[0] as String,
+            sheet: row[1] as String,
+            count: row[2] as String,
+            net: row[3] as String,
+            fields: row[4] as String,
+            digest: row[7] as String,
+          ),
+      ],
+    );
+  }
+}
+
 class SalesPreview {
   SalesPreview(this.json, this.digest)
     : data = jsonDecode(json) as Map<String, dynamic>;

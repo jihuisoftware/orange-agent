@@ -164,6 +164,33 @@ struct SalesOffice {
     word = w
   }
 
+  // Return a transient view of the generated report, never raw input rows.
+  static func readSummary(_ workbook: Data, report: String) throws -> String {
+    let pages = try OfficeReader.tables(workbook)
+    func rows(_ sheet: String, columns: Int) throws -> [[String]] {
+      guard let page = pages.first(where: { $0["sheet"] as? String == sheet }),
+        let records = page["rows"] as? [[String: Any]]
+      else { throw Invalid.invalid }
+      return try records.map { record in
+        guard let cells = record["cells"] as? [String: Any] else { throw Invalid.invalid }
+        return try (1...columns).map { col in
+          guard let value = cells[String(col)] as? String else { throw Invalid.invalid }
+          return value
+        }
+      }
+    }
+    let overview = try rows("概览", columns: 2)
+    let sources = try rows("数据来源", columns: 8)
+    guard overview.count >= 6, overview[1][0] == "销售净额",
+      overview.last == ["报告摘要", report], (2...9).contains(sources.count)
+    else { throw Invalid.invalid }
+    let summary: [String: Any] = [
+      "net": overview[1][1], "count": overview[4][1],
+      "sources": Array(sources.dropFirst()),
+    ]
+    return String(decoding: try JSONSerialization.data(withJSONObject: summary), as: UTF8.self)
+  }
+
   // Excel rounds numbers after 15 significant decimal digits. Preserve
   // higher precision amounts as literal text rather than silently rounding.
   private struct Cell {

@@ -19,7 +19,13 @@ enum SalesTrial {
         try Data(contentsOf: root.appendingPathComponent("review.json")))
       let folder = try SalesFolder(
         root.appendingPathComponent("Orange-Sales-" + digest.prefix(12), isDirectory: true))
-      let proof = try folder.readProof(digest)
+      let expected = try JSONDecoder().decode(
+        [String: String].self, from: Data(contentsOf: root.appendingPathComponent("receipt.json")))
+      var wrong = expected
+      wrong["docx"] = String(repeating: "0", count: 64)
+      precondition((try? folder.readProof(digest, matching: wrong)) == nil)
+      let proof = try folder.readProof(digest, matching: expected)
+      precondition(proof["summary"]?.contains("PRIVATE_") == false)
       FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: proof))
       return
     }

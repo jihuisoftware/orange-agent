@@ -346,7 +346,7 @@ class _TaskPreviewState extends State<TaskPreview> {
               tools
                   ? '打开工具时不带入草稿、会话或文件，也不会自动连接工具服务。'
                   : sales
-                  ? '销售文件只在本机处理，不传给模型。选择文件不会授权保存。'
+                  ? '带入当前需求，可修改后再选择文件。只在本机分析，保存报告需另行确认。'
                   : '仅带入当前输入，原草稿保留。不会附带对话、文件或权限，也不会调用模型。',
             ),
             if (intent == TaskIntent.engineering)
@@ -450,7 +450,7 @@ class _TaskPreviewState extends State<TaskPreview> {
             key: const ValueKey('task-to-sales'),
             onPressed: () => choose(TaskDestinationChoice.sales),
             icon: const Icon(Icons.table_view),
-            label: const Text('选择销售文件'),
+            label: const Text('带入销售分析'),
           ),
       ],
     );

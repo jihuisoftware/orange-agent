@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import '../src/rust/api/host.dart' show BridgeError;
 import '../src/rust/api/studio.dart';
 import '../studio_tools.dart' show toolScope;
+import 'sales_brief.dart';
 import 'sales_table.dart';
 
 enum SalesPhase {
@@ -34,6 +35,8 @@ class SalesWorkflow extends ChangeNotifier {
     required this.head,
     required this.current,
     this.reportOnly,
+    this.historyOnly = false,
+    this.brief = const SalesBrief(),
     this.channel = const MethodChannel('orange_agent/platform'),
   });
 
@@ -43,6 +46,10 @@ class SalesWorkflow extends ChangeNotifier {
   final bool Function() current;
   final MethodChannel channel;
   final String? reportOnly;
+  final bool historyOnly;
+  bool get readOnly => historyOnly || reportOnly != null;
+  SalesBrief brief;
+  SalesReadback? readback;
   List<SalesTable> tables = const [];
   SalesPreview? preview;
   Map<String, String>? receipt;
@@ -63,8 +70,11 @@ class SalesWorkflow extends ChangeNotifier {
         revoke();
         return;
       }
+      if (historyOnly && history.isEmpty) {
+        _state(SalesPhase.empty, '当前会话暂无可核对的报告。');
+        return;
+      }
       _state(SalesPhase.empty);
-      if (reportOnly == null && stored.isEmpty) await select();
     } catch (_) {
       if (_live(n)) revoke();
     }
@@ -105,6 +115,7 @@ class SalesWorkflow extends ChangeNotifier {
         value == SalesPhase.revoked ||
         value == SalesPhase.selecting) {
       verification = null;
+      readback = null;
     }
     if (!_disposed) notifyListeners();
   }
@@ -173,7 +184,7 @@ class SalesWorkflow extends ChangeNotifier {
   }
 
   Future<void> select() async {
-    if (reportOnly != null) return;
+    if (readOnly) return;
     if (busy || finished || _disposed || !current()) return;
     final n = ++_epoch;
     _release();
@@ -199,6 +210,16 @@ class SalesWorkflow extends ChangeNotifier {
       final parsed = await Isolate.run(() => SalesTable.parse(data));
       if (!_live(n)) return;
       tables = parsed;
+      if (brief.group case final group?) {
+        for (final table in tables) {
+          final index = group.match(table.headers);
+          if (index == null) {
+            table.columns.remove(SalesColumn.group);
+          } else {
+            table.columns[SalesColumn.group] = index;
+          }
+        }
+      }
       _state(SalesPhase.mapping);
       await calculate();
     } catch (e) {
@@ -216,12 +237,33 @@ class SalesWorkflow extends ChangeNotifier {
     _state(SalesPhase.mapping);
   }
 
+  void reviseBrief(SalesBrief next) {
+    if (readOnly || busy || finished || _disposed || !current()) return;
+    if (tables.isNotEmpty || _source != null) return;
+    brief = next;
+    _state(SalesPhase.empty);
+  }
+
+  void backToBrief() {
+    if (readOnly || busy || finished || _disposed || !current()) return;
+    ++_epoch;
+    _release();
+    preview = null;
+    tables = const [];
+    readback = null;
+    verification = null;
+    _state(SalesPhase.empty);
+  }
+
   Future<SalesPreview> _analyze({SalesOutput? reserve}) async {
     final sources = selected;
     if (sources.isEmpty) throw const FormatException('请至少选择一张表。');
     for (final source in sources) {
       if (source.issue != null) {
         throw FormatException('${source.title} 无法读取。请核对文件或明确取消选择该表。');
+      }
+      if (brief.monthly && source.columns[SalesColumn.date] == null) {
+        throw FormatException('${source.title} 需要日期列才能计算月度趋势，请指定日期列或调整需求。');
       }
     }
     final payload = jsonEncode(sources.map((s) => s.project()).toList());
@@ -244,7 +286,7 @@ class SalesWorkflow extends ChangeNotifier {
   }
 
   Future<void> calculate() async {
-    if (reportOnly != null) return;
+    if (readOnly) return;
     if (busy || finished || _disposed || !current() || _source == null) return;
     final n = ++_epoch;
     preview = null;
@@ -300,22 +342,32 @@ class SalesWorkflow extends ChangeNotifier {
     try {
       final data = await channel.invokeMapMethod<String, String>(
         'verifySalesBundle',
-        {'report': item.output.report},
+        {
+          'report': item.output.report,
+          'xlsx': item.output.xlsx,
+          'docx': item.output.docx,
+        },
       );
       if (!_live(n)) return;
       if (data == null) {
         _state(previous);
         return;
       }
+      final summary = SalesReadback.parse(item.output.report, data['summary']);
       await _confirm(item.output, data);
       final records = await studioSalesDeliveries(handle: handle, scope: scope);
       if (!_live(n)) return;
       history = filter(records);
+      if (!history.any((row) => row.output == item.output && row.confirmed)) {
+        revoke();
+        return;
+      }
       if (item.output.report == preview?.digest) {
         receipt = Map.unmodifiable(data);
         _release();
         _state(SalesPhase.saved);
       } else {
+        readback = summary;
         verification = '已核对原目录里的 Excel 和 Word 文件，未重新生成。';
         _state(previous);
       }
@@ -330,7 +382,7 @@ class SalesWorkflow extends ChangeNotifier {
   }
 
   Future<void> save() async {
-    if (reportOnly != null) return;
+    if (readOnly || brief.previewOnly) return;
     final source = _source, approved = preview;
     if (phase != SalesPhase.review ||
         _disposed ||

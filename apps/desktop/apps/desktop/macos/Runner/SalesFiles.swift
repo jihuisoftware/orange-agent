@@ -198,11 +198,11 @@ final class SalesFolder {
   }
   /// This code path never creates or rewrites either file. Read only the
   /// two fixed names, relative to the descriptor selected for this check.
-  func readProof(_ report: String) throws -> [String: String] {
+  func readProof(_ report: String, matching expected: [String: String]? = nil) throws -> [String: String] {
     guard current(), report.count == 64, report.allSatisfy(\.isHexDigit),
       url.lastPathComponent == "Orange-Sales-" + report.prefix(12)
     else { throw Failure.invalid }
-    func digest(_ file: String) throws -> String {
+    func readFile(_ file: String) throws -> Data {
       let fd = openat(parent, file, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
       guard fd >= 0 else { throw Failure.unavailable }
       defer { Darwin.close(fd) }
@@ -227,12 +227,19 @@ final class SalesFolder {
         initial.st_size == final.st_size, initial.st_mtimespec.tv_sec == final.st_mtimespec.tv_sec,
         initial.st_mtimespec.tv_nsec == final.st_mtimespec.tv_nsec
       else { throw Failure.unavailable }
-      return SalesOffice.hash(data)
+      return data
     }
-    let excel = try digest(SalesOffice.excelName)
-    let word = try digest(SalesOffice.wordName)
+    let workbook = try readFile(SalesOffice.excelName)
+    let excel = SalesOffice.hash(workbook)
+    let word = SalesOffice.hash(try readFile(SalesOffice.wordName))
+    var proof = ["report": report, "directory": url.lastPathComponent, "xlsx": excel, "docx": word]
+    if let expected {
+      guard expected["xlsx"] == excel, expected["docx"] == word else { throw Failure.invalid }
+      // Parse only the same in-memory bytes that matched this session's receipt.
+      proof["summary"] = try SalesOffice.readSummary(workbook, report: report)
+    }
     guard current() else { throw Failure.unavailable }
-    return ["report": report, "directory": url.lastPathComponent, "xlsx": excel, "docx": word]
+    return proof
   }
   private func write(_ bytes: Data, to name: String, in folder: Int32) throws {
     let fd = openat(folder, name, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
@@ -366,7 +373,8 @@ final class SalesFolder {
         return
       }
       if call.method == "verifySalesBundle" {
-        guard let args = call.arguments as? [String: Any], let hash = args["report"] as? String,
+        guard let args = call.arguments as? [String: String], let hash = args["report"],
+          args["xlsx"] != nil, args["docx"] != nil,
           hash.utf8.count == 64, hash.allSatisfy(\.isHexDigit)
         else {
           result(denied)
@@ -387,7 +395,7 @@ final class SalesFolder {
           }
           DispatchQueue.global(qos: .userInitiated).async {
             do {
-              let proof = try SalesFolder(url).readProof(hash)
+              let proof = try SalesFolder(url).readProof(hash, matching: args)
               DispatchQueue.main.async { result(proof) }
             } catch { DispatchQueue.main.async { result(self.problem(error)) } }
           }

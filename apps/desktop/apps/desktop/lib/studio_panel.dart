@@ -44,6 +44,7 @@ import 'vision_dialog.dart';
 import 'studio_markdown.dart';
 import 'research/desk.dart';
 import 'research/sales_desk.dart';
+import 'research/sales_history.dart';
 import 'studio_model_picker.dart';
 import 'studio_routing.dart';
 import 'studio_queue.dart';
@@ -334,6 +335,7 @@ class StudioPanelState extends State<StudioPanel> {
   }
 
   int serviceRevision = 0;
+  int salesRevision = 0;
 
   StudioServiceSource? serviceSource(bool history) {
     final project = c.project, head = c.room?.head;
@@ -2490,6 +2492,27 @@ class StudioPanelState extends State<StudioPanel> {
                   icon: const Icon(Icons.add_comment_outlined),
                   onPressed: c.busy || locked ? null : create,
                 ),
+              if (defaultTargetPlatform == TargetPlatform.macOS &&
+                  !locked &&
+                  !c.hidden &&
+                  !c.sending &&
+                  c.project != null &&
+                  h != null &&
+                  !h.archived &&
+                  (c.project!.workspaceId == null || linkedFolder != null) &&
+                  PersonalNavigation.current(context) == PersonalSection.studio)
+                SessionSalesButton(
+                  key: ValueKey((
+                    c.handle,
+                    toolScope(c.project!, h),
+                    salesRevision,
+                  )),
+                  handle: c.handle,
+                  scope: toolScope(c.project!, h),
+                  open: c.busy || _dispatching || h.unconfirmed
+                      ? null
+                      : () => extra('sales-history'),
+                ),
               IconButton(
                 key: const ValueKey('studio-background'),
                 tooltip: '后台任务',
@@ -3402,7 +3425,7 @@ class StudioPanelState extends State<StudioPanel> {
           await projectTools();
         case TaskDestinationChoice.sales:
           setState(() => _dispatching = false);
-          await extra('sales');
+          await extra('sales', salesRequest: text);
         case TaskDestinationChoice.linked:
           if (linked != null && session.select(handle, linked)) {
             PersonalNavigation.jumpTo(context, PersonalSection.goal);
@@ -3480,7 +3503,11 @@ class StudioPanelState extends State<StudioPanel> {
     }
   }
 
-  Future<void> extra(String action, {PersonalExcerpt? readingQuestion}) async {
+  Future<void> extra(
+    String action, {
+    PersonalExcerpt? readingQuestion,
+    String? salesRequest,
+  }) async {
     if (c.busy || c.hidden || !mounted || _dispatching) return;
     final folder = linkedFolder;
     switch (action) {
@@ -3511,7 +3538,9 @@ class StudioPanelState extends State<StudioPanel> {
       case 'queue':
         await enqueue();
         return;
+      case 'sales-history':
       case 'sales':
+        final original = c.room?.head.id;
         if (defaultTargetPlatform != TargetPlatform.macOS ||
             c.room?.head.archived == true ||
             c.room?.head.unconfirmed == true) {
@@ -3522,7 +3551,10 @@ class StudioPanelState extends State<StudioPanel> {
             c.hidden ||
             c.busy ||
             dirty ||
-            c.project?.locked != false) {
+            c.project?.locked != false ||
+            (original != null && c.room?.head.id != original) ||
+            (action == 'sales-history' && original == null) ||
+            (salesRequest != null && c.room?.draft != salesRequest)) {
           return;
         }
         final project = c.project!,
@@ -3547,8 +3579,11 @@ class StudioPanelState extends State<StudioPanel> {
             project: project,
             head: head,
             current: live,
+            historyOnly: action == 'sales-history',
+            request: salesRequest ?? '',
           ),
         );
+        if (mounted) setState(() => salesRevision++);
         return;
       case 'research':
         final project = c.project;

@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../src/rust/api/studio.dart';
+import 'sales_brief.dart';
+import 'sales_history.dart';
 import 'sales_table.dart';
 import 'sales_workflow.dart';
 
@@ -14,12 +16,16 @@ class SalesDesk extends StatefulWidget {
     required this.head,
     required this.current,
     this.reportOnly,
+    this.historyOnly = false,
+    this.request = '',
   });
   final String handle;
   final StudioProject project;
   final SessionHead? head;
   final bool Function() current;
   final String? reportOnly;
+  final bool historyOnly;
+  final String request;
 
   @override
   State<SalesDesk> createState() => _SalesDesk();
@@ -28,27 +34,31 @@ class SalesDesk extends StatefulWidget {
 class _SalesDesk extends State<SalesDesk> with WidgetsBindingObserver {
   late final SalesWorkflow flow;
   late final Timer guard;
+  late final TextEditingController request;
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    request = TextEditingController(text: widget.request);
     flow = SalesWorkflow(
       handle: widget.handle,
       project: widget.project,
       head: widget.head,
       reportOnly: widget.reportOnly,
+      historyOnly: widget.historyOnly,
+      brief: SalesBrief.fromText(widget.request),
       current: () => mounted && widget.current(),
     );
     guard = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted && !widget.current()) flow.revoke();
     });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted &&
-          widget.current() &&
-          ModalRoute.of(context)?.isCurrent == true) {
-        unawaited(flow.open());
-      }
-    });
+    // Load local receipts before the editor becomes interactive. No picker
+    // may open until the user explicitly selects a file or a saved report.
+    if (widget.current()) {
+      unawaited(flow.open());
+    } else {
+      flow.revoke();
+    }
   }
 
   @override
@@ -56,6 +66,7 @@ class _SalesDesk extends State<SalesDesk> with WidgetsBindingObserver {
     guard.cancel();
     WidgetsBinding.instance.removeObserver(this);
     flow.dispose();
+    request.dispose();
     super.dispose();
   }
 
@@ -65,7 +76,9 @@ class _SalesDesk extends State<SalesDesk> with WidgetsBindingObserver {
   }
 
   Widget selector(SalesTable table, SalesColumn col, int i) {
-    final nullable = col == SalesColumn.date || col == SalesColumn.currency;
+    final nullable =
+        (col == SalesColumn.date && !flow.brief.monthly) ||
+        col == SalesColumn.currency;
     return SizedBox(
       width: 204,
       child: DropdownButtonFormField<int>(
@@ -127,7 +140,7 @@ class _SalesDesk extends State<SalesDesk> with WidgetsBindingObserver {
           table.active.any(
             (k) =>
                 k != SalesColumn.currency &&
-                k != SalesColumn.date &&
+                (k != SalesColumn.date || flow.brief.monthly) &&
                 !table.columns.containsKey(k),
           ),
       leading: Checkbox(
@@ -332,7 +345,7 @@ class _SalesDesk extends State<SalesDesk> with WidgetsBindingObserver {
             '${ext.toUpperCase()}  SHA-256  ${saved[ext]}',
             style: Theme.of(context).textTheme.bodySmall,
           ),
-      ] else
+      ] else if (!flow.brief.previewOnly)
         Text('将在所选位置新建 ${p.directory}。两份报告仅包含汇总、所选字段和来源信息，不附带其他列。'),
     ];
   }
@@ -364,12 +377,76 @@ class _SalesDesk extends State<SalesDesk> with WidgetsBindingObserver {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (widget.reportOnly != null)
+                if (flow.readOnly)
                   const Text('仅核对原报告。选择已保存的文件夹后读取两个文件，不生成或补写。')
-                else
+                else if (flow.phase != SalesPhase.revoked) ...[
+                  if (flow.tables.isEmpty)
+                    TextField(
+                      key: const ValueKey('sales-request'),
+                      controller: request,
+                      enabled: !flow.busy && !flow.finished,
+                      minLines: 1,
+                      maxLines: 3,
+                      decoration: const InputDecoration(
+                        labelText: '分析需求',
+                        hintText: '例如，按地区汇总销售额，生成月度趋势',
+                      ),
+                      onChanged: (text) {
+                        final next = SalesBrief.fromText(text);
+                        flow.reviseBrief(
+                          SalesBrief(
+                            group: next.group,
+                            monthly: next.monthly,
+                            previewOnly:
+                                flow.brief.previewOnly || next.previewOnly,
+                          ),
+                        );
+                      },
+                    ),
+                  Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    children: [
+                      Text(
+                        [
+                          flow.brief.group == null
+                              ? '自动识别分组列'
+                              : '建议按${flow.brief.group!.title}分组',
+                          flow.brief.monthly ? '需要月度趋势' : '有日期时按月统计',
+                        ].join(' · '),
+                      ),
+                      if (flow.tables.isNotEmpty && !flow.finished)
+                        TextButton(
+                          onPressed: flow.busy ? null : flow.backToBrief,
+                          child: const Text('修改需求并重选'),
+                        ),
+                    ],
+                  ),
+                  if (flow.tables.isEmpty)
+                    CheckboxListTile(
+                      key: const ValueKey('sales-preview-only'),
+                      contentPadding: EdgeInsets.zero,
+                      value: flow.brief.previewOnly,
+                      title: const Text('仅预览，不生成文件'),
+                      subtitle: const Text(
+                        '导出时同时生成 Excel 和 Word。只识别分组、月度趋势和预览要求，需求原文不写入报告。',
+                      ),
+                      onChanged: flow.busy || flow.finished
+                          ? null
+                          : (value) => flow.reviseBrief(
+                              SalesBrief(
+                                group: flow.brief.group,
+                                monthly: flow.brief.monthly,
+                                previewOnly: value == true,
+                              ),
+                            ),
+                    )
+                  else if (flow.brief.previewOnly)
+                    const Text('仅预览，不生成文件'),
                   const Text(
                     '选择 CSV、Excel 或一个目录。仅读取当前层，最多 8 张表，每张 2000 行。只计算可见数据，不运行公式。负金额计入冲减，未指定币种列时按美元计算。',
                   ),
+                ],
                 if (flow.history.isNotEmpty && flow.phase != SalesPhase.saved)
                   ExpansionTile(
                     initiallyExpanded: true,
@@ -425,6 +502,8 @@ class _SalesDesk extends State<SalesDesk> with WidgetsBindingObserver {
                     padding: const EdgeInsets.only(top: 8),
                     child: Text(notice, style: TextStyle(color: color.primary)),
                   ),
+                if (flow.readback case final report?)
+                  SalesReadbackView(report: report),
                 if (flow.preview case final p?) ...review(p),
               ],
             ),
@@ -434,7 +513,7 @@ class _SalesDesk extends State<SalesDesk> with WidgetsBindingObserver {
               onPressed: flow.busy ? null : () => Navigator.pop(ctx),
               child: const Text('关闭'),
             ),
-            if (!flow.finished && widget.reportOnly == null) ...[
+            if (!flow.finished && !flow.readOnly) ...[
               TextButton.icon(
                 key: const ValueKey('sales-files'),
                 onPressed: flow.busy ? null : flow.select,
@@ -448,7 +527,9 @@ class _SalesDesk extends State<SalesDesk> with WidgetsBindingObserver {
                   child: const Text('重新计算'),
                 ),
               if (flow.alreadyRecorded) const Text('这份报告已有保存记录，请在上方核对。'),
-              if (flow.preview != null && !flow.alreadyRecorded)
+              if (flow.preview != null &&
+                  !flow.alreadyRecorded &&
+                  !flow.brief.previewOnly)
                 FilledButton.icon(
                   key: const ValueKey('sales-export'),
                   onPressed: flow.busy ? null : flow.save,
