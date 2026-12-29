@@ -13,11 +13,13 @@ class MissionTarget extends StatefulWidget {
     required this.draft,
     required this.locked,
     required this.assign,
+    required this.distribute,
   });
   final Mission draft;
   final String handle;
   final bool locked;
   final ValueChanged<String?> assign;
+  final VoidCallback distribute;
   @override
   State<MissionTarget> createState() => _Target();
 }
@@ -79,10 +81,21 @@ class _Target extends State<MissionTarget> {
                 onPressed: locked ? null : discover,
                 label: const Text('查看自有设备'),
               ),
+            if (widget.draft.plan.engine == null)
+              OutlinedButton.icon(
+                key: const ValueKey('mission-distribute'),
+                icon: const Icon(Icons.account_tree_outlined),
+                onPressed: locked ? null : widget.distribute,
+                label: const Text('查询空闲设备并分配步骤'),
+              ),
           ],
         ),
         if (widget.draft.plan.engine != null)
           const Text('此计划选择了本机 Codex。使用设备前请在草稿中改为 Orange。'),
+        if (widget.draft.plan.engine == null)
+          const Text(
+            '分配时查询已配对设备，至少需要两处空闲资源。本机可负责规划和合并，自有 9B 起草。请先核对每步安排，发送前会再次确认。',
+          ),
         if (loading) const LinearProgressIndicator(),
         if (note != null) Text(note!),
         if (choices.isNotEmpty)

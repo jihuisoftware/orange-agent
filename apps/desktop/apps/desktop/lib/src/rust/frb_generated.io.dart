@@ -782,6 +782,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<MissionPick> dco_decode_list_mission_pick(dynamic raw);
 
   @protected
+  List<MissionPlacement> dco_decode_list_mission_placement(dynamic raw);
+
+  @protected
   List<MissionSummary> dco_decode_list_mission_summary(dynamic raw);
 
   @protected
@@ -1067,6 +1070,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MissionPick dco_decode_mission_pick(dynamic raw);
 
   @protected
+  MissionPlacement dco_decode_mission_placement(dynamic raw);
+
+  @protected
   MissionPlan dco_decode_mission_plan(dynamic raw);
 
   @protected
@@ -1287,6 +1293,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<LocalSourceReference>? dco_decode_opt_list_local_source_reference(
     dynamic raw,
   );
+
+  @protected
+  List<MissionPlacement>? dco_decode_opt_list_mission_placement(dynamic raw);
 
   @protected
   OrderBudget dco_decode_order_budget(dynamic raw);
@@ -2727,6 +2736,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<MissionPick> sse_decode_list_mission_pick(SseDeserializer deserializer);
 
   @protected
+  List<MissionPlacement> sse_decode_list_mission_placement(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<MissionSummary> sse_decode_list_mission_summary(
     SseDeserializer deserializer,
   );
@@ -3094,6 +3108,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MissionPick sse_decode_mission_pick(SseDeserializer deserializer);
 
   @protected
+  MissionPlacement sse_decode_mission_placement(SseDeserializer deserializer);
+
+  @protected
   MissionPlan sse_decode_mission_plan(SseDeserializer deserializer);
 
   @protected
@@ -3384,6 +3401,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<LocalSourceReference>? sse_decode_opt_list_local_source_reference(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<MissionPlacement>? sse_decode_opt_list_mission_placement(
     SseDeserializer deserializer,
   );
 
@@ -5229,6 +5251,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_mission_placement(
+    List<MissionPlacement> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_mission_summary(
     List<MissionSummary> self,
     SseSerializer serializer,
@@ -5733,6 +5761,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_mission_pick(MissionPick self, SseSerializer serializer);
 
   @protected
+  void sse_encode_mission_placement(
+    MissionPlacement self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_mission_plan(MissionPlan self, SseSerializer serializer);
 
   @protected
@@ -6086,6 +6120,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_list_local_source_reference(
     List<LocalSourceReference>? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_list_mission_placement(
+    List<MissionPlacement>? self,
     SseSerializer serializer,
   );
 

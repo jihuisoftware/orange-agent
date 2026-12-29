@@ -83,7 +83,17 @@ pub struct MissionBaseline {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct MissionPlacement {
+    pub slot: String,
+    pub model_id: String,
+    pub label: String,
+    pub resource: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Mission {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placements: Option<Vec<MissionPlacement>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<GoalOrigin>,
     /// Derived every time from the same selector used for dispatch.
@@ -150,6 +160,13 @@ pub async fn list_studio_missions(
 }
 
 /// Select a model for an unapproved draft. This changes the approval digest.
+pub async fn distribute_mission_draft(
+    handle: String,
+    id: String,
+    revision: String,
+) -> Result<Mission, BridgeError> {
+    engine::placement::assign(handle, id, revision).await
+}
 pub async fn assign_mission_target(
     handle: String,
     id: String,

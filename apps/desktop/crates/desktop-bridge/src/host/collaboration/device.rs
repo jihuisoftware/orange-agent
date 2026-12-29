@@ -12,6 +12,9 @@ pub(super) fn peer(m: &Mission) -> Option<&str> {
 }
 
 pub(super) fn valid_target(m: &Mission) -> bool {
+    if let Some(routes) = &m.placements {
+        return placement::valid(m, routes);
+    }
     if m.model_id == origin::UNASSIGNED {
         return m.state == "draft";
     }
@@ -36,6 +39,9 @@ pub(super) fn paired(c: &Connection, key: &str) -> Result<String> {
 }
 
 pub(super) fn check_target(h: &Host, c: &Connection, m: &Mission) -> Result<()> {
+    if m.placements.is_some() {
+        return placement::check_target(h, c, m);
+    }
     if m.model_id == origin::UNASSIGNED {
         return Err(failure("MISSION_TARGET_REQUIRED"));
     }
@@ -72,7 +78,10 @@ pub(crate) struct Link {
 // Called first on an in-memory copy and then on the exact reviewed revision
 // in the same SQLite transaction as owned_tasks. No partial reservation.
 pub(super) fn simulate(m: &mut Mission, now: i64) -> Result<(Work, String)> {
-    peer(m).ok_or_else(conflict)?;
+    let index = *next_group(m).first().ok_or_else(conflict)?;
+    placement::assigned(m, index)
+        .strip_prefix(DEVICE)
+        .ok_or_else(conflict)?;
     let work = reserve(m, false, now)?.ok_or_else(|| failure("MISSION_DEVICE_LIMIT"))?;
     let message = format!("{}\n{}", work.system, work.prompt);
     if gateway::requires_local(&message)
@@ -91,10 +100,26 @@ pub(super) fn simulate(m: &mut Mission, now: i64) -> Result<(Work, String)> {
     Ok((work, message))
 }
 
+pub(super) fn prepare_slot(c: &Connection, m: &mut Mission) -> Result<String> {
+    let index = if m.state == "uncertain" {
+        let i = placement::overlap(c, m)?.ok_or_else(conflict)?;
+        // A transient state only while reserving the other device. The
+        // original receipt and reservation remain untouched in the journal.
+        m.state = "active".into();
+        i
+    } else {
+        *next_group(m).first().ok_or_else(conflict)?
+    };
+    placement::assigned(m, index)
+        .strip_prefix(DEVICE)
+        .map(str::to_owned)
+        .ok_or_else(conflict)
+}
+
 pub(crate) async fn preview(handle: String, id: String, revision: String) -> Result<OwnedReview> {
     let (key, message, limit, link) = origin::scoped(handle.clone(), id.clone(), move |_, c| {
         let mut m = read_at(c, &id, Some(&revision))?;
-        let key = peer(&m).ok_or_else(conflict)?.to_owned();
+        let key = prepare_slot(c, &mut m)?;
         paired(c, &key)?;
         let (work, message) = simulate(&mut m, runs::now()?)?;
         Ok((key, message, work.limit, Link { id, revision }))
@@ -117,7 +142,7 @@ impl Link {
     fn reserve(self, tx: &rusqlite::Transaction<'_>, review: &OwnedReview) -> Result<()> {
         crate::host::resources::before_dispatch(tx)?;
         change_in(tx, &self.id, &self.revision, |m| {
-            if peer(m) != Some(&review.peer)
+            if prepare_slot(tx, m)? != review.peer
                 || paired(tx, &review.peer)? != review.endpoint
                 || review.backend != GPU
                 || review.model_sha256 != QWEN35_9B
@@ -140,11 +165,13 @@ fn pending(m: &Mission) -> Result<(usize, String, String)> {
     if m.state != "uncertain" {
         return Err(conflict());
     }
-    let key = peer(m).ok_or_else(conflict)?;
     let i = m
         .progress
         .iter()
         .position(|p| p.state == "uncertain")
+        .ok_or_else(conflict)?;
+    let key = placement::assigned(m, i)
+        .strip_prefix(DEVICE)
         .ok_or_else(conflict)?;
     Ok((
         i,

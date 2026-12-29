@@ -20,7 +20,19 @@ import 'src/rust/api/owned_node.dart' as owned;
 import 'owned_model.dart' show LocalWeights;
 import 'studio_routing.dart' show ModelNeed;
 
-bool _device(Mission m) => m.modelId.startsWith('owned-9b:');
+String _nextTarget(Mission m) {
+  final slot = m.nextSlots?.firstOrNull;
+  return m.placements?.where((p) => p.slot == slot).firstOrNull?.modelId ??
+      m.modelId;
+}
+
+bool _device(Mission m) {
+  final pending = m.progress.indexWhere((p) => p.state == 'uncertain');
+  final target = pending >= 0 && m.placements != null
+      ? m.placements![pending].modelId
+      : _nextTarget(m);
+  return target.startsWith('owned-9b:');
+}
 
 String phaseLabel(String state) => switch (state) {
   'draft' => '待批准',
@@ -190,7 +202,11 @@ class _PanelState extends State<MissionPanel> {
     }
   }
 
-  Future<void> assign(Mission original, String? peer) async {
+  Future<void> assign(
+    Mission original,
+    String? peer, {
+    bool distribute = false,
+  }) async {
     if (working || !driver.visible || original.state != 'draft') return;
     final n = ++epoch;
     setState(() {
@@ -199,12 +215,18 @@ class _PanelState extends State<MissionPanel> {
       working = true;
     });
     try {
-      final updated = await assignMissionTarget(
-        handle: handle,
-        id: original.id,
-        revision: original.revision,
-        peer: peer,
-      );
+      final updated = distribute
+          ? await distributeMissionDraft(
+              handle: handle,
+              id: original.id,
+              revision: original.revision,
+            )
+          : await assignMissionTarget(
+              handle: handle,
+              id: original.id,
+              revision: original.revision,
+              peer: peer,
+            );
       if (!current(n)) return;
       if (updated.id != original.id ||
           updated.origin != original.origin ||
@@ -212,7 +234,12 @@ class _PanelState extends State<MissionPanel> {
           updated.approval == original.approval ||
           updated.state != 'draft' ||
           updated.spent != 0 ||
-          (peer == null
+          (distribute
+              ? updated.modelId != 'routed' ||
+                    updated.placements?.length !=
+                        updated.plan.assignments.length ||
+                    updated.plan.automatic
+              : peer == null
               ? !updated.modelId.startsWith('local-')
               : updated.modelId != 'owned-9b:$peer')) {
         throw StateError('unexpected mission target');
@@ -445,7 +472,9 @@ class _PanelState extends State<MissionPanel> {
       if (fresh.id != original.id ||
           fresh.revision == original.revision ||
           fresh.state != 'draft' ||
-          fresh.modelId != original.modelId ||
+          fresh.placements != null ||
+          fresh.modelId !=
+              (original.placements == null ? original.modelId : 'unassigned') ||
           fresh.approval == original.approval ||
           fresh.approvalRevision != fresh.revision ||
           fresh.spent != 0 ||
@@ -520,7 +549,7 @@ class _PanelState extends State<MissionPanel> {
     try {
       final question = preview.question;
       if (!mounted || !live()) return m;
-      if (m.modelId != 'owned-9b:${preview.peer}' ||
+      if (_nextTarget(m) != 'owned-9b:${preview.peer}' ||
           preview.modelSha256 != LocalWeights.nine ||
           preview.backend != 'nvidia-llama.cpp' ||
           question == null ||
@@ -615,13 +644,18 @@ class _PanelState extends State<MissionPanel> {
             revision: m.revision,
           );
           if (!live()) return;
-          if (next.state == 'uncertain') continue;
+          if (next.state == 'uncertain' &&
+              next.revision == m.revision &&
+              listEquals(next.nextSlots, m.nextSlots)) {
+            continue;
+          }
           setState(() {
             selected = next;
             confirmation = null;
             note = null;
           });
           await browse();
+          if (current(n)) watchReceipt(next, n);
           return;
         } catch (_) {
           if (live()) setState(() => note = '暂未确认设备结果。可查询原任务，不会重新提交。');
@@ -965,13 +999,14 @@ class _PanelState extends State<MissionPanel> {
     if (m.origin != null) {
       yield const Text('已关联原会话 · 归档后暂停并隐藏，删除会话会删除本机协作记录。');
     }
-    if (m.state == 'draft' && m.origin != null) {
+    if (m.state == 'draft') {
       yield MissionTarget(
         key: ValueKey(m.revision),
         handle: handle,
         draft: m,
         locked: locked,
         assign: (peer) => assign(m, peer),
+        distribute: () => assign(m, null, distribute: true),
       );
     }
     yield const SizedBox(height: 10);
@@ -1057,6 +1092,15 @@ class _PanelState extends State<MissionPanel> {
                 ),
           child: const Text('查询设备原任务'),
         );
+        if (m.placements != null && _nextTarget(m).startsWith('owned-9b:')) {
+          yield OutlinedButton(
+            key: const ValueKey('mission-next-peer'),
+            onPressed: locked || !due
+                ? null
+                : () => action(() => deviceStep(m)),
+            child: const Text('预览另一台设备的独立分支'),
+          );
+        }
       }
     }
     if (!remote && !running && m.state == 'uncertain') {
@@ -1071,7 +1115,13 @@ class _PanelState extends State<MissionPanel> {
         key: const ValueKey('mission-next-slots'),
       );
     }
-    if (p.parallel == true) {
+    if (m.placements != null) {
+      yield Text(
+        p.parallel == true
+            ? '两台 9B 设备可同时起草独立分支，共用总预算。每步单独批准，关闭窗口不会撤回已发送的请求。'
+            : '分步批准，共用总预算。设备忙或不可用时不自动换机。',
+      );
+    } else if (p.parallel == true) {
       yield const Text(
         '独立起草分支最多两个并行。优先处理后续依赖链预计用量更高的分支，共用总预算。暂停会等待本组结束，取消会通知组内所有调用。',
       );
@@ -1119,7 +1169,7 @@ class _PanelState extends State<MissionPanel> {
               child: Text(
                 remote
                     ? '预览下一步发送内容'
-                    : p.parallel == true
+                    : p.parallel == true && m.placements == null
                     ? '执行下一组'
                     : '执行下一步',
               ),
@@ -1264,9 +1314,15 @@ class _PanelState extends State<MissionPanel> {
         '${i + 1}. ${roles[a.role]} · ${a.slot} · ${phaseLabel(status.state)}',
         style: Theme.of(context).textTheme.titleMedium,
       );
+      final placement = m.placements?[i];
+      if (placement != null) {
+        yield Text(placement.label, key: ValueKey('mission-route-$i'));
+      }
+      final deviceStepAssigned =
+          placement?.modelId.startsWith('owned-9b:') ?? remote;
       yield Text(a.instruction);
       yield Text(
-        '${a.inputs.isEmpty ? "独立处理" : "读取 ${a.inputs.join("、")}"} · 最多 ${a.limit} tokens${a.repairOnce ? (remote ? " · 可另行批准纠正一次" : " · 可自动纠正一次") : ""}',
+        '${a.inputs.isEmpty ? "独立处理" : "读取 ${a.inputs.join("、")}"} · 最多 ${a.limit} tokens${a.repairOnce ? (deviceStepAssigned ? " · 可另行批准纠正一次" : " · 可自动纠正一次") : ""}',
         style: Theme.of(context).textTheme.bodySmall,
       );
       if (a.requiredText.isNotEmpty) yield Text('必含「${a.requiredText}」');
@@ -1366,7 +1422,7 @@ class _PanelState extends State<MissionPanel> {
         yield confirm(
           'retry-$i',
           '重试第 ${i + 1} 步',
-          remote
+          deviceStepAssigned
               ? '仅恢复为待执行，下一步仍需预览并批准发送。'
               : '将为这次已确认的失败重新申请执行，沿用原预算。自动目标会继续调度。',
           () => unawaited(

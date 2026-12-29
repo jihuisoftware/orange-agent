@@ -66,6 +66,11 @@ fn proposal(original: &Mission, slot: &str, at: i64) -> Result<Mission> {
     };
     // The original role still has to satisfy every check on the same inputs.
     // Never promote the rejected response to an accepted input.
+    if let Some(routes) = m.placements.as_mut() {
+        let mut check = routes[index].clone();
+        check.slot = name.clone();
+        routes.insert(index, check);
+    }
     m.plan.assignments[index].inputs.push(name);
     m.plan.assignments.insert(index, helper);
     validate_plan(&m.plan)?;

@@ -7,6 +7,7 @@ pub(crate) mod device;
 pub(crate) mod graph;
 pub(crate) mod merge;
 pub(crate) mod origin;
+pub(crate) mod placement;
 pub(crate) mod replan;
 pub(crate) mod revise;
 use orange_agent_adapter::Engine;
@@ -133,6 +134,13 @@ fn validate_plan(p: &MissionPlan) -> Result<()> {
 }
 fn digest(m: &Mission) -> Result<String> {
     let proof = plan_digest(m)?;
+    let proof = match &m.placements {
+        Some(routes) => {
+            orange_protocol::request_digest("personal-mission-placement-v1", &(proof, routes))
+                .map_err(storage)?
+        }
+        None => proof,
+    };
     match &m.origin {
         None => Ok(proof),
         Some(origin) => {
@@ -366,6 +374,7 @@ pub(super) fn draft(plan: MissionPlan, model_id: String, model_label: String) ->
     let mut m = Mission {
         origin: None,
         next_slots: None,
+        placements: None,
         id: key(),
         approval_revision: Some(revision.clone()),
         revision,
@@ -422,6 +431,9 @@ fn read_at(c: &Connection, id: &str, expected: Option<&str>) -> Result<Mission> 
     }
     validate(&m)?;
     populate(&mut m);
+    if let Some(i) = placement::overlap(c, &m)? {
+        m.next_slots = Some(vec![m.plan.assignments[i].slot.clone()]);
+    }
     Ok(m)
 }
 fn insert(c: &Connection, m: &Mission) -> Result<()> {
@@ -518,6 +530,10 @@ fn replace_draft(c: &mut Connection, id: &str, rev: &str, plan: MissionPlan) -> 
         }
         let plan = pin(plan)?;
         validate_plan(&plan)?;
+        if m.placements.take().is_some() {
+            m.model_id = origin::UNASSIGNED.into();
+            m.model_label = "分工已变化，请重新选择模型".into();
+        }
         m.progress = initial_progress(&plan);
         m.plan = plan;
         Ok(())
@@ -854,6 +870,7 @@ fn populate(m: &mut Mission) {
         Some(
             next_group(m)
                 .into_iter()
+                .take(if m.placements.is_some() { 1 } else { 2 })
                 .map(|i| m.plan.assignments[i].slot.clone())
                 .collect(),
         )
@@ -1030,12 +1047,16 @@ pub(crate) async fn advance(
         let mut work = vec![];
         let mut engine = Engine::Orange;
         let claimed = change(&mut c, &id, &rev, |m| {
-            if device::peer(m).is_some() {
+            let Some(i) = next_group(m).first().copied() else {
+                return Err(conflict());
+            };
+            let target = placement::assigned(m, i);
+            if target.starts_with(device::DEVICE) {
                 return Err(failure("MISSION_DEVICE_REVIEW"));
             }
             let at = runs::now()?;
             if !expired(m, at)? {
-                if model(host)?.0 != m.model_id {
+                if model(host)?.0 != target {
                     return Err(failure("CHAT_MODEL_CHANGED"));
                 }
                 engine = ready_engine(&m.plan)?;
@@ -1049,7 +1070,11 @@ pub(crate) async fn advance(
                 }
             }
             origin::live(&guard)?;
-            work = reserve_group(m, automatic, at)?;
+            work = if m.placements.is_some() {
+                reserve_next(m, automatic, at, 1)?
+            } else {
+                reserve_group(m, automatic, at)?
+            };
             Ok(())
         })?;
         origin::live(&guard)?;
@@ -1070,7 +1095,9 @@ pub(crate) async fn advance(
             flight,
             engine,
             |w, r, current| {
-                if r.request_id != w.request || r.route.identity != claimed.model_id {
+                if r.request_id != w.request
+                    || r.route.identity != placement::assigned(&claimed, w.index)
+                {
                     return Err(conflict());
                 }
                 origin::live(&guard)?;

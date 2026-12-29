@@ -22,9 +22,12 @@ enum FinalExport {
       return null;
     }
     final text = m.resolution?.output ?? m.progress.last.output;
-    if (text == null ||
-        m.plan.assignments.map((a) => a.slot).join('/') !=
-            'proposal/audit/final') {
+    final steps = m.plan.assignments;
+    final includeSources =
+        m.placements != null ||
+        steps.map((a) => a.slot).join('/') == 'proposal/audit/final' ||
+        (steps.first.slot == 'plan' && steps.any((a) => a.slot == 'part_a'));
+    if (text == null || !includeSources) {
       return text;
     }
     // A model cannot remove a dissenting branch from the reviewed export.
@@ -34,7 +37,7 @@ enum FinalExport {
       for (final conflict in m.mergeConflicts) '需核对 · $conflict',
       for (final pick in m.resolution?.picks ?? const <MissionPick>[])
         '${pick.field} ← ${pick.slot} 第 ${pick.line} 行',
-      for (final (i, step) in m.plan.assignments.take(2).indexed)
+      for (final (i, step) in steps.take(steps.length - 1).indexed)
         '[${step.slot}]\n${m.progress[i].output}',
     ].join('\n\n');
   }

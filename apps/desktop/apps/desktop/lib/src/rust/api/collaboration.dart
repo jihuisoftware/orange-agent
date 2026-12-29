@@ -10,7 +10,7 @@ import 'owned_node.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Local planning only. A fresh studio draft has no inference destination.
 Future<MissionSummary> saveStudioMission({
@@ -36,6 +36,16 @@ Future<List<MissionSummary>> listStudioMissions({
 );
 
 /// Select a model for an unapproved draft. This changes the approval digest.
+Future<Mission> distributeMissionDraft({
+  required String handle,
+  required String id,
+  required String revision,
+}) => RustLib.instance.api.crateApiCollaborationDistributeMissionDraft(
+  handle: handle,
+  id: id,
+  revision: revision,
+);
+
 Future<Mission> assignMissionTarget({
   required String handle,
   required String id,
@@ -391,6 +401,7 @@ class AgentProgress {
 }
 
 class Mission {
+  final List<MissionPlacement>? placements;
   final GoalOrigin? origin;
 
   /// Derived every time from the same selector used for dispatch.
@@ -416,6 +427,7 @@ class Mission {
   final int spent;
 
   const Mission({
+    this.placements,
     this.origin,
     this.nextSlots,
     required this.id,
@@ -437,6 +449,7 @@ class Mission {
 
   @override
   int get hashCode =>
+      placements.hashCode ^
       origin.hashCode ^
       nextSlots.hashCode ^
       id.hashCode ^
@@ -460,6 +473,7 @@ class Mission {
       identical(this, other) ||
       other is Mission &&
           runtimeType == other.runtimeType &&
+          placements == other.placements &&
           origin == other.origin &&
           nextSlots == other.nextSlots &&
           id == other.id &&
@@ -567,6 +581,34 @@ class MissionPick {
           field == other.field &&
           slot == other.slot &&
           line == other.line;
+}
+
+class MissionPlacement {
+  final String slot;
+  final String modelId;
+  final String label;
+  final String resource;
+
+  const MissionPlacement({
+    required this.slot,
+    required this.modelId,
+    required this.label,
+    required this.resource,
+  });
+
+  @override
+  int get hashCode =>
+      slot.hashCode ^ modelId.hashCode ^ label.hashCode ^ resource.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MissionPlacement &&
+          runtimeType == other.runtimeType &&
+          slot == other.slot &&
+          modelId == other.modelId &&
+          label == other.label &&
+          resource == other.resource;
 }
 
 class MissionPlan {

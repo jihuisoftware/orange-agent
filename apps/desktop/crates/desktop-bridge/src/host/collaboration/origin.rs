@@ -35,6 +35,7 @@ fn membership(c: &Connection, project: &str, session: &str) -> Result<()> {
 }
 
 pub(super) fn authorize(h: &Host, c: &Connection, m: &Mission) -> Result<Option<WorkspaceGrant>> {
+    placement::check_peers(c, m)?;
     let Some(source) = &m.origin else {
         return Ok(None);
     };
@@ -47,7 +48,14 @@ pub(super) fn authorize(h: &Host, c: &Connection, m: &Mission) -> Result<Option<
 pub(in crate::host) fn visible(h: &Host, c: &Connection, m: &Mission) -> Result<bool> {
     match authorize(h, c, m) {
         Ok(_) => Ok(true),
-        Err(e) if matches!(e.code.as_str(), "STUDIO_CHANGED" | "STUDIO_LOCKED") => Ok(false),
+        Err(e)
+            if matches!(
+                e.code.as_str(),
+                "STUDIO_CHANGED" | "STUDIO_LOCKED" | "MISSION_DEVICE_CHANGED"
+            ) =>
+        {
+            Ok(false)
+        }
         Err(e) => Err(e),
     }
 }
@@ -142,7 +150,7 @@ pub(crate) async fn list(
         let mut found=vec![];
         for id in q.query_map(params![project,session],|r|r.get::<_,String>(0)).map_err(storage)?{
             let m=read(&tx,&id.map_err(storage)?)?;
-            found.push(summary(m));
+            if visible(h,&tx,&m)?{found.push(summary(m));}
         }
         live(&guard)?;
         Ok(found)
@@ -173,6 +181,7 @@ fn bind(m: &mut Mission, model_id: String, label: String) -> Result<()> {
         m.plan.automatic = false;
         m.plan.delay_seconds = 0;
     }
+    m.placements = None;
     m.model_id = model_id;
     m.model_label = label;
     Ok(())

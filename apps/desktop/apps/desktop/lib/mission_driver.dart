@@ -21,6 +21,8 @@ String missionMessage(Object e) => switch (e) {
     '原配对或设备模型已变更，请核对设备。不会改用其他模型。',
   BridgeError(code: 'MISSION_DEVICE_UNKNOWN' || 'OWNED_UNCONFIRMED') =>
     '设备结果未确认，只可查询原任务。',
+  BridgeError(code: 'MISSION_POOL_CAPACITY') =>
+    '空闲资源不足。可连接本机模型和一台自有 9B，或两台自有 9B。也可选择单个模型。',
   BridgeError(code: 'MISSION_DEVICE_LIMIT') =>
     '请核对执行窗口、剩余额度或本步输入。设备请求最多 3000 字节。',
   BridgeError(code: 'MISSION_DEVICE_REVIEW') => '请先预览本步的设备请求。',

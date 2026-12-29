@@ -161,6 +161,57 @@ class _Gateway implements RustLibApi {
       throw StateError('unexpected ${i.memberName}');
 }
 
+class _Routed extends _Gateway {
+  int placed = 0;
+  @override
+  Mission record(String revision) {
+    final base = super.record(revision);
+    final pending = revision == 'pending', draft = revision == 'start';
+    return Mission(
+      id: base.id,
+      revision: revision,
+      plan: base.plan,
+      modelId: draft ? 'unassigned' : 'routed',
+      modelLabel: draft ? '待选择' : '分步批准',
+      approval: 'snapshot-$revision',
+      state: pending || revision == 'settled' ? base.state : 'draft',
+      startUnix: base.startUnix,
+      expiresUnix: base.expiresUnix,
+      spent: base.spent,
+      mergeConflicts: base.mergeConflicts,
+      progress: base.progress,
+      nextSlots: pending ? null : [revision == 'settled' ? 'b' : 'a'],
+      placements: draft
+          ? null
+          : const [
+              MissionPlacement(
+                slot: 'a',
+                modelId: 'owned-9b:peer',
+                label: '9B · desk',
+                resource: 'd1',
+              ),
+              MissionPlacement(
+                slot: 'b',
+                modelId: 'local-abc',
+                label: 'CPU · join',
+                resource: 'd2',
+              ),
+            ],
+    );
+  }
+
+  @override
+  Future<Mission> crateApiCollaborationDistributeMissionDraft({
+    required String handle,
+    required String id,
+    required String revision,
+  }) async {
+    expect(revision, 'start');
+    placed++;
+    return record('planned');
+  }
+}
+
 class _Accepted extends _Gateway {
   bool deleted = false;
   @override
@@ -272,6 +323,55 @@ void main() {
         debugDefaultTargetPlatformOverride = null;
         t.binding.defaultBinaryMessenger.setMockMethodCallHandler(native, null);
       }
+    },
+  );
+  testWidgets(
+    'distribution only rotates the draft and a receipt routes the join back to local',
+    (t) async {
+      final api = _Routed();
+      RustLib.initMock(api: api);
+      addTearDown(RustLib.dispose);
+      final driver = _Driver();
+      addTearDown(driver.dispose);
+      Future<void> show(String revision) async {
+        await t.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: MissionPanel(
+                  key: ValueKey(revision),
+                  driver: driver,
+                  close: () {},
+                  initial: (id: 'goal', revision: revision),
+                ),
+              ),
+            ),
+          ),
+        );
+        await t.pumpAndSettle();
+      }
+
+      await show('start');
+      final button = find.byKey(const ValueKey('mission-distribute'));
+      await t.ensureVisible(button);
+      await t.pumpAndSettle();
+      await t.tap(button);
+      await t.pumpAndSettle();
+      expect(find.text('9B · desk'), findsOneWidget);
+      expect(find.text('CPU · join'), findsOneWidget);
+      expect((api.placed, api.reviews, api.approved), (1, 0, 0));
+      await show('pending');
+      final sync = find.byKey(const ValueKey('mission-device-sync'));
+      expect(sync, findsOneWidget);
+      await t.pump(const Duration(seconds: 2));
+      expect(api.reads, 0); // Opening a saved task does not contact a device.
+      await t.ensureVisible(sync);
+      await t.pumpAndSettle();
+      await t.tap(sync);
+      await t.pumpAndSettle();
+      expect(find.text('执行下一步'), findsOneWidget);
+      expect(find.text('预览下一步发送内容'), findsNothing);
+      expect((api.reads, api.reviews, api.approved), (1, 0, 0));
     },
   );
   testWidgets(

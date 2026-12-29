@@ -38,31 +38,53 @@ pub(crate) fn suggest(objective: String, required: String, codex: bool) -> Resul
     ]
     .iter()
     .any(|s| objective.to_lowercase().contains(s));
-    if !ordered
-        && [
-            "多agent",
-            "多 agent",
-            "multi-agent",
-            "双分支",
-            "两个分支",
-            "双视角",
-        ]
-        .iter()
-        .any(|s| objective.to_lowercase().contains(s))
-    {
-        return pair(objective, required, codex);
-    }
+    let lower = objective.to_ascii_lowercase();
+    let explicit = [
+        "多agent",
+        "多 agent",
+        "multi-agent",
+        "双分支",
+        "两个分支",
+        "双视角",
+    ]
+    .iter()
+    .any(|s| lower.contains(s));
     let parts: Vec<_> = objective
         .split(['，', ',', '；', ';', '。', '、', '\n'])
         .map(str::trim)
-        .filter(|s| !s.is_empty())
+        .filter(|s| {
+            !s.is_empty()
+                && !matches!(
+                    s.to_ascii_lowercase().as_str(),
+                    "多agent" | "多 agent" | "multi-agent" | "请多 agent" | "请多agent"
+                )
+        })
         .collect();
+    if !ordered && explicit && parts.len() <= 1 {
+        return pair(objective, required, codex);
+    }
+    if explicit && parts.len() > 6 {
+        return Err(failure("MISSION_REPLAN_LIMIT"));
+    }
     // Preserve order when the request declares dependencies. For a single
     // goal, produce independent analyses rather than copy the same assignment.
     let jobs = if (2..=6).contains(&parts.len()) && parts.iter().all(|p| p.len() <= 480) {
         parts
             .iter()
-            .map(|s| format!("只处理这一项：{s}。说明结论、依据和未确认项。"))
+            .map(|s| {
+                let hint = if s.contains("成本") || s.contains("预算") || s.contains("报价") {
+                    "核对单位、数量、计算依据和缺失数据。"
+                } else if s.contains("风险") || s.contains("隐私") || s.contains("安全") {
+                    "指出限制与反例，标明需要人工确认的风险。"
+                } else if s.contains("验证") || s.contains("测试") || s.contains("验收") {
+                    "列出可验证的条件和未实测项，不声称测试通过。"
+                } else if s.contains("调研") || s.contains("来源") || s.contains("文档") {
+                    "仅引用已有材料，缺少依据时明确指出，不编造网址。"
+                } else {
+                    "说明结论、依据和未确认项。"
+                };
+                format!("只处理这一项：{s}。{hint}")
+            })
             .collect::<Vec<_>>()
     } else if ordered {
         vec![
@@ -141,7 +163,7 @@ pub(crate) fn suggest(objective: String, required: String, codex: bool) -> Resul
         parallel: parallel.then_some(true),
         assignments: tasks,
         budget: 2048,
-        automatic: false,
+        automatic: explicit,
         delay_seconds: 0,
         window_seconds: 86400,
     };

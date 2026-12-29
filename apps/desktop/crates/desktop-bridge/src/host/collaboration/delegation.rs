@@ -4,6 +4,7 @@ use super::*;
 
 pub(super) fn approved(c: &Connection, m: &Mission) -> Result<bool> {
     if m.origin.is_some()
+        || m.placements.is_some()
         || m.plan.automatic == device::peer(m).is_some()
         || m.plan.engine.is_some()
         || m.plan.parallel == Some(true)

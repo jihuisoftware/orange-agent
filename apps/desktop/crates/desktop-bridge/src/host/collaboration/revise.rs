@@ -69,7 +69,7 @@ fn proposal(source: &Mission, slot: &str, instruction: &str, at: i64) -> Result<
     if next.state != "paused" || next.progress[start].state != "ready" {
         return Err(conflict());
     }
-    if device::peer(&next).is_some() {
+    if placement::assigned(&next, start).starts_with(device::DEVICE) {
         // This checks size and local-only markers on a clone. No owned task,
         // remote preview or persisted reservation is created here.
         let mut probe = next.clone();
