@@ -77,7 +77,7 @@ impl Engine {
         }
         match self {
             Self::Orange => Ok(question.to_owned()),
-            Self::Codex => codex::handoff(question).await,
+            Self::Codex => codex::handoff(question, None).await,
         }
     }
 
@@ -101,6 +101,16 @@ impl Engine {
             }
         }
     }
+}
+
+/// Prepare an asynchronous project turn. Only a single preselected block of
+/// numbered evidence is served over MCP. The host still owns the prompt and
+/// requires a separate, exact device approval before any model request.
+pub async fn project_handoff(question: &str, scope: ProjectRead) -> Result<String> {
+    if question.trim().is_empty() || question.contains('\0') || question.len() > 3000 {
+        return Err(AdapterError::Invalid);
+    }
+    codex::handoff(question, Some(scope)).await
 }
 
 /// Explicit project mode. The model future receives only validated MCP

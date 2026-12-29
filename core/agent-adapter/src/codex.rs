@@ -321,14 +321,28 @@ tool_timeout_sec = 5
     }
 }
 
-pub(super) async fn handoff(question: &str) -> Result<String> {
+pub(super) async fn handoff(question: &str, scope: Option<crate::ProjectRead>) -> Result<String> {
     let bin = tokio::task::spawn_blocking(executable)
         .await
         .map_err(|_| Error::Unavailable)??;
     let gateway = Gateway::bind(question).await?;
-    let mut session = Session::start(bin, &gateway.url, None)?;
+    let project = match scope {
+        Some(value) => Some(crate::project::Server::bind(value).await?),
+        None => None,
+    };
+    let mut session = Session::start(bin, &gateway.url, project.as_ref())?;
     let result = timeout(Duration::from_secs(25), async {
-        session.start_thread().await?;
+        if let Some(server) = project {
+            let rows = server.read(&mut session).await?;
+            let [row] = rows.as_slice() else {
+                return Err(Error::Protocol);
+            };
+            if !question.contains(row.as_str()) {
+                return Err(Error::Protocol);
+            }
+        } else {
+            session.start_thread().await?;
+        }
         session.start_turn(question).await?;
         gateway.handoff(session.completion()).await
     })
