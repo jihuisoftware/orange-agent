@@ -41,6 +41,24 @@ pub enum Command {
     },
     /// No arbitrary paths. Create only the service profile's private inbox.
     PrepareDigestInbox {},
+    /// Private socket only. A preview is inert until the matching, single-use
+    /// approval is redeemed in this daemon incarnation.
+    PreviewMission {
+        objective: String,
+    },
+    DelegateMission {
+        ticket: String,
+    },
+    DelegatedMissions {},
+    InspectMission {
+        id: String,
+    },
+    ControlMission {
+        id: String,
+        revision: String,
+        action: String,
+        proof: Option<String>,
+    },
     DigestFiles {},
     PreviewDigest {
         schedule: crate::digest::Schedule,
