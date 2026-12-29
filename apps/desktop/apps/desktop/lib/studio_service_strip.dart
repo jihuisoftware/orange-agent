@@ -102,7 +102,7 @@ class _ServiceStrip extends State<StudioServiceStrip>
         final status = PersonalTask.serviceStatus(row);
         final next = PersonalTask.serviceNext(row.phase);
         final detail = row.isDelegation
-            ? '本机后台协作 · 每步最多 ${row.outputLimit} token'
+            ? '${row.device ? "自有 9B" : "本机"}后台协作 · 每步最多 ${row.outputLimit} token'
             : '${row.codex ? "Codex" : "Orange"} · ${row.device ? "自有设备" : "本机"} · 上限 ${row.outputLimit} tokens';
         entry = Tooltip(
           message: '$detail\n选择原后台资料目录，$next。',

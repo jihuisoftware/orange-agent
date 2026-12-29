@@ -35,7 +35,21 @@ fn observe_mission(c: &Connection, id: &str, prior: &str, item: &Value) -> Resul
     ) {
         return Err(denied());
     }
-    let next = format!("mission:{state}");
+    let device: bool = c
+        .query_row(
+            "SELECT device FROM studio_service_links_v1 WHERE tag=?",
+            [id],
+            |r| r.get(0),
+        )
+        .map_err(storage)?;
+    if item["device"].as_bool().unwrap_or(false) != device {
+        return Err(denied());
+    }
+    let next = if device && state == "active" {
+        "mission:device_ready".into()
+    } else {
+        format!("mission:{state}")
+    };
     if next != prior
         && (matches!(
             prior,
@@ -60,6 +74,7 @@ pub(super) async fn preview(
     instance: String,
     source: StudioServiceSource,
     objective: String,
+    target: Option<String>,
 ) -> Result<String> {
     if !source.ordinals.is_empty() || objective.len() > 600 {
         return Err(denied());
@@ -69,11 +84,20 @@ pub(super) async fn preview(
     if text != objective {
         return Err(denied());
     }
+    if target.as_ref().is_some_and(|s| {
+        !s.strip_prefix("peer-")
+            .is_some_and(orange_protocol::valid_digest)
+    }) {
+        return Err(denied());
+    }
     let issued = Instant::now();
     let mut reply = exchange(
         &profile,
         Some(instance.clone()),
-        Command::PreviewMission { objective },
+        match target.clone() {
+            None => Command::PreviewMission { objective },
+            Some(target) => Command::PreviewDeviceMission { objective, target },
+        },
     )
     .await?;
     if reply.error.is_some() {
@@ -85,6 +109,8 @@ pub(super) async fn preview(
     let steps = plan["steps"].as_array().ok_or_else(denied)?;
     if !orange_protocol::valid_digest(token)
         || reply.value["valid_seconds"] != 90
+        || plan["device"].as_bool().unwrap_or(false) != target.is_some()
+        || reply.value["target"].as_str() != target.as_deref()
         || plan["state"] != "draft"
         || plan["objective"] != text
         || plan["spent"] != 0
@@ -117,7 +143,7 @@ pub(super) async fn preview(
         mission: true,
         job,
         limit: 256,
-        device: false,
+        device: target.is_some(),
         codex: false,
         expires: issued + Duration::from_secs(90),
     };
@@ -188,7 +214,17 @@ pub(super) async fn focused(
     let mut preview = false;
     let list = match &cmd {
         Command::DelegatedMissions {} => true,
-        Command::InspectMission { id: job } if mission_tag(&profile, job)? == id => false,
+        Command::InspectMission { id: job }
+        | Command::SyncMissionStep { id: job, .. }
+        | Command::ConfirmMissionStep { id: job, .. }
+            if mission_tag(&profile, job)? == id =>
+        {
+            false
+        }
+        Command::ReviewMissionStep { id: job, .. } if mission_tag(&profile, job)? == id => {
+            preview = true;
+            false
+        }
         Command::ControlMission {
             id: job, action, ..
         } if mission_tag(&profile, job)? == id && action != "delete" => {

@@ -189,7 +189,19 @@ pub(crate) async fn request(
         let instance = instance.ok_or_else(denied)?;
         return match command {
             Command::PreviewMission { objective } => {
-                missions::preview(handle, profile, scope, instance, src, objective).await
+                missions::preview(handle, profile, scope, instance, src, objective, None).await
+            }
+            Command::PreviewDeviceMission { objective, target } => {
+                missions::preview(
+                    handle,
+                    profile,
+                    scope,
+                    instance,
+                    src,
+                    objective,
+                    Some(target),
+                )
+                .await
             }
             Command::DelegateMission { ticket } => {
                 confirm(handle, profile, scope, instance, src, ticket, true).await
@@ -207,6 +219,9 @@ pub(crate) async fn request(
         command,
         Command::DelegatedMissions {}
             | Command::InspectMission { .. }
+            | Command::ReviewMissionStep { .. }
+            | Command::ConfirmMissionStep { .. }
+            | Command::SyncMissionStep { .. }
             | Command::ControlMission { .. }
     ) {
         return missions::focused(

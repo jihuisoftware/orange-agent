@@ -181,7 +181,7 @@ fn inspect(
 fn reserve(h: &Host, c: &Connection, offer: &Offer, profile: &str) -> Result<String> {
     let (input, _) = inspect(h, c, &offer.source, offer.limit)?;
     let (id, phase) = if offer.mission {
-        if !offer.source.ordinals.is_empty() || offer.device || offer.codex || offer.limit != 256 {
+        if !offer.source.ordinals.is_empty() || offer.codex || offer.limit != 256 {
             return Err(denied());
         }
         (mission_tag(profile, &offer.job)?, "mission:unconfirmed")

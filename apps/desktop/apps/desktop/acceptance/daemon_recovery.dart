@@ -91,6 +91,32 @@ Future<void> main(List<String> args) async {
       peer.device == data['device'] && peer.modelSha256 == LocalWeights.nine,
       'exact peer',
     );
+    if (mode == 'mission-cleanup') {
+      final rows = await listOwnedTasks(handle: handle, peer: peer.peer);
+      check(
+        jobs.isEmpty && personal.sessions == 0 && rows.length <= 3,
+        'isolated mission',
+      );
+      for (final task in rows) {
+        check(
+          const {
+            'completed',
+            'failed',
+            'cancelled',
+            'expired',
+          }.contains(task.phase),
+          'terminal receipt',
+        );
+        await forgetOwnedTask(handle: handle, peer: peer.peer, id: task.id);
+      }
+      await revokeOwnedDevice(handle: handle, peer: peer.peer);
+      check(
+        (await listOwnedDevices(handle: handle)).isEmpty,
+        'temporary peer revoked',
+      );
+      stdout.writeln('DAEMON mission receipts removed revoked=true');
+      return;
+    }
     if (mode == 'digest-cleanup') {
       final rows = await listOwnedTasks(handle: handle, peer: peer.peer);
       check(

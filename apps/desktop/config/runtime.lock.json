@@ -60,7 +60,7 @@
     "core/agent-adapter/src/project.rs": "e8a28def3a378f94b2719264242892b90bbbc042b3001d1dd6f9bafcb66dde1b",
     "core/agent-host/Cargo.toml": "36962bc7e2b6e2b9fd086e4e431fbe47b1e528900e70e773a081086229e3c9c4",
     "core/agent-host/src/digest.rs": "d98f35e8d51589709e1ed12ad90f7fa9eaec2e55d4e768bcb083c31872758c0e",
-    "core/agent-host/src/ipc.rs": "e365253f198e4925e2fbf62a65be690b200b1997c1513ec64a603ffbd1fc1f0a",
+    "core/agent-host/src/ipc.rs": "25ece9fd21641782b6b6d8b3ca0e32c0b8c1d13fdd8a43406926c912ab203a5f",
     "core/agent-host/src/journal.rs": "eb62c430e5080fd00aed1cab7e2caba664d19c75b61ff83a89c7463512630d2f",
     "core/agent-host/src/lib.rs": "bd2221c7d03d4050780d0add1bf7960fc233193e989e25e84ae23a71dd9b8227",
     "core/agent-host/src/scheduler.rs": "0240454e2f68aaac1e188d0a20e45d220c69315aa585dcf261d0fef7a23f398e",
@@ -337,7 +337,7 @@
     "core/protocol/tests/pricing_units.rs": "c17270067ebeb44747ef2c484eef159421ab6268e330328c6535ee0ceee2e7de",
     "core/protocol/tests/worker_wire_vectors.rs": "65f77ea48443b9f86933afae7c75618b9b79746394739ec892d929be5afda0c5"
   },
-  "origin_commit": "fb42510fa050d1d1baeb460a614503ecad6402cb",
+  "origin_commit": "2a65ebe393b3b08feccd5b769bddeb850b1550be",
   "schema": "orange-workspace-runtime-v1",
   "version": "0.1.0"
 }

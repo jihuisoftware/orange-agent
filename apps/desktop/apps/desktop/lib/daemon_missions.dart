@@ -3,6 +3,9 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import 'daemon_models.dart';
+import 'daemon_device_step.dart';
+import 'owned_model.dart';
 import 'mission_panel.dart' show phaseLabel, missionIssue;
 
 /// A studio handoff fixes one reviewed draft or one existing mission.
@@ -16,7 +19,10 @@ class DaemonMissions extends StatefulWidget {
     this.initialObjective,
     this.original,
     this.current,
+    this.owned = false,
+    this.local = true,
   });
+  final bool owned, local;
   final String profile, instance;
   final String? initialObjective, original;
   final bool Function()? current;
@@ -33,6 +39,8 @@ class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
   int generation = 0;
   List<Map> records = const [];
   Map? selected;
+  List<DaemonModel> models = const [];
+  DaemonDeviceStep? deviceStep;
   String? ticket, proof, notice, pending;
   bool busy = false, visible = true;
   bool get reviewing => ticket != null || proof != null;
@@ -73,7 +81,9 @@ class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
 
   void discard() {
     expiry?.cancel();
-    final previous = ticket;
+    final previous = ticket ?? deviceStep?.ticket;
+    deviceStep = null;
+    models = const [];
     ticket = proof = null;
     if (previous != null) {
       widget
@@ -126,6 +136,7 @@ class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
     final n = ++generation;
     bool current() => mounted && visible && generation == n;
     final sending =
+        op == 'confirm_mission_step' ||
         op == 'delegate_mission' ||
         (op == 'control_mission' && args['action'] != 'preview_replan');
     if (sending) {
@@ -133,6 +144,7 @@ class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
       // can only lead to a read of the original id.
       pending = selected!['id'] as String;
       expiry?.cancel();
+      deviceStep = null;
       ticket = proof = null;
     }
     setState(() {
@@ -167,6 +179,11 @@ class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
         }
         throw FormatException(switch (frame['error']) {
           'MISSION_ALREADY_LINKED' => '已有相同目标，请在委托记录核对原任务。',
+          'DISPATCH_PAUSED' => '后台调度已暂停，恢复后再核对本步。',
+          'OWNED_DISABLED' => '后台未开启自有设备，未切换到本机。',
+          'MISSION_DEVICE_CHANGED' || 'MODEL_CHANGED' => '设备、配对或路径变化，请核对原任务。',
+          'MISSION_DEVICE_LIMIT' => '请检查执行窗口和剩余额度。设备输入最多 3000 字节。',
+          'MISSION_PRIVATE' || 'TEXT_LOCAL_ONLY' => '此内容仅限本机，无法发给设备。',
           'MISSION_BUDGET' => '剩余额度不足，未扩大预算。',
           'MISSION_REPLAN_LIMIT' => '已达纠正上限，请核对原结果。',
           'MISSION_CHANGED' => '任务已变化，请刷新原记录。',
@@ -177,12 +194,34 @@ class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
         });
       }
       final data = frame['value'];
-      if (op == 'delegated_missions') {
+      if (op == 'models') {
+        models = DaemonModel.directory(
+          data as List,
+          includeOwned: true,
+        ).where((m) => isOwnedNine(m.option.device)).toList();
+        if (models.isEmpty) notice = '此服务未找到已配对的 9B。没有自动改用其他模型。';
+      } else if (op == 'review_mission_step') {
+        final step = DaemonDeviceStep.review(data as Map, selected!);
+        deviceStep = step;
+        expiry = Timer(step.remaining, () {
+          if (!current()) return;
+          setState(() {
+            discard();
+            notice = '发送预览已过期，请重新核对。未发送。';
+          });
+        });
+      } else if (op == 'delegated_missions') {
         records = (data as List).cast<Map>();
         selected = null;
-      } else if (op == 'preview_mission') {
+      } else if (op == 'preview_mission' || op == 'preview_device_mission') {
         final offer = data as Map;
         selected = offer['plan'] as Map;
+        if ((selected!['device'] == true) != (op == 'preview_device_mission') ||
+            offer['target'] != args['target'] ||
+            selected!['objective'] != args['objective']) {
+          throw const FormatException('预览目标或设备不符。未委托。');
+        }
+        models = const [];
         ticket = offer['ticket'] as String;
         expiry = Timer(const Duration(seconds: 90), () {
           if (!current()) return;
@@ -211,6 +250,9 @@ class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
       }
     } catch (e) {
       if (!current()) return;
+      if (op == 'review_mission_step' || op == 'sync_mission_step') {
+        pending = args['id'] as String;
+      }
       discard();
       selected = null;
       records = const [];
@@ -261,7 +303,53 @@ class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
     child: Text(title),
   );
 
+  Future<void> stepCommand(String op, Map m) {
+    final step = deviceStep;
+    if (op == 'confirm_mission_step' &&
+        (step == null || step.remaining <= Duration.zero)) {
+      setState(() {
+        discard();
+        notice = '已过期，请重新核对。未发送。';
+      });
+      return Future.value();
+    }
+    return run(op, {
+      'id': m['id'],
+      'revision': m['revision'],
+      if (step != null) 'ticket': step.ticket,
+    });
+  }
+
+  Iterable<Widget> deviceChoices() sync* {
+    yield OutlinedButton.icon(
+      key: const ValueKey('daemon-mission-devices'),
+      onPressed: busy ? null : () => run('models', {'include_owned': true}),
+      icon: const Icon(Icons.devices),
+      label: const Text('查看后台已配对的 9B'),
+    );
+    final text = objective.text.trim();
+    for (final model in models) {
+      final issue = model.restriction(DaemonModel.need(text, 256));
+      yield ListTile(
+        key: ValueKey('daemon-mission-peer-${model.target}'),
+        title: Text('Qwen3.5 9B · ${model.option.device!.endpoint}'),
+        subtitle: Text(issue ?? '用此设备预览分工 · 每步单独确认'),
+        onTap:
+            busy ||
+                issue != null ||
+                text.isEmpty ||
+                utf8.encode(text).length > 600
+            ? null
+            : () => run('preview_device_mission', {
+                'objective': text,
+                'target': model.target,
+              }),
+      );
+    }
+  }
+
   Iterable<Widget> detail(Map m) sync* {
+    final remote = m['device'] == true;
     final state = m['state'];
     final conflicts = (m['conflicts'] as List).cast<String>();
     yield Text(
@@ -310,6 +398,14 @@ class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
         (m['steps'] as List).any((s) => s['state'] == 'uncertain')) {
       yield const Text('后续步骤已结束，原调用结果仍待核对。');
     }
+    if (deviceStep case final step?) {
+      yield DeviceStepReview(
+        step: step,
+        cancel: busy ? null : () => setState(discard),
+        send: busy ? null : () => stepCommand('confirm_mission_step', m),
+      );
+      return;
+    }
     yield Wrap(
       spacing: 8,
       runSpacing: 6,
@@ -320,7 +416,7 @@ class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
             onPressed: busy
                 ? null
                 : () => run('delegate_mission', {'ticket': ticket}),
-            child: const Text('批准并委托后台执行'),
+            child: Text(remote ? '批准分工，逐步核对' : '批准并委托后台执行'),
           ),
         if (proof != null) action('apply_replan', '批准调整，保持暂停'),
         if (reviewing)
@@ -347,6 +443,22 @@ class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
               key: const ValueKey('daemon-end-uncertain'),
               onPressed: busy ? null : () => endUncertain(m),
               child: const Text('保留记录并结束'),
+            ),
+          if (remote && state == 'active')
+            FilledButton(
+              key: const ValueKey('daemon-device-review'),
+              onPressed: busy
+                  ? null
+                  : () => stepCommand('review_mission_step', m),
+              child: const Text('预览发给 9B 的本步内容'),
+            ),
+          if (remote && state == 'uncertain')
+            FilledButton(
+              key: const ValueKey('daemon-device-sync'),
+              onPressed: busy
+                  ? null
+                  : () => stepCommand('sync_mission_step', m),
+              child: const Text('查询设备原任务'),
             ),
           if (state == 'active') action('pause', '暂停'),
           if (state == 'paused') action('resume', '继续原计划'),
@@ -379,7 +491,11 @@ class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
     body: ListView(
       padding: const EdgeInsets.all(20),
       children: [
-        const Text('仅本机 · 两个独立只读分支依次执行，再合并。批准后 24 小时内可在关闭桌面后继续。重排和验收需回来确认。'),
+        Text(
+          selected?['device'] == true
+              ? '自有 9B · 每步单独核对，批准分工不发送正文。已发送的步骤可在桌面退出后继续，下一步等待确认。'
+              : '两个独立只读分支依次执行，再合并。本机执行窗口为 24 小时，重排和验收需回来确认。',
+        ),
         if (busy) const LinearProgressIndicator(),
         if (notice != null) Text(notice!),
         if (!busy && pending != null) ...[
@@ -409,17 +525,19 @@ class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
               labelText: linked ? '原会话目标 · 只读' : '独立目标 · 最多 600 字节',
             ),
           ),
-          FilledButton(
-            onPressed:
-                busy ||
-                    objective.text.trim().isEmpty ||
-                    utf8.encode(objective.text).length > 600
-                ? null
-                : () => run('preview_mission', {
-                    'objective': objective.text.trim(),
-                  }),
-            child: const Text('预览分工和预算'),
-          ),
+          if (widget.owned) ...deviceChoices(),
+          if (widget.local)
+            FilledButton(
+              onPressed:
+                  busy ||
+                      objective.text.trim().isEmpty ||
+                      utf8.encode(objective.text).length > 600
+                  ? null
+                  : () => run('preview_mission', {
+                      'objective': objective.text.trim(),
+                    }),
+              child: const Text('预览分工和预算'),
+            ),
           if (!linked)
             TextButton(
               onPressed: busy ? null : () => run('delegated_missions'),

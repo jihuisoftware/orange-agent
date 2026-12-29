@@ -139,6 +139,7 @@ struct State {
     owned: bool,
     delegation: bool,
     missions: bool,
+    step: Mutex<Option<missions::Step>>,
     plans: Mutex<HashMap<String, missions::Preview>>,
     offers: Mutex<HashMap<String, Offer>>,
     renewal: Mutex<Option<Renewal>>,
@@ -499,6 +500,10 @@ impl State {
                 )
             }
             command @ (Command::PreviewMission { .. }
+            | Command::PreviewDeviceMission { .. }
+            | Command::ReviewMissionStep { .. }
+            | Command::ConfirmMissionStep { .. }
+            | Command::SyncMissionStep { .. }
             | Command::DelegateMission { .. }
             | Command::DelegatedMissions {}
             | Command::InspectMission { .. }
@@ -597,6 +602,7 @@ impl State {
             Command::Discard { ticket } => {
                 self.offers.lock().await.remove(&ticket);
                 self.plans.lock().await.remove(&ticket);
+                self.discard_step(&ticket).await?;
                 self.digests.lock().await.remove(&ticket);
                 let mut renewal = self.renewal.lock().await;
                 if renewal.as_ref().is_some_and(|pin| pin.nonce == ticket) {
@@ -889,15 +895,17 @@ async fn listen(profile: &Path, handle: &str, options: &[String]) -> Result<()> 
         None
     };
     if flag("--missions") {
-        if local.is_none() {
+        if local.is_none() && !flag("--owned") {
             return Err("LOCAL_MODEL_REQUIRED".into());
         }
-        orange_desktop_bridge::DaemonMission::enable(handle.to_owned())
+        orange_desktop_bridge::DaemonMission::enable(handle.to_owned(), flag("--owned"))
             .await
             .map_err(code)?;
-        host::control_host_dispatch(handle.to_owned(), "missions_on".into(), None, None)
-            .await
-            .map_err(code)?;
+        if local.is_some() {
+            host::control_host_dispatch(handle.to_owned(), "missions_on".into(), None, None)
+                .await
+                .map_err(code)?;
+        }
     }
     let (shutdown, mut stopping) = watch::channel(false);
     let state = Arc::new(State {
@@ -917,6 +925,7 @@ async fn listen(profile: &Path, handle: &str, options: &[String]) -> Result<()> 
         shutdown,
         closing: Default::default(),
         missions: flag("--missions"),
+        step: Mutex::default(),
         plans: Mutex::default(),
         offers: Mutex::default(),
         renewal: Mutex::default(),

@@ -1001,6 +1001,11 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
                                         profile: widget.profile,
                                         instance: link,
                                         send: widget.call,
+                                        owned: owned,
+                                        local: const {
+                                          'attached',
+                                          'ready',
+                                        }.contains(localState),
                                       ),
                                     ),
                                   );

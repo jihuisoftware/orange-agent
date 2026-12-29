@@ -134,6 +134,7 @@ fn selected_workspace_grant(
 }
 struct Host {
     delegated_only: bool,
+    delegated_devices: bool,
     source_index: Mutex<studio::index::Cache>,
     #[cfg(target_os = "macos")]
     project_desk: Option<project_desk::Session>,
@@ -277,6 +278,7 @@ impl HostRegistry {
         };
         self.host = Some(Host {
             delegated_only: false,
+            delegated_devices: false,
             source_index: Mutex::default(),
             #[cfg(target_os = "macos")]
             project_desk: None,

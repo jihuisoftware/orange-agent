@@ -4,12 +4,18 @@ use super::*;
 
 pub(super) fn approved(c: &Connection, m: &Mission) -> Result<bool> {
     if m.origin.is_some()
-        || !m.plan.automatic
+        || m.plan.automatic == device::peer(m).is_some()
         || m.plan.engine.is_some()
         || m.plan.parallel == Some(true)
-        || device::peer(m).is_some()
     {
         return Ok(false);
+    }
+    if let Some(peer) = device::peer(m) {
+        match device::paired(c, peer) {
+            Ok(_) => (),
+            Err(e) if e.code == "MISSION_DEVICE_CHANGED" => return Ok(false),
+            Err(e) => return Err(e),
+        }
     }
     c.query_row(
         "SELECT EXISTS(SELECT 1 FROM mission_delegations_v1 WHERE id=? AND approval=?)",
@@ -17,6 +23,13 @@ pub(super) fn approved(c: &Connection, m: &Mission) -> Result<bool> {
         |r| r.get(0),
     )
     .map_err(storage)
+}
+
+pub(super) fn visible(h: &Host, c: &Connection, m: &Mission) -> Result<bool> {
+    if !h.delegated_devices && device::peer(m).is_some() {
+        return Ok(false);
+    }
+    approved(c, m)
 }
 
 fn persist(c: &mut Connection, draft: &Mission, now: i64) -> Result<Mission> {
@@ -90,7 +103,9 @@ fn control(
         ("apply_replan", Some(p)) => replan::apply_set(m, p, now),
         // Mark the workflow as ended, never the pending call as successful
         // or refunded. No retry authorization survives this transition.
-        ("end_uncertain", None) if m.state == "uncertain" => command(m, "cancel", now),
+        ("end_uncertain", None) if m.state == "uncertain" && device::peer(m).is_none() => {
+            command(m, "cancel", now)
+        }
         ("cancel", None) if m.state == "uncertain" => Err(conflict()),
         ("pause" | "resume" | "cancel" | "accept" | "accept_conflicts", None) => {
             command(m, action, now)
@@ -113,9 +128,11 @@ fn control(
 
 pub struct DaemonMission(Mission);
 impl DaemonMission {
-    pub async fn enable(handle: String) -> Result<()> {
+    pub async fn enable(handle: String, owned: bool) -> Result<()> {
         crate::actor::call(handle.clone(), move |registry, _| {
-            registry.current(&handle)?.delegated_only = true;
+            let h = registry.current(&handle)?;
+            h.delegated_only = true;
+            h.delegated_devices = owned;
             Ok(())
         })
         .await
@@ -135,11 +152,30 @@ impl DaemonMission {
         })
         .await
     }
-    pub async fn submit(self, handle: String) -> Result<Mission> {
+    pub async fn preview_device(handle: String, objective: String, peer: String) -> Result<Self> {
         local(handle, move |h, c| {
-            if !h.delegated_only || model(h)?.0 != self.0.model_id {
+            if !h.delegated_only || !h.delegated_devices {
                 return Err(conflict());
             }
+            gateway::allow_outbound(&objective)?;
+            let endpoint = device::paired(c, &peer)?;
+            let mut plan = graph::pair(objective.trim().to_owned(), String::new(), false)?;
+            // An approved plan never authorizes the next remote request.
+            plan.automatic = false;
+            Ok(Self(draft(
+                plan,
+                format!("{}{peer}", device::DEVICE),
+                format!("Qwen3.5 9B · {endpoint}"),
+            )?))
+        })
+        .await
+    }
+    pub async fn submit(self, handle: String) -> Result<Mission> {
+        local(handle, move |h, c| {
+            if !h.delegated_only || (device::peer(&self.0).is_some() && !h.delegated_devices) {
+                return Err(conflict());
+            }
+            device::check_target(h, c, &self.0)?;
             persist(c, &self.0, runs::now()?)
         })
         .await
@@ -147,7 +183,7 @@ impl DaemonMission {
     pub async fn inspect(handle: String, id: String) -> Result<Mission> {
         local(handle, move |h, c| {
             let m = read(c, &id)?;
-            if !h.delegated_only || !approved(c, &m)? {
+            if !h.delegated_only || !visible(h, c, &m)? {
                 return Err(conflict());
             }
             Ok(m)
@@ -165,8 +201,12 @@ impl DaemonMission {
             if !h.delegated_only {
                 return Err(conflict());
             }
-            if action == "resume" && model(h)?.0 != read_at(c, &id, Some(&revision))?.model_id {
-                return Err(failure("CHAT_MODEL_CHANGED"));
+            let original = read_at(c, &id, Some(&revision))?;
+            if !visible(h, c, &original)? {
+                return Err(conflict());
+            }
+            if action == "resume" {
+                device::check_target(h, c, &original)?;
             }
             control(c, &id, &revision, &action, proof.as_deref(), runs::now()?)
         })
@@ -177,6 +217,35 @@ impl DaemonMission {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn remote_delegation_requires_the_original_ready_nine_and_cannot_auto_run() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut c = db(&tmp.path().canonicalize().unwrap()).unwrap();
+        c.execute_batch("CREATE TABLE owned_peers(peer TEXT,endpoint TEXT,backend TEXT,model_sha256 TEXT,state TEXT)").unwrap();
+        let user = key();
+        let mut plan = graph::pair("audit".into(), String::new(), false).unwrap();
+        let model = format!("{}{user}", device::DEVICE);
+        assert!(draft(plan.clone(), model.clone(), "device".into()).is_err());
+        plan.automatic = false;
+        let d = draft(plan, model, "device".into()).unwrap();
+        assert!(persist(&mut c, &d, 100).is_err());
+        c.execute(
+            "INSERT INTO owned_peers VALUES(?,'local','nvidia-llama.cpp',?,'ready')",
+            params![user, crate::host::owned_node::QWEN35_9B],
+        )
+        .unwrap();
+        let mut saved = persist(&mut c, &d, 100).unwrap();
+        assert!(reserve_group(&mut saved, true, 101).is_err());
+        assert_eq!(saved.spent, 0);
+        let (work, text) = device::simulate(&mut saved.clone(), 101).unwrap();
+        assert_eq!(work.index, 0);
+        assert!(text.contains("audit"));
+        c.execute("UPDATE owned_peers SET state='revoked'", [])
+            .unwrap();
+        assert!(!approved(&c, &saved).unwrap());
+        assert!(control(&mut c, &saved.id, &saved.revision, "pause", None, 101).is_err());
+    }
+
     #[test]
     fn ending_an_interrupted_branch_retains_its_exact_reservation() {
         let dir = tempfile::tempdir().unwrap();

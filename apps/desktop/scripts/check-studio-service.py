@@ -30,6 +30,7 @@ def ui(root, env, tools, phase):
         cmd = [tools['dart'], '--packages=.dart_tool/package_config.json',
                'acceptance/daemon_recovery.dart', phase]
         expected = {'probe':'DAEMON profile=fresh', 'pair':'DAEMON paired=temporary',
+                    'mission-cleanup':'DAEMON mission receipts removed revoked=true',
                     'digest-cleanup':'DAEMON digests=2 deleted=true revoked=true',
                     'cleanup':'DAEMON done=1 cross_project_hits=0 stale_citation=denied revoked=true'}[phase]
     finished = sp.run(cmd, env=dict(env, ORANGE_LINK_CASE=phase), cwd=APP, timeout=125,
@@ -84,14 +85,16 @@ def check(root, env, tools, inputs, claim):
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--host',required=True)
-    parser.add_argument('--digests',action='store_true',help='Two different reviewed files, two timed 9B jobs and three independent service instances')
+    choice=parser.add_mutually_exclusive_group()
+    choice.add_argument('--mission', action='store_true', help='Three individually authorized 9B text steps on a temporary profile')
+    choice.add_argument('--digests',action='store_true',help='Two different reviewed files, two timed 9B jobs and three independent service instances')
     for arg in ('socket','node','claim'):
         parser.add_argument('--'+arg,required=True,type=Path)
     parser.add_argument('--node-sha256',required=True)
     parser.add_argument('--bridge',type=Path)
     parser.add_argument('--daemon',type=Path)
     args=parser.parse_args()
-    if (args.bridge or args.daemon) and not (args.bridge and args.daemon and args.digests):
+    if (args.bridge or args.daemon) and not (args.bridge and args.daemon and (args.digests or args.mission)):
         parser.error('The digest trial needs a matching bridge and daemon')
     if not __debug__ or args.claim.exists() or args.claim.is_symlink():
         raise SystemExit('This trial requires assertions and a fresh claim. Do not replay a marked trial.')
@@ -107,13 +110,15 @@ def main():
     assert node.startswith(b'\x7fELF') and hashlib.sha256(node).hexdigest()==args.node_sha256
     inputs=dict(node=args.node_sha256,model=lab['NINE'],daemon=sha(daemon),
                 bridge=sha(bridge),driver=sha(APP/'acceptance/linked_service_test.dart'),calls=1)
+    if args.mission:
+        inputs.update(driver=sha(ROOT/'scripts/check-device-mission.py'), calls=3)
     if args.digests:
         inputs.update(driver=sha(APP/'acceptance/digest_service_test.dart'),calls=2,
                       fixture=sha(ROOT/'scripts/check-digests.py'))
     ssh=['ssh','-F','/dev/null','-S',str(args.socket),'-T','-oBatchMode=yes','-oProxyCommand=false',
          '-oStrictHostKeyChecking=yes','-oForwardAgent=no']
     sp.run([*ssh,'-O','check',args.host],check=True,timeout=8)
-    command=shlex.join(['python3','-IBu','-c',remote,str(len(node)),inputs['node'],inputs['model'],'digest-pair' if args.digests else '1'])
+    command=shlex.join(['python3','-IBu','-c',remote,str(len(node)),inputs['node'],inputs['model'],'digest-pair' if args.digests else str(inputs['calls'])])
     with tempfile.TemporaryDirectory(prefix='oa-goal-',dir='/private/tmp') as temp:
         root=Path(temp)
         env.update(ORANGE_OWNED_FIXTURE=temp,ORANGE_OWNED_BRIDGE=str(bridge))
@@ -130,7 +135,9 @@ def main():
                 (root/'pair.json').write_text(json.dumps(offer))
                 deferred=None
                 with lab['tunnel'](ssh,args.host,'-L',url.port,url.port):
-                    if args.digests:
+                    if args.mission:
+                        deferred=runpy.run_path(str(ROOT/'scripts/check-device-mission.py'))['verify_live'](root,env,tools,inputs,args.claim,ui,daemon)
+                    elif args.digests:
                         deferred=runpy.run_path(str(ROOT/'scripts/check-digests.py'))['verify_live'](root,env,tools,inputs,args.claim,ui,daemon)
                     else:
                         check(root,env,tools,inputs,args.claim)

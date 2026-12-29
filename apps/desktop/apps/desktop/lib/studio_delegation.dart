@@ -34,14 +34,17 @@ class StudioDelegation {
   Future<String> send(String directory, String? instance, String raw) async {
     if (!current() || directory != profile) throw StateError('Source changed');
     final op = (jsonDecode(raw) as Map)['op'];
-    if (op == 'discard') {
+    if (op == 'discard' || (op == 'models' && source != null)) {
       return agentdRequest(
         profile: profile,
         instance: instance,
         commandJson: raw,
       );
     }
-    final creating = op == 'preview_mission' || op == 'delegate_mission';
+    final creating =
+        op == 'preview_mission' ||
+        op == 'preview_device_mission' ||
+        op == 'delegate_mission';
     if (creating && source == null ||
         !creating && op != 'status' && _tag == null) {
       throw StateError('Missing source');
@@ -55,7 +58,7 @@ class StudioDelegation {
       focus: creating ? null : _tag,
     );
     if (!current()) throw StateError('Source changed');
-    if (op == 'preview_mission') {
+    if (op == 'preview_mission' || op == 'preview_device_mission') {
       final reply = jsonDecode(result) as Map;
       if (reply['error'] == null && reply['instance'] == instance) {
         _tag = reply['value']['studio_tag'] as String;
@@ -71,7 +74,7 @@ class StudioDelegation {
     if (status['version'] != 1 ||
         status['error'] != null ||
         status['value']['missions'] != true) {
-      throw const FormatException('请连接已启用 --missions 的本机模型服务。');
+      throw const FormatException('请连接已启用 --missions 的独立服务。');
     }
     final instance = status['instance'] as String;
     String? original;
@@ -92,6 +95,11 @@ class StudioDelegation {
       profile: profile,
       instance: instance,
       send: send,
+      owned: status['value']['owned'] == true,
+      local: const {
+        'attached',
+        'ready',
+      }.contains(status['value']['local']?['state']),
       initialObjective: draft,
       original: original,
       current: current,

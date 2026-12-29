@@ -21,8 +21,8 @@ def send(binary, profile, instance, op, *, expected=None, **payload):
 
 
 @contextmanager
-def local_service(binary, profile):
-    process = subprocess.Popen([binary, 'serve', profile, '--owned'], cwd=profile,
+def local_service(binary, profile, *, missions=False):
+    process = subprocess.Popen([binary, 'serve', profile, '--owned']+(['--missions'] if missions else []), cwd=profile,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                env={'PATH': os.defpath, 'HOME': str(profile)})
     try:

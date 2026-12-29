@@ -634,7 +634,7 @@ pub(crate) async fn list(handle: String) -> Result<Vec<MissionSummary>> {
         let mut out = Vec::new();
         for id in ids {
             let m = read(c, &id)?;
-            if (!host.delegated_only || delegation::approved(c, &m)?)
+            if (!host.delegated_only || delegation::visible(host, c, &m)?)
                 && origin::visible(host, c, &m)?
             {
                 out.push(summary(m));

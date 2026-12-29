@@ -48,6 +48,7 @@ enum TaskStage {
 
   static TaskStage dispatch(String phase, {bool expired = false}) =>
       switch (phase) {
+        'mission:device_ready' => approval,
         'mission:active' => enabled,
         'mission:paused' => paused,
         'mission:review' => review,
@@ -136,6 +137,7 @@ class PersonalTask {
 
   static String serviceNext(String phase) => switch (phase) {
     'mission:unconfirmed' || 'mission:uncertain' => '按原编号核对协作，不自动重跑',
+    'mission:device_ready' => '核对下一步的设备、内容和额度',
     'mission:active' => '查看分工和进度',
     'mission:failed' => '核对失败步骤，预览重排',
     'mission:paused' => '确认后继续原协作',
