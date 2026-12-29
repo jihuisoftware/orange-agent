@@ -210,10 +210,54 @@ import FlutterMacOS
 import UniformTypeIdentifiers
 
 final class PersonalAttachmentPicker {
+  private var copies: DocumentCopies?
+  private var destination: SalesFolder?
+
   private var target: (token: String, url: URL, ext: String, digest: String, expiry: TimeInterval, mission: Bool, outline: Bool)?
 
   func perform(_ call: FlutterMethodCall, on window: NSWindow, result: @escaping FlutterResult) {
     let invalid = FlutterError(code: "MEDIA_DESTINATION", message: nil, details: nil)
+    if ["chooseDocumentCopies","commitDocumentCopies","discardDocumentCopies"].contains(call.method) {
+      guard let args = call.arguments as? [String:String], let plan = copies,
+        args["token"] == plan.token, plan.valid else { result(invalid); return }
+      let selected = destination
+      destination = nil
+      switch call.method {
+      case "chooseDocumentCopies":
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.resolvesAliases = false
+        panel.prompt = "创建整理副本"
+        panel.message = "将在所选位置新建 \(plan.directory)，共 \(Set(plan.names).count) 个文件。不会移动、覆盖或删除原件。"
+        panel.beginSheetModal(for:window) { response in
+          guard response == .OK, let dir = panel.url else { result(nil); return }
+          guard self.copies === plan, plan.valid, let folder = try? SalesFolder(dir)
+          else { result(invalid); return }
+          self.destination = folder
+          DispatchQueue.main.asyncAfter(deadline:.now()+120) { [weak self, weak folder] in
+            if self?.destination === folder { self?.destination = nil }
+          }
+          result(folder.token)
+        }
+      case "commitDocumentCopies":
+        guard let folder = selected, args["destination"] == folder.token else { result(invalid); return }
+        copies = nil
+        DispatchQueue.global(qos:.userInitiated).async {
+          do {
+            let count = try folder.copyDocuments(plan)
+            DispatchQueue.main.async { result(count) }
+          } catch {
+            DispatchQueue.main.async { result(invalid) }
+          }
+        }
+      default:
+        copies = nil
+        result(nil)
+      }
+      return
+    }
     let batch = call.method == "selectResearchFiles"
     let document = batch || call.method == "selectResearchDocument"
     let vision = call.method == "selectVisionSnapshot"
@@ -245,7 +289,15 @@ final class PersonalAttachmentPicker {
           DispatchQueue.global(qos: .userInitiated).async {
             do {
               let rows = try PersonalAttachment.fileIndex(files)
-              DispatchQueue.main.async { result(rows) }
+              let plan = try DocumentCopies(files, rows)
+              DispatchQueue.main.async {
+                self.copies = plan
+                self.destination = nil
+                DispatchQueue.main.asyncAfter(deadline:.now()+600) { [weak self, weak plan] in
+                  if self?.copies === plan { self?.copies = nil; self?.destination = nil }
+                }
+                result(plan.preview(rows))
+              }
             } catch {
               let code = (error as? PersonalAttachment.Failure) == .oversize ? "MEDIA_TOO_LARGE" : "MEDIA_FILE_UNAVAILABLE"
               DispatchQueue.main.async { result(FlutterError(code: code, message: nil, details: nil)) }

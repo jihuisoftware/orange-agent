@@ -193,7 +193,7 @@ class MainFlutterWindow: NSWindow {
         }
         return
       }
-      if ["selectResearchFiles", "chooseResearchDestination", "chooseMissionDestination", "selectResearchDocument", "selectVisionSnapshot", "selectLocalMedia", "selectPersonalAttachment", "selectExtensionInput", "choosePersonalAttachmentDestination",
+      if ["chooseDocumentCopies", "commitDocumentCopies", "discardDocumentCopies", "selectResearchFiles", "chooseResearchDestination", "chooseMissionDestination", "selectResearchDocument", "selectVisionSnapshot", "selectLocalMedia", "selectPersonalAttachment", "selectExtensionInput", "choosePersonalAttachmentDestination",
           "savePersonalAttachment", "discardPersonalAttachmentDestination"].contains(call.method) {
         guard !self.pickerActive, !self.updateBusy, self.attachedSheet == nil else {
           result(FlutterError(code: "PICKER_BUSY", message: nil, details: nil))

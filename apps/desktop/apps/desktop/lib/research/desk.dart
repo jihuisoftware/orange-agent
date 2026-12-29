@@ -20,6 +20,7 @@ import '../studio_markdown.dart';
 import 'analysis.dart';
 import 'device.dart';
 import 'document_diff.dart';
+import 'document_copies.dart';
 import 'document_editor.dart';
 import 'reader.dart';
 import 'page_watch.dart';
@@ -76,6 +77,32 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
   int briefRevision = 0;
   final pendingReports = <String>{};
   String? fileIndex;
+  DocumentCopies? copies;
+  void clearIndex() {
+    final old = copies;
+    copies = null;
+    fileIndex = null;
+    if (old != null) unawaited(old.close());
+  }
+
+  Future<void> publishCopies(int n, DocumentCopies plan) async {
+    try {
+      final reply = await plan.publish(
+        () async =>
+            live(n) &&
+            identical(plan, copies) &&
+            await verifyStudio(n) &&
+            live(n),
+      );
+      if (live(n)) message = reply;
+    } on PlatformException {
+      if (live(n)) message = '文件选择已过期或无法核对。请重新选择文件。';
+    } finally {
+      if (identical(plan, copies)) copies = null;
+      await plan.close();
+    }
+  }
+
   int index = -1, epoch = 0, limit = 12;
   ReadingPage? get page => index < 0 ? null : history[index];
   List<PageLink> results = const [];
@@ -257,7 +284,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
     deliveryRecorded = false;
     brief.clear();
     briefRevision = 0;
-    fileIndex = null;
+    clearIndex();
     index = -1;
     busy = false;
     codex = false;
@@ -835,9 +862,18 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
       'txt',
       'csv',
     ]);
-    if (!live(n) || records == null) return;
-    final content = await Isolate.run(() => ResearchReport.index(records));
-    if (live(n)) fileIndex = content;
+    if (records == null) return;
+    final plan = DocumentCopies.reviewed(records);
+    try {
+      if (!live(n)) return;
+      clearIndex();
+      final content = await Isolate.run(() => ResearchReport.index(records));
+      if (!live(n) || !await verifyStudio(n) || !live(n)) return;
+      fileIndex = content;
+      copies = plan;
+    } finally {
+      if (!identical(copies, plan)) await plan.close();
+    }
   }
 
   Future<void> editDocument(int n, [ReadingPage? source]) async {
@@ -1279,6 +1315,17 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
                 ExpansionTile(
                   title: const Text('本机文件索引'),
                   children: [
+                    if (copies case final plan?) ...[
+                      Text('整理到新目录 ${plan.directory}。按类型和摘要重命名，同格式且内容一致只复制一份。'),
+                      for (final row in plan.review) Text(row),
+                      const Text('原件不变。副本保留全部原始内容，包括链接、隐藏数据和元信息。授权 10 分钟有效。'),
+                      FilledButton(
+                        onPressed: busy
+                            ? null
+                            : () => perform((n) => publishCopies(n, plan)),
+                        child: Text('选择目标并复制 ${plan.count} 份文件'),
+                      ),
+                    ],
                     SelectableText(catalog),
                     TextButton(
                       onPressed: busy
@@ -1287,9 +1334,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
                       child: const Text('另存索引 Markdown'),
                     ),
                     TextButton(
-                      onPressed: busy
-                          ? null
-                          : () => setState(() => fileIndex = null),
+                      onPressed: busy ? null : () => setState(clearIndex),
                       child: const Text('清除索引'),
                     ),
                   ],

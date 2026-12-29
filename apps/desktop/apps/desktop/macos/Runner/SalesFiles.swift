@@ -311,6 +311,108 @@ final class SalesFolder {
   }
 }
 
+/// A review contains only fixed, generated names. The renderer cannot
+/// supply a source, path component, extension or any bytes to be written.
+final class DocumentCopies {
+  typealias Failure = PersonalAttachment.Failure
+  private let urls: [URL]
+  private let access: [URL]
+  private let hashes: [String]
+  private let expiry = ProcessInfo.processInfo.systemUptime + 600
+  let token = UUID().uuidString
+  let directory: String
+  let names: [String]
+  let primary: [Int]
+  var valid: Bool { ProcessInfo.processInfo.systemUptime < expiry }
+
+  init(_ files: [URL], _ rows: [[String:String]]) throws {
+    guard files.count == rows.count, (1...8).contains(files.count) else { throw Failure.invalid }
+    var targets = [String](), first = [Int](), digests = [String]()
+    var groups = [String:Int]()
+    let classes = ["pdf":"阅读","docx":"文稿","md":"文稿","txt":"文稿",
+                   "csv":"表格","xlsx":"表格","pptx":"演示"]
+    for (i, url) in files.enumerated() {
+      let ext = url.pathExtension.lowercased()
+      guard url.isFileURL, let category = classes[ext],
+        let hash = rows[i]["sha256"], hash.utf8.count == 64, hash.allSatisfy(\.isHexDigit),
+        rows[i]["name"] == url.lastPathComponent, rows[i]["extension"] == ext,
+        !url.lastPathComponent.unicodeScalars.contains(where: {
+          CharacterSet.controlCharacters.contains($0) || (0x202a...0x202e).contains($0.value)
+            || (0x2066...0x2069).contains($0.value)
+        })
+      else { throw Failure.invalid }
+      // Do not give the same bytes a different interpretation by changing
+      // extensions. Collapse only identical files in the same format.
+      let previous = first.indices.first { digests[$0] == hash && rows[$0]["extension"] == ext }
+      if let previous {
+        first.append(previous)
+        targets.append(targets[previous])
+      } else {
+        groups[category,default:0] += 1
+        first.append(i)
+        targets.append("\(category)-0\(groups[category]!)-\(hash.prefix(8)).\(ext)")
+      }
+      digests.append(hash)
+    }
+    directory = "Orange-Files-" + SalesOffice.hash(Data(targets.joined(separator:"\n").utf8)).prefix(12)
+    urls = files
+    access = files.filter { $0.startAccessingSecurityScopedResource() }
+    names = targets
+    hashes = digests
+    primary = first
+  }
+  deinit { for url in access { url.stopAccessingSecurityScopedResource() } }
+  func preview(_ rows: [[String:String]]) -> [[String:String]] {
+    rows.enumerated().map { i,row in
+      var output = row
+      output["copyToken"] = token
+      output["directory"] = directory
+      output["copyName"] = names[i]
+      output["original"] = String(primary[i]+1)
+      return output
+    }
+  }
+  func read(_ i: Int) throws -> Data {
+    guard valid, urls.indices.contains(i) else { throw Failure.invalid }
+    let bytes = try PersonalAttachment.read(urls[i], document:true)
+    guard SalesOffice.hash(bytes) == hashes[i] else { throw Failure.unavailable }
+    return bytes
+  }
+}
+
+extension SalesFolder {
+  /// The user chooses the parent. Publish all verified copies together,
+  /// never move originals and never replace a previous batch.
+  func copyDocuments(_ plan: DocumentCopies) throws -> Int {
+    let stage = ".orange-copies-" + UUID().uuidString
+    guard current(), plan.valid, mkdirat(parent,stage,0o700) == 0 else { throw Failure.unavailable }
+    let dir = openat(parent,stage,O_DIRECTORY | O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+    guard dir >= 0 else { throw Failure.unavailable }
+    var published = false, info = stat()
+    defer {
+      if !published && fstatat(parent,stage,&info,AT_SYMLINK_NOFOLLOW) == 0 && same(info,dir) {
+        for name in Set(plan.names) { unlinkat(dir,name,0) }
+        unlinkat(parent,stage,AT_REMOVEDIR)
+      }
+      Darwin.close(dir)
+    }
+    var count = 0
+    for i in plan.names.indices where i == plan.primary[i] {
+      try write(plan.read(i), to:plan.names[i], in:dir)
+      count += 1
+    }
+    // Recheck even the omitted duplicates before publishing.
+    for i in plan.names.indices { _ = try plan.read(i) }
+    guard current(), plan.valid, fstatat(parent,stage,&info,AT_SYMLINK_NOFOLLOW) == 0, same(info,dir),
+      renameatx_np(parent,stage,parent,plan.directory,UInt32(RENAME_EXCL)) == 0
+    else { throw Failure.unavailable }
+    published = true
+    guard fstatat(parent,plan.directory,&info,AT_SYMLINK_NOFOLLOW) == 0, same(info,dir)
+    else { throw Failure.unavailable }
+    return count
+  }
+}
+
 #if canImport(FlutterMacOS)
   import Cocoa
   import FlutterMacOS
