@@ -2,6 +2,7 @@
 //! at most one model dispatch or one approved filesystem operation. Network model
 //! implementations are injected by the application; no paid fallback is provided.
 mod contracts;
+pub mod diagnosis;
 mod memory;
 pub use memory::{
     AgentMemoryApproval, AgentMemoryPreview, ManagedMemoryPage, ManagedMemoryReview,
