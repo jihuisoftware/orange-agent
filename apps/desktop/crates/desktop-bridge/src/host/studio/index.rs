@@ -771,7 +771,71 @@ fn with_test_dependencies(
     Ok(chosen)
 }
 
-/// Rank existing Flutter tests that directly import a matched Dart library.
+/// Fall back to package-local barrels and wrappers only if no test directly
+/// imports a hit. Read reached, indexed source files once, at their original
+/// digest. The graph is just a hint; the runner still closes the entire test
+/// dependency set before it grants any execution or patch authority.
+async fn indirect_tests(
+    grant: &WorkspaceGrant,
+    package: &str,
+    targets: &BTreeMap<String, (String, usize)>,
+    indexed: &BTreeMap<String, String>,
+    tests: BTreeMap<String, Vec<String>>,
+) -> Result<Vec<(std::cmp::Reverse<usize>, String)>> {
+    use crate::host::project_schema::scope as set;
+    let mut graph = BTreeMap::<String, Vec<String>>::new();
+    let mut allowance = MAX_BYTES;
+    let mut ranked = vec![];
+    let mut edges_left = MAX_WORDS;
+    for (test, deps) in tests {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut queue = VecDeque::from_iter(deps.into_iter().map(|name| (name, 1usize)));
+        let mut score = 0;
+        while let Some((path, depth)) = queue.pop_front() {
+            edges_left = edges_left
+                .checked_sub(1)
+                .ok_or_else(|| failure("DESK_INDEX_PARTIAL"))?;
+            if !seen.insert(path.clone()) {
+                continue;
+            }
+            if seen.len() > set::INPUT_COUNT {
+                score = 0;
+                break;
+            }
+            if let Some((_, weight)) = targets.get(&path) {
+                score += weight * set::INPUT_COUNT / depth;
+                continue;
+            }
+            let Some(hash) = indexed.get(&path) else {
+                continue;
+            };
+            if !graph.contains_key(&path) {
+                let body =
+                    crate::host::project_report::scoped_file(grant, &path, Some(hash)).await?;
+                allowance = allowance
+                    .checked_sub(body.len())
+                    .ok_or_else(|| failure("DESK_INDEX_PARTIAL"))?;
+                let deps = set::imports(&path, &body, package)
+                    .into_iter()
+                    .filter(|next| set::source(next) && indexed.contains_key(next))
+                    .collect::<Vec<_>>();
+                graph.insert(path.clone(), deps);
+            }
+            let next = graph.get(&path).ok_or_else(stale)?;
+            if next.len() > set::INPUT_COUNT || queue.len() + next.len() > MAX_FILES {
+                score = 0;
+                break;
+            }
+            queue.extend(next.iter().cloned().map(|next| (next, depth + 1)));
+        }
+        if score > 0 {
+            ranked.push((std::cmp::Reverse(score), test));
+        }
+    }
+    Ok(ranked)
+}
+
+/// Rank existing Flutter tests that import a matched Dart library.
 /// This never executes test code or infers an editable file from a test name.
 pub(crate) async fn related_tests(
     handle: String,
@@ -780,7 +844,7 @@ pub(crate) async fn related_tests(
 ) -> Result<Vec<String>> {
     use crate::host::project_schema::scope as set;
     let (p, s) = (project.clone(), scope.clone());
-    let (ticket, targets, symbols) = local(handle.clone(), move |host, c| {
+    let (ticket, targets, symbols, indexed) = local(handle.clone(), move |host, c| {
         access(host, c, &p)?.ok_or_else(locked)?;
         let cache = host.source_index.lock().map_err(|_| locked())?;
         if cache.project != p
@@ -794,6 +858,14 @@ pub(crate) async fn related_tests(
             cache.generation,
             cache.dart_hits.clone(),
             cache.dart_symbols.clone(),
+            cache
+                .languages
+                .get("dart")
+                .ok_or_else(stale)?
+                .iter()
+                .filter(|(path, _)| set::source(path))
+                .map(|(path, item)| (path.clone(), item.digest.clone()))
+                .collect::<BTreeMap<_, _>>(),
         ))
     })
     .await?;
@@ -830,6 +902,8 @@ pub(crate) async fn related_tests(
     if inventory.incomplete {
         return Err(failure("DESK_INDEX_PARTIAL"));
     }
+    let mut test_imports = BTreeMap::new();
+    let mut versions = BTreeMap::from([(format!("{root}pubspec.yaml"), manifest.sha256)]);
     let mut covering = Vec::new();
     let mut graph = BTreeMap::new();
     let mut direct = Vec::new();
@@ -838,9 +912,17 @@ pub(crate) async fn related_tests(
         if !set::test(&path) || size > set::INPUT_FILE {
             continue;
         }
-        let (_, text) = inspect(&grant, &path, size, None, "").await?;
+        let (version, text) = inspect(&grant, &path, size, None, "").await?;
+        versions.insert(path.clone(), version);
         let text = text.as_deref().ok_or_else(stale)?;
         let deps = set::imports(&path, text, package);
+        test_imports.insert(
+            path.clone(),
+            deps.iter()
+                .filter(|p| set::source(p) && indexed.contains_key(*p))
+                .cloned()
+                .collect(),
+        );
         graph.insert(
             path.clone(),
             deps.iter().filter(|s| set::test(s)).cloned().collect(),
@@ -880,9 +962,16 @@ pub(crate) async fn related_tests(
         ranked = covering;
     } else if !direct.is_empty() {
         ranked = direct;
+    } else if ranked.is_empty() {
+        ranked = indirect_tests(&grant, package, &targets, &indexed, test_imports).await?;
     }
     ranked.sort();
-    for (path, (hash, _)) in &targets {
+    let chosen = with_test_dependencies(ranked, &graph)?;
+    for (path, hash) in targets.iter().map(|(path, (hash, _))| (path, hash)).chain(
+        versions
+            .iter()
+            .filter(|(path, _)| path.ends_with("pubspec.yaml") || chosen.contains(path)),
+    ) {
         let _ = execute(
             &grant,
             WorkspaceRequest::ReadFile(ReadFileArgs {
@@ -902,7 +991,7 @@ pub(crate) async fn related_tests(
         if cache.generation != ticket || cache.token != scope.session_token || grant.is_revoked() {
             return Err(locked());
         }
-        with_test_dependencies(ranked, &graph)
+        Ok(chosen)
     })
     .await
 }

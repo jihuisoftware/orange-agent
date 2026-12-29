@@ -186,7 +186,7 @@ class _LookupResultsState extends State<LookupResults>
         Navigator.pop(context, List<String>.unmodifiable(paths));
         return;
       }
-      setState(() => issue = '没有直接覆盖这些命中的 Flutter 测试。');
+      setState(() => issue = '没有在当前索引内找到直接或间接关联的 Flutter 测试。');
     } catch (_) {
       if (mounted) setState(() => issue = '无法推荐测试，请检查目录范围或重新定位。');
     } finally {

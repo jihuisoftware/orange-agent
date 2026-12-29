@@ -70,6 +70,67 @@ void main() {
     await tmp.delete(recursive: true);
   });
 
+  test('a large project finds an indirectly exported symbol and rejects a changed intermediary', () async {
+    final folder = Directory('${tmp.path}/large')..createSync();
+    File write(String path, String text) {
+      final file = File('${folder.path}/$path')..createSync(recursive: true);
+      file.writeAsStringSync(text);
+      return file;
+    }
+
+    write('pubspec.yaml', 'name: catalog\n');
+    write('lib/core/cost.dart', 'int invoiceTotal(int v) => v * 3;\n');
+    final barrel = write(
+      'lib/catalog.dart',
+      "export 'core/cost.dart';\nexport 'cycle.dart';\n",
+    );
+    write('lib/cycle.dart', "export 'catalog.dart';\n");
+    for (var i = 0; i < 120; i++) {
+      write('lib/unrelated/item$i.dart', 'int other$i()=> $i;\n');
+    }
+    write(
+      'test/price_test.dart',
+      "import 'package:catalog/catalog.dart';\nvoid main(){assert(invoiceTotal(2)==6);}\n",
+    );
+    write(
+      'test/other_test.dart',
+      "import 'package:other/core/cost.dart';\nvoid main(){}\n",
+    );
+    final grant = await host.authorizeWorkspace(
+      handle: h,
+      requestId: 'large-index',
+      selectedDirectory: folder.path,
+    );
+    final access = host.HostWorkspaceRef(
+      workspaceId: grant.workspaceId,
+      permissionVersion: grant.permissionVersion,
+      sessionToken: grant.sessionToken!,
+    );
+    final id = await createStudioProject(
+      handle: h,
+      title: 'Large package',
+      workspace: access,
+    );
+    Future<List<String>> suggest() =>
+        suggestStudioTests(handle: h, projectId: id, scope: access);
+    Future<StudioSymbolIndex> scan() => indexStudioSymbols(
+      handle: h,
+      projectId: id,
+      scope: access,
+      directory: 'lib',
+      language: 'dart',
+      symbol: 'invoiceTotal',
+    );
+    final snapshot = await scan();
+    expect(snapshot.matches.files, 123);
+    expect(await suggest(), ['test/price_test.dart']);
+    barrel.writeAsStringSync("export 'cycle.dart';\n");
+    await expectLater(suggest(), throwsA(isA<host.BridgeError>()));
+    final updated = await scan();
+    expect(updated.snapshot, isNot(snapshot.snapshot));
+    expect(updated.reused, 122);
+    expect(await suggest(), isEmpty);
+  });
   testWidgets(
     'four language source lookup, test and import pivots, invalidation and revocation',
     (t) async {

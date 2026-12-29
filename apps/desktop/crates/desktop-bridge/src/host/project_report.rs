@@ -151,7 +151,11 @@ pub(super) async fn cargo_inputs(
     }
     Ok(contents)
 }
-async fn scoped_file(g: &WorkspaceGrant, path: &str, expected: Option<&str>) -> Result<String> {
+pub(super) async fn scoped_file(
+    g: &WorkspaceGrant,
+    path: &str,
+    expected: Option<&str>,
+) -> Result<String> {
     let mut content = String::new();
     let mut hash = expected.map(str::to_owned);
     loop {
