@@ -40,7 +40,15 @@ fn database(host: &Host) -> Result<Connection> {
         confirmed INTEGER NOT NULL, expires INTEGER CHECK(expires>confirmed)) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS studio_memory_purpose_v1(
           goal TEXT PRIMARY KEY REFERENCES studio_goal_memory_v1(goal) ON DELETE CASCADE,
-          purpose TEXT NOT NULL) WITHOUT ROWID;").map_err(storage)?;
+          purpose TEXT NOT NULL) WITHOUT ROWID;
+        CREATE TRIGGER IF NOT EXISTS archive_session_facts_v1
+          AFTER UPDATE OF archived ON studio_sessions_v1
+          WHEN OLD.archived=0 AND NEW.archived=1 BEGIN
+          DELETE FROM studio_goal_memory_v1 WHERE goal IN (
+            SELECT g.id FROM local_text_goals_v1 g JOIN studio_memory_purpose_v1 k ON k.goal=g.id
+            WHERE json_extract(g.body,'$.origin.session_id')=NEW.id
+            AND k.purpose IN ('constraint','decision','todo'));
+        END;").map_err(storage)?;
     Ok(db)
 }
 
@@ -274,6 +282,7 @@ pub(crate) async fn bind(
     {
         return Err(failure("INVALID_MEMORY_REQUEST"));
     }
+    purpose::group_key(purpose.as_deref(), &e.text)?;
     let delivery = crate::actor::memory::capture(&handle, &s)?;
     crate::actor::call(handle.clone(),move|registry,rt|{
         let host=registry.current(&handle)?;

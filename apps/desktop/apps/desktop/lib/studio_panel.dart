@@ -50,6 +50,7 @@ import 'studio_model_picker.dart';
 import 'studio_routing.dart';
 import 'studio_queue.dart';
 import 'task_preview.dart';
+import 'project_recall.dart';
 import 'tool_capabilities.dart';
 import 'session_lesson.dart';
 import 'personal_inference.dart';
@@ -3503,6 +3504,7 @@ class StudioPanelState extends State<StudioPanel> {
             if (current()) setState(() => _selectedIntent = next);
           },
           loadTools: () => FlowInventory.read(handle, toolScope(project, head)),
+          canRecall: widget.memoryAccess?.call() != null,
           localFiles: defaultTargetPlatform == TargetPlatform.macOS,
           localModel: connection?.modelId != null,
           readingModel: isOwnedNine(remote)
@@ -3577,6 +3579,32 @@ class StudioPanelState extends State<StudioPanel> {
       }
       final selection = choice;
       switch (selection.destination) {
+        case TaskDestinationChoice.recall:
+          final access = widget.memoryAccess;
+          if (access == null || access() == null || !current()) return;
+          final identity =
+              widget.gateway.codexPreview &&
+                  remote == null &&
+                  !widget.coder &&
+                  !differentModel &&
+                  !_wrongProfile
+              ? connection?.modelId
+              : null;
+          await showDialog<void>(
+            context: context,
+            builder: (_) => ProjectRecallDialog(
+              gateway: widget.gateway,
+              project: project,
+              access: access,
+              current: () =>
+                  current() &&
+                  (identity == null ||
+                      (remote == null && connection?.modelId == identity)),
+              model: identity,
+              protocol: choices.protocol,
+              initialQuestion: text,
+            ),
+          );
         case TaskDestinationChoice.mission:
           if (driver == null || driver != widget.missions || !driver.visible) {
             return;

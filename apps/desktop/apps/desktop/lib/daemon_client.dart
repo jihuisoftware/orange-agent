@@ -10,6 +10,7 @@ import 'studio_routing.dart';
 import 'daemon_receipts.dart';
 import 'daemon_models.dart';
 import 'digest_panel.dart';
+import 'daemon_missions.dart';
 import 'mission_export.dart';
 import 'personal_task.dart';
 import 'personal_identity.dart' show PersonalExcerpt;
@@ -83,6 +84,7 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
       codex = false;
   String? instance, notice, answer, target;
   Map? review;
+  bool missions = false;
   bool get renewing => review?['renewal'] == true;
   DispatchProgress progress(Map job) =>
       DispatchProgress(job['phase'] as String, job['issue'] as String?);
@@ -341,6 +343,7 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
     }
     paused = s['suspended'] == true;
     owned = s['owned'] == true;
+    missions = s['missions'] == true;
     if (renewing && !jobs.any((j) => j['id'] == review?['job'] && expired(j))) {
       clearReview();
     }
@@ -966,6 +969,32 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
                           : '已连接 · ${jobs.where((j) => j["phase"] == "running").length} 执行中 · ${jobs.where((j) => j["phase"] == "queued").length} 排队中',
                     ),
                     const Text('退出窗口后，已提交任务继续执行。'),
+                    if (widget.focus == null && instance != null && missions)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: OutlinedButton.icon(
+                          key: const ValueKey('daemon-missions'),
+                          icon: const Icon(Icons.groups_outlined),
+                          label: const Text('委托后台协作'),
+                          onPressed: busy || review != null || pending != null
+                              ? null
+                              : () {
+                                  final link = instance;
+                                  if (link == null) return;
+                                  Navigator.of(context).push<void>(
+                                    MaterialPageRoute(
+                                      builder: (_) => DaemonMissions(
+                                        profile: widget.profile,
+                                        instance: link,
+                                        send: widget.call,
+                                      ),
+                                    ),
+                                  );
+                                },
+                        ),
+                      ),
+                    if (widget.focus == null && instance != null && !missions)
+                      const Text('后台协作未开启。需使用支持 --missions 的本机模型服务。'),
                     if (widget.focus == null && instance != null)
                       Align(
                         alignment: Alignment.centerLeft,

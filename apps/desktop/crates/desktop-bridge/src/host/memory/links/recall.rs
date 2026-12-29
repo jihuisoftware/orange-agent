@@ -134,6 +134,7 @@ fn candidates(host: &Host, rt: &Runtime, q: &Query) -> Result<Context> {
         .map_err(storage)?;
     let mut ranked = vec![];
     let mut groups = std::collections::BTreeMap::new();
+    let mut subjects = std::collections::BTreeMap::new();
     for row in rows {
         let goal = goals::read(&c, &row.map_err(storage)?)?;
         if goal
@@ -170,7 +171,10 @@ fn candidates(host: &Host, rt: &Runtime, q: &Query) -> Result<Context> {
         let weight = 2 * relevance(&terms, &concepts, &vector, &body)
             + relevance(&terms, &concepts, &vector, &title)
             + 32 * usize::from(purpose_match);
-        purpose::observe(&mut groups, &link, weight);
+        if let Some(subject) = purpose::group_key(link.purpose.as_deref(), &value.text)? {
+            purpose::observe(&mut groups, &link, weight, &subject);
+            subjects.insert(link.id.clone(), subject);
+        }
         target.binding = Some(link.id.clone());
         ranked.push((
             link.pinned,
@@ -184,7 +188,7 @@ fn candidates(host: &Host, rt: &Runtime, q: &Query) -> Result<Context> {
     // Matching one preference must not silently hide its alternatives.
     // Group before truncation and bind even off-screen alternatives to the
     // receipt. Rank a specifically requested value first within the group.
-    let group_for = |link: &Link| link.purpose.as_ref().and_then(|key| groups.get(key));
+    let group_for = |link: &Link| subjects.get(&link.id).and_then(|key| groups.get(key));
     let rank = |p: bool, w: usize, l: &Link| group_for(l).map_or((p, w), |g| g.rank);
     ranked.retain(|(p, w, _, _, l, _)| rank(*p, *w, l) != (false, 0));
     ranked.sort_by_key(|(p, w, _, _, l, _)| std::cmp::Reverse((rank(*p, *w, l), *w, *p)));
@@ -193,6 +197,9 @@ fn candidates(host: &Host, rt: &Runtime, q: &Query) -> Result<Context> {
     ranked.truncate(COUNT);
     let mut hits = vec![];
     let mut expires = None;
+    // Reserve the question and framing before admitting excerpts. Count
+    // escaped bytes as well as the raw memory allowance.
+    let mut wire = 3000usize.saturating_sub(q.question.len() + 128);
     let mut left = MAX_BYTES;
     let mut count = ranked.len();
     for (pinned, _, target, goal_title, link, mut value) in ranked {
@@ -204,6 +211,12 @@ fn candidates(host: &Host, rt: &Runtime, q: &Query) -> Result<Context> {
             .checked_add(offset as u32)
             .ok_or_else(stale)?;
         value.text = segment.to_string();
+        let encoded = serde_json::to_string(&value.text).map_err(storage)?.len() + 5;
+        if encoded > wire {
+            count -= 1;
+            continue;
+        }
+        wire -= encoded;
         left -= value.text.len();
         count -= 1;
         let group = group_for(&link);
@@ -273,7 +286,7 @@ fn selected_prompt(hits: &[Hit], receipts: &[String], question: &str) -> Result<
     let mut chosen = BTreeSet::new();
     for (i, id) in receipts.iter().enumerate() {
         let hit = hits.iter().find(|h| &h.receipt == id).ok_or_else(stale)?;
-        if let Some(key) = purpose::preference(hit.purpose.as_deref())
+        if let Some(key) = purpose::group_key(hit.purpose.as_deref(), &hit.excerpt.text)?
             && !chosen.insert(key)
         {
             return Err(failure("MEMORY_PREFERENCE_CONFLICT"));
@@ -385,6 +398,20 @@ mod tests {
                 && prompt.contains("item-c")
                 && prompt.contains("item-d")
         );
+    }
+    #[test]
+    fn project_facts_are_mutually_exclusive_per_subject_only() {
+        let mut hits = [
+            choice("a", "constraint"),
+            choice("b", "constraint"),
+            choice("c", "constraint"),
+        ];
+        hits[0].excerpt.text = "GPU: 16G".into();
+        hits[1].excerpt.text = "gpu：24G".into();
+        hits[2].excerpt.text = "budget=0".into();
+        assert!(selected_prompt(&hits, &["a".into(), "c".into()], "limits").is_ok());
+        assert!(selected_prompt(&hits, &["a".into(), "b".into()], "limits").is_err());
+        assert!(purpose::group_key(Some("todo"), "scope: ").is_err());
     }
     #[test]
     fn authorized_memory_ranking_uses_normalized_terms_without_substring_matches() {

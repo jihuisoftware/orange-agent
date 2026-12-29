@@ -21,13 +21,14 @@ class ProjectRecallDialog extends StatefulWidget {
     required this.access,
     required this.model,
     required this.protocol,
+    this.initialQuestion = '',
   });
   final ChatGateway gateway;
   final StudioProject project;
   final bool Function() current;
   final MemorySelection? Function() access;
   final String? model;
-  final String protocol;
+  final String protocol, initialQuestion;
   @override
   State<ProjectRecallDialog> createState() => _RecallState();
 }
@@ -47,6 +48,10 @@ class _RecallState extends State<ProjectRecallDialog>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (widget.initialQuestion.isNotEmpty) {
+      question.text = widget.initialQuestion;
+      edit(question.text);
+    }
   }
 
   @override
@@ -249,7 +254,7 @@ class _RecallState extends State<ProjectRecallDialog>
       stale(n, switch (e) {
         BridgeError(code: 'CODEX_UNAVAILABLE') => '本机 Codex 当前不可用。没有切换引擎。',
         BridgeError(code: 'CHAT_LIMIT') => '上下文过长。请减少来源或缩短问题后再试。',
-        BridgeError(code: 'MEMORY_PREFERENCE_CONFLICT') => '同类偏好只能选择一条，请重新核对。',
+        BridgeError(code: 'MEMORY_PREFERENCE_CONFLICT') => '同一主题只能选择一条，请重新核对。',
         _ => '无法核对本机回答或来源，已清空临时内容。',
       });
     }
@@ -289,7 +294,9 @@ class _RecallState extends State<ProjectRecallDialog>
               if (matches.any((h) => (h.alternatives ?? 0) > 0))
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 8),
-                  child: Text('同类偏好有不同内容，已取消该类的默认选择。每类可选一条，仅用于本次提问。'),
+                  child: Text(
+                    '同一主题有不同内容，已取消默认选择。每个冲突主题只能选一条。请在个人记忆中纠正或删除原文，修改后重新绑定。',
+                  ),
                 ),
               for (final hit in matches)
                 Card(
@@ -309,13 +316,17 @@ class _RecallState extends State<ProjectRecallDialog>
                             ? null
                             : (on) => setState(() {
                                 if (on == true) {
-                                  chooseMemorySource(
-                                    selected,
-                                    hit.receipt,
-                                    (id) => matches
-                                        .firstWhere((m) => m.receipt == id)
-                                        .purpose,
-                                  );
+                                  chooseMemorySource(selected, hit.receipt, (
+                                    id,
+                                  ) {
+                                    final item = matches.firstWhere(
+                                      (m) => m.receipt == id,
+                                    );
+                                    return memoryBucket(
+                                      item.purpose,
+                                      item.excerpt.text,
+                                    );
+                                  });
                                 } else {
                                   selected.remove(hit.receipt);
                                 }

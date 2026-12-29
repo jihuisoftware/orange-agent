@@ -161,6 +161,7 @@ enum TaskDestinationChoice {
   tools,
   flow,
   mission,
+  recall,
 }
 
 typedef TaskSelection = ({
@@ -229,6 +230,7 @@ class TaskPreview extends StatefulWidget {
     this.readingModel = ReadingModel.none,
     this.localModel = false,
     this.localFiles = false,
+    this.canRecall = false,
     this.selected,
     this.onIntentChanged,
     this.missionLinked = false,
@@ -236,7 +238,7 @@ class TaskPreview extends StatefulWidget {
 
   final String text;
   final ReadingModel readingModel;
-  final bool localModel, localFiles;
+  final bool localModel, localFiles, canRecall;
   final TaskIntent? selected;
   final ValueChanged<TaskIntent>? onIntentChanged;
   final bool serviceLinked, missionLinked;
@@ -509,6 +511,13 @@ class _TaskPreviewState extends State<TaskPreview> {
             key: const ValueKey('task-to-goal'),
             onPressed: () => choose(TaskDestinationChoice.text),
             child: Text(sales || tools ? '只起草文本' : '带入文本目标'),
+          ),
+        if (widget.canRecall && size <= 1200)
+          OutlinedButton.icon(
+            key: const ValueKey('task-recall'),
+            onPressed: () => choose(TaskDestinationChoice.recall),
+            icon: const Icon(Icons.manage_search),
+            label: const Text('查找已授权记忆'),
           ),
         if (widget.missionLinked || widget.mission != null)
           OutlinedButton.icon(

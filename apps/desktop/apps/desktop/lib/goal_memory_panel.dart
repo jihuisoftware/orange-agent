@@ -196,7 +196,7 @@ class _GoalMemoryState extends State<GoalMemoryPanel> {
             fresh == value;
       },
       binding: row.target.binding,
-      memoryPurpose: row.purpose,
+      memoryPurpose: memoryBucket(row.purpose, value.text),
     );
     await widget.attach(ref);
   }
@@ -265,7 +265,14 @@ class _GoalMemoryState extends State<GoalMemoryPanel> {
                         if (v != null) setState(() => purpose = v);
                       },
               ),
-              if (isPreference(purpose))
+              if (isFact(purpose)) const Text('原会话归档后需重新绑定，个人记忆原文仍保留。'),
+              if (isFact(purpose))
+                const Text(
+                  '请使用“主题=内容”，如“部署地区=日本”。主题最多 48 字节，整条最多 200 字节。同一主题有不同值时需手动选择。',
+                ),
+              if (isFact(purpose) && memoryBucket(purpose, source.text) == null)
+                const Text('请在个人记忆中修正原文或重新选段后绑定。')
+              else if (isPreference(purpose) && !isFact(purpose))
                 const Text('询问项目记忆时，若同类偏好有不同内容，需手动选择本次使用哪一条。'),
               CheckboxListTile(
                 title: const Text('在本项目的任务记忆中置顶'),
@@ -300,6 +307,9 @@ class _GoalMemoryState extends State<GoalMemoryPanel> {
             FilledButton(
               onPressed:
                   locked ||
+                      (pending != null &&
+                          isFact(purpose) &&
+                          memoryBucket(purpose, pending!.text) == null) ||
                       (pending != null &&
                           expires != null &&
                           int.parse(expires!) <=

@@ -49,6 +49,8 @@ class StudioMissionPreview extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             const Text('每个角色只读目标、本步指令及列出的上游结果。保存不会启动模型、发送内容或授予文件权限。'),
+            if (plan.automatic)
+              const Text('本机批准后在前台依次分析方案、风险并合并。独立后台须另行委托，设备任务逐步确认。'),
             const Divider(height: 24),
             for (final (i, step) in plan.assignments.indexed)
               Padding(

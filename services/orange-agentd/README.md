@@ -35,7 +35,9 @@ printf '%s\n' '{"command":{"op":"status"}}' | ./orange-agentd client "$profile"
 
 - 空服务只用于核对已有任务。使用 `--local` 连接该资料中已就绪的 service 模型会话。macOS 可改用 `--managed` 和环境变量 `ORANGE_AGENTD_APP` 指向本机 Orange-Service 文件夹的绝对真实路径，仅启动已有受管模型，不下载权重。两者互斥。Codex 为可选项，`ORANGE_CODEX_BIN` 必须指向 Orange-Service 内 Contents/Helpers/codex 且摘要匹配。默认使用 Orange。
 - `--owned` 允许用户点选已配对设备。复用已有登记和路由，显示局域网、指定中继或私网直连。模型和路径绑定到本次预览，切换后需重新核对。登记、路由切换和撤销使用普通桌面。两种模式不可同时写同一资料。
-- `--missions` 单独启用已授权协作调度，需要本机模型。独立窗口只提供个人单轮文本任务，不附带历史和项目工具。
+- `--missions` 需要 `--local` 或 `--managed`。例如在已配置本机通用模型的独立服务资料目录运行 `./orange-agentd serve "$profile" --local --missions`，再从桌面的独立后台打开“委托后台协作”。不导入桌面会话、记忆、文件或既有自动任务。
+
+在该入口单独输入目标，核对两个独立只读分支与合并步骤，90 秒内确认一次。服务用一个本机执行槽顺序运行，三个步骤与纠正共用 1024 个输出 token，有效期 24 小时。关闭窗口后须保持服务运行。从委托记录查看各步原文和结构化分歧。已知失败可预览重排，批准后仍须点“继续原计划”。结果未确认时只查原编号。关闭服务后使用同一资料和模型重启，已完成分支不重跑。仅在临时目录测试时可用 `python3.12 apps/desktop/scripts/check-delegated-missions.py --daemon /path/to/orange-agentd` 核对协议，使用本机模型替身。
 - 客户端每次从标准输入读取一份 JSON。首次 status 获取 instance，后续命令在 command 同级带上 instance。协议 v1，命令见 core/agent-host/src/ipc.rs。preview 的确认票只用一次，90 秒失效。重启会换实例，未确认票立即作废。
 
 已安装受管权重的开发资料可用以下命令启动。不要把这两个变量指向桌面 App，App 的助手需要继承其沙盒。独立服务使用同版本的命令行构建，以当前用户身份运行。两份程序的摘要分别固定，不能交换。

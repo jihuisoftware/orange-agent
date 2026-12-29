@@ -1,4 +1,5 @@
 mod digests;
+mod missions;
 use orange_agent_host::{
     ipc::{self, Command, Request, Response, VERSION},
     journal::fingerprint,
@@ -136,6 +137,8 @@ struct State {
     receipts: Mutex<HashMap<String, Receipt>>,
     owned: bool,
     delegation: bool,
+    missions: bool,
+    plans: Mutex<HashMap<String, missions::Preview>>,
     offers: Mutex<HashMap<String, Offer>>,
     renewal: Mutex<Option<Renewal>>,
     digests: Mutex<HashMap<String, DigestOffer>>,
@@ -193,6 +196,12 @@ impl State {
         if expected.is_none()
             && (local_review
                 || self
+                    .plans
+                    .lock()
+                    .await
+                    .values()
+                    .any(|v| v.until > Instant::now())
+                || self
                     .digests
                     .lock()
                     .await
@@ -208,6 +217,7 @@ impl State {
             Ok(true) => {
                 slot.instance = None;
                 slot.auto_sleep = expected.is_none();
+                self.plans.lock().await.clear();
                 self.digests
                     .lock()
                     .await
@@ -479,9 +489,14 @@ impl State {
                 let rows=self.jobs().await?.into_iter().map(|j|json!({"id":j.id,"priority":j.priority,"phase":j.phase,"model":j.model,"device":j.device,"codex":j.codex,"issue":j.issue,"limit":j.output_limit})).collect::<Vec<_>>();
                 Ok(
                     json!({"sequence":frame.sequence,"reset":frame.reset,"suspended":frame.suspended,
-                    "active":frame.active_jobs,"jobs":rows,"local":self.model_info(),"owned":self.owned,"delegation":self.delegation}),
+                    "active":frame.active_jobs,"jobs":rows,"local":self.model_info(),"owned":self.owned,"delegation":self.delegation,"missions":self.missions}),
                 )
             }
+            command @ (Command::PreviewMission { .. }
+            | Command::DelegateMission { .. }
+            | Command::DelegatedMissions {}
+            | Command::InspectMission { .. }
+            | Command::ControlMission { .. }) => self.mission(command).await,
             Command::PrepareDigestInbox {} => DaemonDigest::inbox(h, true).await.map_err(code),
             Command::DigestFiles {} => DaemonDigest::inbox(h, false).await.map_err(code),
             Command::Digests {} => DaemonDigest::list(h).await.map_err(code),
@@ -575,6 +590,7 @@ impl State {
             }
             Command::Discard { ticket } => {
                 self.offers.lock().await.remove(&ticket);
+                self.plans.lock().await.remove(&ticket);
                 self.digests.lock().await.remove(&ticket);
                 let mut renewal = self.renewal.lock().await;
                 if renewal.as_ref().is_some_and(|pin| pin.nonce == ticket) {
@@ -874,6 +890,9 @@ async fn listen(profile: &Path, handle: &str, options: &[String]) -> Result<()> 
         if local.is_none() {
             return Err("LOCAL_MODEL_REQUIRED".into());
         }
+        orange_desktop_bridge::DaemonMission::enable(handle.to_owned())
+            .await
+            .map_err(code)?;
         host::control_host_dispatch(handle.to_owned(), "missions_on".into(), None, None)
             .await
             .map_err(code)?;
@@ -894,6 +913,8 @@ async fn listen(profile: &Path, handle: &str, options: &[String]) -> Result<()> 
         owned: flag("--owned"),
         delegation: flag("--delegation"),
         shutdown,
+        missions: flag("--missions"),
+        plans: Mutex::default(),
         offers: Mutex::default(),
         renewal: Mutex::default(),
         digests: Mutex::default(),

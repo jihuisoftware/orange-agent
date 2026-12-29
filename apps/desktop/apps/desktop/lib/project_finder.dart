@@ -170,11 +170,11 @@ class _Search {
       }
       return SourceItem(
         ChatReference(
-          '${hit.pinned ? "置顶 · " : ""}${hit.goalTitle} · ${memoryLabel(hit.purpose)} v${hit.excerpt.version}${hit.clipped ? " · 摘录" : ""}${(hit.alternatives ?? 0) > 0 ? " · 同类偏好单选" : ""}',
+          '${hit.pinned ? "置顶 · " : ""}${hit.goalTitle} · ${memoryLabel(hit.purpose)} v${hit.excerpt.version}${hit.clipped ? " · 摘录" : ""}${(hit.alternatives ?? 0) > 0 ? " · 同一主题单选" : ""}',
           hit.excerpt.text,
           validMemories,
           binding: link.binding,
-          memoryPurpose: hit.purpose,
+          memoryPurpose: memoryBucket(hit.purpose, hit.excerpt.text),
           excerpt: hit.excerpt,
         ),
       );

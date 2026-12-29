@@ -15,13 +15,28 @@ enum FinalExport {
   static const formats = ['txt', 'docx', 'pdf'];
   static const _channel = MethodChannel('orange_agent/platform');
 
-  static String? _finalText(Mission m) {
+  static String? finalText(Mission m) {
     if (m.state != 'accepted' ||
         m.progress.isEmpty ||
         m.progress.last.state != 'passed') {
       return null;
     }
-    return m.resolution?.output ?? m.progress.last.output;
+    final text = m.resolution?.output ?? m.progress.last.output;
+    if (text == null ||
+        m.plan.assignments.map((a) => a.slot).join('/') !=
+            'proposal/audit/final') {
+      return text;
+    }
+    // A model cannot remove a dissenting branch from the reviewed export.
+    return [
+      text,
+      '来源与分歧',
+      for (final conflict in m.mergeConflicts) '需核对 · $conflict',
+      for (final pick in m.resolution?.picks ?? const <MissionPick>[])
+        '${pick.field} ← ${pick.slot} 第 ${pick.line} 行',
+      for (final (i, step) in m.plan.assignments.take(2).indexed)
+        '[${step.slot}]\n${m.progress[i].output}',
+    ].join('\n\n');
   }
 
   // The sheet authorizes one exact byte sequence. Never accept a path, a
@@ -32,7 +47,7 @@ enum FinalExport {
     required bool Function() current,
     required Future<Mission> Function() reload,
   }) async {
-    final text = _finalText(shown);
+    final text = finalText(shown);
     return _saveText(
       text: text,
       extension: extension,
@@ -42,7 +57,7 @@ enum FinalExport {
         return stored.id == shown.id &&
             stored.revision == shown.revision &&
             stored.resolution?.digest == shown.resolution?.digest &&
-            _finalText(stored) == text;
+            finalText(stored) == text;
       },
     );
   }

@@ -41,6 +41,20 @@ void main() {
     RustLib.dispose();
     await tmp.delete(recursive: true);
   });
+  test('two independent readers and a single merge do not share dispatch authority', () async {
+    final plan = await suggestMissionGraph(
+      objective: '请多 Agent 核对报价',
+      requiredText: '结论',
+      codex: false,
+    );
+    expect(plan.assignments.map((a) => a.slot), ['proposal', 'audit', 'final']);
+    expect(plan.assignments.take(2).every((a) => a.inputs.isEmpty), isTrue);
+    expect(plan.assignments.last.inputs, ['proposal', 'audit']);
+    expect(plan.parallel, isNot(true));
+    expect(plan.automatic, isTrue);
+    expect(plan.budget, 1024);
+    expect(await listMissions(handle: h), isEmpty);
+  });
   const text = '分别分析成本；核对交付风险；然后比较方案；最后给出建议';
   final denied = throwsA(isA<BridgeError>());
   testWidgets(

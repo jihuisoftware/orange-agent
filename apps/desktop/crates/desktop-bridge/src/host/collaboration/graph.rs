@@ -38,6 +38,20 @@ pub(crate) fn suggest(objective: String, required: String, codex: bool) -> Resul
     ]
     .iter()
     .any(|s| objective.to_lowercase().contains(s));
+    if !ordered
+        && [
+            "多agent",
+            "多 agent",
+            "multi-agent",
+            "双分支",
+            "两个分支",
+            "双视角",
+        ]
+        .iter()
+        .any(|s| objective.to_lowercase().contains(s))
+    {
+        return pair(objective, required, codex);
+    }
     let parts: Vec<_> = objective
         .split(['，', ',', '；', ';', '。', '、', '\n'])
         .map(str::trim)
@@ -128,6 +142,48 @@ pub(crate) fn suggest(objective: String, required: String, codex: bool) -> Resul
         assignments: tasks,
         budget: 2048,
         automatic: false,
+        delay_seconds: 0,
+        window_seconds: 86400,
+    };
+    validate_plan(&plan)?;
+    Ok(plan)
+}
+
+/// Independent readers share no working state. With no evidence of two
+/// available inference slots the scheduler claims only one at a time.
+pub(super) fn pair(objective: String, required: String, codex: bool) -> Result<MissionPlan> {
+    let mut proposal = task(
+        "proposal",
+        "writer",
+        "独立提出可行方案和验收依据。注明来源为目标原文或推断，未知信息写待核实。第一行写「方案」。",
+        &[],
+    );
+    proposal.required_text = "方案".into();
+    let mut audit = task(
+        "audit",
+        "writer",
+        "独立找出限制、反例和缺失证据，区分原文与推断。第一行写「风险」。",
+        &[],
+    );
+    audit.required_text = "风险".into();
+    let mut merge = task(
+        "final",
+        "editor",
+        "合并两份只读意见。标注来源 [proposal] 和 [audit]，保留分歧、缺失证据与待确认事项，不声称已执行。",
+        &["proposal", "audit"],
+    );
+    merge.required_text = if required.trim().is_empty() {
+        "结论".into()
+    } else {
+        required.trim().into()
+    };
+    let plan = MissionPlan {
+        objective,
+        assignments: vec![proposal, audit, merge],
+        engine: codex.then(|| Engine::Codex.text_profile()),
+        parallel: None,
+        budget: 1024,
+        automatic: true,
         delay_seconds: 0,
         window_seconds: 86400,
     };

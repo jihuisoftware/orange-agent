@@ -2,6 +2,7 @@
 //! One write transaction precedes inference; only its matching claim may finish.
 use super::{BridgeError, Host, chat, failure, gateway, local_txt, runs, studio};
 use crate::api::collaboration::*;
+pub(crate) mod delegation;
 pub(crate) mod device;
 pub(crate) mod graph;
 pub(crate) mod merge;
@@ -391,6 +392,9 @@ fn db(root: &Path) -> Result<Connection> {
     c.execute_batch("PRAGMA synchronous=FULL;
       CREATE TABLE IF NOT EXISTS missions_v1(id TEXT PRIMARY KEY,revision TEXT NOT NULL,updated INTEGER NOT NULL,
         body TEXT NOT NULL CHECK(length(CAST(body AS BLOB))<=1200000));
+      CREATE TABLE IF NOT EXISTS mission_delegations_v1(
+        id TEXT PRIMARY KEY REFERENCES missions_v1(id) ON DELETE CASCADE,
+        approval TEXT NOT NULL) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS mission_baselines_v1(
         id TEXT PRIMARY KEY REFERENCES missions_v1(id) ON DELETE CASCADE,
         body TEXT NOT NULL CHECK(length(CAST(body AS BLOB))<=1200000)) WITHOUT ROWID;
@@ -608,6 +612,7 @@ pub(super) fn expects_local_model(h: &Host) -> Result<bool> {
         if m.state == "active"
             && m.plan.automatic
             && !expired(&m, runs::now()?)?
+            && (!h.delegated_only || delegation::approved(&c, &m)?)
             && origin::visible(h, &c, &m)?
         {
             return Ok(true);
@@ -629,7 +634,9 @@ pub(crate) async fn list(handle: String) -> Result<Vec<MissionSummary>> {
         let mut out = Vec::new();
         for id in ids {
             let m = read(c, &id)?;
-            if origin::visible(host, c, &m)? {
+            if (!host.delegated_only || delegation::approved(c, &m)?)
+                && origin::visible(host, c, &m)?
+            {
                 out.push(summary(m));
             }
         }
@@ -1019,7 +1026,11 @@ pub(crate) async fn advance(
         let signals = registry.signals.clone();
         let host = registry.current(&handle)?;
         let mut c = db(&host.root)?;
-        let guard = origin::authorize(host, &c, &read_at(&c, &id, Some(&rev))?)?;
+        let original = read_at(&c, &id, Some(&rev))?;
+        if host.delegated_only && !delegation::approved(&c, &original)? {
+            return Err(conflict());
+        }
+        let guard = origin::authorize(host, &c, &original)?;
         super::resources::before_dispatch(&c)?;
         let mut work = vec![];
         let mut engine = Engine::Orange;

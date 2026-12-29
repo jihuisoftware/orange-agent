@@ -2,6 +2,8 @@ mod actor;
 pub mod api;
 mod host;
 #[cfg(unix)]
+pub use host::collaboration::delegation::DaemonMission;
+#[cfg(unix)]
 pub use host::studio::queue::DaemonTurn;
 #[cfg(unix)]
 pub use host::studio::queue::digest::{DaemonDigest, DigestOffer, DueDigest};

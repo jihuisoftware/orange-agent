@@ -7,7 +7,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/desktop_connection.dart';
 import 'package:orange_desktop/memory_controller.dart';
-import 'package:orange_desktop/src/rust/api/goals.dart' show createTextGoal;
+import 'package:orange_desktop/src/rust/api/goals.dart'
+    show createTextGoal, createStudioTextGoal, GoalOrigin;
 import 'package:orange_desktop/src/rust/api/host.dart'
     show BridgeError, closeHost;
 import 'package:orange_desktop/src/rust/api/memory.dart';
@@ -231,6 +232,133 @@ void main() {
       }
       expect(await lookup(), isEmpty);
       expect(await cards(), isEmpty);
+      Future<StudioSession> revise(String input, [SessionHead? prior]) =>
+          checkpointStudioEditor(
+            handle: h,
+            projectId: projectId,
+            id: prior?.id,
+            revision: prior?.revision,
+            draft: input,
+            preferences: const StudioPreferences(
+              localProfile: 'current',
+              protocol: 'chat_completions',
+              outputLimit: 256,
+              recentDevice: false,
+            ),
+          );
+      Future<List<ProjectRecallHit>> facts() async => recallProjectMemoriesV2(
+        handle: h,
+        query: ProjectRecallQuery(
+          projectId: projectId,
+          projectRevision: (await project(projectId)).revision,
+          selection: c.selection!,
+          question: '部署地区 约束 决定 待办',
+        ),
+      );
+      Future<StudioSession> fact(String kind, String body) async {
+        final memory = await save(body, body);
+        final room = await revise(body);
+        final active = await project(projectId);
+        final g = await createStudioTextGoal(
+          handle: h,
+          origin: GoalOrigin(
+            projectId: projectId,
+            projectRevision: active.revision,
+            sessionId: room.head.id,
+            sessionRevision: room.head.revision,
+          ),
+          objective: body,
+          criterion: 'OK',
+        );
+        await bind(
+          GoalMemoryTarget(
+            projectId: projectId,
+            projectRevision: active.revision,
+            goalId: g.id,
+            goalRevision: g.revision,
+          ),
+          memory,
+          kind,
+        );
+        return room;
+      }
+
+      var room = await fact('constraint', '部署地区=日本');
+      final previous = (await facts()).single;
+      for (var i = 0; i < 12; i++) {
+        room = await revise('第 ${i + 1} 次修改', room.head);
+      }
+      await fact('constraint', '部署地区=美国');
+      await fact('constraint', '预算=零');
+      await fact('decision', '桌面=Flutter');
+      await fact('todo', '发布=等待确认');
+      final otherSession = await revise('另一个会话');
+      await openStudioSession(handle: h, id: otherSession.head.id);
+      final found = await facts();
+      expect(found.length, 5);
+      expect(
+        found.where((r) => r.alternatives == 1).map((r) => r.excerpt.text),
+        unorderedEquals(['部署地区=日本', '部署地区=美国']),
+      );
+      expect(found.where((r) => r.alternatives == 0), hasLength(3));
+      expect(found.every((r) => !r.clipped), isTrue);
+      final original = found.singleWhere(
+        (r) => r.target.goalId == previous.target.goalId,
+      );
+      await close();
+      await start();
+      expect(
+        (await facts()).map((r) => r.excerpt.text),
+        contains(previous.excerpt.text),
+      );
+      Future<void> change(String action) async {
+        await changeStudioSession(
+          handle: h,
+          id: room.head.id,
+          revision: room.head.revision,
+          action: action,
+          value: '',
+        );
+        if (action != 'delete') {
+          room = await openStudioSession(handle: h, id: room.head.id);
+        }
+      }
+
+      await change('archive');
+      expect(
+        (await facts()).map((r) => r.excerpt.text),
+        isNot(contains(previous.excerpt.text)),
+      );
+      expect((await facts()).every((r) => r.alternatives == 0), isTrue);
+      await expectLater(
+        readGoalMemory(
+          handle: h,
+          target: original.target,
+          selection: c.selection!,
+        ),
+        denied,
+      );
+      await change('restore');
+      expect(
+        (await facts()).map((r) => r.excerpt.text),
+        isNot(contains(previous.excerpt.text)),
+      );
+      await expectLater(
+        readGoalMemory(
+          handle: h,
+          target: original.target,
+          selection: c.selection!,
+        ),
+        denied,
+      );
+      await change('delete');
+      expect(
+        (await facts()).map((r) => r.excerpt.text),
+        isNot(contains(previous.excerpt.text)),
+      );
+      debugPrint(
+        'FACTS revisions=12 switched=true conflict=2 reopened=true archive=hidden delete=hidden',
+      );
       debugPrint(
         'PREFS conflicts=2 identical=merged expired=hidden other_project=denied reopen=renewed deleted=hidden unlinked=empty models=0',
       );

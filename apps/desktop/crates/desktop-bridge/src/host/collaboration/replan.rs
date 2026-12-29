@@ -130,7 +130,7 @@ pub(crate) async fn review(
 // A full graph may have no free slot for another reviewer. In-place
 // repair changes only settled failures and consumes the original budget.
 // The caller cannot supply instructions, outputs or a replacement graph.
-fn repair_set(original: &Mission, at: i64) -> Result<Mission> {
+pub(super) fn repair_set(original: &Mission, at: i64) -> Result<Mission> {
     validate(original)?;
     if !matches!(original.state.as_str(), "failed" | "paused")
         || expired(original, at)?
@@ -207,7 +207,7 @@ fn repair_set(original: &Mission, at: i64) -> Result<Mission> {
     Ok(next)
 }
 
-fn apply_set(m: &mut Mission, proof: &str, at: i64) -> Result<()> {
+pub(super) fn apply_set(m: &mut Mission, proof: &str, at: i64) -> Result<()> {
     let proposed = repair_set(m, at)?;
     if proof != proposed.approval {
         return Err(conflict());

@@ -433,7 +433,7 @@ class _StudioSourcesState extends State<StudioSources>
           previous < 0 ? items.length - 1 : previous,
           (index) => items[index].ref.memoryPurpose,
         )) {
-          notice = '本次摘要已改用刚选择的同类偏好。';
+          notice = '本次摘要已改用刚选择的同主题记忆。';
         }
       }
       if (focusSelection) selectedOnly = true;
@@ -674,7 +674,7 @@ class _StudioSourcesState extends State<StudioSources>
                                     i,
                                     (index) => items[index].ref.memoryPurpose,
                                   )) {
-                                    notice = '本次摘要已改用刚选择的同类偏好。';
+                                    notice = '本次摘要已改用刚选择的同主题记忆。';
                                   }
                                 } else {
                                   selected.remove(i);

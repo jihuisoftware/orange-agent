@@ -1472,7 +1472,7 @@ class _PanelState extends State<MissionPanel> {
           children: [
             const Text('只保存下方正文。请核对后选择格式和新文件位置。'),
             const SizedBox(height: 8),
-            SelectableText(m.resolution?.output ?? m.progress.last.output!),
+            SelectableText(FinalExport.finalText(m)!),
             Wrap(
               spacing: 8,
               children: [
