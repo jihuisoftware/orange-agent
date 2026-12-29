@@ -566,3 +566,25 @@ pub async fn ask_codex_with_recall(
     crate::host::memory::links::recall::ask(handle, request_id, model_id, protocol, query, receipts)
         .await
 }
+
+/// Rebuild a numbered selection from authorized full user declarations.
+/// This returns one short-lived preview, never a device dispatch.
+pub async fn review_device_recall(
+    handle: String,
+    peer: String,
+    query: ProjectRecallQuery,
+    receipts: Vec<String>,
+) -> Result<super::owned_node::OwnedReview, BridgeError> {
+    crate::host::memory::links::recall::device::preview(handle, peer, query, receipts).await
+}
+
+/// Read only the original operation under the same valid selection.
+pub async fn inspect_device_recall(
+    handle: String,
+    peer: String,
+    task: String,
+    query: ProjectRecallQuery,
+    receipts: Vec<String>,
+) -> Result<super::owned_node::OwnedTask, BridgeError> {
+    crate::host::memory::links::recall::device::inspect(handle, peer, task, query, receipts).await
+}

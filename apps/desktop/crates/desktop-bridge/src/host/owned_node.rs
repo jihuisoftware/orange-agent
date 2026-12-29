@@ -66,6 +66,7 @@ pub(super) struct Pending {
 enum Purpose {
     Direct,
     Reading,
+    Recall(Box<super::memory::links::recall::device::Selection>),
     Mission(super::collaboration::device::Link),
     GoalPlan(super::goals::planning::Link),
     GoalStep(Box<super::goals::guide::Link>),
@@ -81,7 +82,7 @@ impl Purpose {
             Self::Direct | Self::Mission(_) | Self::GoalPlan(_) | Self::GoalStep(_) => {
                 default.to_owned()
             }
-            Self::Reading => QWEN35_9B.into(),
+            Self::Reading | Self::Recall(_) => QWEN35_9B.into(),
             Self::Chat(s) => s.model_sha256.clone(),
             #[cfg(target_os = "macos")]
             Self::Repair(_) | Self::Batch(_) => QWEN35_9B.into(),
@@ -152,6 +153,9 @@ pub(super) fn db(host: &Host) -> Result<Connection> {
         CREATE TABLE IF NOT EXISTS owned_tasks(
          id TEXT PRIMARY KEY,peer TEXT NOT NULL,approval TEXT NOT NULL,phase TEXT NOT NULL,revision INTEGER NOT NULL DEFAULT 0);
         CREATE INDEX IF NOT EXISTS owned_by_peer ON owned_tasks(peer);
+        CREATE TABLE IF NOT EXISTS owned_recall_v1(
+            id TEXT PRIMARY KEY REFERENCES owned_tasks(id) ON DELETE CASCADE,
+            seal TEXT NOT NULL) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS owned_pool_members(
           peer TEXT PRIMARY KEY,revision TEXT NOT NULL,enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),label TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS owned_pool_jobs(id TEXT PRIMARY KEY,peer TEXT NOT NULL);
@@ -544,6 +548,21 @@ pub(crate) async fn review_text(handle: String, peer: String, text: String) -> R
     review_limited(handle, peer, text, 256).await
 }
 
+pub(super) async fn review_recall(
+    handle: String,
+    peer: String,
+    text: String,
+    selection: super::memory::links::recall::device::Selection,
+) -> Result<OwnedReview> {
+    prepare_review(
+        handle,
+        peer,
+        text,
+        256,
+        Purpose::Recall(Box::new(selection)),
+    )
+    .await
+}
 pub(crate) async fn review_reading(
     handle: String,
     peer: String,
@@ -608,7 +627,7 @@ fn build_pending(
         return Err(changed());
     }
     let (network_review, path_label) = network::admission_path(&conn, &peer)?;
-    if matches!(purpose, Purpose::Reading)
+    if matches!(purpose, Purpose::Reading | Purpose::Recall(_))
         && (a.view.backend != "nvidia-llama.cpp"
             || (a.view.model_sha256 != QWEN35_9B && !valid_alternate(&a.view, QWEN35_9B)))
     {
@@ -747,7 +766,7 @@ async fn confirm_impl(
     queued: Option<Pending>,
 ) -> Result<()> {
     let host_id = handle.clone();
-    let (action,a)=crate::actor::call(handle.clone(),move|registry,_rt|{
+    let (action,a,delivery)=crate::actor::call(handle.clone(),move|registry,_rt|{
         let h=registry.current(&host_id)?;
         let pending=if let Some(pending)=queued {pending} else {
             if h.owned_review.as_ref().is_none_or(|p|p.view.review_id!=id){return Err(changed())}
@@ -757,6 +776,10 @@ async fn confirm_impl(
         let v=pending.view;
         if proof!=v.digest||pending.issued.elapsed()>=Duration::from_secs(CLIENT_TTL as u64)||
             v.expires_unix.parse::<i64>().map_err(storage)?<=now()?{return Err(changed())}
+        let (purpose,delivery)=match pending.purpose {
+            Purpose::Recall(selection)=>(None,Some(selection.authorize(h,_rt,&v)?)),
+            other=>(Some(other),None),
+        };
         let mut database=db(h)?;
         database.pragma_update(None, "foreign_keys", true).map_err(storage)?;
         let db=database.transaction().map_err(storage)?;
@@ -773,16 +796,18 @@ async fn confirm_impl(
                 // still match before *any* budget, task or session write.
                 network::check_admission(&db, &v, session.as_ref().map(|s| s.1.as_deref()))?;
                 super::gateway::allow_outbound(&q.text)?;
-                match pending.purpose {
-                    Purpose::Direct|Purpose::Reading=>(),
-                    Purpose::Mission(link)=>link.reserve_checked(h,&db,&v)?,
-                    Purpose::GoalPlan(link)=>link.reserve_checked(h,&db,&v)?,
-                    Purpose::GoalStep(link)=>link.reserve_checked(h,&db,&v)?,
-                    Purpose::Chat(link)=>super::studio::device::reserve_turn(h,&db,*link,&v)?,
+                match purpose {
+                    Some(Purpose::Direct|Purpose::Reading)=>(),
+                    None if delivery.is_some()=>(),
+                    None|Some(Purpose::Recall(_))=>return Err(changed()),
+                    Some(Purpose::Mission(link))=>link.reserve_checked(h,&db,&v)?,
+                    Some(Purpose::GoalPlan(link))=>link.reserve_checked(h,&db,&v)?,
+                    Some(Purpose::GoalStep(link))=>link.reserve_checked(h,&db,&v)?,
+                    Some(Purpose::Chat(link))=>super::studio::device::reserve_turn(h,&db,*link,&v)?,
                     #[cfg(target_os="macos")]
-                    Purpose::Repair(link)=>link.reserve(h,_rt,&db,&v)?,
+                    Some(Purpose::Repair(link))=>link.reserve(h,_rt,&db,&v)?,
                     #[cfg(target_os="macos")]
-                    Purpose::Batch(link)=>link.reserve(h,_rt,&db,&v)?,
+                    Some(Purpose::Batch(link))=>link.reserve(h,_rt,&db,&v)?,
                 }
                 let n=db.execute("INSERT INTO owned_tasks(id,peer,approval,phase)
                    SELECT ?1,peer,?2,'unconfirmed' FROM owned_peers WHERE peer=?3 AND device=?4 AND endpoint=?5 AND backend=?6 AND model_sha256=?7 AND state='ready'",
@@ -791,9 +816,17 @@ async fn confirm_impl(
             }
         }
         let auth=access(&db,&v.peer)?;
+        if let Some(guard)=&delivery {
+            guard.check()?;
+            db.execute("INSERT INTO owned_recall_v1(id,seal) VALUES(?,?)",
+                params![v.review_id,guard.seal]).map_err(storage)?;
+        }
         db.commit().map_err(storage)?;
-        Ok((pending.action,auth))
+        Ok((pending.action,auth,delivery))
     }).await?;
+    if let Some(guard) = delivery {
+        guard.check()?;
+    }
     match action {
         Command::Pair(offer) => {
             let body = Pair {
@@ -894,6 +927,7 @@ async fn clear_access(handle: &str, peer: String) -> Result<()> {
             .map_err(storage)?;
         tx.execute("DELETE FROM owned_runs WHERE peer=?", [&peer])
             .map_err(storage)?;
+        tx.execute("DELETE FROM owned_recall_v1 WHERE id IN (SELECT id FROM owned_tasks WHERE peer=?)",[&peer]).map_err(storage)?;
         tx.execute("DELETE FROM owned_tasks WHERE peer=?", [&peer])
             .map_err(storage)?;
         tx.commit().map_err(storage)
@@ -950,18 +984,51 @@ pub(super) async fn task_detail(
     id: String,
     action: Action,
 ) -> Result<(OwnedTask, Option<&'static str>)> {
+    read_detail(handle, peer, id, action, None).await
+}
+
+pub(super) async fn recall_result(
+    handle: String,
+    peer: String,
+    id: String,
+    seal: String,
+) -> Result<OwnedTask> {
+    read_detail(handle, peer, id, Action::Read, Some(seal))
+        .await
+        .map(|(task, _)| task)
+}
+
+fn recall_seal(c: &Connection, id: &str) -> Result<Option<String>> {
+    c.query_row("SELECT seal FROM owned_recall_v1 WHERE id=?", [id], |r| {
+        r.get(0)
+    })
+    .optional()
+    .map_err(storage)
+}
+
+async fn read_detail(
+    handle: String,
+    peer: String,
+    id: String,
+    action: Action,
+    seal: Option<String>,
+) -> Result<(OwnedTask, Option<&'static str>)> {
     let reference = id.clone();
     if !uuid4(&id) {
         return Err(invalid());
     }
-    let (a, proof, revision) = local(&handle, move |h| {
+    let (a, proof, revision, redact) = local(&handle, move |h| {
         let db = db(h)?;
+        let required = recall_seal(&db, &reference)?;
+        if matches!(action, Action::Read) && required != seal {
+            return Err(failure("MEMORY_SESSION_ACCESS_REQUIRED"));
+        }
         let a = access(&db, &peer)?;
         if a.view.state != "ready" {
             return Err(changed());
         }
         let (proof, n) = receipts::begin(&db, &peer, &reference, action)?;
-        Ok((a, proof, n))
+        Ok((a, proof, n, required.is_some() && seal.is_none()))
     })
     .await?;
     if let Some(link) = &a.network {
@@ -971,10 +1038,11 @@ pub(super) async fn task_detail(
             Action::Delete => Operation::Forget,
         };
         let receipt: Receipt = link.rpc(&handle, op, id.clone()).await?;
-        return Ok((
-            save_receipt(&handle, a, id, proof, revision, receipt).await?,
-            None,
-        ));
+        let mut row = save_receipt(&handle, a, id, proof, revision, receipt).await?;
+        if redact {
+            row.result = None;
+        }
+        return Ok((row, None));
     }
     let path = format!("tasks/{id}");
     let request = match action {
@@ -997,7 +1065,10 @@ pub(super) async fn task_detail(
         }
         Err(e) => return Err(e),
     };
-    let task = save_receipt(&handle, a, id, proof, revision, receipt).await?;
+    let mut task = save_receipt(&handle, a, id, proof, revision, receipt).await?;
+    if redact {
+        task.result = None;
+    }
     let detail = diagnostic(&task.phase, diagnostic_code.as_deref());
     Ok((task, detail))
 }
@@ -1016,7 +1087,16 @@ fn diagnostics_never_override_a_receipt() {
 }
 pub(super) async fn prefix(handle: &str, peer: &str, id: &str) -> Option<String> {
     let peer = peer.to_owned();
-    let a = local(handle, move |h| access(&db(h)?, &peer)).await.ok()?;
+    let task = id.to_owned();
+    let a = local(handle, move |h| {
+        let c = db(h)?;
+        if recall_seal(&c, &task)?.is_some() {
+            return Err(changed());
+        }
+        access(&c, &peer)
+    })
+    .await
+    .ok()?;
     if a.network.is_some() {
         return None;
     }

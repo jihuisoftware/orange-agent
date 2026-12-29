@@ -282,6 +282,7 @@ extension _StudioTaskDispatch on StudioPanelState {
         case TaskDestinationChoice.recall:
           final access = widget.memoryAccess;
           if (access == null || access() == null || !current()) return;
+          final target = remote, path = _path;
           final identity =
               widget.gateway.codexPreview &&
                   remote == null &&
@@ -296,8 +297,13 @@ extension _StudioTaskDispatch on StudioPanelState {
               gateway: widget.gateway,
               project: project,
               access: access,
+              device: target != null && isOwnedNine(target) && path != null
+                  ? (device: target, path: path)
+                  : null,
               current: () =>
                   current() &&
+                  remote == target &&
+                  _path == path &&
                   (identity == null ||
                       (remote == null && connection?.modelId == identity)),
               model: identity,

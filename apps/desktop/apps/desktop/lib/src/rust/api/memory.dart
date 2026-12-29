@@ -6,6 +6,7 @@
 import '../frb_generated.dart';
 import 'gateway.dart';
 import 'host.dart';
+import 'owned_node.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
@@ -395,6 +396,35 @@ Future<TextReceipt> askCodexWithRecall({
   requestId: requestId,
   modelId: modelId,
   protocol: protocol,
+  query: query,
+  receipts: receipts,
+);
+
+/// Rebuild a numbered selection from authorized full user declarations.
+/// This returns one short-lived preview, never a device dispatch.
+Future<OwnedReview> reviewDeviceRecall({
+  required String handle,
+  required String peer,
+  required ProjectRecallQuery query,
+  required List<String> receipts,
+}) => RustLib.instance.api.crateApiMemoryReviewDeviceRecall(
+  handle: handle,
+  peer: peer,
+  query: query,
+  receipts: receipts,
+);
+
+/// Read only the original operation under the same valid selection.
+Future<OwnedTask> inspectDeviceRecall({
+  required String handle,
+  required String peer,
+  required String task,
+  required ProjectRecallQuery query,
+  required List<String> receipts,
+}) => RustLib.instance.api.crateApiMemoryInspectDeviceRecall(
+  handle: handle,
+  peer: peer,
+  task: task,
   query: query,
   receipts: receipts,
 );

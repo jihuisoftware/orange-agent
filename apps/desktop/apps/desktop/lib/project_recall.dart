@@ -1,11 +1,13 @@
-// Foreground-only memory context. Rust reconstructs and rechecks the exact
-// excerpts at dispatch. No saved turn, tool call or remote provider is used.
+// Foreground memory context. Rust reconstructs the exact excerpts before
+// dispatch. Device requests require a separate one-use, full-text review.
 import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
 import 'chat_gateway.dart';
+import 'recall_transfer.dart';
+import 'owned_path.dart';
 import 'memory_purpose.dart';
 import 'memory_fact.dart' show sameMemoryAccess;
 import 'src/rust/api/host.dart' show BridgeError;
@@ -23,8 +25,10 @@ class ProjectRecallDialog extends StatefulWidget {
     required this.model,
     required this.protocol,
     this.initialQuestion = '',
+    this.device,
   });
   final ChatGateway gateway;
+  final RecallRoute? device;
   final StudioProject project;
   final bool Function() current;
   final MemorySelection? Function() access;
@@ -43,6 +47,7 @@ class _RecallState extends State<ProjectRecallDialog>
   String? notice, answer, ticket;
   bool loading = false, asking = false;
   Timer? debounce, watch;
+  RecallTransfer? transfer;
   int epoch = 0;
 
   @override
@@ -83,6 +88,9 @@ class _RecallState extends State<ProjectRecallDialog>
       unawaited(widget.gateway.cancelLocal(id).catchError((Object _) {}));
     }
     ticket = null;
+    final old = transfer;
+    transfer = null;
+    old?.discard().ignore();
     matches = const [];
     selected.clear();
     query = null;
@@ -191,11 +199,98 @@ class _RecallState extends State<ProjectRecallDialog>
       if (!live(n)) return;
       try {
         if (!current(q) || (!asking && !await unchanged(n, q))) return stale(n);
+        final job = transfer;
+        if (job != null &&
+            !asking &&
+            !await job.valid() &&
+            identical(job, transfer)) {
+          return stale(n, '设备、授权或有效期已变化，已清空本次内容。');
+        }
         if (live(n)) monitor(n, q);
       } catch (_) {
         stale(n);
       }
     });
+  }
+
+  Future<void> deviceAction() async {
+    final q = query, route = widget.device;
+    if (q == null ||
+        route == null ||
+        loading ||
+        asking ||
+        selected.isEmpty ||
+        answer != null) {
+      return;
+    }
+    final n = epoch;
+    final chosen = matches.where((v) => selected.contains(v.receipt)).toList();
+    setState(() {
+      asking = true;
+      notice = null;
+    });
+    try {
+      if (!await unchanged(n, q)) return stale(n);
+      final job = transfer;
+      if (job == null) {
+        final proposal = await RecallTransfer.prepare(
+          widget.gateway,
+          route,
+          q,
+          chosen,
+        );
+        if (!live(n) || !current(q)) {
+          await proposal.discard();
+          return stale(n);
+        }
+        transfer = proposal;
+        return;
+      }
+      if (!await job.valid() || !live(n) || !current(q)) return stale(n);
+      if (!job.submitted) {
+        try {
+          await job.confirm();
+        } catch (_) {
+          if (live(n)) notice = '发送结果未确认。只可查询原任务，不会重新发送。';
+          return;
+        }
+      }
+      if (!live(n) || !current(q)) return stale(n);
+      final result = await job.read();
+      if (!await unchanged(n, q) ||
+          !await job.valid() ||
+          !live(n) ||
+          !current(q)) {
+        return stale(n);
+      }
+      if (result == null) {
+        notice = '设备任务尚未完成，请稍后核对。';
+      } else {
+        answer = result;
+      }
+    } on BridgeError catch (e) {
+      if (!live(n)) return;
+      if (transfer?.submitted == true &&
+          const {
+            'OWNED_UNCONFIRMED',
+            'OWNED_UNAVAILABLE',
+            'OWNED_TIMEOUT',
+          }.contains(e.code)) {
+        notice = '设备结果待核对。不会自动重发。';
+      } else {
+        stale(n, switch (e.code) {
+          'MEMORY_DEVICE_PARTIAL' => '设备只接受完整、由本人确认的声明。请改选来源或仅在本机查看。',
+          'TEXT_LOCAL_ONLY' => '内容受仅本机保护，不能发给设备。',
+          _ => '无法核对来源或配对，已清空本次内容。',
+        });
+      }
+    } on FormatException catch (e) {
+      stale(n, e.message);
+    } catch (_) {
+      stale(n);
+    } finally {
+      if (live(n)) setState(() => asking = false);
+    }
   }
 
   Future<void> ask() async {
@@ -277,7 +372,7 @@ class _RecallState extends State<ProjectRecallDialog>
               TextField(
                 key: const ValueKey('recall-question'),
                 controller: question,
-                enabled: !asking,
+                enabled: !asking && transfer == null,
                 autofocus: true,
                 autocorrect: false,
                 enableSuggestions: false,
@@ -312,7 +407,7 @@ class _RecallState extends State<ProjectRecallDialog>
                           '${memoryLabel(hit.purpose)}${(hit.alternatives ?? 0) > 0 ? "（共 ${hit.alternatives! + 1} 种）" : ""} · ${hit.pinned ? "置顶 · " : ""}记忆 v${hit.excerpt.version} · 字节 ${hit.excerpt.startByte}–${hit.excerpt.startByte + utf8.encode(hit.excerpt.text).length - 1}${hit.clipped ? " · 摘录" : ""}',
                         ),
                         value: selected.contains(hit.receipt),
-                        onChanged: asking
+                        onChanged: asking || transfer != null
                             ? null
                             : (on) => setState(() {
                                 if (on == true) {
@@ -344,13 +439,40 @@ class _RecallState extends State<ProjectRecallDialog>
                 Text(
                   '已选 ${chosen.length} 条 · ${chosen.fold<int>(0, (a, v) => a + utf8.encode(v.excerpt.text).length)} / 1200 字节',
                 ),
-              if (widget.model == null) const Text('可预览记忆。提问需先连接本机通用模型。'),
+              if (widget.device != null) ...[
+                if (transfer case final job?) ...[
+                  Text('自有 9B · ${job.review.destination} · 最多 256 输出 token'),
+                  if (!job.submitted) ...[
+                    const Text('请核对下面的完整外发文本。设备将临时保留结果，关闭此窗口后不可重新查看本次记忆回答。'),
+                    SelectableText(
+                      job.review.question!,
+                      key: const ValueKey('recall-device-payload'),
+                    ),
+                    TextButton(
+                      onPressed: asking
+                          ? null
+                          : () {
+                              job.discard().ignore();
+                              setState(() => transfer = null);
+                            },
+                      child: const Text('取消发送并改选'),
+                    ),
+                  ] else if (answer == null)
+                    SelectableText('原任务编号 ${job.review.reviewId}'),
+                ] else
+                  const Text('设备仅可引用完整的本人声明。预览不会发送内容。'),
+              ] else if (widget.model == null)
+                const Text('可预览记忆。提问需先连接本机通用模型。'),
               if (answer case final value?) ...[
                 const Divider(),
-                const Text('本机回答 · 请对照上方原文核实'),
+                Text(
+                  widget.device == null
+                      ? '本机回答 · 请对照上方原文核实'
+                      : '9B 回答 · 请核对原文与编号',
+                ),
                 StudioMarkdown(value),
               ],
-              const Text('仅在本机临时处理。不会写入会话或发送给其他设备。'),
+              if (widget.device == null) const Text('仅在本机临时处理。不会写入会话或发送给其他设备。'),
             ],
           ),
         ),
@@ -358,15 +480,31 @@ class _RecallState extends State<ProjectRecallDialog>
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: Text(asking ? '停止并关闭' : '关闭'),
+          child: Text(asking && widget.device == null ? '停止并关闭' : '关闭'),
         ),
-        FilledButton(
-          key: const ValueKey('recall-ask'),
-          onPressed: asking || loading || chosen.isEmpty || widget.model == null
-              ? null
-              : ask,
-          child: const Text('询问本机 Codex'),
-        ),
+        if (widget.device != null)
+          FilledButton(
+            key: const ValueKey('recall-device'),
+            onPressed: asking || loading || chosen.isEmpty || answer != null
+                ? null
+                : deviceAction,
+            child: Text(
+              transfer == null
+                  ? '预览发给 9B 的内容'
+                  : transfer!.submitted
+                  ? '仅核对原任务'
+                  : '仅批准本次发送',
+            ),
+          )
+        else
+          FilledButton(
+            key: const ValueKey('recall-ask'),
+            onPressed:
+                asking || loading || chosen.isEmpty || widget.model == null
+                ? null
+                : ask,
+            child: const Text('询问本机 Codex'),
+          ),
       ],
     );
   }

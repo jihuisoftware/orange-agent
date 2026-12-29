@@ -1,7 +1,8 @@
 //! Extractive recall over the current project's approved memory bindings.
-//! Only the selected source ranges travel to the local engine. No other index,
+//! Only explicitly selected, verified excerpts reach a model. No other index,
 //! generated summaries, persistent prompt copies, or cross-project fallbacks.
 mod concepts;
+pub(crate) mod device;
 use super::*;
 use crate::api::{
     gateway::TextReceipt,

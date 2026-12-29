@@ -86,6 +86,7 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--host',required=True)
     choice=parser.add_mutually_exclusive_group()
+    choice.add_argument('--recall',action='store_true',help='One explicitly reviewed synthetic user declaration, isolated profile')
     choice.add_argument('--mission', action='store_true', help='Three individually authorized 9B text steps on a temporary profile')
     choice.add_argument('--digests',action='store_true',help='Two different reviewed files, two timed 9B jobs and three independent service instances')
     for arg in ('socket','node','claim'):
@@ -110,6 +111,8 @@ def main():
     assert node.startswith(b'\x7fELF') and hashlib.sha256(node).hexdigest()==args.node_sha256
     inputs=dict(node=args.node_sha256,model=lab['NINE'],daemon=sha(daemon),
                 bridge=sha(bridge),driver=sha(APP/'acceptance/linked_service_test.dart'),calls=1)
+    if args.recall:
+        inputs.update(driver=sha(APP/'acceptance/device_recall_test.dart'))
     if args.mission:
         inputs.update(driver=sha(ROOT/'scripts/check-device-mission.py'), calls=3)
     if args.digests:
@@ -135,7 +138,25 @@ def main():
                 (root/'pair.json').write_text(json.dumps(offer))
                 deferred=None
                 with lab['tunnel'](ssh,args.host,'-L',url.port,url.port):
-                    if args.mission:
+                    if args.recall:
+                        ui(root,env,tools,'pair')
+                        with args.claim.open('x') as stream:
+                            json.dump(inputs,stream)
+                            stream.flush()
+                            os.fsync(stream.fileno())
+                        try:
+                            result=sp.run([tools['flutter'],'--no-version-check','--suppress-analytics',
+                                'test','--no-pub','--reporter','expanded','acceptance/device_recall_test.dart'],
+                                env=dict(env,OA_RECALL_DEVICE='approved'),cwd=APP,timeout=210,text=True,capture_output=True)
+                            marker='RECALL 9B approved=1 answer=true source=verified generic=denied unlinked=denied revoked=denied'
+                            if result.returncode or marker not in result.stdout:
+                                lines=re.findall(r'device_recall_test\.dart:\d+',result.stdout+result.stderr)
+                                deferred=RuntimeError('Recall trial unconfirmed, no resubmission '+','.join(lines[:6]))
+                            else:
+                                print(marker,flush=True)
+                        finally:
+                            ui(root,env,tools,'mission-cleanup')
+                    elif args.mission:
                         deferred=runpy.run_path(str(ROOT/'scripts/check-device-mission.py'))['verify_live'](root,env,tools,inputs,args.claim,ui,daemon)
                     elif args.digests:
                         deferred=runpy.run_path(str(ROOT/'scripts/check-digests.py'))['verify_live'](root,env,tools,inputs,args.claim,ui,daemon)

@@ -214,6 +214,8 @@
         "listGoalMemoryCardsV3",
         "recallProjectMemoriesV2",
         "askCodexWithRecall",
+        "reviewDeviceRecall",
+        "inspectDeviceRecall",
         "bindGoalMemoryV3",
         "readGoalMemory",
         "unlinkGoalMemory",
