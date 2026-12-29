@@ -8,7 +8,7 @@ impl State {
         if !schedule.valid() {
             return Err("DIGEST_CALENDAR".into());
         }
-        let _guard = self.admission.lock().await;
+        let _guard = self.admit().await?;
         let target = self.target(&schedule.target).await?;
         let (offer, prompts) =
             DaemonDigest::preview(self.handle.clone(), schedule.clone(), target.name)
@@ -30,7 +30,7 @@ impl State {
         Ok(review)
     }
     pub(super) async fn approve_digest(&self, key: String) -> Result<Value> {
-        let _guard = self.admission.lock().await;
+        let _guard = self.admit().await?;
         let offer = self.digests.lock().await.remove(&key).ok_or_else(reject)?;
         if offer.expires() <= Instant::now() {
             return Err(reject());
@@ -45,7 +45,7 @@ impl State {
     // No timer can authorize a new provider, path, larger limit or fresh
     // outbound text. Busy resources may become available within the slot.
     pub(super) async fn digest_tick(&self) -> Result<()> {
-        let Ok(_gate) = self.admission.try_lock() else {
+        let Ok(_gate) = self.try_admit() else {
             return Ok(());
         };
         let h = &self.handle;

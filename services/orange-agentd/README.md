@@ -13,7 +13,9 @@ printf '%s\n' "$profile"
 ./orange-agentd serve "$profile"
 ```
 
-在另一终端把 profile 指向刚打印的目录。下面只读取队列。
+在另一终端把 profile 指向刚打印的目录。运行 `./orange-agentd health "$profile"` 可查看调度、模型和队列摘要。它不列出任务正文或设备标识。停止时使用 `./orange-agentd stop "$profile" "$instance"`，其中 instance 取自本次健康检查。若返回 DRAINING，服务已暂停领取新任务，等待执行中的工作结束再核对并停止。旧实例号不能关闭重启后的服务。
+
+也可读取完整队列。
 
 ```sh
 printf '%s\n' '{"command":{"op":"status"}}' | ./orange-agentd client "$profile"

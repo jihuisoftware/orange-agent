@@ -179,6 +179,16 @@ def check(binary, root, desktop):
                     start()
             assert len(requests)==6
             print('PASS linked mission original_session=true clients=2 daemon_restarted=true requests=1 archive=denied')
+        health=json.loads(subprocess.check_output([binary,'health',root],env=env,cwd=root,timeout=12))
+        assert health['instance']==instance and health['local']=='attached' and health['missions_enabled']
+        assert 'jobs' not in health and 'model' not in health
+        stale = subprocess.run([binary,'stop',root,'00000000-0000-0000-0000-000000000001'],
+                               env=env,cwd=root,capture_output=True,timeout=12)
+        assert stale.returncode and b'STALE_INSTANCE' in stale.stderr
+        assert call('status')['instance']==instance
+        subprocess.run([binary,'stop',root,instance],env=env,cwd=root,check=True,timeout=15)
+        assert daemon.wait(timeout=12)==0 and not (root/'agent.sock').exists()
+        print('PASS health minimal=true stale_stop=denied shutdown=clean')
         print('PASS interrupted attempts=1 restart=true end=cancelled receipt=uncertain replay=0')
         print('PASS agentd clients=short-lived approval=single-use resumed=paused attempts=1/2/1 conflicts=preserved budget=80/1024 model=fixture')
     finally:

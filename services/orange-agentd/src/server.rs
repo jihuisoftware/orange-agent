@@ -1,4 +1,5 @@
 mod digests;
+mod lifecycle;
 mod missions;
 use orange_agent_host::{
     ipc::{self, Command, Request, Response, VERSION},
@@ -144,6 +145,7 @@ struct State {
     digests: Mutex<HashMap<String, DigestOffer>>,
     calendar: std::sync::atomic::AtomicBool,
     grants: Mutex<HashMap<String, Grant>>,
+    closing: std::sync::atomic::AtomicBool,
     shutdown: watch::Sender<bool>,
 }
 struct Target {
@@ -178,7 +180,7 @@ impl State {
             .unwrap_or_else(|_| json!({"state":"changing"}))
     }
     async fn release(&self, expected: Option<&str>) -> Result<Value> {
-        let _gate = self.admission.try_lock().map_err(|_| "MODEL_BUSY")?;
+        let _gate = self.try_admit()?;
         let mut slot = self.local.lock().await;
         let id = slot
             .instance
@@ -239,7 +241,7 @@ impl State {
     }
 
     async fn wake(&self) -> Result<Value> {
-        let _gate = self.admission.try_lock().map_err(|_| "MODEL_BUSY")?;
+        let _gate = self.try_admit()?;
         self.wake_locked().await
     }
     async fn wake_locked(&self) -> Result<Value> {
@@ -388,7 +390,7 @@ impl State {
     }
 
     async fn preview_renewal(&self, job: String) -> Result<Value> {
-        let _gate = self.admission.lock().await;
+        let _gate = self.admit().await?;
         let entry = self.job(&job).await?;
         let route = self.renewal_target(&entry).await?;
         let expires = Instant::now() + Duration::from_secs(90);
@@ -423,7 +425,7 @@ impl State {
     }
 
     async fn approve_renewal(&self, job: String, ticket: String) -> Result<Value> {
-        let _gate = self.admission.lock().await;
+        let _gate = self.admit().await?;
         let pin = self
             .renewal
             .lock()
@@ -475,6 +477,9 @@ impl State {
         {
             return Err("STALE_INSTANCE".into());
         }
+        if self.closing.load(std::sync::atomic::Ordering::Acquire) {
+            return Err("SERVICE_STOPPING".into());
+        }
         let h = self.handle.clone();
         match cmd {
             Command::Status | Command::Changes { .. } => {
@@ -489,7 +494,8 @@ impl State {
                 let rows=self.jobs().await?.into_iter().map(|j|json!({"id":j.id,"priority":j.priority,"phase":j.phase,"model":j.model,"device":j.device,"codex":j.codex,"issue":j.issue,"limit":j.output_limit})).collect::<Vec<_>>();
                 Ok(
                     json!({"sequence":frame.sequence,"reset":frame.reset,"suspended":frame.suspended,
-                    "active":frame.active_jobs,"jobs":rows,"local":self.model_info(),"owned":self.owned,"delegation":self.delegation,"missions":self.missions}),
+                    "active":frame.active_jobs,"mission_running":frame.running_id.is_some(),
+                    "blocked":frame.blocked.len(),"scheduler_issue":frame.issue.is_some(),"jobs":rows,"local":self.model_info(),"owned":self.owned,"delegation":self.delegation,"missions":self.missions}),
                 )
             }
             command @ (Command::PreviewMission { .. }
@@ -509,7 +515,7 @@ impl State {
             } => {
                 let resuming = action == "resume";
                 let _gate = if resuming {
-                    Some(self.admission.lock().await)
+                    Some(self.admit().await?)
                 } else {
                     None
                 };
@@ -564,7 +570,7 @@ impl State {
                 {
                     return Err(reject());
                 }
-                let _gate = self.admission.lock().await;
+                let _gate = self.admit().await?;
                 let route = self.target(&target).await?;
                 route.check_limit(&text, limit)?;
                 let mut pending = self.offers.lock().await;
@@ -602,7 +608,7 @@ impl State {
                 Ok(Value::Null)
             }
             Command::Confirm { ticket } => {
-                let _gate = self.admission.lock().await;
+                let _gate = self.admit().await?;
                 let offer = self
                     .offers
                     .lock()
@@ -682,6 +688,7 @@ impl State {
                 Ok(Value::Null)
             }
             Command::Suspend | Command::Resume => {
+                let _gate = self.admit().await?;
                 let action = if matches!(cmd, Command::Suspend) {
                     "suspend"
                 } else {
@@ -736,12 +743,7 @@ impl State {
                     _ => Err(reject()),
                 }
             }
-            Command::Shutdown => {
-                host::control_host_dispatch(h, "suspend".into(), None, None)
-                    .await
-                    .map_err(code)?;
-                Ok(json!({"stopping":true}))
-            }
+            Command::Shutdown => self.request_stop().await,
             _ => Err(reject()),
         }
     }
@@ -913,6 +915,7 @@ async fn listen(profile: &Path, handle: &str, options: &[String]) -> Result<()> 
         owned: flag("--owned"),
         delegation: flag("--delegation"),
         shutdown,
+        closing: Default::default(),
         missions: flag("--missions"),
         plans: Mutex::default(),
         offers: Mutex::default(),
@@ -993,10 +996,18 @@ async fn listen(profile: &Path, handle: &str, options: &[String]) -> Result<()> 
 pub async fn run() -> Result<()> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let [action, path, opts @ ..] = args.as_slice() else {
-        return Err("usage: orange-agentd serve|client|redeem PRIVATE_PROFILE".into());
+        return Err("usage: orange-agentd serve|health|stop|client|redeem PRIVATE_PROFILE".into());
     };
     let root = Path::new(path);
     ipc::socket(root).map_err(transport)?;
+    if action == "health" && opts.is_empty() {
+        return lifecycle::health(root).await;
+    }
+    if action == "stop"
+        && let [owner] = opts
+    {
+        return lifecycle::stop(root, owner).await;
+    }
     if action == "serve" {
         let host = host::initialize_host(path.clone()).map_err(code)?;
         let result = listen(root, &host.handle, opts).await;

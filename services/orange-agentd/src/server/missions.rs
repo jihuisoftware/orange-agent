@@ -41,7 +41,7 @@ impl State {
         let h = self.handle.clone();
         match cmd {
             Command::PreviewMission { objective } => {
-                let _gate = self.admission.lock().await;
+                let _gate = self.admit().await?;
                 let plan = DaemonMission::preview(h, objective).await.map_err(code)?;
                 let mut plans = self.plans.lock().await;
                 plans.retain(|_, v| v.until > Instant::now());
@@ -60,7 +60,7 @@ impl State {
                 Ok(reply)
             }
             Command::DelegateMission { ticket } => {
-                let _gate = self.admission.lock().await;
+                let _gate = self.admit().await?;
                 let offer = self
                     .plans
                     .lock()
@@ -106,7 +106,7 @@ impl State {
                 action,
                 proof,
             } => {
-                let _gate = self.admission.lock().await;
+                let _gate = self.admit().await?;
                 if action == "end_uncertain" {
                     let frame = host::watch_host_activity(h.clone(), "0".into(), 0)
                         .await

@@ -11,6 +11,7 @@ import 'daemon_receipts.dart';
 import 'daemon_models.dart';
 import 'digest_panel.dart';
 import 'daemon_missions.dart';
+import 'daemon_health.dart';
 import 'mission_export.dart';
 import 'personal_task.dart';
 import 'personal_identity.dart' show PersonalExcerpt;
@@ -85,6 +86,7 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
   String? instance, notice, answer, target;
   Map? review;
   bool missions = false;
+  DaemonHealth? health;
   bool get renewing => review?['renewal'] == true;
   DispatchProgress progress(Map job) =>
       DispatchProgress(job['phase'] as String, job['issue'] as String?);
@@ -319,6 +321,7 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
     if (local?['state'] == 'changing') return;
     final previous = modelInstance;
     localState = local?['state'] as String? ?? 'absent';
+    health = health?.withModel(localState);
     modelInstance = local?['instance_id'] as String?;
     if (previous != null &&
         previous != modelInstance &&
@@ -336,6 +339,7 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
 
   void snapshot(Map s) {
     modelSnapshot(s['local'] as Map?);
+    health = DaemonHealth.fromStatus(s);
     jobs = (s['jobs'] as List).cast<Map>();
     if (!jobs.any((j) => j['id'] == answerJob && j['phase'] == 'done')) {
       answer = null;
@@ -968,7 +972,17 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
                           ? '仅连接本机独立服务'
                           : '已连接 · ${jobs.where((j) => j["phase"] == "running").length} 执行中 · ${jobs.where((j) => j["phase"] == "queued").length} 排队中',
                     ),
-                    const Text('退出窗口后，已提交任务继续执行。'),
+                    if (instance != null &&
+                        widget.focus == null &&
+                        health != null)
+                      health!.summary(
+                        paused: paused,
+                        owned: owned,
+                        missions: missions,
+                        jobs: jobs,
+                      )
+                    else if (instance != null)
+                      const Text('退出窗口后，已提交任务继续执行。'),
                     if (widget.focus == null && instance != null && missions)
                       Align(
                         alignment: Alignment.centerLeft,
@@ -993,8 +1007,6 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
                                 },
                         ),
                       ),
-                    if (widget.focus == null && instance != null && !missions)
-                      const Text('后台协作未开启。需使用支持 --missions 的本机模型服务。'),
                     if (widget.focus == null && instance != null)
                       Align(
                         alignment: Alignment.centerLeft,

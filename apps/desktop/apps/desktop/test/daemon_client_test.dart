@@ -105,6 +105,24 @@ class Service {
 
 void main() {
   testWidgets(
+    'health expands from the private status without dispatching, waking a model or listing peers',
+    (t) async {
+      final service = Service();
+      await t.pumpWidget(
+        MaterialApp(
+          home: DaemonClient(profile: 'temporary', call: service.call),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(find.textContaining('已连接外部本机模型'), findsOneWidget);
+      await t.tap(find.byKey(const ValueKey('daemon-health')));
+      await t.pumpAndSettle();
+      expect(find.textContaining('后台协作未开启'), findsOneWidget);
+      expect(service.requests, ['status', 'changes']);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+  testWidgets(
     'export re-reads the accepted daemon answer and discards a changed selection',
     (t) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
