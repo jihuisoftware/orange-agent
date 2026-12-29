@@ -116,6 +116,7 @@ class _ProjectActivityState extends State<ProjectActivity>
             tests: const [],
             text: '',
             origin: null,
+            repairReview: null,
             checkpoint: row == null
                 ? null
                 : (id: row.taskId, revision: row.revision),
@@ -136,6 +137,7 @@ class _ProjectActivityState extends State<ProjectActivity>
           text: copy.text,
           origin: copy.origin,
           checkpoint: null,
+          repairReview: null,
         ));
       }
     } catch (_) {

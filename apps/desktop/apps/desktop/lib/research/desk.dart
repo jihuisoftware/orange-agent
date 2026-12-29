@@ -12,6 +12,7 @@ import '../chat_gateway.dart';
 import '../owned_model.dart';
 import '../personal_identity.dart' show PersonalExcerpt;
 import '../src/rust/api/host.dart' show BridgeError;
+import '../src/rust/api/studio.dart' as studio;
 import '../src/rust/api/owned_node.dart' show OwnedDevice;
 import '../studio_routing.dart' show ModelNeed;
 import '../studio_markdown.dart';
@@ -32,6 +33,7 @@ class ResearchDesk extends StatefulWidget {
     required this.model,
     this.device,
     this.studioQuestion,
+    this.deliveryScope,
     required this.current,
     this.client,
     this.now = DateTime.now,
@@ -40,6 +42,7 @@ class ResearchDesk extends StatefulWidget {
   final String? model;
   final OwnedDevice? device;
   final PersonalExcerpt? studioQuestion;
+  final studio.StudioToolScope? deliveryScope;
   final bool Function() current;
   final ResearchClient? client;
   final DateTime Function() now;
@@ -312,6 +315,10 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
         message = switch (e) {
           BridgeError(code: 'TEXT_LOCAL_ONLY') => ModelNeed.privateNotice,
           BridgeError(code: 'CHAT_LIMIT') => '选段与问题过长，请减少选段。',
+          BridgeError(code: 'REPORT_RECORDED') =>
+            '原会话已有这份报告，请到任务进度核对原文件。未重复写入。',
+          BridgeError(code: 'STUDIO_CHANGED' || 'STUDIO_LOCKED') =>
+            '原会话或目录授权已变化，请返回原会话核对。',
           BridgeError(
             code: 'STUDIO_MODEL_MISSING' || 'OWNED_DENIED' || 'OWNED_CHANGED',
           ) =>
@@ -842,6 +849,19 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
     if (!await canExport(n) || !live(n)) return;
     final digest = sha256.convert(bytes).toString();
     final key = '$ext-$digest';
+    final scope = report && ext == 'md' ? widget.deliveryScope : null;
+    if (scope != null) {
+      final existing = await studio.studioDeliveries(
+        handle: widget.gateway.handle,
+        scope: scope,
+      );
+      if (!live(n)) return;
+      if (existing.any(
+        (item) => item.kind == 'markdown' && item.digest == digest,
+      )) {
+        throw const FormatException('原会话已有这份报告，请到任务进度核对原文件。未重复写入。');
+      }
+    }
     if (report && pendingReports.contains(key)) {
       throw const FormatException('此报告的保存结果未确认，请核对原文件。本次不会重复写入。');
     }
@@ -860,16 +880,38 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
       {'extension': ext, 'sha256': digest},
     );
     if (token == null) return;
-    if (!live(n) ||
-        !await verifyStudio(n) ||
-        (includesDevice &&
-            (!hasDeviceText ||
-                !await canExport(n) ||
-                reviewed != deviceTextRevision))) {
-      await native.invokeMethod<void>('discardPersonalAttachmentDestination', {
-        'token': token,
-      });
-      return;
+    String? receipt;
+    bool committed = false;
+    try {
+      if (!live(n) ||
+          !await verifyStudio(n) ||
+          (includesDevice &&
+              (!hasDeviceText ||
+                  !await canExport(n) ||
+                  reviewed != deviceTextRevision))) {
+        return;
+      }
+      if (scope != null) {
+        receipt = await studio.reserveResearchReport(
+          handle: widget.gateway.handle,
+          scope: scope,
+          content: utf8.decode(bytes),
+        );
+        if (!live(n) ||
+            !await canExport(n) ||
+            reviewed != deviceTextRevision ||
+            !live(n)) {
+          return;
+        }
+      }
+      committed = true;
+    } finally {
+      if (!committed) {
+        await native.invokeMethod<void>(
+          'discardPersonalAttachmentDestination',
+          {'token': token},
+        );
+      }
     }
     if (downloadDigest != null) downloadWrites[digest] = false;
     if (report) pendingReports.add(key);
@@ -879,8 +921,17 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
         'token': token,
         'content': bytes,
       });
+      if (ok == true && scope != null && receipt != null && live(n)) {
+        await studio.confirmResearchReport(
+          handle: widget.gateway.handle,
+          scope: scope,
+          id: receipt,
+          content: utf8.decode(bytes),
+        );
+      }
     } catch (_) {
       if (downloadDigest == null && !report) rethrow;
+      ok = false;
       // The write may already have finished. Never reuse this approval.
     }
     if (live(n)) {
@@ -889,6 +940,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
       message = ok == true
           ? '已另存为本机 ${ext.toUpperCase()} 文件。'
           : '保存结果未确认，请核对文件。';
+      if (scope != null) message = '$message 可从原会话的任务进度核对。';
     }
   }
 

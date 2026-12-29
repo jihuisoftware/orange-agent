@@ -167,11 +167,13 @@ class StudioTaskShortcut extends StatelessWidget {
     required this.draft,
     required this.onPreview,
     required this.enabled,
+    this.selected,
   });
 
   final TextEditingController draft;
   final VoidCallback onPreview;
   final bool Function() enabled;
+  final TaskIntent? selected;
 
   @override
   Widget build(BuildContext context) =>
@@ -182,7 +184,7 @@ class StudioTaskShortcut extends StatelessWidget {
               value.composing.isValid && !value.composing.isCollapsed) {
             return const SizedBox.shrink();
           }
-          final intent = TaskIntent.infer(value.text);
+          final intent = selected ?? TaskIntent.infer(value.text);
           final label = switch (intent) {
             TaskIntent.general => '预览任务',
             TaskIntent.tools when ToolFlowIntent.suggest(value.text) != null =>
@@ -215,10 +217,14 @@ class TaskPreview extends StatefulWidget {
     this.canAnalyzeSales = false,
     this.mission,
     this.loadTools,
+    this.selected,
+    this.onIntentChanged,
     this.missionLinked = false,
   });
 
   final String text;
+  final TaskIntent? selected;
+  final ValueChanged<TaskIntent>? onIntentChanged;
   final bool serviceLinked, missionLinked;
   final MissionPlan? mission;
   final Future<FlowInventory> Function()? loadTools;
@@ -230,9 +236,11 @@ class TaskPreview extends StatefulWidget {
 
 class _TaskPreviewState extends State<TaskPreview> {
   late final inferred = TaskIntent.infer(widget.text);
-  late TaskIntent intent = inferred;
+  late TaskIntent intent = widget.selected ?? inferred;
   late final inventory = widget.loadTools?.call();
-  late bool collaboration = TaskIntent._collaboration.hasMatch(widget.text);
+  late bool collaboration = widget.selected == null
+      ? TaskIntent._collaboration.hasMatch(widget.text)
+      : intent == TaskIntent.collaboration;
 
   @override
   Widget build(BuildContext context) {
@@ -286,6 +294,7 @@ class _TaskPreviewState extends State<TaskPreview> {
                 ],
                 onChanged: (option) {
                   if (option == null) return;
+                  widget.onIntentChanged?.call(option);
                   setState(() {
                     intent = option;
                     collaboration = option == TaskIntent.collaboration;
@@ -459,6 +468,7 @@ class _TaskPreviewState extends State<TaskPreview> {
           ),
         if (reader)
           FilledButton(
+            key: const ValueKey('task-to-reader'),
             onPressed: () => choose(TaskDestinationChoice.reader),
             child: Text(size <= 600 ? '带着问题查阅资料' : '打开文档与网页'),
           ),

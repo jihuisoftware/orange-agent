@@ -296,6 +296,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
       text: input.text,
       origin: input.origin,
       checkpoint: null,
+      repairReview: null,
       tests: const [],
     );
     return widget.savedInput?.call(candidate) == ref ? candidate : null;
@@ -438,6 +439,39 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
         }
         linkedProject = link.project;
         opening = null;
+        if (link.repairReview case final review?) {
+          await studio.bindStudioRepair(
+            handle: handle,
+            scope: review.scope,
+            workspace: scope,
+            desk: connection.id,
+            expected: review.digest,
+          );
+          if (!live(ticket)) return;
+          final checked = await issue('review');
+          if (!live(ticket)) return;
+          final saved = await studio.studioDeliveries(
+            handle: handle,
+            scope: review.scope,
+          );
+          if (!live(ticket)) return;
+          if (!saved.any(
+            (r) =>
+                r.kind == 'repair' &&
+                r.state == checked.phase &&
+                r.digest == review.digest,
+          )) {
+            throw StateError('review changed');
+          }
+          setState(() {
+            result = checked;
+            reviewed.clear();
+            confirming = false;
+            note = '已核对原工程差异。未重跑测试或写入文件。';
+          });
+          monitor(ticket, checked.fingerprint);
+          return;
+        }
       }
       final request = staged;
       staged = null;
@@ -472,6 +506,21 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
           );
           if (!live(ticket)) return;
           if (existing == null) {
+            final original = widget.savedInput?.call(request);
+            if (original != null) {
+              await studio.bindStudioRepair(
+                handle: handle,
+                workspace: scope,
+                desk: connection.id,
+                scope: studio.StudioToolScope(
+                  projectId: original.project,
+                  projectRevision: original.revision,
+                  sessionId: original.session.id,
+                  sessionRevision: original.session.revision,
+                ),
+              );
+              if (!live(ticket)) return;
+            }
             linkedProject = request.project;
             goal.text = request.text;
             deviceGoal.text = request.text;
@@ -508,7 +557,14 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
         setState(() {
           release(handle);
           note =
-              failure is BridgeError && failure.code == 'PROJECT_GOAL_CHANGED'
+              failure is BridgeError &&
+                  const {
+                    'PROJECT_CHANGED',
+                    'DESK_EMPTY',
+                    'DESK_RECOVERY',
+                  }.contains(failure.code)
+              ? '未找到匹配的工程记录或文件已变化。未展示差异或重新执行，请核对原工程。'
+              : failure is BridgeError && failure.code == 'PROJECT_GOAL_CHANGED'
               ? '任务已变化，请回到项目刷新进度后重新配对。'
               : '配对或加载目标失败。请检查目录和本地存储，在原终端输入 r 生成新码。';
         });
@@ -2062,6 +2118,8 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
           const SizedBox(height: 12),
           if (opening?.checkpoint case final checkpoint?)
             Text('待核对 · ${taskLabel(checkpoint.id)}'),
+          if (opening?.repairReview case final review?)
+            Text('连接原项目助手，只读核对差异 · ${review.digest.substring(0, 12)}'),
           if (recoverable != null)
             OutlinedButton.icon(
               key: const ValueKey('desk-restore-input'),

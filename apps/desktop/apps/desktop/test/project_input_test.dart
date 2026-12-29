@@ -137,6 +137,7 @@ void main() {
         handle: 'h',
         workspace: folder,
         checkpoint: null,
+        repairReview: null,
         text: '修复容量换算',
         origin: source.session,
         tests: ['test/private_test.dart'],

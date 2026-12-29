@@ -1,6 +1,7 @@
 //! The saved session journal is separate from temporary chat, workspace grants
 //! and the remote task ledger. Opening it never starts or retries inference.
 pub(super) mod codex_turn;
+pub(crate) mod delivery;
 pub(crate) mod device;
 pub(crate) mod editor;
 pub(crate) mod index;
@@ -47,6 +48,7 @@ pub(super) fn db(root: &Path) -> Result<Connection> {
     orange_agent_host::journal::install(&conn).map_err(storage)?;
     service::install(&conn)?;
     sales::receipts::install(&conn)?;
+    delivery::install(&conn)?;
     Ok(conn)
 }
 async fn local<T: Send + 'static>(

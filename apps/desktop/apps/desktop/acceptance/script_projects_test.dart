@@ -111,8 +111,48 @@ void main() {
         );
         final before = coupled ? await inspect() : null;
         if (coupled) expect(before!.patch, isEmpty);
+        late final studio.StudioToolScope origin;
+        late final String project;
+        if (env['OA_LANGUAGE_COMPILER'] == '1') {
+          project = await studio.createStudioProject(
+            handle: handle,
+            title: '隔离修订 $lang',
+            workspace: scope,
+          );
+          final chat = await studio.createStudioSession(
+            handle: handle,
+            projectId: project,
+          );
+          final target = (await studio.studioProjects(handle: handle))
+              .singleWhere((row) => row.id == project);
+          origin = studio.StudioToolScope(
+            projectId: project,
+            projectRevision: target.revision,
+            sessionId: chat.head.id,
+            sessionRevision: chat.head.revision,
+          );
+          await studio.bindStudioRepair(
+            handle: handle,
+            scope: origin,
+            workspace: scope,
+            desk: session.id,
+          );
+        }
+        Future<String> status(String expected, ProjectReportView report) async {
+          final item = (await studio.studioDeliveries(
+            handle: handle,
+            scope: origin,
+          )).single;
+          expect(item.kind, 'repair');
+          expect(item.state, expected);
+          if (expected != 'applied') expect(item.digest, report.fingerprint);
+          expect(item.digest, matches(RegExp(r'^[a-f0-9]{64}$')));
+          return item.digest;
+        }
+
         final original = await run('check');
         if (env['OA_LANGUAGE_COMPILER'] == '1') {
+          await status('compile_failed', original);
           expect(
             [original.phase, original.passed, original.failed],
             ['checked', 0, 0],
@@ -177,11 +217,6 @@ void main() {
           stdout.writeln(
             'COMPILE_HINTS $lang files=${issues.length} lines=verified',
           );
-          final project = await studio.createStudioProject(
-            handle: handle,
-            title: '隔离修订 $lang',
-            workspace: scope,
-          );
           final suggested = await prepareCompilerDrafts(
             handle: handle,
             project: project,
@@ -221,6 +256,7 @@ void main() {
             patch: jsonEncode(changes.take(1).toList()),
           );
           expect(partial.phase, 'unresolved');
+          await status('unresolved', partial);
           expect(partial.diff, isEmpty);
           final plan = await run(
             'patch_sources',
@@ -228,6 +264,8 @@ void main() {
             patch: jsonEncode(changes),
           );
           expect(plan.phase, 'proposed');
+          await status('proposed', plan);
+          expect((await run('review')).fingerprint, plan.fingerprint);
           expect([plan.recheckedPassed, plan.recheckedFailed], [3, 0]);
           expect((await inspect()).patch, isEmpty);
           await expectLater(run('apply', ref: plan.fingerprint), blocked);
@@ -243,14 +281,30 @@ void main() {
             edit: editing.sessionToken,
           );
           expect(written.phase, 'applied');
+          final receipt = await status('applied', written);
+          final reopened = await run('review');
+          expect(reopened.diff, written.diff);
+          expect(reopened.recheckedPassed, written.recheckedPassed);
+          expect(await status('applied', reopened), receipt);
+          if (written.fingerprint != reopened.fingerprint) {
+            await expectLater(
+              run(
+                'rollback',
+                ref: written.fingerprint,
+                edit: editing.sessionToken,
+              ),
+              blocked,
+            );
+          }
           expect(written.recheckedPassed, 3);
           expect((await inspect()).patch, plan.diff);
           final reverted = await run(
             'rollback',
-            ref: written.fingerprint,
+            ref: reopened.fingerprint,
             edit: editing.sessionToken,
           );
           expect(reverted.phase, 'reverted');
+          await status('reverted', reverted);
           expect([reverted.recheckedPassed, reverted.recheckedFailed], [0, 0]);
           expect(reverted.diagnostics, original.diagnostics);
           expect((await inspect()).patch, isEmpty);

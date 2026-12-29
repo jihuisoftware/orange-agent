@@ -29,6 +29,50 @@ Future<List<StudioToolEvent>> studioToolHistory({
   scope: scope,
 );
 
+Future<List<StudioDelivery>> studioDeliveries({
+  required String handle,
+  required StudioToolScope scope,
+}) => RustLib.instance.api.crateApiStudioStudioDeliveries(
+  handle: handle,
+  scope: scope,
+);
+
+Future<String> reserveResearchReport({
+  required String handle,
+  required StudioToolScope scope,
+  required String content,
+}) => RustLib.instance.api.crateApiStudioReserveResearchReport(
+  handle: handle,
+  scope: scope,
+  content: content,
+);
+
+Future<void> confirmResearchReport({
+  required String handle,
+  required StudioToolScope scope,
+  required String id,
+  required String content,
+}) => RustLib.instance.api.crateApiStudioConfirmResearchReport(
+  handle: handle,
+  scope: scope,
+  id: id,
+  content: content,
+);
+
+Future<void> bindStudioRepair({
+  required String handle,
+  required StudioToolScope scope,
+  required HostWorkspaceRef workspace,
+  required String desk,
+  String? expected,
+}) => RustLib.instance.api.crateApiStudioBindStudioRepair(
+  handle: handle,
+  scope: scope,
+  workspace: workspace,
+  desk: desk,
+  expected: expected,
+);
+
 Future<StudioSalesAnalysis> analyzeStudioSales({
   required String handle,
   required StudioToolScope scope,
@@ -896,6 +940,42 @@ class StudioContext {
           ordinals == other.ordinals &&
           protocol == other.protocol &&
           outputLimit == other.outputLimit;
+}
+
+/// Display-only metadata. No report text, file path, pairing secret or grant.
+class StudioDelivery {
+  final String id;
+  final String kind;
+  final String digest;
+  final String state;
+  final String createdUnix;
+
+  const StudioDelivery({
+    required this.id,
+    required this.kind,
+    required this.digest,
+    required this.state,
+    required this.createdUnix,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      kind.hashCode ^
+      digest.hashCode ^
+      state.hashCode ^
+      createdUnix.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StudioDelivery &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          kind == other.kind &&
+          digest == other.digest &&
+          state == other.state &&
+          createdUnix == other.createdUnix;
 }
 
 class StudioDeviceProgress {

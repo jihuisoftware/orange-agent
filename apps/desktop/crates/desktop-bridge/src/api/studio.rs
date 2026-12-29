@@ -57,6 +57,57 @@ pub struct SalesDelivery {
     pub created_unix: String,
 }
 
+/// Display-only metadata. No report text, file path, pairing secret or grant.
+pub struct StudioDelivery {
+    pub id: String,
+    pub kind: String,
+    pub digest: String,
+    pub state: String,
+    pub created_unix: String,
+}
+
+pub async fn studio_deliveries(
+    handle: String,
+    scope: StudioToolScope,
+) -> Result<Vec<StudioDelivery>, BridgeError> {
+    studio::delivery::list(handle, scope).await
+}
+
+pub async fn reserve_research_report(
+    handle: String,
+    scope: StudioToolScope,
+    content: String,
+) -> Result<String, BridgeError> {
+    studio::delivery::reserve(handle, scope, content).await
+}
+
+pub async fn confirm_research_report(
+    handle: String,
+    scope: StudioToolScope,
+    id: String,
+    content: String,
+) -> Result<(), BridgeError> {
+    studio::delivery::confirm(handle, scope, id, content).await
+}
+
+pub async fn bind_studio_repair(
+    handle: String,
+    scope: StudioToolScope,
+    workspace: HostWorkspaceRef,
+    desk: String,
+    expected: Option<String>,
+) -> Result<(), BridgeError> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::host::project_desk::bind_studio(handle, scope, workspace, desk, expected).await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (handle, scope, workspace, desk, expected);
+        Err(crate::host::failure("DESK_UNAVAILABLE"))
+    }
+}
+
 pub async fn analyze_studio_sales(
     handle: String,
     scope: StudioToolScope,

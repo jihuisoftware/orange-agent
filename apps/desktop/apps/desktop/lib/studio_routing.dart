@@ -155,16 +155,19 @@ class ModelNeed {
     List<StudioTurn> turns,
     StudioContext selection,
     int bytes,
-    bool valid,
-  ) {
+    bool valid, {
+    TextTask? selectedTask,
+  }) {
     final localOnly =
         requiresLocal(text) || restrictedHistory(turns, selection.ordinals);
     return ModelNeed(
-      task: _code.hasMatch(text)
-          ? TextTask.coding
-          : (_complex.hasMatch(text) || bytes >= 1500
-                ? TextTask.reasoning
-                : TextTask.simple),
+      task:
+          selectedTask ??
+          (_code.hasMatch(text)
+              ? TextTask.coding
+              : (_complex.hasMatch(text) || bytes >= 1500
+                    ? TextTask.reasoning
+                    : TextTask.simple)),
       localOnly: localOnly,
       bytes: bytes,
       output: selection.outputLimit,

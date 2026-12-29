@@ -325,6 +325,11 @@ final class PersonalAttachmentPicker {
           try ResearchOffice.save(bytes, to: selected.url, ext: selected.ext, digest: selected.digest)
         } else {
           try PersonalAttachment.save(bytes, to: selected.url, ext: selected.ext, digest: selected.digest)
+          if selected.ext == "md" {
+            guard try PersonalAttachment.read(selected.url, document: true) == bytes else {
+              throw PersonalAttachment.Failure.unavailable
+            }
+          }
         }
         DispatchQueue.main.async { result(true) }
       } catch {

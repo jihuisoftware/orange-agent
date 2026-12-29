@@ -889,6 +889,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<StudioAttachment> dco_decode_list_studio_attachment(dynamic raw);
 
   @protected
+  List<StudioDelivery> dco_decode_list_studio_delivery(dynamic raw);
+
+  @protected
   List<StudioJob> dco_decode_list_studio_job(dynamic raw);
 
   @protected
@@ -1559,6 +1562,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StudioContext dco_decode_studio_context(dynamic raw);
+
+  @protected
+  StudioDelivery dco_decode_studio_delivery(dynamic raw);
 
   @protected
   StudioDeviceProgress dco_decode_studio_device_progress(dynamic raw);
@@ -2863,6 +2869,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<StudioDelivery> sse_decode_list_studio_delivery(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<StudioJob> sse_decode_list_studio_job(SseDeserializer deserializer);
 
   @protected
@@ -3707,6 +3718,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StudioContext sse_decode_studio_context(SseDeserializer deserializer);
+
+  @protected
+  StudioDelivery sse_decode_studio_delivery(SseDeserializer deserializer);
 
   @protected
   StudioDeviceProgress sse_decode_studio_device_progress(
@@ -5411,6 +5425,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_studio_delivery(
+    List<StudioDelivery> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_studio_job(
     List<StudioJob> self,
     SseSerializer serializer,
@@ -6495,6 +6515,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_studio_context(StudioContext self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_studio_delivery(
+    StudioDelivery self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_studio_device_progress(

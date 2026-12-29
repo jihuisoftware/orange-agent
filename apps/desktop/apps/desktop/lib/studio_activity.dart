@@ -14,6 +14,9 @@ import 'src/rust/api/goals.dart';
 import 'src/rust/api/host.dart';
 import 'src/rust/api/studio.dart' show SessionRecovery, ToolRecovery;
 import 'studio_controller.dart';
+import 'studio_deliveries.dart';
+import 'studio_tools.dart' show toolScope;
+import 'src/rust/api/studio.dart' show StudioDelivery;
 import 'text_goal_session.dart';
 import 'mission_driver.dart';
 import 'mission_activity.dart';
@@ -30,6 +33,8 @@ class StudioActivity extends StatefulWidget {
     this.onSources,
     this.onRecoverSession,
     this.onRecoverTool,
+    this.onDelivery,
+    this.deliveryRevision = 0,
     this.onTools,
     required this.close,
     this.goalSession,
@@ -55,6 +60,8 @@ class StudioActivity extends StatefulWidget {
   final VoidCallback? onSources, onTools;
   final ValueChanged<SessionRecovery>? onRecoverSession;
   final ValueChanged<ToolRecovery>? onRecoverTool;
+  final ValueChanged<StudioDelivery>? onDelivery;
+  final int deliveryRevision;
   final VoidCallback close;
   @override
   State<StudioActivity> createState() => _StudioActivityState();
@@ -87,6 +94,7 @@ class _StudioActivityState extends State<StudioActivity> {
               project.id,
               project.revision,
               room?.head.id,
+              widget.deliveryRevision,
               workspace,
             )),
             handle: c.handle,
@@ -153,10 +161,31 @@ class _StudioActivityState extends State<StudioActivity> {
                       text: '',
                       origin: null,
                       checkpoint: null,
+                      repairReview: null,
                     ));
                   },
           ),
         Text('当前会话', style: theme.textTheme.labelLarge),
+        if (room != null &&
+            project != null &&
+            !project.locked &&
+            !c.hidden &&
+            !room.head.archived &&
+            !room.head.unconfirmed &&
+            room.head.projectId == project.id &&
+            widget.onDelivery != null &&
+            (section == null || section == PersonalSection.studio))
+          StudioDeliveries(
+            key: ValueKey((
+              'deliveries',
+              widget.deliveryRevision,
+              c.handle,
+              toolScope(project, room.head),
+            )),
+            handle: c.handle,
+            scope: toolScope(project, room.head),
+            open: c.busy ? null : widget.onDelivery,
+          ),
         const SizedBox(height: 8),
         Text(
           c.sending

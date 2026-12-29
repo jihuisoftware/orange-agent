@@ -185,12 +185,14 @@ class _IndexState extends State<RecoveryIndex> with WidgetsBindingObserver {
           'service' => '独立后台',
           'flow' => '插件工作流',
           'sales' => '销售报告',
+          'markdown' => '研究报告',
           _ => 'MCP 调用',
         }} · ${item.head?.title ?? "项目"}',
         switch ((item.kind, item.state)) {
           ('service', _) =>
             '上次记录 · 选择原后台资料目录，${PersonalTask.serviceNext(item.state)}',
           ('sales', _) => '只读核对原目录中的 Excel 和 Word 文件',
+          ('markdown', _) => '仅核对已保存的 Markdown 原文件，不重新生成',
           ('flow', _) => PersonalTask.flowNext(item),
           _ => '结果未确认，按原编号核对，不重发',
         },

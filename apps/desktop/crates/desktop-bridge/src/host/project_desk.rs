@@ -16,6 +16,8 @@ use std::{
 };
 use workspace::WorkspaceGrant;
 mod git;
+mod studio_link;
+pub(crate) use studio_link::bind as bind_studio;
 pub(crate) mod goals;
 pub(crate) mod repair;
 pub(crate) use git::{compare, compare_index};
@@ -30,6 +32,7 @@ pub(super) struct Session {
     stop: TcpStream,
     wire: Option<Wire>,
     review: Option<Report>,
+    origin: Option<crate::api::studio::StudioToolScope>,
     suite: Option<String>,
     syncing: Arc<AtomicBool>,
 }
@@ -151,6 +154,7 @@ pub(crate) async fn pair(
             stop: wire.stream.try_clone().map_err(|_| lost())?,
             wire: Some(wire),
             review: None,
+            origin: None,
             suite: None,
             syncing: Arc::new(AtomicBool::new(false)),
         });
@@ -417,6 +421,14 @@ pub(crate) async fn run(handle: String, mut q: ProjectDeskRequest) -> Result<Pro
         return crate::actor::call(handle.clone(), move |registry, rt| {
             let host = registry.current(&handle)?;
             let g = grant(host, &q.scope)?;
+            if let Some(origin) = session(host, &q.session, &q.scope)?.origin.clone() {
+                studio::delivery::repair_scope(
+                    host,
+                    &studio::db(&host.root)?,
+                    &origin,
+                    &q.scope.workspace_id,
+                )?;
+            }
             let s = session(host, &q.session, &q.scope)?;
             let r = s.review.as_ref().ok_or_else(invalid)?;
             if s.wire.is_none() || fingerprint(r)? != q.reviewed {
@@ -542,6 +554,10 @@ pub(crate) async fn run(handle: String, mut q: ProjectDeskRequest) -> Result<Pro
             let creating = r.coding.as_ref().is_some_and(|c| !c.created.is_empty());
             flags = write_flags(host, &q, &read, creating)?;
         }
+        let origin = session(host, &q.session, &q.scope)?.origin.clone();
+        if let Some(origin) = &origin {
+            studio_link::before(host, origin, &q)?;
+        }
         let s = session(host, &q.session, &q.scope)?;
         let goal = ticket.as_mut().map(goals::Ticket::begin).transpose()?;
         s.review = None;
@@ -648,6 +664,17 @@ pub(crate) async fn run(handle: String, mut q: ProjectDeskRequest) -> Result<Pro
             t.finish(&report, suite.as_ref())?
         }
         let hash = fingerprint(&report)?;
+        if let Some(origin) = s.origin.clone() {
+            studio_link::after(
+                host,
+                &origin,
+                &scope.workspace_id,
+                &req.request,
+                &report,
+                &hash,
+            )?;
+        }
+        let s = session(host, &id, &scope)?;
         s.suite = suite;
         s.review = Some(report.clone());
         Ok(project_report::view(report, hash))

@@ -14,6 +14,7 @@ import 'src/rust/api/goals.dart'
     show GoalOrigin, GoalSummary, listStudioTextGoals;
 import 'extensions_panel.dart';
 import 'studio_tools.dart' show toolScope;
+import 'studio_deliveries.dart';
 import 'tool_flow_plan.dart';
 import 'studio_sources.dart';
 import 'owned_model.dart';
@@ -104,6 +105,8 @@ class StudioPanel extends StatefulWidget {
 }
 
 class StudioPanelState extends State<StudioPanel> {
+  // This choice lives only in the foreground editor, never in a saved draft.
+  TaskIntent? _selectedIntent;
   late final c = StudioController(widget.gateway);
   late final queue = StudioQueue(c.handle);
   Map<String, String> _lastPhases = {};
@@ -202,6 +205,93 @@ class StudioPanelState extends State<StudioPanel> {
     }
   }
 
+  int deliveryRevision = 0;
+  bool openingDelivery = false;
+
+  Future<void> openDelivery(StudioDelivery item) async {
+    final project = c.project, head = c.room?.head, folder = linkedFolder;
+    final generation = c.generation, handle = c.handle;
+    if (openingDelivery ||
+        project == null ||
+        head == null ||
+        head.archived ||
+        head.unconfirmed ||
+        project.locked ||
+        project.id != head.projectId ||
+        (project.workspaceId != null && folder == null)) {
+      return;
+    }
+    final scope = toolScope(project, head);
+    bool current() =>
+        mounted &&
+        c.live(generation) &&
+        c.handle == handle &&
+        !c.busy &&
+        !dirty &&
+        !_dispatching &&
+        c.project == project &&
+        c.room?.head == head &&
+        linkedFolder == folder;
+    if (!current()) return;
+    openingDelivery = true;
+    try {
+      final rows = await studioDeliveries(handle: handle, scope: scope);
+      if (!mounted || !current()) return;
+      if (!rows.contains(item)) throw StateError('delivery changed');
+      if (item.kind == 'repair') {
+        if (folder == null ||
+            widget.onProjectDraft == null ||
+            !const {'proposed', 'applied', 'unknown'}.contains(item.state)) {
+          throw StateError('project unavailable');
+        }
+        widget.onProjectDraft!((
+          handle: handle,
+          project: project.id,
+          revision: project.revision,
+          workspace: folder,
+          origin: null,
+          tests: const [],
+          text: '',
+          checkpoint: null,
+          repairReview: (scope: scope, digest: item.digest),
+        ));
+        return;
+      }
+      if (!const {'markdown', 'sales'}.contains(item.kind)) return;
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => item.kind == 'markdown'
+            ? ResearchReadback(
+                handle: handle,
+                scope: scope,
+                row: item,
+                current: current,
+              )
+            : SalesDesk(
+                handle: handle,
+                project: project,
+                head: head,
+                current: current,
+                reportOnly: item.id,
+              ),
+      );
+    } catch (_) {
+      if (mounted && current()) {
+        ScaffoldMessenger.maybeOf(context)
+            ?.showSnackBar(const SnackBar(content: Text('记录或项目授权已变化，请重新核对。')));
+      }
+    } finally {
+      openingDelivery = false;
+      if (mounted) {
+        setState(() {
+          deliveryRevision++;
+          if (item.kind == 'sales') salesRevision++;
+        });
+      }
+    }
+  }
+
   Future<void> recoverTool(ToolRecovery item) async {
     final project = c.project;
     if (project == null ||
@@ -212,6 +302,11 @@ class StudioPanelState extends State<StudioPanel> {
       return;
     }
     final session = item.head;
+    final markdown =
+        item.kind == 'markdown' &&
+        session != null &&
+        item.state == 'unknown' &&
+        defaultTargetPlatform == TargetPlatform.macOS;
     final service =
         item.kind == 'service' &&
         session != null &&
@@ -221,6 +316,7 @@ class StudioPanelState extends State<StudioPanel> {
         item.state == 'unknown' &&
         defaultTargetPlatform == TargetPlatform.macOS;
     if (!service &&
+        !markdown &&
         !canCheck &&
         !(item.kind == 'flow' &&
             const {'ready', 'skill', 'tool_error'}.contains(item.state))) {
@@ -265,6 +361,23 @@ class StudioPanelState extends State<StudioPanel> {
         revision: project.revision,
       );
       if (!mounted || !current() || !rows.tools.contains(item)) return;
+      if (markdown) {
+        final saved = await studioDeliveries(
+          handle: handle,
+          scope: toolScope(project, session),
+        );
+        if (!current()) return;
+        final receipt = saved
+            .where(
+              (d) =>
+                  d.kind == 'markdown' &&
+                  d.id == item.id &&
+                  d.state == item.state,
+            )
+            .firstOrNull;
+        if (receipt != null) await openDelivery(receipt);
+        return;
+      }
       if (service) {
         final links = await studioServiceJobs(
           handle: handle,
@@ -310,7 +423,10 @@ class StudioPanelState extends State<StudioPanel> {
       );
       if (mounted) {
         setState(() {
-          if (canCheck) salesRevision++;
+          if (canCheck) {
+            salesRevision++;
+            deliveryRevision++;
+          }
           serviceRevision++;
         });
       }
@@ -1144,6 +1260,14 @@ class StudioPanelState extends State<StudioPanel> {
         plan.bytes,
         plan.bytes <= StudioBudget.wireLimit &&
             plan.selection.ordinals.length <= StudioBudget.maxTurns,
+        selectedTask: switch (_selectedIntent) {
+          null => null,
+          TaskIntent.engineering => TextTask.coding,
+          TaskIntent.research ||
+          TaskIntent.collaboration ||
+          TaskIntent.writing => TextTask.reasoning,
+          _ => TextTask.simple,
+        },
       );
     } on FormatException {
       return const ModelNeed(valid: false, localOnly: true);
@@ -1173,7 +1297,7 @@ class StudioPanelState extends State<StudioPanel> {
       context: context,
       builder: (_) => StudioModelPicker(
         need: modelNeed(draft.text),
-        purpose: switch (TaskIntent.infer(draft.text)) {
+        purpose: switch (_selectedIntent ?? TaskIntent.infer(draft.text)) {
           TaskIntent.research => RoutePurpose.reading,
           TaskIntent.engineering => RoutePurpose.project,
           TaskIntent.collaboration => RoutePurpose.collaboration,
@@ -1404,6 +1528,15 @@ class StudioPanelState extends State<StudioPanel> {
     if (!mounted) return;
     if (!c.hidden && queue.concealed) queue.reveal();
     final room = c.room;
+    if (c.hidden ||
+        c.project?.locked != false ||
+        room == null ||
+        room.head.id != displayed ||
+        room.head.archived ||
+        room.head.unconfirmed ||
+        room.head.projectId != c.projectId) {
+      _selectedIntent = null;
+    }
     if (c.sending &&
         (!scroll.hasClients || scroll.position.extentAfter < 100)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1440,6 +1573,7 @@ class StudioPanelState extends State<StudioPanel> {
       displayed = room?.head.id;
       count = room?.turns.length ?? 0;
       editingModel = null;
+      _selectedIntent = null;
       draft.text = room?.draft ?? '';
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && scroll.hasClients) {
@@ -1465,6 +1599,7 @@ class StudioPanelState extends State<StudioPanel> {
   }
 
   void hide() {
+    _selectedIntent = null;
     _initializedBlankProject = null;
     _saveTimer?.cancel();
     debounce?.cancel();
@@ -1540,6 +1675,7 @@ class StudioPanelState extends State<StudioPanel> {
   }
 
   void cleanEditor() {
+    _selectedIntent = null;
     _initializedBlankProject = null;
     _saveTimer?.cancel();
     editingModel = null;
@@ -1726,6 +1862,7 @@ class StudioPanelState extends State<StudioPanel> {
           text: input.text,
           origin: input.origin,
           checkpoint: null,
+          repairReview: null,
           tests: tests,
         ));
         return;
@@ -1891,6 +2028,7 @@ class StudioPanelState extends State<StudioPanel> {
         origin: null,
         text: text,
         checkpoint: null,
+        repairReview: null,
         tests: const [],
       ));
       return;
@@ -2080,6 +2218,7 @@ class StudioPanelState extends State<StudioPanel> {
       return;
     }
     setState(() {
+      _selectedIntent = null;
       draft.text = text;
       draft.selection = TextSelection.collapsed(offset: text.length);
     });
@@ -2153,6 +2292,10 @@ class StudioPanelState extends State<StudioPanel> {
               ? null
               : projectInputFor(c.projectId, c.room, draft.text);
           Widget details() => StudioActivity(
+            deliveryRevision: deliveryRevision,
+            onDelivery: defaultTargetPlatform == TargetPlatform.macOS
+                ? openDelivery
+                : null,
             onRecoverSession: (item) => unawaited(recoverSession(item)),
             onRecoverTool: (item) => unawaited(recoverTool(item)),
             workspace: scopes
@@ -3052,6 +3195,7 @@ class StudioPanelState extends State<StudioPanel> {
                     Flexible(
                       child: StudioTaskShortcut(
                         draft: draft,
+                        selected: _selectedIntent,
                         enabled: () => _canPlan,
                         onPreview: previewTask,
                       ),
@@ -3412,6 +3556,10 @@ class StudioPanelState extends State<StudioPanel> {
         context: context,
         builder: (_) => TaskPreview(
           text: text,
+          selected: _selectedIntent,
+          onIntentChanged: (next) {
+            if (current()) setState(() => _selectedIntent = next);
+          },
           loadTools: () => FlowInventory.read(handle, toolScope(project, head)),
           linked: linked != null,
           mission: proposal,
@@ -3465,6 +3613,7 @@ class StudioPanelState extends State<StudioPanel> {
         if (saved.head != head ||
             saved.draft != text ||
             !projects.contains(project)) {
+          _selectedIntent = null;
           notify('原会话或项目已变化，请刷新后重新预览。');
           return;
         }
@@ -3620,6 +3769,7 @@ class StudioPanelState extends State<StudioPanel> {
           return;
         }
         setState(() {
+          _selectedIntent = null;
           draft.value = TextEditingValue(
             text: next,
             selection: TextSelection.collapsed(offset: next.length),
@@ -3677,11 +3827,38 @@ class StudioPanelState extends State<StudioPanel> {
             request: salesRequest ?? '',
           ),
         );
-        if (mounted) setState(() => salesRevision++);
+        if (mounted) {
+          setState(() {
+            salesRevision++;
+            deliveryRevision++;
+          });
+        }
         return;
       case 'research':
+        if (_composing ||
+            c.room?.head.archived == true ||
+            c.room?.head.unconfirmed == true) {
+          return;
+        }
+        final original = c.projectId;
+        if (dirty && !await _saveEditor()) return;
+        if (!mounted || c.hidden || c.busy || c.projectId != original || dirty) {
+          return;
+        }
+        if (c.room == null) await c.newSession();
+        if (!mounted || c.hidden || c.busy || c.projectId != original || dirty) {
+          return;
+        }
         final project = c.project;
-        if (project == null || project.locked) return;
+        final head = c.room?.head;
+        if (project == null ||
+            project.locked ||
+            head == null ||
+            head.projectId != project.id ||
+            head.archived ||
+            head.unconfirmed) {
+          return;
+        }
         final readingDevice = remote;
         final model = remote == null && !widget.coder
             ? connection?.modelId
@@ -3695,10 +3872,12 @@ class StudioPanelState extends State<StudioPanel> {
             model: model,
             device: readingDevice,
             studioQuestion: readingQuestion,
+            deliveryScope: toolScope(project, head),
             current: () =>
                 mounted &&
                 !c.hidden &&
                 (readingQuestion?.current() ?? true) &&
+                c.room?.head == head &&
                 c.project == project &&
                 remote == readingDevice &&
                 widget.gateway.handle == handle &&
@@ -3706,6 +3885,7 @@ class StudioPanelState extends State<StudioPanel> {
                     (remote == null && connection?.modelId == model)),
           ),
         );
+        if (mounted) setState(() => deliveryRevision++);
       case 'sources':
         await openSources();
       case 'tools':
@@ -3861,6 +4041,7 @@ class StudioPanelState extends State<StudioPanel> {
                 hintText: linkedFolder == null ? '输入问题或描述任务…' : '描述你想在项目中完成的事…',
               ),
               onChanged: (text) => setState(() {
+                _selectedIntent = null;
                 _scheduleSave();
                 if (text.isEmpty) {
                   editingModel = null;

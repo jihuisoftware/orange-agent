@@ -82,6 +82,12 @@ pub(super) fn tools(c: &Connection, project: &str) -> Result<Vec<ToolRecovery>> 
     if exists(c, "studio_sales_outputs_v1")? {
         queries.push("SELECT 'sales' kind,report AS id,session,'unknown' state,NULL,created FROM studio_sales_outputs_v1 WHERE project=?1 AND confirmed=0");
     }
+    if exists(c, "studio_deliveries_v1")? {
+        queries.push(
+            "SELECT kind,id,session,state,NULL,created FROM studio_deliveries_v1
+          WHERE project=?1 AND kind='markdown' AND state='unknown'",
+        );
+    }
     if queries.is_empty() {
         return Ok(vec![]);
     }

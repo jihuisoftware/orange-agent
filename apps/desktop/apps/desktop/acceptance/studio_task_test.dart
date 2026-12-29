@@ -12,6 +12,8 @@ import 'package:orange_desktop/src/rust/api/host.dart' as host;
 import 'package:orange_desktop/src/rust/api/studio.dart' as studio;
 import 'package:orange_desktop/src/rust/frb_generated.dart';
 import 'package:orange_desktop/studio_panel.dart';
+import 'package:orange_desktop/studio_model_picker.dart';
+import 'package:orange_desktop/studio_routing.dart';
 import 'package:orange_desktop/task_preview.dart';
 import 'package:orange_desktop/text_goal_panel.dart';
 import 'package:orange_desktop/text_goal_session.dart';
@@ -234,6 +236,42 @@ void main() {
       await t.pump();
       await preview(revised);
       expect(find.text('预览销售分析'), findsOneWidget);
+      await tap('task-change-intent');
+      await t.tap(find.text('文档与网页').last);
+      await t.pumpAndSettle();
+      await t.tap(find.text('取消'));
+      await t.pumpAndSettle();
+      expect(focus.hasPrimaryFocus, isTrue);
+      expect(find.text('预览文档与网页'), findsOneWidget);
+      await tap('studio-model');
+      expect(
+        t.widget<StudioModelPicker>(find.byType(StudioModelPicker)).purpose,
+        RoutePurpose.reading,
+      );
+      Navigator.pop(t.element(find.byType(StudioModelPicker)));
+      await t.pumpAndSettle();
+      await tap('studio-preview-task');
+      await wait(
+        () => key('task-change-intent').evaluate().isNotEmpty,
+        'restored intent',
+      );
+      expect(
+        t.widget<DropdownButton<TaskIntent>>(key('task-change-intent')).value,
+        TaskIntent.research,
+      );
+      expect(workbench.currentState!.c.room!.turns, isEmpty);
+      await t.pump(const Duration(milliseconds: 350));
+      await t.tap(find.text('取消'));
+      await t.pumpAndSettle();
+      await t.enterText(field, '分析每月销售额');
+      await t.pump();
+      expect(find.text('预览销售分析'), findsOneWidget);
+      await preview(revised);
+      await wait(
+        () => key('task-change-intent').evaluate().isNotEmpty,
+        'reset intent',
+      );
+      await t.pump(const Duration(milliseconds: 350));
       await tap('task-change-intent');
       await t.tap(find.text('写作与整理').last);
       await t.pumpAndSettle();

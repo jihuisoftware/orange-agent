@@ -245,6 +245,13 @@ void main() {
           expect(event.id, entry.output.report);
           expect(event.kind, 'sales');
           expect(event.state, entry.confirmed ? 'completed' : 'unknown');
+          final saved = (await studioDeliveries(
+            handle: h,
+            scope: scope,
+          )).single;
+          expect(saved.kind, 'sales');
+          expect(saved.id, entry.output.report);
+          expect(saved.state, event.state);
           final index = await studioTaskRecovery(
             handle: h,
             projectId: c.project!.id,

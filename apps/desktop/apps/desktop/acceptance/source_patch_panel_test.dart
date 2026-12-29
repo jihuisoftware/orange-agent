@@ -20,6 +20,8 @@ void main() {
   late WorkspaceView w;
   late EditingAccessView edit;
   late StudioProject project;
+  late StudioSession chat;
+  late StudioToolScope origin;
   late String handle, secret;
   late Process tool;
   const files = {
@@ -30,6 +32,29 @@ void main() {
   Map<String, String> read() => {
     for (final key in files.keys) key: File('$dir/$key').readAsStringSync(),
   };
+  Future<void> launchTool() async {
+    tool = await Process.start(
+      env['OA_LANGUAGE_RUNNER']!,
+      ['desk', dir],
+      workingDirectory: root,
+      includeParentEnvironment: false,
+      environment: {
+        'HOME': (Directory('$root/agent')..createSync()).path,
+        'PATH': '/usr/bin:/bin',
+        'ORANGE_PYTHON': env['ORANGE_PYTHON']!,
+      },
+    );
+    final ticket = Completer<String>();
+    tool.stdout.transform(utf8.decoder).transform(const LineSplitter()).listen((
+      line,
+    ) {
+      if (line.startsWith('OA1-') && !ticket.isCompleted) ticket.complete(line);
+    });
+    tool.stderr.drain<void>();
+    await tool.stdin.close();
+    secret = await ticket.future.timeout(const Duration(seconds: 12));
+  }
+
   setUpAll(() async {
     expect(root, matches(RegExp(r'^/private/tmp/oa-languages-[a-z0-9_]+$')));
     expect(Directory(dir).resolveSymbolicLinksSync(), dir);
@@ -53,34 +78,32 @@ void main() {
         sessionToken: w.sessionToken!,
       ),
     );
+    chat = await checkpointStudioEditor(
+      handle: handle,
+      projectId: id,
+      draft: 'Repair subtotal and charge',
+      preferences: const StudioPreferences(
+        protocol: 'chat_completions',
+        outputLimit: 256,
+        recentDevice: false,
+        localProfile: 'current',
+      ),
+    );
     project = (await studioProjects(handle: handle))
         .singleWhere((p) => p.id == id);
+    origin = StudioToolScope(
+      projectId: id,
+      projectRevision: project.revision,
+      sessionId: chat.head.id,
+      sessionRevision: chat.head.revision,
+    );
     edit = await authorizeEditingAccess(
       handle: handle,
       workspaceId: w.workspaceId,
       requestId: 'temporary-patch-python',
       selectedDirectory: dir,
     );
-    tool = await Process.start(
-      env['OA_LANGUAGE_RUNNER']!,
-      ['desk', dir],
-      workingDirectory: root,
-      includeParentEnvironment: false,
-      environment: {
-        'HOME': (Directory('$root/agent')..createSync()).path,
-        'PATH': '/usr/bin:/bin',
-        'ORANGE_PYTHON': env['ORANGE_PYTHON']!,
-      },
-    );
-    final ticket = Completer<String>();
-    tool.stdout.transform(utf8.decoder).transform(const LineSplitter()).listen((
-      line,
-    ) {
-      if (line.startsWith('OA1-') && !ticket.isCompleted) ticket.complete(line);
-    });
-    tool.stderr.drain<void>();
-    await tool.stdin.close();
-    secret = await ticket.future.timeout(const Duration(seconds: 12));
+    await launchTool();
   });
   tearDownAll(() async {
     tool.kill();
@@ -146,8 +169,7 @@ void main() {
         await wait(key('desk-confirm'));
       }
 
-      final original = read();
-      try {
+      Future<void> mount([String? resume]) async {
         await t.pumpWidget(
           MaterialApp(
             home: Scaffold(
@@ -158,14 +180,23 @@ void main() {
                   editings: [edit],
                   creations: const [],
                   onExit: () {},
+                  savedInput: (request) => (
+                    project: project.id,
+                    revision: project.revision,
+                    session: (id: chat.head.id, revision: chat.head.revision),
+                    question: false,
+                  ),
                   takeDraft: () => (
                     handle: handle,
                     workspace: w,
                     project: project.id,
                     revision: project.revision,
                     checkpoint: null,
+                    repairReview: resume == null
+                        ? null
+                        : (scope: origin, digest: resume),
                     tests: <String>[],
-                    text: '',
+                    text: resume == null ? chat.draft : '',
                     origin: null,
                   ),
                 ),
@@ -175,6 +206,11 @@ void main() {
         );
         await t.enterText(key('desk-key'), secret);
         await tap(key('desk-pair'));
+      }
+
+      final original = read();
+      try {
+        await mount();
         await tap(key('desk-check'));
         await wait(key('desk-repair'));
         await tap(key('desk-source-device'));
@@ -220,6 +256,23 @@ void main() {
         await tap(key('desk-review'));
         await tap(key('desk-confirm'));
         await wait(find.text('已写入并复测通过'));
+        final receipt = (await t.runAsync(
+          () async =>
+              (await studioDeliveries(handle: handle, scope: origin)).single,
+        ))!;
+        expect(receipt.state, 'applied');
+        await t.pumpWidget(const SizedBox());
+        await t.runAsync(() async {
+          tool.kill();
+          await tool.exitCode.timeout(const Duration(seconds: 5));
+          await launchTool();
+        });
+        await mount(receipt.digest);
+        await wait(find.textContaining('已核对原工程差异'));
+        expect(t.widget<FilledButton>(key('desk-review')).onPressed, isNull);
+        debugPrint(
+          'PATCH_RESUME reconnected=true diff=matched previous_approval=false',
+        );
         for (final e in files.entries) {
           expect(
             read()[e.key],

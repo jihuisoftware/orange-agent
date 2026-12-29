@@ -39,6 +39,11 @@ enum DocumentChecks {
       try PersonalAttachment.save(data,to:output,ext:ext,digest:digest)
       let actual = try Data(contentsOf:output)
       precondition(actual == data)
+      if ext == "md" {
+        let verified = try PersonalAttachment.read(output, document: true)
+        let (text, savedHash) = try PersonalAttachment.documentText(output)
+        precondition(verified == data && Data(text.utf8) == data && savedHash == digest)
+      }
       precondition((try? PersonalAttachment.save(data,to:output,ext:ext,digest:digest)) == nil)
     }
     let finalText = "最终结果 & <w:instrText>\r\nlabel = GARDEN54"
