@@ -45,7 +45,7 @@ def main():
     require(folder.resolve() == folder, 'Unexpected build directory')
     trial = Path(tempfile.mkdtemp(dir=folder, prefix='Trial-'+commit[:8]+'-'))
     print('Trial directory', trial, flush=True)
-    with tempfile.TemporaryDirectory(dir=trial) as work:
+    with tempfile.TemporaryDirectory(prefix='oa-trial-', dir='/private/tmp') as work:
         scratch = Path(work)
         helper, notices, engine = signed_helper(scratch)
         env['ORANGE_CODEX_BUILD_SHA256'] = engine['sha256']
@@ -55,16 +55,26 @@ def main():
         pins = project_kit(trial/'Orange-Project', DESK, tree, epoch)
         run('shasum', '-a', '256', '-c', 'PROGRAMS.sha256', cwd=trial/'Orange-Project',
             stdout=subprocess.DEVNULL)
-        run(tools['flutter'], '--no-version-check', '--suppress-analytics', 'build',
-            'macos', '--debug', '--no-pub', '--config-only', '--target=lib/main.dart',
-            '--dart-define=ORANGE_CODEX_PREVIEW=true', env=env, cwd=APP, timeout=240)
-        run('xcodebuild', 'build', '-quiet', '-workspace', 'Runner.xcworkspace',
-            '-scheme', 'Runner', '-configuration', 'Debug', '-destination', 'platform=macOS,arch=arm64',
-            '-derivedDataPath', APP/'build/mac-trial', '-disableAutomaticPackageResolution',
-            '-skipPackageUpdates', '-jobs', '2', 'SYMROOT='+str(trial),
-            'ORANGE_CODEX_BUILD_SHA256='+engine['sha256'], 'FLUTTER_MACOS_ARM64_ONLY=1',
-            env=env, cwd=APP/'macos', timeout=1800)
+        # Native Assets may reuse an Orange-only library if just the process
+        # environment changed. Supply the verified pin as a hook input in a
+        # clean checkout, without changing the normal development profile.
+        desk = tree/'apps/desktop'
+        checkout_app = desk/'apps/desktop'
+        local = desk/'.local'
+        local.mkdir()
+        for name in ('pub-cache', 'model-bundle'):
+            copy(DESK/'.local'/name, local/name)
+        (local/'embedded-codex.sha256').write_text(engine['sha256']+'\n')
+        env.update(PUB_CACHE=str(local/'pub-cache'), XDG_CONFIG_HOME=str(local/'flutter-config'))
+        for args in (['pub', 'get', '--enforce-lockfile', '--offline'],
+                     ['build', 'macos', '--debug', '--no-pub', '--target=lib/main.dart',
+                      '--dart-define=ORANGE_CODEX_PREVIEW=true']):
+            run(tools['flutter'], '--no-version-check', '--suppress-analytics', *args,
+                env=env, cwd=checkout_app, timeout=1800)
+        product, = (checkout_app/'build/macos/Build/Products/Debug').glob('*.app')
         app = trial/'Debug/orange_desktop.app'
+        app.parent.mkdir()
+        copy(product, app)
         contents = app/'Contents'
         copy(helper, contents/'Helpers/codex')
         (contents/'Resources/Licenses').mkdir(exist_ok=True)
