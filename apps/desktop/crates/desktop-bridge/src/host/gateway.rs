@@ -407,6 +407,15 @@ pub(crate) async fn send_reviewed(
 // No bearer credentials, peer details, approval tokens, project paths or
 // order controls are visible to Codex. Native authorization stays downstream.
 pub(super) async fn deferred(handle: &str, text: &str, limit: usize) -> Result<String> {
+    deferred_with_scope(handle, text, limit, None).await
+}
+
+pub(super) async fn deferred_with_scope(
+    handle: &str,
+    text: &str,
+    limit: usize,
+    project: Option<orange_agent_adapter::ProjectRead>,
+) -> Result<String> {
     use orange_agent_adapter::{AdapterError, Engine};
     if text.trim().is_empty() || text.len() > limit || text.contains('\0') {
         return Err(failure("CHAT_LIMIT"));
@@ -420,13 +429,14 @@ pub(super) async fn deferred(handle: &str, text: &str, limit: usize) -> Result<S
     .await?;
     static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
     let _lease = SLOTS.try_acquire().map_err(|_| failure("ROUTE_BUSY"))?;
-    let issued = Engine::Codex
-        .deferred_text(text)
-        .await
-        .map_err(|error| match error {
-            AdapterError::Unavailable => failure("CODEX_UNAVAILABLE"),
-            _ => failure("CODEX_UNCONFIRMED"),
-        })?;
+    let issued = match project {
+        Some(scope) => orange_agent_adapter::project_handoff(text, scope).await,
+        None => Engine::Codex.deferred_text(text).await,
+    }
+    .map_err(|error| match error {
+        AdapterError::Unavailable => failure("CODEX_UNAVAILABLE"),
+        _ => failure("CODEX_UNCONFIRMED"),
+    })?;
     if issued != text {
         return Err(protocol_error());
     }

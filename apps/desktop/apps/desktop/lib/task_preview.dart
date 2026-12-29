@@ -70,6 +70,13 @@ enum TaskIntent {
   );
 
   static TaskIntent infer(String text) {
+    if (RegExp(
+          r'测试(?:不通过|失败|报错)|(?:检查|诊断).{0,12}(?:项目|工程).{0,16}测试|\bfailing tests?\b',
+          caseSensitive: false,
+        ).hasMatch(text) &&
+        !_repeat.hasMatch(text)) {
+      return engineering;
+    }
     if (_repeat.hasMatch(text)) {
       if (_sales.hasMatch(text) &&
           _salesPeriod.hasMatch(text) &&
@@ -355,7 +362,9 @@ class _TaskPreviewState extends State<TaskPreview> {
               const Divider(height: 18),
             ],
             Text(
-              tools
+              project
+                  ? '本机工程诊断'
+                  : tools
                   ? '单次调用步骤'
                   : sales
                   ? '本机分析步骤'
@@ -363,7 +372,13 @@ class _TaskPreviewState extends State<TaskPreview> {
               style: Theme.of(context).textTheme.titleSmall,
             ),
             for (final (i, line)
-                in (tools
+                in (project
+                        ? const [
+                            '配对原工程助手，核对获准目录和测试范围。',
+                            '在隔离副本运行原测试，定位失败文件，能匹配时准备补丁。',
+                            '按选择复测候选并展示差异，原件写入需另行批准。',
+                          ]
+                        : tools
                         ? const [
                             '选择工具，核对服务来源和权限。',
                             '手动填写参数，预览后单独批准本次调用。',
@@ -392,7 +407,7 @@ class _TaskPreviewState extends State<TaskPreview> {
             if (intent == TaskIntent.engineering)
               Text(
                 project
-                    ? '要检查或修改代码，请带入项目工具后另行核对。'
+                    ? '本机 Orange · 最多 2 步，共用 24 次候选试验，最多追加 1 轮修订。不会上传源码或自动调用模型。'
                     : '要处理代码，请先关联项目文件夹并使用简短的单行需求。',
               ),
             if (reader)

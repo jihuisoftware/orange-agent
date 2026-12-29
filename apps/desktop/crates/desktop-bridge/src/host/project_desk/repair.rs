@@ -436,7 +436,11 @@ fn prepare(objective: &str, files: &Files, diagnostics: &str) -> Result<(String,
     candidates.sort();
     let mut chosen = Vec::new();
     prompt.push_str(header);
-    let mut remaining = 3000usize.saturating_sub(prompt.len() + instruction.len());
+    let mut remaining = orange_agent_runtime::engine::diagnosis::excerpt_budget(
+        4096,
+        512,
+        prompt.len() + instruction.len(),
+    );
     for (_, _, path, i, text) in candidates {
         let row = format!("{path}:{} {}\n", i + 1, text.trim());
         if row.len() + 3 > remaining {
@@ -588,7 +592,7 @@ pub(crate) async fn review(
     codex: bool,
 ) -> Result<OwnedReview> {
     let h = handle.clone();
-    let (text, link) = crate::actor::call(handle.clone(), move |registry, rt| {
+    let (text, link, block) = crate::actor::call(handle.clone(), move |registry, rt| {
         let host = registry.current(&h)?;
         let db = personal_jobs::open(&host.root)?;
         init(&db)?;
@@ -596,7 +600,13 @@ pub(crate) async fn review(
         let previous = available(&db, &run)?;
         let files = inputs(rt, &grant, &r)?;
         let rejected = state(&db, &run)?.is_some_and(|s| s.phase == "invalid");
-        let (text, lines) = snippets(&q, &r, &files, rejected)?;
+        let (text, lines, block) = if codex && r.version != scope::VERSION {
+            let (text, lines, block) = source::prepare(&q.objective, &files, &r, rejected)?;
+            (text, lines, Some(block))
+        } else {
+            let (text, lines) = snippets(&q, &r, &files, rejected)?;
+            (text, lines, None)
+        };
         let engine = codex.then(|| BoundEngine {
             profile: orange_agent_adapter::Engine::Codex.text_profile(),
             source: digest(text.as_bytes()),
@@ -611,11 +621,50 @@ pub(crate) async fn review(
                 previous,
                 engine,
             },
+            block,
         ))
     })
     .await?;
     if codex {
-        super::super::gateway::deferred(&handle, &text, 3000).await?;
+        let evidence = if let Some(block) = block {
+            let owner = handle.clone();
+            let query = link.request.clone();
+            let run = link.run.clone();
+            Some(
+                orange_agent_adapter::ProjectRead::new("Checks:".into(), vec![block], move || {
+                    let owner = owner.clone();
+                    let query = query.clone();
+                    let run = run.clone();
+                    async move {
+                        crate::actor::call(owner.clone(), move |registry, rt| {
+                            let h = registry.current(&owner)?;
+                            let c = personal_jobs::open(&h.root)?;
+                            let (current, report, grant) = repair_context(h, &c, &query)?;
+                            if current != run {
+                                return Err(stale());
+                            }
+                            if let Some(origin) =
+                                h.project_desk.as_ref().and_then(|s| s.origin.as_ref())
+                            {
+                                studio::delivery::repair_scope(
+                                    h,
+                                    &c,
+                                    origin,
+                                    &query.scope.workspace_id,
+                                )?;
+                            }
+                            rt.block_on(project_report::validate_tree(&grant, &report))
+                        })
+                        .await
+                        .is_ok()
+                    }
+                })
+                .map_err(|_| invalid())?,
+            )
+        } else {
+            None
+        };
+        super::super::gateway::deferred_with_scope(&handle, &text, 3000, evidence).await?;
         // Recheck grant and source after the local CLI, before showing any text.
         let query = link.request.clone();
         let owner = handle.clone();

@@ -1,9 +1,10 @@
 //! Small, bounded, test-guided edits to existing production expressions.
 //! No test, manifest, dependency, script, or model-supplied command can change.
+use super::diagnosis_policy::{MAX_TRIALS, TrialBudget};
 use super::*;
 use std::collections::BTreeSet;
 
-const TRIALS: usize = 24;
+const TRIALS: usize = MAX_TRIALS as usize;
 #[derive(Clone, Debug)]
 struct Edit<'a> {
     path: &'a str,
@@ -232,6 +233,23 @@ pub(super) fn search(
     lang: &str,
     baseline: &Outcome,
 ) -> Result<(Files, u32, Option<Outcome>)> {
+    search_with_budget(initial, lang, baseline, None)
+}
+
+pub(super) fn guided(
+    initial: &Files,
+    lang: &str,
+    baseline: &Outcome,
+) -> Result<(Files, u32, Option<Outcome>)> {
+    search_with_budget(initial, lang, baseline, Some(TrialBudget::default()))
+}
+
+fn search_with_budget(
+    initial: &Files,
+    lang: &str,
+    baseline: &Outcome,
+    mut budget: Option<TrialBudget>,
+) -> Result<(Files, u32, Option<Outcome>)> {
     let mut files = initial.clone();
     let suite = coding::suite(baseline)?;
     let mut best = baseline.clone();
@@ -265,6 +283,12 @@ pub(super) fn search(
             if !seen.insert(hashes(&candidate)) {
                 continue;
             }
+            if let Some(budget) = &mut budget {
+                if !budget.take_trial() {
+                    break;
+                }
+                desk::guard()?;
+            }
             attempts += 1;
             let verified = match runner::verify(&candidate, lang) {
                 Ok(out) => out,
@@ -284,6 +308,15 @@ pub(super) fn search(
                 return Ok((candidate, attempts, Some(verified)));
             }
             if verified.passed > best.passed {
+                if let Some(budget) = &mut budget {
+                    if !budget.revise(best.passed, verified.passed, true) {
+                        continue;
+                    }
+                    eprintln!(
+                        "diagnosis revision=1 preserved=true passed={} next={} used={attempts}",
+                        best.passed, verified.passed
+                    );
+                }
                 remaining -= plan.len();
                 improvement = Some((candidate, verified));
                 break;

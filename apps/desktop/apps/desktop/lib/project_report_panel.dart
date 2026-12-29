@@ -25,6 +25,7 @@ import 'src/rust/api/owned_node.dart' as node;
 import 'virtual_project_dialog.dart';
 
 part 'project_desk.dart';
+part 'project_diagnosis.dart';
 part 'project_scope_panel.dart';
 part 'project_repair_panel.dart';
 part 'project_goal_panel.dart';

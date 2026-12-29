@@ -1378,6 +1378,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ProjectDeskView dco_decode_project_desk_view(dynamic raw);
 
   @protected
+  ProjectDiagnosisView dco_decode_project_diagnosis_view(dynamic raw);
+
+  @protected
   ProjectGitFile dco_decode_project_git_file(dynamic raw);
 
   @protected
@@ -3482,6 +3485,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectDeskView sse_decode_project_desk_view(SseDeserializer deserializer);
+
+  @protected
+  ProjectDiagnosisView sse_decode_project_diagnosis_view(
+    SseDeserializer deserializer,
+  );
 
   @protected
   ProjectGitFile sse_decode_project_git_file(SseDeserializer deserializer);
@@ -6200,6 +6208,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_project_desk_view(
     ProjectDeskView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_diagnosis_view(
+    ProjectDiagnosisView self,
     SseSerializer serializer,
   );
 

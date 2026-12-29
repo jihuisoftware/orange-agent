@@ -15,8 +15,13 @@ mod schema;
 use schema as project_schema;
 use schema::*;
 mod changes;
+// The offline companion links only the pure step and budget policy, never
+// the desktop Runtime's storage or grant implementations.
 mod coding;
 mod desk;
+#[path = "../../../../../../core/agent-runtime/src/engine/diagnosis.rs"]
+#[allow(dead_code)]
+mod diagnosis_policy;
 mod git;
 mod runner;
 #[path = "../../src/host/project_wire.rs"]

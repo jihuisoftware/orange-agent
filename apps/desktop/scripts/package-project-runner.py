@@ -37,6 +37,7 @@ def stage_runner(tree, root):
     source = root / 'source'
     source.mkdir()
     for rel in ('Cargo.toml', 'core/domain', 'core/model-runtime', 'core/protocol',
+                'core/agent-runtime/src/engine/diagnosis.rs',
                 'apps/desktop/crates/desktop-bridge', 'server/config', 'server/contracts',
                 'server/backends/orange_inference_backends'):
         origin, target = tree / rel, source / rel

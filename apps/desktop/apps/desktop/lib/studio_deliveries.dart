@@ -63,6 +63,7 @@ class _DeliveriesState extends State<StudioDeliveries>
     };
     final label = row.digest.substring(0, 12);
     final status = switch (row.state) {
+      'diagnosis_pending' => '已登记诊断，结果未确认。请核对原助手，勿重复派发',
       'compile_failed' => '编译未通过，尚未执行测试',
       'tests_failed' => '原测试失败，尚未修复',
       'unresolved' => '隔离复测未通过，原件未写入',
@@ -78,7 +79,8 @@ class _DeliveriesState extends State<StudioDeliveries>
     final location = switch (row.kind) {
       'markdown' => '本机 .md 文件 · 校验值 $label',
       'sales' => '本机目录 Orange-Sales-$label',
-      _ => '关联工程 · 版本 $label',
+      _ =>
+        '任务 ${row.id.split("-").first} · ${row.state == "diagnosis_pending" ? "待核对" : "版本 $label"}',
     };
     final actionable =
         !repair || const {'proposed', 'applied', 'unknown'}.contains(row.state);

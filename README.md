@@ -14,6 +14,8 @@
 
 项目工具还可以[隔离测试与修复 Rust、Dart、Python 和 TypeScript 工程](apps/desktop/docs/portable-projects.md)。
 
+从关联工程的会话输入“检查这个项目为什么测试失败，修好后告诉我改了什么”，点“预览工程开发 → 带入项目工具”。配对当前源码的 Orange-Project 后可选择“仅诊断”或“诊断并隔离复测”。本机规则不会上传文件或自动写入原件。通过测试后，仍需逐文件审阅并批准写入。
+
 关闭窗口时可选择隐藏到菜单栏。完全退出会结束进程内执行。需要在客户端退出后继续个人文本任务，可手动启动[独立个人服务](services/orange-agentd/README.md)。默认不开启委托，不自动安装常驻服务。
 
 ## Mac 开发安装包
@@ -82,6 +84,8 @@ python3.12 scripts/user-dev.py
 ```
 
 ## 运行桌面端
+
+需要同时试用内置 Codex 和独立工程助手时，在依赖已准备、引擎已通过当前适配器检查的 Apple Silicon Mac 上，从仓库根目录执行 `python3.12 -IB scripts/build_personal_trial.py`。它会在一个新的本机构建目录中生成开发应用和独立的 Orange-Project 文件夹，检查签名、桥接和 Codex。模型权重另配。以下是默认 Orange 的开发运行方式。
 
 
 ```sh

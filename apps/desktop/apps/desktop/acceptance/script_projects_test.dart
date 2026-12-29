@@ -19,6 +19,7 @@ void main() {
   final env = Platform.environment;
   final root = env['OA_LANGUAGE_ROOT']!;
   final coupled = env['OA_LANGUAGE_COUPLED'] == '1';
+  final guided = env['OA_GUIDED_DIAGNOSIS'] == '1';
   final chain = env['OA_LANGUAGE_CHAIN'] == '1';
   late HostView host;
   setUpAll(() async {
@@ -113,7 +114,7 @@ void main() {
         if (coupled) expect(before!.patch, isEmpty);
         late final studio.StudioToolScope origin;
         late final String project;
-        if (env['OA_LANGUAGE_COMPILER'] == '1') {
+        if (guided || env['OA_LANGUAGE_COMPILER'] == '1') {
           project = await studio.createStudioProject(
             handle: handle,
             title: '隔离修订 $lang',
@@ -150,7 +151,36 @@ void main() {
           return item.digest;
         }
 
-        final original = await run('check');
+        Future<ProjectDiagnosisView> step(
+          String action, {
+          String rev = '',
+          String stamp = '',
+          String patch = '',
+        }) => projectDiagnosis(
+          handle: handle,
+          scope: scope,
+          session: session.id,
+          action: action,
+          expected: rev,
+          reviewed: stamp,
+          patch: patch,
+        );
+        final checked = guided ? await step('check') : null;
+        final original = checked?.report ?? await run('check');
+        if (checked != null) {
+          expect(checked.steps, 1);
+          expect(
+            checked.stage,
+            env['OA_LANGUAGE_COMPILER'] == '1' ? 'compiler' : 'search',
+          );
+          expect((await step('inspect')).id, checked.id);
+          await expectLater(step('check'), throwsA(isA<BridgeError>()));
+          await expectLater(
+            step('apply', rev: checked.revision, stamp: original.fingerprint),
+            throwsA(isA<BridgeError>()),
+          );
+          expect((await step('inspect')).revision, checked.revision);
+        }
         if (env['OA_LANGUAGE_COMPILER'] == '1') {
           await status('compile_failed', original);
           expect(
@@ -250,14 +280,36 @@ void main() {
             'COMPILE_DRAFTS $lang staged=${changes.length} writes=0',
           );
           await expectLater(run('repair', ref: original.fingerprint), blocked);
-          final partial = await run(
-            'patch_sources',
-            ref: original.fingerprint,
-            patch: jsonEncode(changes.take(1).toList()),
-          );
+          final partial = checked == null
+              ? await run(
+                  'patch_sources',
+                  ref: original.fingerprint,
+                  patch: jsonEncode(changes.take(1).toList()),
+                )
+              : (await step(
+                  'patch_sources',
+                  rev: checked.revision,
+                  stamp: original.fingerprint,
+                  patch: jsonEncode(changes.take(1).toList()),
+                )).report!;
           expect(partial.phase, 'unresolved');
           await status('unresolved', partial);
           expect(partial.diff, isEmpty);
+          if (checked != null) {
+            final stopped = await step('inspect');
+            expect(stopped.stage, 'manual');
+            expect(stopped.trials, 1);
+            await expectLater(
+              step(
+                'patch_sources',
+                rev: checked.revision,
+                stamp: original.fingerprint,
+                patch: jsonEncode(changes),
+              ),
+              blocked,
+            );
+            expect((await step('inspect')).revision, stopped.revision);
+          }
           final plan = await run(
             'patch_sources',
             ref: partial.fingerprint,
@@ -334,7 +386,35 @@ void main() {
             denied,
           );
         }
-        final candidate = await run('repair', ref: original.fingerprint);
+        final response = checked == null
+            ? null
+            : await step(
+                'repair',
+                rev: checked.revision,
+                stamp: original.fingerprint,
+              );
+        final candidate =
+            response?.report ?? await run('repair', ref: original.fingerprint);
+        if (response != null) {
+          expect(response.id, checked!.id);
+          expect(response.stage, 'review');
+          expect(response.steps, 2);
+          expect(response.trials, candidate.attempts);
+          final saved = (await studio.studioDeliveries(
+            handle: handle,
+            scope: origin,
+          )).single;
+          expect(saved.id, response.id);
+          expect(saved.digest, candidate.fingerprint);
+          await expectLater(
+            step('repair', rev: checked.revision, stamp: original.fingerprint),
+            denied,
+          );
+          expect((await step('inspect')).revision, response.revision);
+          stdout.writeln(
+            'DIAGNOSIS $lang steps=2 trials=${response.trials} replay=denied writes=0',
+          );
+        }
         expect(
           [
             candidate.phase,

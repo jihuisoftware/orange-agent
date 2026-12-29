@@ -91,6 +91,10 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
   Timer? recoveryTimeout;
   bool away = false;
   String? linkedProject;
+  ProjectDiagnosisView? diagnosis;
+  String? diagnosisObjective;
+  bool diagnosing = false, pauseDiagnosis = false;
+  void updateDiagnosis(VoidCallback change) => setState(change);
   ProjectGoalView? plan;
   int budget = 6;
   bool deleting = false;
@@ -251,6 +255,9 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     opening = null;
     suggestionNote = null;
     linkedProject = null;
+    diagnosis = null;
+    diagnosisObjective = null;
+    diagnosing = pauseDiagnosis = false;
     repairTask = null;
     pauseRepair = false;
     remoteOpen = false;
@@ -520,6 +527,20 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
                 ),
               );
               if (!live(ticket)) return;
+              if (request.tests.isEmpty) {
+                final progress = await projectDiagnosis(
+                  handle: handle,
+                  scope: scope,
+                  session: connection.id,
+                  action: 'inspect',
+                  expected: '',
+                  reviewed: '',
+                  patch: '',
+                );
+                if (!live(ticket)) return;
+                diagnosis = progress;
+                diagnosisObjective = request.text;
+              }
             }
             linkedProject = request.project;
             goal.text = request.text;
@@ -2182,6 +2203,14 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
         if (busy != null) ...[
           if (!remoteOpen) const LinearProgressIndicator(),
           Text(busy!),
+          if (diagnosing)
+            TextButton(
+              key: const ValueKey('diagnosis-pause'),
+              onPressed: pauseDiagnosis
+                  ? null
+                  : () => setState(() => pauseDiagnosis = true),
+              child: Text(pauseDiagnosis ? '完成当前步骤后暂停' : '暂停后续步骤'),
+            ),
           if (repairTask case final task?)
             TextButton(
               key: const ValueKey('repair-pause'),
@@ -2255,6 +2284,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
               }),
             ),
           if (!confirming && plan == null) ...[
+            if (diagnosis case final progress?) diagnosisPanel(progress),
             if (note == null) guidance(link),
             const SizedBox(height: 10),
             Wrap(

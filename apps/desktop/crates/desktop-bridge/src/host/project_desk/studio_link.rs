@@ -57,6 +57,7 @@ pub(super) fn after(
     request: &Request,
     report: &Report,
     hash: &str,
+    step: Option<diagnosis::Run>,
 ) -> Result<()> {
     let mut c = studio::db(&host.root)?;
     let tx = c.transaction().map_err(|_| invalid())?;
@@ -90,5 +91,8 @@ pub(super) fn after(
         _ => "inspect",
     };
     record_repair(&tx, origin, &identity, state)?;
+    if let Some(step) = step {
+        diagnosis::finish(&tx, origin, step, report, hash)?;
+    }
     tx.commit().map_err(|_| invalid())
 }

@@ -49,6 +49,13 @@ pub(super) fn db(root: &Path) -> Result<Connection> {
     service::install(&conn)?;
     sales::receipts::install(&conn)?;
     delivery::install(&conn)?;
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS studio_diagnosis_v1(
+        session TEXT PRIMARY KEY REFERENCES studio_sessions_v1(id) ON DELETE CASCADE,
+        project TEXT NOT NULL REFERENCES studio_projects_v1(id) ON DELETE CASCADE,
+        record TEXT NOT NULL);",
+    )
+    .map_err(storage)?;
     Ok(conn)
 }
 async fn local<T: Send + 'static>(

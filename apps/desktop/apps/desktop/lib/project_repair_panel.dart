@@ -249,10 +249,17 @@ class _RepairPanelState extends State<_RepairPanel> {
               contentPadding: EdgeInsets.zero,
               key: const ValueKey('repair-codex'),
               title: const Text('使用本机 Codex 核对修复请求与回执'),
-              subtitle: const Text('预览时在本机核对片段。批准后才交给设备，回执一致才允许隔离复测。'),
+              subtitle: Text(
+                widget.package
+                    ? '本机 Codex 只读核对编号片段和测试依据。批准后才发送给 9B，返回的修改先在本机校验。'
+                    : '预览时在本机核对片段。批准后才交给设备，回执一致才允许隔离复测。',
+              ),
               value: codex,
               onChanged: working ? null : (v) => setState(() => codex = v),
             ),
+          if (widget.package &&
+              !const bool.fromEnvironment('ORANGE_CODEX_PREVIEW'))
+            const Text('当前构建未启用 Codex。使用 Orange 准备请求，不会自动切换引擎。'),
           TextField(
             key: const ValueKey('repair-goal'),
             controller: widget.goal,
@@ -318,7 +325,7 @@ class _RepairPanelState extends State<_RepairPanel> {
             '${codex ? "Codex · " : ""}Qwen3.5 9B · ${v.destination} · 第 ${used + 1}/3 次',
           ),
           Text(
-            '仅发送下列需求和片段，不附加历史。最多输出 ${v.outputLimit} 个令牌。批准后生成建议并在本机复测，写入需另行批准。',
+            '仅发送下列需求和片段，不附加历史。输入 ${utf8.encode(v.question!).length}/3000 字节，预留 ${v.outputLimit} 个输出令牌。批准后生成建议并在本机复测，写入需另行批准。',
           ),
           SelectableText(v.question!, key: const ValueKey('repair-content')),
           Wrap(

@@ -162,8 +162,10 @@ def main():
     args.add_argument('--coupled',action='store_true')
     args.add_argument('--chain',action='store_true',help='Add a third interdependent Python source to the four-language check')
     args.add_argument('--panel',action='store_true',help='Exercise the Python repair panel, including approval and rollback')
+    args.add_argument('--guided',action='store_true',help='Run through the session-bound diagnosis controller')
     args.add_argument('--compiler',action='store_true',help='Use real syntax and type errors before the first test run')
     a=args.parse_args()
+    if a.guided and not a.coupled:args.error('--guided requires --coupled')
     if a.compiler and (not a.coupled or a.chain):args.error('--compiler requires --coupled without --chain')
     if a.panel and not a.chain:args.error('--panel requires --chain')
     if a.chain and not a.coupled:args.error('--chain requires --coupled')
@@ -173,6 +175,7 @@ def main():
     verify(subprocess.check_output([node,'--version']).strip()==b'v22.23.2','use Node 22.23.2')
     verify(sys.version_info[:2]==(3,12),'use Python 3.12')
     env,tools=tool_environment()
+    env['OA_GUIDED_DIAGNOSIS']='1' if a.guided else '0'
     exe=ROOT/'target/debug/examples/orange-project'
     with tempfile.TemporaryDirectory(dir='/private/tmp',prefix='oa-languages-') as name:
         folder=Path(name)

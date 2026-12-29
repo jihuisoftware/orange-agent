@@ -15,6 +15,7 @@ use std::{
     time::Duration,
 };
 use workspace::WorkspaceGrant;
+pub(crate) mod diagnosis;
 mod git;
 mod studio_link;
 pub(crate) use studio_link::bind as bind_studio;
@@ -416,7 +417,15 @@ fn exchange(w: &mut Wire, req: &Envelope, permit: &mut Access) -> Result<Complet
     }
 }
 
-pub(crate) async fn run(handle: String, mut q: ProjectDeskRequest) -> Result<ProjectReportView> {
+pub(crate) async fn run(handle: String, q: ProjectDeskRequest) -> Result<ProjectReportView> {
+    run_step(handle, q, None).await
+}
+
+async fn run_step(
+    handle: String,
+    mut q: ProjectDeskRequest,
+    expected: Option<String>,
+) -> Result<ProjectReportView> {
     if q.operation == "validate" {
         return crate::actor::call(handle.clone(), move |registry, rt| {
             let host = registry.current(&handle)?;
@@ -442,137 +451,156 @@ pub(crate) async fn run(handle: String, mut q: ProjectDeskRequest) -> Result<Pro
     let scope = q.scope.clone();
     let id = q.session.clone();
     let h = handle.clone();
-    let (mut wire, req, mut permit) = crate::actor::call(handle.clone(), move |registry, rt| {
-        let host = registry.current(&h)?;
-        let read = grant(host, &q.scope)?;
-        let s = session(host, &q.session, &q.scope)?;
-        if s.wire.is_none() {
-            return Err(failure("DESK_BUSY"));
-        }
-        let coder = s.coder;
-        let language = s.language.clone();
-        let mut ticket = goals::Ticket::prepare(&host.root, &mut q, &read, &language)?;
-        if ticket.is_some() && !coder && matches!(q.operation.as_str(), "code" | "create") {
-            return Err(failure("DESK_MODEL"));
-        }
-        let s = session(host, &q.session, &q.scope)?;
-        let req = if matches!(q.operation.as_str(), "repair" | "patch_sources") {
-            let manual = q.operation == "patch_sources";
-            if ticket.is_some()
-                || q.goal_revision.is_some()
-                || !q.goal.is_empty()
-                || manual == q.declarations.is_empty()
-                || q.declarations.len() > 16_000
-                || q.editing_token.is_some()
-                || q.creation_token.is_some()
-            {
+    let (mut wire, req, mut permit, step) =
+        crate::actor::call(handle.clone(), move |registry, rt| {
+            let host = registry.current(&h)?;
+            let read = grant(host, &q.scope)?;
+            let s = session(host, &q.session, &q.scope)?;
+            if s.wire.is_none() {
+                return Err(failure("DESK_BUSY"));
+            }
+            let coder = s.coder;
+            let language = s.language.clone();
+            let mut ticket = goals::Ticket::prepare(&host.root, &mut q, &read, &language)?;
+            if expected.is_some() && ticket.is_some() {
                 return Err(invalid());
             }
-            let report = s
-                .review
-                .as_ref()
-                .filter(|r| {
-                    let from_build = manual
-                        && r.compilation_blocked()
-                        && r.coding.is_none()
-                        && matches!(r.version, 3 | 5 | project_schema::BUILD_REPORT)
-                        && matches!(r.phase.as_str(), "checked" | "unresolved");
-                    (from_build
-                        || r.baseline.failed > 0
-                            && (r.phase == "checked"
-                                && matches!(r.version, 1 | project_schema::SCRIPT_REPORT)
-                                || manual
-                                    && r.phase == "unresolved"
-                                    && r.version == project_schema::SOURCE_REPORT))
-                        && r.language == language
-                        && matches!(language.as_str(), "python" | "typescript" | "rust" | "dart")
-                })
-                .ok_or_else(invalid)?;
-            if fingerprint(report)? != q.reviewed {
-                return Err(invalid());
+            if ticket.is_some() && !coder && matches!(q.operation.as_str(), "code" | "create") {
+                return Err(failure("DESK_MODEL"));
             }
-            let files = rt.block_on(project_report::checked_sources(
-                &read,
-                &language,
-                &report.files,
-            ))?;
-            let edits = if manual {
-                let mut items: Vec<project_schema::scope::Replacement> =
-                    serde_json::from_str(&q.declarations).map_err(|_| invalid())?;
-                for item in &mut items {
-                    if !files.contains_key(&item.key) {
-                        return Err(invalid());
-                    }
-                    item.key = digest(&item.key);
+            let s = session(host, &q.session, &q.scope)?;
+            let req = if matches!(q.operation.as_str(), "repair" | "patch_sources") {
+                let manual = q.operation == "patch_sources";
+                if ticket.is_some()
+                    || q.goal_revision.is_some()
+                    || !q.goal.is_empty()
+                    || manual == q.declarations.is_empty()
+                    || q.declarations.len() > 16_000
+                    || q.editing_token.is_some()
+                    || q.creation_token.is_some()
+                {
+                    return Err(invalid());
                 }
-                project_schema::patch::replace(&files, &language, &items)
-                    .ok_or_else(|| failure("DESK_PATCH_INVALID"))?;
-                Some(items)
+                let report = s
+                    .review
+                    .as_ref()
+                    .filter(|r| {
+                        let from_build = manual
+                            && r.compilation_blocked()
+                            && r.coding.is_none()
+                            && matches!(r.version, 3 | 5 | project_schema::BUILD_REPORT)
+                            && matches!(r.phase.as_str(), "checked" | "unresolved");
+                        (from_build
+                            || r.baseline.failed > 0
+                                && (r.phase == "checked"
+                                    && matches!(r.version, 1 | project_schema::SCRIPT_REPORT)
+                                    || manual
+                                        && r.phase == "unresolved"
+                                        && r.version == project_schema::SOURCE_REPORT))
+                            && r.language == language
+                            && matches!(
+                                language.as_str(),
+                                "python" | "typescript" | "rust" | "dart"
+                            )
+                    })
+                    .ok_or_else(invalid)?;
+                if fingerprint(report)? != q.reviewed {
+                    return Err(invalid());
+                }
+                let files = rt.block_on(project_report::checked_sources(
+                    &read,
+                    &language,
+                    &report.files,
+                ))?;
+                let edits = if manual {
+                    let mut items: Vec<project_schema::scope::Replacement> =
+                        serde_json::from_str(&q.declarations).map_err(|_| invalid())?;
+                    for item in &mut items {
+                        if !files.contains_key(&item.key) {
+                            return Err(invalid());
+                        }
+                        item.key = digest(&item.key);
+                    }
+                    project_schema::patch::replace(&files, &language, &items)
+                        .ok_or_else(|| failure("DESK_PATCH_INVALID"))?;
+                    Some(items)
+                } else {
+                    None
+                };
+                let snapshot = project_schema::scope::snapshot(&report.files);
+                if report.compilation_blocked() {
+                    Request::CompilePatch {
+                        snapshot,
+                        diagnostic: digest(&report.baseline.diagnostics),
+                        edits: edits.ok_or_else(invalid)?,
+                    }
+                } else {
+                    Request::Repair {
+                        guided: expected.is_some(),
+                        snapshot,
+                        suite: s.suite.clone().ok_or_else(invalid)?,
+                        passed: report.baseline.passed,
+                        failed: report.baseline.failed,
+                        edits,
+                    }
+                }
+            } else if matches!(q.operation.as_str(), "check_set" | "patch_set") {
+                if ticket.is_some() {
+                    return Err(invalid());
+                }
+                scope_request(rt, &read, &q, s.review.as_ref())?
+            } else {
+                request(&q, coder)?
+            };
+            let mut flags = vec![];
+            if matches!(&req, Request::Apply { .. } | Request::Rollback { .. }) {
+                let phase = if matches!(&req, Request::Apply { .. }) {
+                    "proposed"
+                } else {
+                    "applied"
+                };
+                let r = s
+                    .review
+                    .as_ref()
+                    .filter(|r| r.phase == phase)
+                    .ok_or_else(invalid)?;
+                if fingerprint(r)? != q.reviewed {
+                    return Err(invalid());
+                }
+                rt.block_on(project_report::validate_tree(&read, r))?;
+                let creating = r.coding.as_ref().is_some_and(|c| !c.created.is_empty());
+                flags = write_flags(host, &q, &read, creating)?;
+            }
+            let origin = session(host, &q.session, &q.scope)?.origin.clone();
+            if let Some(origin) = &origin {
+                studio_link::before(host, origin, &q)?;
+            }
+            let step = if let Some(expected) = expected {
+                Some(diagnosis::claim(
+                    host,
+                    origin.as_ref().ok_or_else(invalid)?,
+                    &q,
+                    &expected,
+                )?)
             } else {
                 None
             };
-            let snapshot = project_schema::scope::snapshot(&report.files);
-            if report.compilation_blocked() {
-                Request::CompilePatch {
-                    snapshot,
-                    diagnostic: digest(&report.baseline.diagnostics),
-                    edits: edits.ok_or_else(invalid)?,
-                }
-            } else {
-                Request::Repair {
-                    snapshot,
-                    suite: s.suite.clone().ok_or_else(invalid)?,
-                    passed: report.baseline.passed,
-                    failed: report.baseline.failed,
-                    edits,
-                }
-            }
-        } else if matches!(q.operation.as_str(), "check_set" | "patch_set") {
-            if ticket.is_some() {
-                return Err(invalid());
-            }
-            scope_request(rt, &read, &q, s.review.as_ref())?
-        } else {
-            request(&q, coder)?
-        };
-        let mut flags = vec![];
-        if matches!(&req, Request::Apply { .. } | Request::Rollback { .. }) {
-            let phase = if matches!(&req, Request::Apply { .. }) {
-                "proposed"
-            } else {
-                "applied"
-            };
-            let r = s
-                .review
-                .as_ref()
-                .filter(|r| r.phase == phase)
-                .ok_or_else(invalid)?;
-            if fingerprint(r)? != q.reviewed {
-                return Err(invalid());
-            }
-            rt.block_on(project_report::validate_tree(&read, r))?;
-            let creating = r.coding.as_ref().is_some_and(|c| !c.created.is_empty());
-            flags = write_flags(host, &q, &read, creating)?;
-        }
-        let origin = session(host, &q.session, &q.scope)?.origin.clone();
-        if let Some(origin) = &origin {
-            studio_link::before(host, origin, &q)?;
-        }
-        let s = session(host, &q.session, &q.scope)?;
-        let goal = ticket.as_mut().map(goals::Ticket::begin).transpose()?;
-        s.review = None;
-        s.suite = None;
-        Ok((
-            s.wire.take().ok_or_else(lost)?,
-            Envelope { request: req, goal },
-            Access {
-                read,
-                flags,
-                ticket,
-            },
-        ))
-    })
-    .await?;
+            let s = session(host, &q.session, &q.scope)?;
+            let goal = ticket.as_mut().map(goals::Ticket::begin).transpose()?;
+            s.review = None;
+            s.suite = None;
+            Ok((
+                s.wire.take().ok_or_else(lost)?,
+                Envelope { request: req, goal },
+                Access {
+                    read,
+                    flags,
+                    ticket,
+                },
+                step,
+            ))
+        })
+        .await?;
     let (wire, result, mut permit, req) = worker(move || {
         let result = exchange(&mut wire, &req, &mut permit);
         (wire, result, permit, req)
@@ -617,6 +645,7 @@ pub(crate) async fn run(handle: String, mut q: ProjectDeskRequest) -> Result<Pro
             passed,
             failed,
             edits,
+            ..
         } = &req.request
         {
             if project_schema::scope::snapshot(&report.files) != *snapshot
@@ -672,6 +701,7 @@ pub(crate) async fn run(handle: String, mut q: ProjectDeskRequest) -> Result<Pro
                 &req.request,
                 &report,
                 &hash,
+                step,
             )?;
         }
         let s = session(host, &id, &scope)?;

@@ -56,6 +56,7 @@ pub enum Request {
         edits: Vec<super::project_schema::scope::Replacement>,
     },
     Repair {
+        guided: bool,
         snapshot: String,
         suite: String,
         passed: u32,

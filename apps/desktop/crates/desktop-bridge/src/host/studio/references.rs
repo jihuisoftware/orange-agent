@@ -35,10 +35,31 @@ fn message(files: &[StudioAttachment]) -> Result<String> {
     Ok(text)
 }
 
+#[cfg(test)]
 fn plan(
     project: &str,
     scope: &HostWorkspaceRef,
+    files: Vec<StudioAttachment>,
+) -> Result<StudioReferencePlan> {
+    bounded_plan(project, scope, files, LIMIT)
+}
+
+async fn input_limit(handle: &str) -> Result<usize> {
+    let key = handle.to_owned();
+    crate::actor::call(key.clone(), move |registry, _| {
+        let h = registry.current(&key)?;
+        Ok(h.model.as_ref().map_or(LIMIT, |m| {
+            orange_agent_runtime::engine::diagnosis::excerpt_budget(m.view.context_tokens, 256, 0)
+        }))
+    })
+    .await
+}
+
+fn bounded_plan(
+    project: &str,
+    scope: &HostWorkspaceRef,
     mut files: Vec<StudioAttachment>,
+    limit: usize,
 ) -> Result<StudioReferencePlan> {
     selection(&files.iter().map(|f| f.path.clone()).collect::<Vec<_>>())?;
     let mut size = files
@@ -47,7 +68,9 @@ fn plan(
         .collect::<std::result::Result<Vec<_>, _>>()
         .map_err(storage)?;
     let overhead = message(&files)?.len() - size.iter().sum::<usize>();
-    let mut remaining = LIMIT - RESERVED - overhead;
+    let mut remaining = limit
+        .checked_sub(RESERVED + overhead)
+        .ok_or_else(|| failure("CHAT_LIMIT"))?;
     // Distribute by encoded length. A long early file cannot crowd out a short later one.
     let mut order = (0..files.len()).collect::<Vec<_>>();
     order.sort_by_key(|i| size[*i]);
@@ -79,7 +102,7 @@ fn plan(
         remaining -= size[i];
     }
     let bytes = message(&files)?.len();
-    if bytes + RESERVED > LIMIT {
+    if bytes + RESERVED > limit {
         return Err(failure("CHAT_LIMIT"));
     }
     let payload = serde_json::to_vec(&(
@@ -90,14 +113,14 @@ fn plan(
         &scope.session_token,
         &files,
         bytes,
-        LIMIT,
+        limit,
     ))
     .map_err(storage)?;
     Ok(StudioReferencePlan {
         files,
         fingerprint: hex::encode(Sha256::digest(payload)),
         used_bytes: bytes as u32,
-        limit_bytes: LIMIT as u32,
+        limit_bytes: limit as u32,
     })
 }
 
@@ -106,6 +129,7 @@ async fn load(
     project: &str,
     scope: &HostWorkspaceRef,
     paths: Vec<String>,
+    limit: usize,
 ) -> Result<StudioReferencePlan> {
     selection(&paths)?;
     let mut files = Vec::with_capacity(paths.len());
@@ -115,7 +139,7 @@ async fn load(
     if g.is_revoked() {
         return Err(failure("STUDIO_LOCKED"));
     }
-    plan(project, scope, files)
+    bounded_plan(project, scope, files, limit)
 }
 
 pub(crate) async fn preview(
@@ -125,7 +149,7 @@ pub(crate) async fn preview(
     paths: Vec<String>,
 ) -> Result<StudioReferencePlan> {
     let grant = linked(handle.clone(), project.clone(), scope.clone()).await?;
-    let selection = load(&grant, &project, &scope, paths).await?;
+    let selection = load(&grant, &project, &scope, paths, input_limit(&handle).await?).await?;
     linked(handle, project, scope).await?;
     if grant.is_revoked() {
         return Err(failure("STUDIO_LOCKED"));
@@ -152,7 +176,7 @@ fn input(bundle: &StudioReferencePlan, question: &str) -> Result<String> {
         return Err(invalid());
     }
     let mut prompt = message(&bundle.files)?;
-    if prompt.len() + question.len() > LIMIT {
+    if prompt.len() + question.len() > LIMIT.min(bundle.limit_bytes as usize) {
         return Err(failure("CHAT_LIMIT"));
     }
     prompt.push_str(question);
@@ -209,7 +233,7 @@ pub(crate) async fn ask(
         }
         let g = linked(handle.clone(), project.clone(), scope.clone()).await?;
         let paths = approved.files.iter().map(|f| f.path.clone()).collect();
-        let fresh = load(&g, &project, &scope, paths).await?;
+        let fresh = load(&g, &project, &scope, paths, input_limit(&handle).await?).await?;
         if fresh != approved {
             return Err(failure("STUDIO_FILE_CHANGED"));
         }
@@ -270,6 +294,19 @@ mod tests {
             total_bytes: body.len().to_string(),
             truncated: false,
         }
+    }
+
+    #[test]
+    fn model_capacity_binds_preview_and_rejects_a_short_window() {
+        let files = vec![sample(0, &"例".repeat(500)), sample(1, "short")];
+        let narrow = bounded_plan("p", &scope(), files.clone(), 950).unwrap();
+        let wide = bounded_plan("p", &scope(), files.clone(), 3000).unwrap();
+        assert_eq!(narrow.limit_bytes, 950);
+        assert!(narrow.used_bytes <= 350 && narrow.files[0].truncated);
+        assert_eq!(narrow.files[1].text, "short");
+        assert_ne!(wide.fingerprint, narrow.fingerprint);
+        assert!(input(&narrow, &"a".repeat(951 - narrow.used_bytes as usize)).is_err());
+        assert!(bounded_plan("p", &scope(), files, 128).is_err());
     }
 
     #[test]

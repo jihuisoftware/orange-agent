@@ -149,6 +149,24 @@ Future<ProjectDeskView> pairProjectDesk({
   code: code,
 );
 
+Future<ProjectDiagnosisView> projectDiagnosis({
+  required String handle,
+  required HostWorkspaceRef scope,
+  required String session,
+  required String action,
+  required String expected,
+  required String reviewed,
+  required String patch,
+}) => RustLib.instance.api.crateApiChecksProjectDiagnosis(
+  handle: handle,
+  scope: scope,
+  session: session,
+  action: action,
+  expected: expected,
+  reviewed: reviewed,
+  patch: patch,
+);
+
 Future<ProjectReportView> runProjectDesk({
   required String handle,
   required ProjectDeskRequest request,
@@ -743,6 +761,46 @@ class ProjectDeskView {
           id == other.id &&
           language == other.language &&
           coder == other.coder;
+}
+
+/// Read-only project diagnosis. The command has no write, creation or model token.
+class ProjectDiagnosisView {
+  final String id;
+  final String revision;
+  final String stage;
+  final int steps;
+  final int trials;
+  final ProjectReportView? report;
+
+  const ProjectDiagnosisView({
+    required this.id,
+    required this.revision,
+    required this.stage,
+    required this.steps,
+    required this.trials,
+    this.report,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      revision.hashCode ^
+      stage.hashCode ^
+      steps.hashCode ^
+      trials.hashCode ^
+      report.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectDiagnosisView &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          revision == other.revision &&
+          stage == other.stage &&
+          steps == other.steps &&
+          trials == other.trials &&
+          report == other.report;
 }
 
 class ProjectGitFile {

@@ -153,6 +153,7 @@ fn operate(
             report
         }
         Request::Repair {
+            guided,
             snapshot,
             suite,
             passed,
@@ -180,6 +181,7 @@ fn operate(
             }
             let (candidate, attempts, verified) = match edits {
                 Some(items) => repair::reviewed(&before, lang, Some(&suite), &items)?,
+                None if guided => repair::guided(&before, lang, &baseline)?,
                 None => search(&before, lang, &baseline)?,
             };
             let mut report = Report {

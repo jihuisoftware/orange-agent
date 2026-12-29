@@ -384,6 +384,39 @@ pub async fn pair_project_desk(
         Err(crate::host::failure("DESK_UNAVAILABLE"))
     }
 }
+/// Read-only project diagnosis. The command has no write, creation or model token.
+pub struct ProjectDiagnosisView {
+    pub id: String,
+    pub revision: String,
+    pub stage: String,
+    pub steps: u32,
+    pub trials: u32,
+    pub report: Option<ProjectReportView>,
+}
+
+pub async fn project_diagnosis(
+    handle: String,
+    scope: HostWorkspaceRef,
+    session: String,
+    action: String,
+    expected: String,
+    reviewed: String,
+    patch: String,
+) -> Result<ProjectDiagnosisView, BridgeError> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::host::project_desk::diagnosis::command(
+            handle, scope, session, action, expected, reviewed, patch,
+        )
+        .await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (handle, scope, session, action, expected, reviewed, patch);
+        Err(crate::host::failure("DESK_UNAVAILABLE"))
+    }
+}
+
 pub async fn run_project_desk(
     handle: String,
     request: ProjectDeskRequest,

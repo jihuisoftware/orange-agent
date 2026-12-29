@@ -211,44 +211,68 @@ void main() {
       final original = read();
       try {
         await mount();
-        await tap(key('desk-check'));
-        await wait(key('desk-repair'));
-        await tap(key('desk-source-device'));
-        await wait(key('repair-goal'));
-        await t.enterText(key('repair-goal'), 'Repair subtotal and charge');
-        await tap(key('repair-preview'));
-        await wait(find.text('请先配对有 9B 模型的自有 GPU 设备。'));
-        expect(key('repair-approve'), findsNothing);
-        expect(read(), original);
-        await tap(key('desk-source-device'));
-        await tap(key('scope-editor'));
-        expect(key('scope-select-tests/test_basket.py'), findsNothing);
-        await fill('src/pricing.py', 'absent value', 'units * cents');
-        await tap(key('scope-preview'));
-        await wait(find.textContaining('请核对原文是否唯一'));
-        await wait(key('scope-from-src/pricing.py'));
-        await t.enterText(key('scope-from-src/pricing.py'), 'units + cents');
-        await t.pump();
-        await tap(key('scope-preview'));
-        await wait(find.text('仍有失败，未写入源码'));
-        expect(read(), original);
-        expect(key('desk-review'), findsNothing);
-        await wait(key('scope-to-src/pricing.py'));
-        expect(
-          t.widget<TextFormField>(key('scope-to-src/pricing.py')).initialValue,
-          'units * cents',
-        );
-        await tap(find.text('查看已核对的源码'));
-        await wait(
-          find.byWidgetPredicate(
-            (w) => w is SelectableText && w.data == original['src/pricing.py'],
-          ),
-        );
-        for (final e in files.entries.skip(1)) {
-          await fill(e.key, e.value.$1, e.value.$2);
+        if (env['OA_GUIDED_DIAGNOSIS'] == '1') {
+          await tap(key('diagnose-only'));
+          await wait(find.text('继续隔离修复'));
+          expect(read(), original);
+          final before = (await t.runAsync(
+            () async =>
+                (await studioDeliveries(handle: handle, scope: origin)).single,
+          ))!;
+          expect(before.state, 'tests_failed');
+          await tap(key('diagnose-project'));
+          await wait(find.text('复测通过 · 等待逐文件核对'));
+          final after = (await t.runAsync(
+            () async =>
+                (await studioDeliveries(handle: handle, scope: origin)).single,
+          ))!;
+          expect(after.id, before.id);
+          expect(after.state, 'proposed');
+          expect(read(), original);
+          debugPrint('DIAGNOSIS_PANEL preview=true resumed=true original=true');
+        } else {
+          await tap(key('desk-check'));
+          await wait(key('desk-repair'));
+          await tap(key('desk-source-device'));
+          await wait(key('repair-goal'));
+          await t.enterText(key('repair-goal'), 'Repair subtotal and charge');
+          await tap(key('repair-preview'));
+          await wait(find.text('请先配对有 9B 模型的自有 GPU 设备。'));
+          expect(key('repair-approve'), findsNothing);
+          expect(read(), original);
+          await tap(key('desk-source-device'));
+          await tap(key('scope-editor'));
+          expect(key('scope-select-tests/test_basket.py'), findsNothing);
+          await fill('src/pricing.py', 'absent value', 'units * cents');
+          await tap(key('scope-preview'));
+          await wait(find.textContaining('请核对原文是否唯一'));
+          await wait(key('scope-from-src/pricing.py'));
+          await t.enterText(key('scope-from-src/pricing.py'), 'units + cents');
+          await t.pump();
+          await tap(key('scope-preview'));
+          await wait(find.text('仍有失败，未写入源码'));
+          expect(read(), original);
+          expect(key('desk-review'), findsNothing);
+          await wait(key('scope-to-src/pricing.py'));
+          expect(
+            t
+                .widget<TextFormField>(key('scope-to-src/pricing.py'))
+                .initialValue,
+            'units * cents',
+          );
+          await tap(find.text('查看已核对的源码'));
+          await wait(
+            find.byWidgetPredicate(
+              (w) =>
+                  w is SelectableText && w.data == original['src/pricing.py'],
+            ),
+          );
+          for (final e in files.entries.skip(1)) {
+            await fill(e.key, e.value.$1, e.value.$2);
+          }
+          await tap(key('scope-preview'));
+          await wait(find.text('复测通过 · 等待逐文件核对'));
         }
-        await tap(key('scope-preview'));
-        await wait(find.text('复测通过 · 等待逐文件核对'));
         expect(read(), original);
         await review();
         await tap(find.text('取消'));

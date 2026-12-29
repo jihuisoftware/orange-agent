@@ -443,6 +443,15 @@ pub(super) fn preview(
     r: &Report,
     retry: bool,
 ) -> Result<(String, Vec<String>)> {
+    prepare(goal, files, r, retry).map(|(text, keys, _)| (text, keys))
+}
+
+pub(super) fn prepare(
+    goal: &str,
+    files: &Files,
+    r: &Report,
+    retry: bool,
+) -> Result<(String, Vec<String>, String)> {
     gateway::allow_outbound(goal)?;
     if sensitive(goal) {
         return Err(failure("TEXT_LOCAL_ONLY"));
@@ -458,6 +467,11 @@ pub(super) fn preview(
         );
     }
     let reply_rule = "\nRespond ONLY with a JSON array of pairs [integer ID, new expression as a string] for the changes. Use each ID once. Example format: [[1,\"a + b\"],[2,\"c - d\"]]. Do not include return, assignments, code fences, new calls, or explanations.";
+    // This device route is pinned to the 4096-context 9B profile and a
+    // 512-token answer. Reserve all instructions before selecting evidence.
+    let ceiling =
+        orange_agent_runtime::engine::diagnosis::excerpt_budget(4096, 512, reply_rule.len());
+    let start = text.len();
     let mut keys = vec![];
     for s in &slots {
         let kind = if s.type_only { "type" } else { "expr" };
@@ -472,7 +486,7 @@ pub(super) fn preview(
             s.args.join(", "),
             s.value
         );
-        if text.len() + row.len() > 2700 {
+        if text.len() + row.len() + "Checks:\n".len() > ceiling {
             break;
         }
         keys.push(s.key());
@@ -483,7 +497,7 @@ pub(super) fn preview(
     }
     text.push_str("Checks:\n");
     for line in evidence {
-        if text.len() + line.len() + 1 + reply_rule.len() <= 3000
+        if text.len() + line.len() + 1 <= ceiling
             && slots[..keys.len()]
                 .iter()
                 .any(|s| mentioned(&line, s.function))
@@ -492,9 +506,10 @@ pub(super) fn preview(
             text.push('\n');
         }
     }
+    let block = text[start..].to_owned();
     text.push_str(reply_rule);
     gateway::allow_outbound(&text)?;
-    Ok((text, keys))
+    Ok((text, keys, block))
 }
 
 pub(super) fn apply(
