@@ -1,8 +1,46 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/task_preview.dart';
+import 'package:orange_desktop/studio_routing.dart';
 
 void main() {
+  test('one plan routes a documentation request and rechecks capability loss before handoff', () {
+    const request = '调研 Python 官方文档';
+    const allowed = TaskAvailability(canUseProject: true, canRecall: true);
+    final inferred = TaskIntent.infer(request);
+    final reading = TaskPlan(request, inferred, allowed);
+    expect(inferred.route, RoutePurpose.reading);
+    expect(inferred.modelTask, TextTask.reasoning);
+    expect(reading.permits(TaskDestinationChoice.reader), isTrue);
+    expect(reading.permits(TaskDestinationChoice.project), isFalse);
+    final changed = TaskPlan(request, TaskIntent.engineering, allowed);
+    expect(changed.intent.route, RoutePurpose.project);
+    expect(changed.intent.modelTask, TextTask.coding);
+    expect(changed.permits(TaskDestinationChoice.project), isTrue);
+    expect(changed.permits(TaskDestinationChoice.recall), isTrue);
+    final revoked = TaskPlan(
+      request,
+      changed.intent,
+      const TaskAvailability(occupied: true),
+    );
+    expect(revoked.permits(TaskDestinationChoice.project), isFalse);
+    expect(revoked.permits(TaskDestinationChoice.recall), isFalse);
+    expect(revoked.permits(TaskDestinationChoice.text), isFalse);
+    expect(revoked.permits(TaskDestinationChoice.existing), isTrue);
+  });
+
+  test(
+    'handoff limits use UTF-8 bytes and recurring work does not start plugins',
+    () {
+      const available = TaskAvailability(canUseService: true, canRecall: true);
+      TaskPlan plan(String text) =>
+          TaskPlan(text, TaskIntent.recurring, available);
+      expect(plan('每周工作流统计字数').permits(TaskDestinationChoice.flow), isFalse);
+      expect(plan('测' * 200).permits(TaskDestinationChoice.digest), isTrue);
+      expect(plan('测' * 201).permits(TaskDestinationChoice.digest), isFalse);
+      expect(plan('测' * 401).permits(TaskDestinationChoice.recall), isFalse);
+    },
+  );
   test('a reporting interval differs from a recurring job', () {
     expect(TaskIntent.infer('分析每月销售额，生成 Excel 和 Word'), TaskIntent.sales);
     expect(TaskIntent.infer('每月自动汇总销售额并发出提醒'), TaskIntent.recurring);
@@ -20,10 +58,10 @@ void main() {
               body: TaskPreview(
                 key: ValueKey(request),
                 text: request,
-                canUseProject: false,
-                occupied: false,
-                localFiles: files,
-                canAnalyzeSales: files,
+                available: TaskAvailability(
+                  localFiles: files,
+                  canAnalyzeSales: files,
+                ),
               ),
             ),
           ),
@@ -64,10 +102,11 @@ void main() {
           home: const Scaffold(
             body: TaskPreview(
               text: '从项目中查找编译错误并尝试修复',
-              canUseProject: true,
-              canUseService: true,
-              missionLinked: true,
-              occupied: false,
+              available: TaskAvailability(
+                canUseProject: true,
+                canUseService: true,
+                missionLinked: true,
+              ),
             ),
           ),
         ),

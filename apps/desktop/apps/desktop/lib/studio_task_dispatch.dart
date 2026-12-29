@@ -1,0 +1,382 @@
+part of 'studio_panel.dart';
+
+/// Bind the preview to an editor revision and resolve only the chosen route.
+/// Revalidate before the handoff, including when the user changes task kind.
+extension _StudioTaskDispatch on StudioPanelState {
+  bool get _canPlan =>
+      widget.goalSession?.matches(c.handle) == true &&
+      c.project?.locked == false &&
+      c.room?.head.unconfirmed != true &&
+      c.room?.head.archived != true &&
+      activeJob == null &&
+      !c.hidden &&
+      !_dispatching &&
+      !c.busy &&
+      !_pickingFolder &&
+      !_composing;
+
+  Future<void> previewTask() async {
+    final session = widget.goalSession;
+    final text = draft.text;
+    if (session == null || text.trim().isEmpty) {
+      PersonalNavigation.jumpTo(context, PersonalSection.goal);
+      return;
+    }
+    if (!_canPlan) return;
+    void notify(String message) {
+      if (mounted && !c.hidden) {
+        ScaffoldMessenger.maybeOf(context)
+            ?.showSnackBar(SnackBar(content: Text(message)));
+      }
+    }
+
+    if (modelNeed(text).localOnly) {
+      notify('当前输入或关联历史受仅本机保护，已保留在原会话。');
+      return;
+    }
+    final origin = c.projectId;
+    final handle = c.handle;
+    _updateTask(() => _dispatching = true);
+    try {
+      if (!await _saveEditor() ||
+          !mounted ||
+          c.hidden ||
+          c.busy ||
+          c.projectId != origin ||
+          c.room == null ||
+          c.project == null ||
+          draft.text != text ||
+          dirty ||
+          !session.matches(handle) ||
+          PersonalNavigation.current(context) != PersonalSection.studio) {
+        return;
+      }
+      final generation = c.generation,
+          project = c.project!,
+          head = c.room!.head;
+      final folder = linkedFolder;
+      bool current() =>
+          mounted &&
+          c.live(generation) &&
+          !c.busy &&
+          activeJob == null &&
+          session == widget.goalSession &&
+          session.matches(handle) &&
+          c.handle == handle &&
+          c.project == project &&
+          !project.locked &&
+          (project.workspaceId == null || folder != null) &&
+          folder == linkedFolder &&
+          c.room?.head == head &&
+          !head.unconfirmed &&
+          !head.archived &&
+          !dirty &&
+          draft.text == text &&
+          !modelNeed(text).localOnly;
+      if (!current()) return;
+      GoalSummary? linked;
+      coop.MissionSummary? collaboration;
+      coop.MissionPlan? proposal;
+      StudioServiceLink? service;
+      try {
+        final goals = await listStudioTextGoals(
+          handle: handle,
+          projectId: project.id,
+          projectRevision: project.revision,
+          sessionId: head.id,
+        );
+        linked = goals
+            .where((item) => item.origin?.sessionRevision == head.revision)
+            .firstOrNull;
+        if (defaultTargetPlatform == TargetPlatform.macOS && current()) {
+          final tasks = await studioServiceJobs(
+            handle: handle,
+            projectId: project.id,
+            projectRevision: project.revision,
+            sessionId: head.id,
+          );
+          service = tasks.where((t) => t.sameInput).firstOrNull;
+        }
+      } catch (_) {
+        notify('无法核对会话版本或已有目标，请重新打开原会话。');
+        return;
+      }
+      if (!mounted ||
+          !current() ||
+          PersonalNavigation.current(context) != PersonalSection.studio) {
+        return;
+      }
+      final driver = widget.missions;
+      if (driver != null &&
+          driver.handle == handle &&
+          driver.visible &&
+          utf8.encode(text.trim()).length <= 600) {
+        try {
+          final records = await coop.listStudioMissions(
+            handle: handle,
+            projectId: project.id,
+            projectRevision: project.revision,
+            sessionId: head.id,
+          );
+          collaboration = records
+              .where((m) => m.origin?.sessionRevision == head.revision)
+              .firstOrNull;
+          if (collaboration == null && current()) {
+            proposal = await coop.suggestMissionGraph(
+              objective: text.trim(),
+              requiredText: '结论',
+              codex: false,
+            );
+          }
+        } catch (_) {
+          notify('暂时无法核对协作分工，其余任务入口仍可使用。');
+        }
+      }
+      if (!mounted ||
+          !current() ||
+          PersonalNavigation.current(context) != PersonalSection.studio) {
+        return;
+      }
+      TaskAvailability availability() => TaskAvailability(
+        canRecall: widget.memoryAccess?.call() != null,
+        localFiles: defaultTargetPlatform == TargetPlatform.macOS,
+        localModel: connection?.modelId != null,
+        readingModel: isOwnedNine(remote)
+            ? ReadingModel.device
+            : remote == null && !widget.coder && connection?.modelId != null
+            ? ReadingModel.local
+            : ReadingModel.none,
+        linked: linked != null,
+        mission: proposal,
+        missionLinked: collaboration != null,
+        serviceLinked: service != null,
+        delegated: service?.isDelegation == true,
+        occupied: session.draft != null,
+        canUseService: defaultTargetPlatform == TargetPlatform.macOS,
+        canAnalyzeSales: defaultTargetPlatform == TargetPlatform.macOS,
+        canUseProject:
+            folder != null &&
+            widget.onProjectDraft != null &&
+            validProjectInput(text),
+      );
+      final shown = availability();
+      final route = DialogRoute<TaskSelection>(
+        context: context,
+        builder: (_) => TaskPreview(
+          text: text,
+          selected: _selectedIntent,
+          onIntentChanged: (next) {
+            if (current()) _updateTask(() => _selectedIntent = next);
+          },
+          loadTools: () => FlowInventory.read(handle, toolScope(project, head)),
+          available: shown,
+        ),
+      );
+      bool closed = false;
+      void close() {
+        closed = true;
+        scheduleMicrotask(() {
+          if (route.isActive) route.navigator?.removeRoute(route);
+        });
+      }
+
+      void onChange() {
+        if (!current()) close();
+      }
+
+      final lifecycle = AppLifecycleListener(onInactive: close, onHide: close);
+      c.addListener(onChange);
+      TaskSelection? choice;
+      try {
+        choice = await Navigator.of(context).push(route);
+      } finally {
+        c.removeListener(onChange);
+        lifecycle.dispose();
+      }
+      if (closed ||
+          !mounted ||
+          !current() ||
+          PersonalNavigation.current(context) != PersonalSection.studio) {
+        return;
+      }
+      if (choice == null) {
+        editor.requestFocus();
+        return;
+      }
+      // Verify both native revisions again. A project can be revoked or a
+      // saved editor replaced without the foreground widget seeing a change.
+      try {
+        final saved = await openStudioSession(handle: handle, id: head.id);
+        final projects = await studioProjects(handle: handle);
+        if (saved.head != head ||
+            saved.draft != text ||
+            !projects.contains(project)) {
+          _selectedIntent = null;
+          notify('原会话或项目已变化，请刷新后重新预览。');
+          return;
+        }
+      } catch (_) {
+        notify('未能核对原草稿，请重新打开会话。');
+        return;
+      }
+      if (!mounted ||
+          !current() ||
+          PersonalNavigation.current(context) != PersonalSection.studio) {
+        return;
+      }
+      final selection = choice;
+      final livePlan = TaskPlan(text, selection.intent, availability());
+      if (!livePlan.permits(selection.destination)) {
+        notify('可用工具或目标已变化，请重新预览。没有发起调用。');
+        return;
+      }
+      switch (selection.destination) {
+        case TaskDestinationChoice.recall:
+          final access = widget.memoryAccess;
+          if (access == null || access() == null || !current()) return;
+          final identity =
+              widget.gateway.codexPreview &&
+                  remote == null &&
+                  !widget.coder &&
+                  !differentModel &&
+                  !_wrongProfile
+              ? connection?.modelId
+              : null;
+          await showDialog<void>(
+            context: context,
+            builder: (_) => ProjectRecallDialog(
+              gateway: widget.gateway,
+              project: project,
+              access: access,
+              current: () =>
+                  current() &&
+                  (identity == null ||
+                      (remote == null && connection?.modelId == identity)),
+              model: identity,
+              protocol: choices.protocol,
+              initialQuestion: text,
+            ),
+          );
+        case TaskDestinationChoice.mission:
+          if (driver == null || driver != widget.missions || !driver.visible) {
+            return;
+          }
+          try {
+            final entry =
+                collaboration ??
+                await coop.saveStudioMission(
+                  handle: handle,
+                  origin: GoalOrigin(
+                    projectId: project.id,
+                    projectRevision: project.revision,
+                    sessionId: head.id,
+                    sessionRevision: head.revision,
+                  ),
+                  plan: proposal!,
+                );
+            if (entry.origin?.sessionId != head.id ||
+                entry.origin?.sessionRevision != head.revision ||
+                entry.origin?.projectId != project.id) {
+              throw StateError('mission origin changed');
+            }
+            await driver.browse();
+            if (mounted &&
+                current() &&
+                PersonalNavigation.current(context) == PersonalSection.studio &&
+                session.selectMission(handle, entry)) {
+              PersonalNavigation.jumpTo(context, PersonalSection.goal);
+            }
+          } catch (e) {
+            notify('未能打开协作，请重新预览以核对已有草稿。没有启动模型。');
+          }
+        case TaskDestinationChoice.flow:
+          _updateTask(() => _dispatching = false);
+          await projectTools(flow: livePlan.flow);
+        case TaskDestinationChoice.tools:
+          _updateTask(() => _dispatching = false);
+          await projectTools();
+        case TaskDestinationChoice.sales:
+          _updateTask(() => _dispatching = false);
+          await extra('sales', salesRequest: text);
+        case TaskDestinationChoice.linked:
+          if (linked != null && session.select(handle, linked)) {
+            PersonalNavigation.jumpTo(context, PersonalSection.goal);
+          }
+        case TaskDestinationChoice.text:
+          if (!session.offerStudioInput(
+            handle,
+            () => current()
+                ? (
+                    text: text,
+                    outline: selection.intent.outline,
+                    origin: GoalOrigin(
+                      projectId: project.id,
+                      projectRevision: project.revision,
+                      sessionId: head.id,
+                      sessionRevision: head.revision,
+                    ),
+                  )
+                : null,
+          )) {
+            notify('文本目标已有草稿，未覆盖。');
+            return;
+          }
+          PersonalNavigation.jumpTo(context, PersonalSection.goal);
+        case TaskDestinationChoice.existing:
+          PersonalNavigation.jumpTo(context, PersonalSection.goal);
+        case TaskDestinationChoice.project:
+          if (folder != null && validProjectInput(text)) {
+            await enterDesk(folder);
+          }
+        case TaskDestinationChoice.reader:
+          _updateTask(() => _dispatching = false);
+          if (utf8.encode(text).length > 600) {
+            await extra('research');
+            return;
+          }
+          final source = workbenchInput(false);
+          if (source == null || !current()) {
+            notify('原草稿已不可用，请回到会话核对。');
+            return;
+          }
+          await extra('research', readingQuestion: source);
+        case TaskDestinationChoice.digest:
+          _updateTask(() => _dispatching = false);
+          final draft = workbenchInput(false);
+          if (draft == null || draft.count != 0 || !current()) {
+            notify('原草稿已变化，请重新打开。');
+            return;
+          }
+          final issue = await openIndependentService(
+            context,
+            current: current,
+            digest: draft,
+          );
+          if (issue != null) notify(issue);
+        case TaskDestinationChoice.delegate:
+        case TaskDestinationChoice.service:
+          _updateTask(() => _dispatching = false);
+          if (service != null) {
+            await openServiceTask(service);
+            return;
+          }
+          final issue = await openIndependentService(
+            context,
+            current: current,
+            workbench: (history) => current() ? workbenchInput(history) : null,
+            prepareDraft: true,
+            missionDraft:
+                selection.destination == TaskDestinationChoice.delegate
+                ? text.trim()
+                : null,
+            studioHost: handle,
+            source: serviceSource,
+          );
+          if (mounted) _updateTask(() => serviceRevision++);
+          if (issue != null) notify(issue);
+      }
+    } finally {
+      if (mounted && _dispatching) _updateTask(() => _dispatching = false);
+    }
+  }
+}
