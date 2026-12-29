@@ -321,6 +321,19 @@ tool_timeout_sec = 5
     }
 }
 
+// The gateway must see the exact reviewed sequence. Independent substring
+// checks would accept reordered rows or unrelated text spliced between them.
+fn verify_evidence(question: &str, rows: &[String]) -> Result<()> {
+    if rows.is_empty()
+        || rows.len() > 6
+        || rows.iter().any(|s| s.trim().is_empty())
+        || !question.contains(&rows.concat())
+    {
+        return Err(Error::Protocol);
+    }
+    Ok(())
+}
+
 pub(super) async fn handoff(question: &str, scope: Option<crate::ProjectRead>) -> Result<String> {
     let bin = tokio::task::spawn_blocking(executable)
         .await
@@ -334,12 +347,7 @@ pub(super) async fn handoff(question: &str, scope: Option<crate::ProjectRead>) -
     let result = timeout(Duration::from_secs(25), async {
         if let Some(server) = project {
             let rows = server.read(&mut session).await?;
-            let [row] = rows.as_slice() else {
-                return Err(Error::Protocol);
-            };
-            if !question.contains(row.as_str()) {
-                return Err(Error::Protocol);
-            }
+            verify_evidence(question, &rows)?;
         } else {
             session.start_thread().await?;
         }
@@ -395,6 +403,19 @@ pub(super) async fn run<Fut: Future<Output = Candidate>>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn approved_blocks_remain_contiguous_and_ordered() {
+        let rows = vec![
+            "1 expr a\nChecks:\n".to_string(),
+            "2 expr b\nChecks:\n".to_string(),
+        ];
+        assert!(verify_evidence(&format!("goal\n{}reply", rows.concat()), &rows).is_ok());
+        assert!(verify_evidence(&rows.join("extra"), &rows).is_err());
+        assert!(verify_evidence(&format!("{}{}", rows[1], rows[0]), &rows).is_err());
+        assert!(verify_evidence(&rows[0], &rows).is_err());
+        assert!(verify_evidence("anything", &[]).is_err());
+    }
+
     #[test]
     fn a_runtime_path_cannot_enable_an_unconfigured_build() {
         if BUILD_PIN.is_none() {
