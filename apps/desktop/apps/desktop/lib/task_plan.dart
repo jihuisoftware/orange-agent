@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart' show IconData, Icons;
 
 import 'research/sales_brief.dart';
+import 'memory_fact.dart';
 import 'src/rust/api/collaboration.dart' show MissionPlan;
 import 'studio_routing.dart';
 import 'tool_capabilities.dart';
@@ -183,6 +184,7 @@ enum TaskDestinationChoice {
   mission,
   delegate,
   recall,
+  remember,
 }
 
 typedef TaskSelection = ({
@@ -203,6 +205,7 @@ class TaskAvailability {
     this.canUseService = false,
     this.canAnalyzeSales = false,
     this.canRecall = false,
+    this.canRecord = false,
     this.localFiles = false,
     this.localModel = false,
     this.readingModel = ReadingModel.none,
@@ -217,6 +220,7 @@ class TaskAvailability {
       canUseService,
       canAnalyzeSales,
       canRecall,
+      canRecord,
       localFiles,
       localModel;
   final ReadingModel readingModel;
@@ -245,6 +249,7 @@ class TaskPlan {
   };
   bool offered(PersonalTool tool) =>
       offers.any((o) => o.tool == tool && o.available);
+  late final suggestions = MemoryFact.suggest(text);
   bool get reader => intent == TaskIntent.research;
   bool get sales => offered(PersonalTool.tables);
   bool get project => offered(PersonalTool.project);
@@ -290,6 +295,7 @@ class TaskPlan {
             size <= 600 &&
             a.mission != null &&
             (!a.serviceLinked || a.delegated),
+      TaskDestinationChoice.remember => a.canRecord && suggestions.isNotEmpty,
       TaskDestinationChoice.recall => a.canRecall && size <= 1200,
       TaskDestinationChoice.digest =>
         a.canUseService && intent == TaskIntent.recurring && size <= 600,

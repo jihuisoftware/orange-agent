@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import 'chat_gateway.dart';
 import 'memory_purpose.dart';
+import 'memory_fact.dart' show sameMemoryAccess;
 import 'src/rust/api/host.dart' show BridgeError;
 import 'src/rust/api/memory.dart';
 import 'src/rust/api/studio.dart' show StudioProject;
@@ -94,8 +95,7 @@ class _RecallState extends State<ProjectRecallDialog>
     final s = widget.access();
     return widget.current() &&
         q.question == question.text.trim() &&
-        q.selection.scopeId == s?.scopeId &&
-        q.selection.sessionToken == s?.sessionToken &&
+        sameMemoryAccess(s, q.selection) &&
         q.projectId == widget.project.id &&
         q.projectRevision == widget.project.revision;
   }

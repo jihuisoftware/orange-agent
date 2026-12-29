@@ -52,6 +52,8 @@ import 'studio_queue.dart';
 import 'task_preview.dart';
 import 'personal_task.dart' show DelegationLink;
 import 'project_recall.dart';
+import 'memory_fact_dialog.dart';
+import 'memory_fact.dart' show recallHint, sameMemoryAccess;
 import 'tool_capabilities.dart';
 import 'session_lesson.dart';
 import 'personal_inference.dart';
@@ -69,6 +71,8 @@ class StudioPanel extends StatefulWidget {
     this.localModel,
     this.memoryReference,
     this.memoryAccess,
+    this.memoryWriteAccess,
+    this.onFactChanged,
     this.knowledgeReference,
     this.knowledgeAccess,
     this.modelInstance,
@@ -94,7 +98,8 @@ class StudioPanel extends StatefulWidget {
   final bool modelReady;
   final ModelController? localModel;
   final ChatReference? Function()? memoryReference, knowledgeReference;
-  final MemorySelection? Function()? memoryAccess;
+  final MemorySelection? Function()? memoryAccess, memoryWriteAccess;
+  final VoidCallback? onFactChanged;
   final KnowledgeScope? Function()? knowledgeAccess;
   final String? modelInstance;
   final bool coder;

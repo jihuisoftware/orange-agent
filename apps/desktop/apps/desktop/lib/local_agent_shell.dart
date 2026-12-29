@@ -366,6 +366,23 @@ class _LocalAgentShellState extends State<LocalAgentShell>
             ),
       memoryReference: memory.chatReference,
       stageLesson: _stagePersonalDraft,
+      memoryWriteAccess: () =>
+          memory.scope?.shared == false &&
+              memory.scope?.enabled == true &&
+              memory.canWrite &&
+              !memory.busy &&
+              memory.preview == null &&
+              memory.pendingRequest == null
+          ? memory.selection
+          : null,
+      onFactChanged: () {
+        if (!memory.busy &&
+            memory.entry == null &&
+            memory.preview == null &&
+            memory.pendingRequest == null) {
+          unawaited(memory.loadEntries());
+        }
+      },
       memoryAccess: () =>
           memory.scope?.shared == false ? memory.selection : null,
       knowledgeReference: () => knowledgePanel.currentState?.chatReference(),

@@ -139,6 +139,7 @@ extension _StudioTaskDispatch on StudioPanelState {
       }
       TaskAvailability availability() => TaskAvailability(
         canRecall: widget.memoryAccess?.call() != null,
+        canRecord: widget.memoryWriteAccess?.call() != null,
         localFiles: defaultTargetPlatform == TargetPlatform.macOS,
         localModel: connection?.modelId != null,
         readingModel: isOwnedNine(remote)
@@ -160,6 +161,11 @@ extension _StudioTaskDispatch on StudioPanelState {
             validProjectInput(text),
       );
       final shown = availability();
+      final accessAtPreview = widget.memoryAccess?.call();
+      bool recallCurrent() =>
+          accessAtPreview != null &&
+          current() &&
+          sameMemoryAccess(widget.memoryAccess?.call(), accessAtPreview);
       final route = DialogRoute<TaskSelection>(
         context: context,
         builder: (_) => TaskPreview(
@@ -170,6 +176,15 @@ extension _StudioTaskDispatch on StudioPanelState {
           },
           loadTools: () => FlowInventory.read(handle, toolScope(project, head)),
           available: shown,
+          loadRecall: shown.canRecall
+              ? () => recallHint(
+                  handle,
+                  project,
+                  text,
+                  () => widget.memoryAccess?.call(),
+                  recallCurrent,
+                )
+              : null,
         ),
       );
       bool closed = false;
@@ -186,10 +201,16 @@ extension _StudioTaskDispatch on StudioPanelState {
 
       final lifecycle = AppLifecycleListener(onInactive: close, onHide: close);
       c.addListener(onChange);
+      final watchMemory = accessAtPreview == null
+          ? null
+          : Timer.periodic(const Duration(seconds: 1), (_) {
+              if (!closed && !recallCurrent()) close();
+            });
       TaskSelection? choice;
       try {
         choice = await Navigator.of(context).push(route);
       } finally {
+        watchMemory?.cancel();
         c.removeListener(onChange);
         lifecycle.dispose();
       }
@@ -225,12 +246,39 @@ extension _StudioTaskDispatch on StudioPanelState {
         return;
       }
       final selection = choice;
+      if (const {
+            TaskDestinationChoice.recall,
+            TaskDestinationChoice.remember,
+          }.contains(selection.destination) &&
+          !recallCurrent()) {
+        notify('记忆授权已变更，请重新打开。');
+        return;
+      }
       final livePlan = TaskPlan(text, selection.intent, availability());
       if (!livePlan.permits(selection.destination)) {
         notify('可用工具或目标已变化，请重新预览。没有发起调用。');
         return;
       }
       switch (selection.destination) {
+        case TaskDestinationChoice.remember:
+          final access = widget.memoryWriteAccess;
+          final permission = access?.call();
+          if (access == null || permission == null || !current()) return;
+          final changed = await showDialog<bool>(
+            context: context,
+            barrierDismissible: false,
+            builder: (_) => MemoryFactDialog(
+              facts: livePlan.suggestions,
+              handle: handle,
+              scope: toolScope(project, head),
+              selection: permission,
+              access: access,
+              current: current,
+            ),
+          );
+          if (changed == true && mounted && c.handle == handle) {
+            widget.onFactChanged?.call();
+          }
         case TaskDestinationChoice.recall:
           final access = widget.memoryAccess;
           if (access == null || access() == null || !current()) return;

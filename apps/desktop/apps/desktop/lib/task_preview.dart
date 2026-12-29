@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'studio_mission.dart';
 import 'task_plan.dart';
+import 'memory_fact.dart' show RecallHint;
 import 'tool_flow_plan.dart';
 import 'tool_capabilities.dart';
 
@@ -59,6 +60,7 @@ class TaskPreview extends StatefulWidget {
     required this.text,
     required this.available,
     this.loadTools,
+    this.loadRecall,
     this.selected,
     this.onIntentChanged,
   });
@@ -68,6 +70,7 @@ class TaskPreview extends StatefulWidget {
   final TaskIntent? selected;
   final ValueChanged<TaskIntent>? onIntentChanged;
   final Future<FlowInventory> Function()? loadTools;
+  final Future<RecallHint?> Function()? loadRecall;
 
   @override
   State<TaskPreview> createState() => _TaskPreviewState();
@@ -77,6 +80,7 @@ class _TaskPreviewState extends State<TaskPreview> {
   late final inferred = TaskIntent.infer(widget.text);
   late TaskIntent intent = widget.selected ?? inferred;
   late final inventory = widget.loadTools?.call();
+  late final hint = widget.loadRecall?.call();
   late bool collaboration = widget.selected == null
       ? TaskIntent.suggestsCollaboration(widget.text)
       : intent == TaskIntent.collaboration;
@@ -159,6 +163,16 @@ class _TaskPreviewState extends State<TaskPreview> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(text),
+            if (plan.suggestions.isNotEmpty)
+              if (permits(TaskDestinationChoice.remember))
+                TextButton.icon(
+                  key: const ValueKey('task-remember'),
+                  icon: const Icon(Icons.bookmark_add_outlined),
+                  onPressed: () => choose(TaskDestinationChoice.remember),
+                  label: Text('核对 ${plan.suggestions.length} 条记忆建议'),
+                )
+              else
+                const Text('此输入包含可保留的要求。若需保存，请先在个人记忆中授权写入。'),
             const Divider(height: 28),
             if (offers.isNotEmpty) ...[
               Text('本次工具与上限', style: Theme.of(context).textTheme.titleSmall),
@@ -305,7 +319,16 @@ class _TaskPreviewState extends State<TaskPreview> {
             key: const ValueKey('task-recall'),
             onPressed: () => choose(TaskDestinationChoice.recall),
             icon: const Icon(Icons.manage_search),
-            label: const Text('查找已授权记忆'),
+            label: FutureBuilder<RecallHint?>(
+              future: hint,
+              builder: (_, state) {
+                final value = state.data;
+                if (value == null) return const Text('查找已授权记忆');
+                return Text(
+                  '核对 ${value.count} 条相关记忆${value.conflict ? " · 有冲突" : ""}',
+                );
+              },
+            ),
           ),
         if (permits(TaskDestinationChoice.mission) ||
             permits(TaskDestinationChoice.delegate))

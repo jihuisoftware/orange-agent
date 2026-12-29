@@ -7,6 +7,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/desktop_connection.dart';
 import 'package:orange_desktop/memory_controller.dart';
+import 'package:orange_desktop/memory_fact.dart';
+import 'package:orange_desktop/studio_tools.dart' show toolScope;
 import 'package:orange_desktop/src/rust/api/goals.dart'
     show createTextGoal, createStudioTextGoal, GoalOrigin;
 import 'package:orange_desktop/src/rust/api/host.dart'
@@ -283,7 +285,53 @@ void main() {
         return room;
       }
 
-      var room = await fact('constraint', '部署地区=日本');
+      const declaration = '约束：部署地区=日本';
+      var room = await revise(declaration);
+      final owner = await project(projectId);
+      final origin = GoalOrigin(
+        projectId: projectId,
+        projectRevision: owner.revision,
+        sessionId: room.head.id,
+        sessionRevision: room.head.revision,
+      );
+      final firstGoal = await createStudioTextGoal(
+        handle: h,
+        origin: origin,
+        objective: declaration,
+        criterion: 'OK',
+      );
+      final statement = MemoryFact.suggest(declaration).single;
+      final journal = FactJournal(
+        handle: h,
+        selection: c.selection!,
+        scope: toolScope(owner, room.head),
+        current: () => true,
+        access: () => c.selection,
+        fact: statement,
+      );
+      expect(await journal.lookup(), isNull);
+      final proposed = await journal.prepare();
+      expect((await journal.prepare()).draftId, proposed.draftId);
+      expect(await facts(), isEmpty);
+      final savedFact = await journal.approve(proposed);
+      expect(savedFact.text, '部署地区=日本');
+      expect(
+        (await journal.resolve((await journal.lookup())!)).version,
+        savedFact.version,
+      );
+      await expectLater(journal.prepare(), throwsStateError);
+      expect(await facts(), isEmpty);
+      final firstTarget = GoalMemoryTarget(
+        projectId: projectId,
+        projectRevision: owner.revision,
+        goalId: firstGoal.id,
+        goalRevision: firstGoal.revision,
+      );
+      await journal.bind(savedFact, firstTarget);
+      debugPrint(
+        'DECLARATION unapproved=hidden duplicate=read_only link=explicit',
+      );
+
       final previous = (await facts()).single;
       for (var i = 0; i < 12; i++) {
         room = await revise('第 ${i + 1} 次修改', room.head);
@@ -296,6 +344,25 @@ void main() {
       await openStudioSession(handle: h, id: otherSession.head.id);
       final found = await facts();
       expect(found.length, 5);
+      final hint = await recallHint(
+        h,
+        await project(projectId),
+        '部署地区 约束 决定 待办',
+        () => c.selection,
+        () => true,
+      );
+      expect(hint, (count: 5, conflict: true));
+      expect(
+        await recallHint(
+          h,
+          await project(projectId),
+          '[仅本机] 部署地区',
+          () => c.selection,
+          () => true,
+        ),
+        isNull,
+      );
+      await expectLater(journal.lookup(), throwsA(isA<BridgeError>()));
       expect(
         found.where((r) => r.alternatives == 1).map((r) => r.excerpt.text),
         unorderedEquals(['部署地区=日本', '部署地区=美国']),
