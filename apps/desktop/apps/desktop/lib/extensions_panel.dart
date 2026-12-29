@@ -25,6 +25,7 @@ import 'src/rust/api/studio.dart'
         validateStudioToolScope;
 import 'studio_tools.dart' show StudioToolLog;
 import 'tool_flow_plan.dart';
+import 'tool_capabilities.dart';
 import 'src/rust/api/personal_media.dart'
     show AttachmentPreview, inspectLocalMedia;
 import 'studio_routing.dart' show ModelNeed;

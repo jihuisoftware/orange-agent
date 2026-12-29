@@ -78,7 +78,7 @@ extension _FlowViews on _FlowState {
   Iterable<Widget> editor() sync* {
     final saved = runId != null;
     final revision = adjusting;
-    final freeSlots = revision?.remainingPlugins ?? 4;
+    final freeSlots = revision?.remainingPlugins ?? PersonalTool.plugin.limit;
     if (!saved) {
       yield TextField(
         key: const ValueKey('flow-description'),

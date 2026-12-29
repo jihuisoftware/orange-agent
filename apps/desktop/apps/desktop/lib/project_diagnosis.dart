@@ -197,15 +197,15 @@ extension _DiagnosisDriver on _DeskState {
               Text(objective, maxLines: 3, overflow: TextOverflow.ellipsis),
             if (progress.id.isNotEmpty)
               Text(
-                '${taskLabel(progress.id)} · 已登记 ${progress.steps}/2 步 · ${progress.trials}/24 次候选试验',
+                '${taskLabel(progress.id)} · 已登记 ${progress.steps}/2 步 · ${progress.trials}/${PersonalTool.diagnose.limit} 次候选试验',
               ),
             if (pending)
               const Text('上一步结果待核对，不会重新派发。请核对原助手和任务进度。')
             else if (held)
               const Text('原检查与当前连接不一致。结束旧步骤后可手动核对。')
             else if (!frozen)
-              const Text(
-                '只在本机读取该工程的源码、清单与原测试。最多 24 次隔离试验，只有通过项增加且无回退才追加一轮修订。不调用模型，不写原件。',
+              Text(
+                '只在本机读取该工程的源码、清单与原测试。最多 ${PersonalTool.diagnose.limit} 次隔离试验，只有通过项增加且无回退才追加一轮修订。不调用模型，不写原件。',
               ),
             if (!pending && !frozen)
               Wrap(

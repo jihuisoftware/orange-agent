@@ -11,6 +11,43 @@ void main() {
   });
 
   testWidgets(
+    'capabilities are scoped to the selected task and available inputs',
+    (t) async {
+      Future<void> preview(String request, {bool files = false}) async {
+        await t.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: TaskPreview(
+                key: ValueKey(request),
+                text: request,
+                canUseProject: false,
+                occupied: false,
+                localFiles: files,
+                canAnalyzeSales: files,
+              ),
+            ),
+          ),
+        );
+        await t.pumpAndSettle();
+      }
+
+      Finder tool(String name) => find.byKey(ValueKey('task-tool-$name'));
+      await preview('调研网站并整理报告', files: true);
+      expect(t.widget<Text>(tool('pages')).data, contains('3 页'));
+      expect(t.widget<Text>(tool('askLocal')).data, contains('暂不可用'));
+      expect(tool('patch'), findsNothing);
+      await preview('分析销售额，只预览', files: true);
+      expect(t.widget<Text>(tool('office')).data, contains('仅预览'));
+      expect(tool('pages'), findsNothing);
+      await preview('按月统计销售额');
+      expect(find.byKey(const ValueKey('task-to-sales')), findsNothing);
+      expect(t.widget<Text>(tool('tables')).data, contains('需 macOS'));
+      await preview('修复编译错误');
+      expect(find.byKey(const ValueKey('task-to-project')), findsNothing);
+      expect(tool('patch'), findsNothing);
+    },
+  );
+  testWidgets(
     'task actions and cancellation fit a small window with larger text',
     (t) async {
       t.view.devicePixelRatio = 1;

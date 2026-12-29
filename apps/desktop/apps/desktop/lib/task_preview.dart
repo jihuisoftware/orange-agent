@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'src/rust/api/collaboration.dart';
 import 'studio_mission.dart';
 import 'tool_flow_plan.dart';
+import 'tool_capabilities.dart';
+import 'research/sales_brief.dart';
 
 /// Local suggestions only. Neither the classification nor a suggested step
 /// grants access to a model, a tool or an active workspace.
@@ -224,12 +226,17 @@ class TaskPreview extends StatefulWidget {
     this.canAnalyzeSales = false,
     this.mission,
     this.loadTools,
+    this.readingModel = ReadingModel.none,
+    this.localModel = false,
+    this.localFiles = false,
     this.selected,
     this.onIntentChanged,
     this.missionLinked = false,
   });
 
   final String text;
+  final ReadingModel readingModel;
+  final bool localModel, localFiles;
   final TaskIntent? selected;
   final ValueChanged<TaskIntent>? onIntentChanged;
   final bool serviceLinked, missionLinked;
@@ -259,9 +266,23 @@ class _TaskPreviewState extends State<TaskPreview> {
         canAnalyzeSales = widget.canAnalyzeSales,
         serviceLinked = widget.serviceLinked;
     final size = utf8.encode(text).length;
-    final project = intent == TaskIntent.engineering && canUseProject;
+    final offers = switch (intent) {
+      TaskIntent.engineering => TaskTools.engineering(canUseProject),
+      TaskIntent.research => TaskTools.reading(
+        widget.localFiles,
+        widget.readingModel,
+      ),
+      TaskIntent.sales => TaskTools.sales(
+        canAnalyzeSales,
+        SalesBrief.fromText(text).previewOnly,
+      ),
+      _ => const <ToolOffer>[],
+    };
+    bool offered(PersonalTool tool) =>
+        offers.any((o) => o.tool == tool && o.available);
+    final project = offered(PersonalTool.project);
     final reader = intent == TaskIntent.research;
-    final sales = intent == TaskIntent.sales && canAnalyzeSales;
+    final sales = offered(PersonalTool.tables);
     final tools = intent == TaskIntent.tools;
     final flow = intent != TaskIntent.recurring && (intent == inferred || tools)
         ? ToolFlowIntent.suggest(text)
@@ -321,15 +342,17 @@ class _TaskPreviewState extends State<TaskPreview> {
           children: [
             Text(text),
             const Divider(height: 28),
-            if (flow != null) ...[
+            if (offers.isNotEmpty) ...[
+              Text('本次工具与上限', style: Theme.of(context).textTheme.titleSmall),
+              for (final offer in offers)
+                Text(
+                  offer.description,
+                  key: ValueKey('task-tool-${offer.tool.name}'),
+                ),
+              const Divider(height: 18),
+            ],
+            if (flow != null || tools) ...[
               Text('本机工作流', style: Theme.of(context).textTheme.titleSmall),
-              Text(
-                [
-                  if (flow.names.isEmpty) '手动选择步骤',
-                  for (final name in flow.names) flowLabel(name),
-                  if (flow.summary) '本机摘要模板',
-                ].join(' → '),
-              ),
               if (widget.loadTools != null)
                 FutureBuilder<FlowInventory>(
                   future: inventory,
@@ -340,29 +363,60 @@ class _TaskPreviewState extends State<TaskPreview> {
                         snapshot.hasError ? '无法核对工具权限，请打开项目工具检查。' : '正在核对本机工具…',
                       );
                     }
-                    final plan = catalog.suggest(flow);
+                    final requested = flow ?? const ToolFlowIntent([], false);
+                    final plan = catalog.suggest(requested);
+                    final manual = requested.names.isEmpty;
+                    final plugins = manual
+                        ? catalog.available
+                              .map((p) => p.tool.name)
+                              .toSet()
+                              .length
+                        : plan.steps.length;
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          flow.names.isEmpty
+                          manual
                               ? '本机有 ${catalog.available.length} 个可选文本插件 · 未发起连接'
-                              : '本机配置匹配 ${plan.steps.length} / ${flow.names.length} · 未发起连接',
+                              : '本机配置匹配 ${plan.steps.length} / ${requested.names.length} · 未发起连接',
                           key: const ValueKey('task-tool-status'),
                         ),
+                        if (plan.steps.isNotEmpty)
+                          Text(
+                            plan.steps
+                                .map((s) => flowLabel(s.name))
+                                .join(' → '),
+                          ),
                         for (final issue in plan.issues) Text(issue),
                         Text(
-                          '逐项批准后最多调用 ${flow.names.isEmpty ? 4 : flow.names.length} 次插件。${flow.summary ? "摘要另需批准 1 次，最多 256 个输出 token。" : ""}',
+                          PersonalTool.plugin
+                              .offer(calls: plugins, detail: '每步需批准')
+                              .description,
                         ),
+                        if (requested.summary && catalog.summary != null)
+                          Text(
+                            PersonalTool.summary
+                                .offer(
+                                  missing: plugins == 0
+                                      ? '需先选择可用插件'
+                                      : !widget.localModel
+                                      ? '尚未连接本机模型'
+                                      : null,
+                                  detail: '单独批准，最多 256 token',
+                                )
+                                .description,
+                          ),
                       ],
                     );
                   },
                 ),
-              const Text('资料需另行填写。预览不执行插件或模型。'),
+              if (widget.loadTools == null) const Text('未核对项目权限，请先检查工具配置。'),
               const Divider(height: 18),
             ],
             Text(
-              project
+              reader
+                  ? '调研步骤'
+                  : project
                   ? '本机工程诊断'
                   : tools
                   ? '单次调用步骤'
@@ -372,7 +426,14 @@ class _TaskPreviewState extends State<TaskPreview> {
               style: Theme.of(context).textTheme.titleSmall,
             ),
             for (final (i, line)
-                in (project
+                in (reader
+                        ? [
+                            '手动搜索或添加公开网址，每页单独确认。',
+                            '从已确认的快照匹配原文，复核段落与出处。',
+                            if (offered(PersonalTool.report))
+                              '核对引用后另存报告，回到原会话查看交付。',
+                          ]
+                        : project
                         ? const [
                             '配对原工程助手，核对获准目录和测试范围。',
                             '在隔离副本运行原测试，定位失败文件，能匹配时准备补丁。',
@@ -385,10 +446,11 @@ class _TaskPreviewState extends State<TaskPreview> {
                             '查看返回结果或只读核对调用记录。',
                           ]
                         : sales
-                        ? const [
+                        ? [
                             '选择销售文件或目录，核对识别出的字段。',
                             '计算净销售额、月度趋势和分组排名，并核对总额。',
-                            '预览后选择保存位置，导出 Excel 和 Word。',
+                            if (offered(PersonalTool.office))
+                              '预览后选择保存位置，导出 Excel 和 Word。',
                           ]
                         : intent.outline)
                     .indexed)
@@ -404,12 +466,7 @@ class _TaskPreviewState extends State<TaskPreview> {
                   ? '带入当前需求，可修改后再选择文件。只在本机分析，保存报告需另行确认。'
                   : '仅带入当前输入，原草稿保留。不会附带对话、文件或权限，也不会调用模型。',
             ),
-            if (intent == TaskIntent.engineering)
-              Text(
-                project
-                    ? '本机 Orange · 最多 2 步，共用 24 次候选试验，最多追加 1 轮修订。不会上传源码或自动调用模型。'
-                    : '要处理代码，请先关联项目文件夹并使用简短的单行需求。',
-              ),
+            if (project) const Text('本机诊断不会上传源码或自动调用模型。'),
             if (reader)
               Text(
                 size <= 600

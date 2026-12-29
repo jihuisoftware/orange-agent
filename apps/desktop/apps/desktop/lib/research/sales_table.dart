@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../tool_capabilities.dart';
 import 'workbook.dart';
 
 enum SalesColumn {
@@ -114,7 +115,7 @@ class SalesTable {
       throw const FormatException('文件快照过大。');
     }
     final tables = jsonDecode(utf8.decode(bytes)) as List;
-    if (tables.isEmpty || tables.length > 8) {
+    if (tables.isEmpty || tables.length > PersonalTool.tables.limit) {
       throw const FormatException('每次可选择 1 至 8 张表。');
     }
     return [for (final item in tables) _decode(item as Map<String, dynamic>)];
@@ -229,7 +230,9 @@ class SalesReadback {
     }
     final data = jsonDecode(summary) as Map;
     final rows = data['sources'] as List;
-    if (rows.isEmpty || rows.length > 8) throw const FormatException('来源数量异常。');
+    if (rows.isEmpty || rows.length > PersonalTool.tables.limit) {
+      throw const FormatException('来源数量异常。');
+    }
     return SalesReadback._(
       report,
       data['net'] as String,

@@ -9,6 +9,7 @@ import 'package:crypto/crypto.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html;
 
+import '../tool_capabilities.dart';
 import 'workbook.dart';
 
 part 'page_actions.dart';
@@ -414,7 +415,7 @@ Future<void> readSelection(
 }) async {
   final selected = List<Uri>.unmodifiable(urls);
   if (selected.isEmpty ||
-      selected.length > 3 ||
+      selected.length > PersonalTool.pages.limit ||
       selected.toSet().length != selected.length ||
       !selected.every(permittedPage)) {
     throw const FormatException('请选择 1 至 3 个不同的公开网页。');

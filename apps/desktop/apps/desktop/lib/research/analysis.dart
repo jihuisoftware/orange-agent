@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import '../tool_capabilities.dart';
 import '../chat_gateway.dart';
 import 'reader.dart';
 
@@ -215,13 +216,16 @@ class ReadingSession {
     var cursor = selected.last;
     var corrected = false;
     var observation = '';
-    for (var step = 1; step <= 4; step++) {
+    final limit = PersonalTool.askLocal.limit;
+    for (var step = 1; step <= limit; step++) {
       check();
       final data = page.extract(sources);
-      final prompt = step == 4
+      final prompt = step == limit
           ? 'Answer now from the evidence. No tools. State what is missing.'
           : 'Answer if sufficient. Otherwise return ONE command: FIND word, COUNT word, NEXT or PREV. Use literal words in the question or excerpts. No other tools.';
-      progress('分析 $step / 4${observation.isEmpty ? "" : " · ${trace.last}"}');
+      progress(
+        '分析 $step / $limit${observation.isEmpty ? "" : " · ${trace.last}"}',
+      );
       final raw = await _turn('$question\n$prompt\n$observation', data);
       check();
       final command = raw.trim();
@@ -234,7 +238,7 @@ class ReadingSession {
           steps: List.unmodifiable(trace),
         );
       }
-      if (step == 4) throw const FormatException('已达到本次分析上限，未生成最终回答。');
+      if (step == limit) throw const FormatException('已达到本次分析上限，未生成最终回答。');
       int? next;
       if (verb == 'NEXT' || verb == 'PREV') {
         if (command != verb) throw const FormatException('相邻段落指令不能带参数。');

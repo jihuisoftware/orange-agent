@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../tool_capabilities.dart';
 import '../owned_path.dart';
 import '../chat_gateway.dart';
 import '../owned_model.dart';
@@ -288,7 +289,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
     }
     history.removeRange(index + 1, history.length);
     history.add(value);
-    if (history.length > 6) history.removeAt(0);
+    if (history.length > PersonalTool.snapshots.limit) history.removeAt(0);
     index = history.length - 1;
   }
 
@@ -955,7 +956,9 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
     trailing: IconButton(
       tooltip: readingList.contains(item.url) ? '移出阅读清单' : '加入阅读清单',
       onPressed:
-          busy || (!readingList.contains(item.url) && readingList.length >= 3)
+          busy ||
+              (!readingList.contains(item.url) &&
+                  readingList.length >= PersonalTool.pages.limit)
           ? null
           : () => setState(() {
               if (!readingList.remove(item.url)) readingList.add(item.url);
@@ -1090,7 +1093,9 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
                 ),
               if (readingList.isNotEmpty) ...[
                 const Divider(),
-                Text('阅读清单 · ${readingList.length} / 3 · 逐页确认，取消后停止'),
+                Text(
+                  '阅读清单 · ${readingList.length} / ${PersonalTool.pages.limit} · 逐页确认，取消后停止',
+                ),
                 for (final uri in readingList)
                   ListTile(
                     title: Text(uri.toString()),

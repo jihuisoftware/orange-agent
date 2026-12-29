@@ -50,6 +50,7 @@ import 'studio_model_picker.dart';
 import 'studio_routing.dart';
 import 'studio_queue.dart';
 import 'task_preview.dart';
+import 'tool_capabilities.dart';
 import 'session_lesson.dart';
 import 'personal_inference.dart';
 
@@ -3502,6 +3503,13 @@ class StudioPanelState extends State<StudioPanel> {
             if (current()) setState(() => _selectedIntent = next);
           },
           loadTools: () => FlowInventory.read(handle, toolScope(project, head)),
+          localFiles: defaultTargetPlatform == TargetPlatform.macOS,
+          localModel: connection?.modelId != null,
+          readingModel: isOwnedNine(remote)
+              ? ReadingModel.device
+              : remote == null && !widget.coder && connection?.modelId != null
+              ? ReadingModel.local
+              : ReadingModel.none,
           linked: linked != null,
           mission: proposal,
           missionLinked: collaboration != null,
