@@ -3,6 +3,17 @@
 use super::*;
 use crate::api::studio::StudioModelOption as Entry;
 
+/// The worker can impose a higher floor. Never turn a negative readiness
+/// observation into an idle one by applying this lower bound.
+fn gpu_floor_mib(sha: &str) -> Option<u32> {
+    match sha {
+        MODEL => Some(1024),
+        QWEN35_9B => Some(10500),
+        QWEN3_14B => Some(13500),
+        _ => None,
+    }
+}
+
 fn local_entry(h: &Host, id: &str) -> Result<Entry> {
     let model = h
         .model
