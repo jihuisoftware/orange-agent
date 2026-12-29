@@ -204,6 +204,9 @@ void main() {
           expect(view.question, isNot(contains('private_fixture')));
           expect(view.question, isNot(contains('.py')));
           expect(view.question, contains('310'));
+          expect(view.question, isNot(contains('713')));
+          expect('Checks:'.allMatches(view.question!).length, 2);
+          expect('310'.allMatches(view.question!).length, 1);
           stage = 'submit-once';
           await submit(view);
           await expectLater(submit(view), denied());

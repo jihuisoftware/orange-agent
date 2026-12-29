@@ -389,7 +389,26 @@ fn exchange(w: &mut Wire, req: &Envelope, permit: &mut Access) -> Result<Complet
                 }
                 return Ok(Err(failure(fault.code())));
             }
-            Reply::Done(r, suite) => return Ok(Ok((r, suite))),
+            Reply::Done(mut r, suite, hints) => {
+                if !hints.is_empty() {
+                    if suite.is_none()
+                        || hints.len() > project_wire::MAX_CASE_HINTS
+                        || hints.len()
+                            != r.baseline.passed.saturating_add(r.baseline.failed) as usize
+                        || hints.iter().filter(|(_, passed)| !*passed).count()
+                            != r.baseline.failed as usize
+                        || hints
+                            .iter()
+                            .any(|(id, _)| !orange_protocol::valid_digest(id))
+                    {
+                        return Err(invalid());
+                    }
+                    // Non-serialized field. The durable suite identity remains
+                    // the digest of all exact runner IDs, not these hints.
+                    r.baseline.cases = hints;
+                }
+                return Ok(Ok((r, suite)));
+            }
             Reply::Error(code) => {
                 return Ok(Err(failure(match code.as_str() {
                     "BUDGET" => "PROJECT_GOAL_BUDGET",

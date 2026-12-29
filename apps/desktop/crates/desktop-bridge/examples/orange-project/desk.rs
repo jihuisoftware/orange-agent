@@ -74,6 +74,17 @@ pub(super) fn compare_suite(out: &Outcome) -> Result<()> {
         Ok(())
     })
 }
+fn case_hints(report: &Report) -> Vec<(String, bool)> {
+    let cases = &report.baseline.cases;
+    if report.baseline.failed == 0 || cases.len() > wire::MAX_CASE_HINTS {
+        return vec![];
+    }
+    cases
+        .iter()
+        .map(|(name, passed)| (wire::case_id(&report.language, name), *passed))
+        .collect()
+}
+
 fn completion(report: Report) -> Result<Reply<Report>> {
     let suite = if (report.phase == "checked"
         || report.version == SOURCE_REPORT && report.phase == "unresolved")
@@ -83,7 +94,12 @@ fn completion(report: Report) -> Result<Reply<Report>> {
     } else {
         None
     };
-    Ok(Reply::Done(report, suite))
+    let hints = if suite.is_some() {
+        case_hints(&report)
+    } else {
+        vec![]
+    };
+    Ok(Reply::Done(report, suite, hints))
 }
 fn operate(
     root: &Path,

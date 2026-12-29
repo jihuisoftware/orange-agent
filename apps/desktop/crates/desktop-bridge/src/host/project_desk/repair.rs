@@ -631,7 +631,7 @@ pub(crate) async fn review(
             let query = link.request.clone();
             let run = link.run.clone();
             Some(
-                orange_agent_adapter::ProjectRead::new("Checks:".into(), vec![block], move || {
+                orange_agent_adapter::ProjectRead::new("Checks:".into(), block, move || {
                     let owner = owner.clone();
                     let query = query.clone();
                     let run = run.clone();

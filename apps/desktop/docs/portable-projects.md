@@ -39,3 +39,11 @@ python3.12 -B scripts/check-script-projects.py --desktop --node "$HOME/.nvm/vers
 追加 `--coupled --chain` 验证四种语言的跨文件修复，或用 `--coupled --compiler` 验证编译错误修订。追加 `--coupled --chain --panel` 可单独验证 Python 三文件桌面操作。批准前相对 HEAD 必须无差异，批准后只出现审阅过的修改，回滚后再次核对 HEAD 和全部文件。
 
 在上述 `--coupled` 检查中追加 `--guided`，可验证同一会话下的单步推进和旧版本拒绝。完整聊天入口测试为 `acceptance/diagnosis_workbench_test.dart`，仅使用临时目录，需设置 `OA_DESK_BRIDGE`、`OA_PROJECT_RUNNER`、`ORANGE_PYTHON` 分别指向匹配的开发桥接库、工程助手和 Python 3.12。
+
+## 普通工程的 9B 修复范围
+
+请用同次构建的 Orange-Project 与桌面配对。协议第 6 版在不超过 256 个测试的已验证清单中传递测试标识摘要及结果，只在本次诊断中排序。重名的测试不作为唯一的失败依据。进程输出中的文字不能授权新的修改位置。
+
+预览优先列出需求明确指定的函数，随后按编译位置、失败断言和静态导入关系选择表达式。无法区分同名实现时跳过，不猜测别名。最多 8 个修改点，Codex 可读取最多 6 段按顺序核对的证据，总输入仍限 3000 字节。只发送已预览的片段。多文件建议仍须整组隔离复测、审阅差异和单独批准写入。
+
+普通工程整树验证上限为 96 个文件、合计 2 MiB，单文件最多 128 KiB。更大范围的只读索引不会扩大可写权限。

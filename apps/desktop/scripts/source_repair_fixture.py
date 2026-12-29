@@ -17,6 +17,11 @@ def prepare(root, env, *, bridge=None, runner=None):
     (repo/'src/line.py').write_text('def line_total(quantity, unit_price):\n    return quantity\n')
     (repo/'src/discount.py').write_text('def amount_due(subtotal, discount):\n    return subtotal\n')
     (repo/'src/private.py').write_text('# [local-only]\ndef private_fixture(value):\n    return value + 8\n')
+    # Imported implementations must win over homonyms in unrelated modules.
+    for i in range(20):
+        (repo/'src'/f'archive_{i}.py').write_text(
+            'def line_total(quantity, unit_price):\n    return quantity + 713\n'
+            'def amount_due(subtotal, discount):\n    return subtotal - 713\n')
     (repo/'tests/test_order.py').write_text("""import unittest
 from line import line_total
 from discount import amount_due

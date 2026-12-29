@@ -13,9 +13,22 @@ use std::{
     time::{Duration, Instant},
 };
 
-const LABEL: &[u8] = b"orange.project.desk/5";
+const LABEL: &[u8] = b"orange.project.desk/6";
 const MAX: usize = 512 * 1024;
 pub const LIFE: Duration = Duration::from_secs(1800);
+
+/// Case labels stay inside the runner. This projection is temporary and only
+/// ranks already eligible expressions. It never authorizes a path or an edit.
+pub fn case_id(lang: &str, name: &str) -> String {
+    let leaf = match lang {
+        "python" => name.rsplit('.').next().unwrap_or_default(),
+        "rust" => name.rsplit("::").next().unwrap_or_default(),
+        _ => name,
+    };
+    super::project_schema::digest(format!("case-v1\0{lang}\0{leaf}"))
+}
+
+pub const MAX_CASE_HINTS: usize = 256;
 
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -99,7 +112,7 @@ pub enum Reply<T> {
     },
     Guard,
     Model,
-    Done(T, Option<String>),
+    Done(T, Option<String>, Vec<(String, bool)>),
     Error(String),
     ModelFailure(ModelFault),
 }

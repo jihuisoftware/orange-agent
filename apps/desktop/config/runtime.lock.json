@@ -53,7 +53,7 @@
   "core": {
     "core/agent-adapter/Cargo.toml": "02e3e345fbc9e966a4f86c85b1459b25c992471651eae06bb7974f19a0077643",
     "core/agent-adapter/examples/local_turn.rs": "630a1d270484644762d814bc4749a2eafc5e9a9835c7f5bca1bb0a359001adb7",
-    "core/agent-adapter/src/codex.rs": "56d8d661a90eb20bff7df9cc0386087003ac32c684c5df2a676b9ba39bddea70",
+    "core/agent-adapter/src/codex.rs": "d8136081d80828628e0900a2add25ab803e226aec24bbf23807a57d892c2b062",
     "core/agent-adapter/src/gateway.rs": "212a43e98b97d951b248e708a3b3f593b2febe95f5fcd60077070ff9cc182ea5",
     "core/agent-adapter/src/lib.rs": "1e40244620188c288e4d03b24775d632c51957293bb1165e0a2016ba6e4c2e90",
     "core/agent-adapter/src/profile.toml": "375fc9ef991ac3d714089da1489b7c24bf32b1c3887c83b2d947541267ad01e1",
@@ -337,7 +337,7 @@
     "core/protocol/tests/pricing_units.rs": "c17270067ebeb44747ef2c484eef159421ab6268e330328c6535ee0ceee2e7de",
     "core/protocol/tests/worker_wire_vectors.rs": "65f77ea48443b9f86933afae7c75618b9b79746394739ec892d929be5afda0c5"
   },
-  "origin_commit": "2a65ebe393b3b08feccd5b769bddeb850b1550be",
+  "origin_commit": "53d26c1a969ef33b80c89dbcc5d04da36492bac3",
   "schema": "orange-workspace-runtime-v1",
   "version": "0.1.0"
 }
