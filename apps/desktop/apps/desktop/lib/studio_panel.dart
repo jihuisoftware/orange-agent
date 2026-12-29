@@ -50,6 +50,7 @@ import 'studio_model_picker.dart';
 import 'studio_routing.dart';
 import 'studio_queue.dart';
 import 'task_preview.dart';
+import 'personal_task.dart' show DelegationLink;
 import 'project_recall.dart';
 import 'tool_capabilities.dart';
 import 'session_lesson.dart';
@@ -3516,6 +3517,7 @@ class StudioPanelState extends State<StudioPanel> {
           mission: proposal,
           missionLinked: collaboration != null,
           serviceLinked: service != null,
+          delegated: service?.isDelegation == true,
           occupied: session.draft != null,
           canUseService: defaultTargetPlatform == TargetPlatform.macOS,
           canAnalyzeSales: defaultTargetPlatform == TargetPlatform.macOS,
@@ -3701,6 +3703,7 @@ class StudioPanelState extends State<StudioPanel> {
             digest: draft,
           );
           if (issue != null) notify(issue);
+        case TaskDestinationChoice.delegate:
         case TaskDestinationChoice.service:
           setState(() => _dispatching = false);
           if (service != null) {
@@ -3712,6 +3715,10 @@ class StudioPanelState extends State<StudioPanel> {
             current: current,
             workbench: (history) => current() ? workbenchInput(history) : null,
             prepareDraft: true,
+            missionDraft:
+                selection.destination == TaskDestinationChoice.delegate
+                ? text.trim()
+                : null,
             studioHost: handle,
             source: serviceSource,
           );

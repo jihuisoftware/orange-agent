@@ -23,6 +23,10 @@ enum TaskSource {
   final String prefix;
 }
 
+extension DelegationLink on StudioServiceLink {
+  bool get isDelegation => phase.startsWith('mission:');
+}
+
 enum TaskStage {
   uncertain('待核对', true),
   approval('待批准', true),
@@ -44,6 +48,12 @@ enum TaskStage {
 
   static TaskStage dispatch(String phase, {bool expired = false}) =>
       switch (phase) {
+        'mission:active' => enabled,
+        'mission:paused' => paused,
+        'mission:review' => review,
+        'mission:failed' || 'mission:expired' => blocked,
+        'mission:accepted' => completed,
+        'mission:cancelled' => cancelled,
         'paused' when expired => approval,
         'paused' => paused,
         'queued' => queued,
@@ -125,6 +135,12 @@ class PersonalTask {
   );
 
   static String serviceNext(String phase) => switch (phase) {
+    'mission:unconfirmed' || 'mission:uncertain' => '按原编号核对协作，不自动重跑',
+    'mission:active' => '查看分工和进度',
+    'mission:failed' => '核对失败步骤，预览重排',
+    'mission:paused' => '确认后继续原协作',
+    'mission:review' => '核对来源和分歧',
+    'mission:accepted' || 'mission:cancelled' || 'mission:expired' => '查看协作记录',
     'unconfirmed' || 'unknown' => '只按原编号核对，勿重复提交',
     'review' => '核对内容和执行位置后重新批准',
     'paused' => '查看暂停原因，决定继续或取消',

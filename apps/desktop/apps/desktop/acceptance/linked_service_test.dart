@@ -15,6 +15,7 @@ import 'package:orange_desktop/daemon_receipts.dart';
 import 'package:orange_desktop/desktop_connection.dart';
 import 'package:orange_desktop/personal_navigation.dart';
 import 'package:orange_desktop/personal_task.dart';
+import 'package:orange_desktop/mission_driver.dart';
 import 'package:orange_desktop/src/rust/api/host.dart' as host;
 import 'package:orange_desktop/src/rust/api/studio.dart';
 import 'package:orange_desktop/src/rust/frb_generated.dart';
@@ -27,6 +28,7 @@ void main() {
   final root = env['ORANGE_OWNED_FIXTURE']!;
   final mode = env['ORANGE_LINK_CASE'];
   final original = mode == 'submit';
+  final delegation = env['OA_DELEGATION'] == '1';
   final profile = '$root/client', desktop = '$root/desktop';
   const marker = 'ORANGE_RECOVERY_924';
   const text = 'Write only this exact text with no other words: $marker';
@@ -50,6 +52,7 @@ void main() {
     t.view.devicePixelRatio = 1;
     t.view.physicalSize = const Size(1360, 1300);
     final session = TextGoalSession(h);
+    final driver = delegation ? MissionDriver(h) : null;
     const channel = MethodChannel('orange_agent/platform');
     var chosen = 0, released = 0;
     t.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
@@ -120,6 +123,7 @@ void main() {
                     modelReady: false,
                     workspaces: const [],
                     goalSession: session,
+                    missions: driver,
                   ),
                 ),
               ),
@@ -134,6 +138,107 @@ void main() {
         'editor',
       );
       final c = studio.currentState!.c;
+      if (delegation) {
+        const objective = '多 Agent 比较交付风险';
+        if (original) {
+          await t.enterText(key('studio-input'), objective);
+          await t.pump();
+          await tap(key('studio-preview-task'), 'plan');
+          await tap(
+            key('mission-to-daemon'),
+            'choose background collaboration',
+          );
+          await wait(
+            () => key('daemon-mission-objective').evaluate().isNotEmpty,
+            'fixed draft',
+          );
+          final field = t.widget<TextField>(key('daemon-mission-objective'));
+          expect(field.readOnly, isTrue);
+          expect(field.controller!.text, objective);
+          await tap(find.text('预览分工和预算'), 'preview');
+          await tap(key('mission-daemon-confirm'), 'approve');
+          await wait(() => find.text('刷新进度').evaluate().isNotEmpty, 'recorded');
+          await back();
+        } else {
+          await t.runAsync(() => c.open(c.sessions.single.id));
+          await t.pump();
+          await tap(key('studio-daemon-link'), 'reopen original');
+          await tap(key('daemon-end-uncertain'), 'end lost receipt');
+          await tap(key('daemon-end-confirm'), 'confirm ending');
+          await wait(
+            () => find.textContaining('后续步骤已结束').evaluate().isNotEmpty,
+            'preserved',
+          );
+          expect(key('mission-daemon-confirm'), findsNothing);
+          expect(key('daemon-mission-objective'), findsNothing);
+          await back();
+        }
+        expect(c.room!.draft, objective);
+        final row = (await t.runAsync(
+          () => studioServiceJobs(
+            handle: h,
+            projectId: c.project!.id,
+            projectRevision: c.project!.revision,
+            sessionId: c.room!.head.id,
+          ),
+        ))!.single;
+        expect(row.isDelegation, isTrue);
+        expect(row.sameInput, isTrue);
+        final index = (await t.runAsync(
+          () => studioTaskRecovery(
+            handle: h,
+            projectId: c.project!.id,
+            revision: c.project!.revision,
+          ),
+        ))!;
+        if (original) {
+          expect(index.tools.single.id, row.tag);
+        } else {
+          expect(row.phase, 'mission:cancelled');
+          expect(index.tools, isEmpty);
+          await t.runAsync(() async {
+            final status = jsonDecode(
+              await studioServiceRequest(
+                handle: h,
+                profile: profile,
+                focus: row.tag,
+                commandJson: jsonEncode({'op': 'status'}),
+              ),
+            ) as Map;
+            Future<String> request(Map data) => studioServiceRequest(
+              handle: h,
+              profile: profile,
+              instance: status['instance'] as String,
+              focus: row.tag,
+              commandJson: jsonEncode(data),
+            );
+            final scoped =
+                jsonDecode(await request({'op': 'delegated_missions'})) as Map;
+            final entry = (scoped['value'] as List).single;
+            expect(entry['title'], objective);
+            final blocked = throwsA(isA<host.BridgeError>());
+            await expectLater(
+              request({'op': 'inspect_mission', 'id': 'other'}),
+              blocked,
+            );
+            await changeStudioSession(
+              handle: h,
+              id: c.room!.head.id,
+              revision: c.room!.head.revision,
+              action: 'archive',
+              value: '',
+            );
+            await expectLater(
+              request({'op': 'inspect_mission', 'id': entry['id']}),
+              blocked,
+            );
+          });
+        }
+        expect(chosen, 1);
+        expect(released, 1);
+        debugPrint('LINKED_MISSION $mode verified');
+        return;
+      }
       if (original) {
         await t.enterText(key('studio-input'), text);
         await t.pump();
@@ -240,6 +345,7 @@ void main() {
       debugPrint('LINKED_SERVICE $mode verified');
     } finally {
       await t.pumpWidget(const SizedBox());
+      driver?.dispose();
       session.dispose();
       t.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
       t.view.resetPhysicalSize();

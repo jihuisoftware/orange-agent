@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 
 import 'mission_panel.dart' show phaseLabel, missionIssue;
 
-/// Only a separately entered objective reaches the selected private daemon.
+/// A studio handoff fixes one reviewed draft or one existing mission.
 /// No workspace, conversation, local tool or memory grant is inherited.
 class DaemonMissions extends StatefulWidget {
   const DaemonMissions({
@@ -13,8 +13,13 @@ class DaemonMissions extends StatefulWidget {
     required this.profile,
     required this.instance,
     required this.send,
+    this.initialObjective,
+    this.original,
+    this.current,
   });
   final String profile, instance;
+  final String? initialObjective, original;
+  final bool Function()? current;
   final Future<String> Function(String, String?, String) send;
   @override
   State<DaemonMissions> createState() => _Delegations();
@@ -22,7 +27,9 @@ class DaemonMissions extends StatefulWidget {
 
 class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
   final objective = TextEditingController();
-  Timer? expiry;
+  Timer? expiry, scopeWatch;
+  bool closed = false;
+  bool get linked => widget.current != null;
   int generation = 0;
   List<Map> records = const [];
   Map? selected;
@@ -34,7 +41,34 @@ class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    unawaited(run('delegated_missions'));
+    if (!linked) {
+      unawaited(run('delegated_missions'));
+      return;
+    }
+    scopeWatch = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!widget.current!()) invalidate();
+    });
+    if (widget.original case final id?) {
+      unawaited(inspect(id));
+    } else {
+      objective.text = widget.initialObjective!;
+    }
+  }
+
+  void invalidate() {
+    if (!mounted || closed) return;
+    scopeWatch?.cancel();
+    ++generation;
+    discard();
+    setState(() {
+      closed = true;
+      objective.clear();
+      selected = null;
+      pending = null;
+      records = const [];
+      busy = false;
+      notice = '来源或窗口已变化，已清除临时内容。请从原会话重新核对。';
+    });
   }
 
   void discard() {
@@ -54,6 +88,10 @@ class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (linked) {
+      if (state != AppLifecycleState.resumed) invalidate();
+      return;
+    }
     visible = state == AppLifecycleState.resumed;
     if (!visible) {
       ++generation;
@@ -72,6 +110,7 @@ class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    scopeWatch?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     discard();
     objective.dispose();
@@ -79,7 +118,11 @@ class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
   }
 
   Future<void> run(String op, [Map<String, dynamic> args = const {}]) async {
-    if (!visible || busy) return;
+    if (closed || !visible || busy) return;
+    if (widget.current?.call() == false) {
+      invalidate();
+      return;
+    }
     final n = ++generation;
     bool current() => mounted && visible && generation == n;
     final sending =
@@ -103,6 +146,10 @@ class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
         jsonEncode({'op': op, ...args}),
       );
       if (!current()) return;
+      if (widget.current?.call() == false) {
+        invalidate();
+        return;
+      }
       final frame = jsonDecode(raw) as Map;
       if (frame['version'] != 1 ||
           frame['instance'] != widget.instance ||
@@ -173,6 +220,33 @@ class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> endUncertain(Map m) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('结束这次协作？'),
+        content: const Text('只停止后续步骤。原调用仍标为未确认，保留已登记用量。不会重发请求，也无法撤回已经发生的操作。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('返回'),
+          ),
+          FilledButton(
+            key: const ValueKey('daemon-end-confirm'),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('确认结束'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || ok != true || !identical(selected, m)) return;
+    await run('control_mission', {
+      'id': m['id'],
+      'revision': m['revision'],
+      'action': 'end_uncertain',
+    });
+  }
+
   Future<void> inspect(String id) => run('inspect_mission', {'id': id});
   Widget action(String code, String title) => OutlinedButton(
     key: ValueKey('mission-daemon-$code'),
@@ -225,7 +299,17 @@ class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
     if (conflicts.isNotEmpty) {
       yield Text('分支存在分歧，请对照原文核实\n${conflicts.join("\n")}');
     }
-    if (state == 'uncertain') yield const Text('正在执行或结果未确认。仅查询原编号，不会自动重跑。');
+    if (state == 'uncertain') {
+      yield Text(
+        m['can_end_uncertain'] == true
+            ? '原调用结果未确认。可继续核对，或保留记录并结束。'
+            : '正在执行或结果未确认。仅查询原编号，不会自动重跑。',
+      );
+    }
+    if (state == 'cancelled' &&
+        (m['steps'] as List).any((s) => s['state'] == 'uncertain')) {
+      yield const Text('后续步骤已结束，原调用结果仍待核对。');
+    }
     yield Wrap(
       spacing: 8,
       runSpacing: 6,
@@ -245,7 +329,11 @@ class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
                 ? null
                 : () {
                     discard();
-                    unawaited(run('delegated_missions'));
+                    if (linked) {
+                      Navigator.pop(context);
+                    } else {
+                      unawaited(run('delegated_missions'));
+                    }
                   },
             child: const Text('放弃预览'),
           )
@@ -254,6 +342,12 @@ class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
             onPressed: busy ? null : () => inspect(m['id'] as String),
             child: const Text('刷新进度'),
           ),
+          if (state == 'uncertain' && m['can_end_uncertain'] == true)
+            OutlinedButton(
+              key: const ValueKey('daemon-end-uncertain'),
+              onPressed: busy ? null : () => endUncertain(m),
+              child: const Text('保留记录并结束'),
+            ),
           if (state == 'active') action('pause', '暂停'),
           if (state == 'paused') action('resume', '继续原计划'),
           if (state == 'failed') action('preview_replan', '预览失败步骤重排'),
@@ -263,11 +357,16 @@ class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
             conflicts.isEmpty
                 ? action('accept', '确认验收')
                 : action('accept_conflicts', '保留分歧并验收'),
-          if (const {'accepted', 'cancelled', 'expired'}.contains(state))
+          if (!linked &&
+              const {'accepted', 'cancelled', 'expired'}.contains(state))
             action('delete', '删除此记录'),
           TextButton(
-            onPressed: busy ? null : () => run('delegated_missions'),
-            child: const Text('返回记录'),
+            onPressed: busy
+                ? null
+                : linked
+                ? () => Navigator.pop(context)
+                : () => run('delegated_missions'),
+            child: Text(linked ? '返回原会话' : '返回记录'),
           ),
         ],
       ],
@@ -291,15 +390,24 @@ class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
           ),
         ] else if (selected case final item?)
           ...detail(item)
-        else if (visible) ...[
+        else if (closed || linked && widget.original != null) ...[
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('返回原会话'),
+          ),
+        ] else if (visible) ...[
+          if (linked) const Text('只带入本次草稿。后台独立保存获批目标和输出，归档原会话会隐藏入口。'),
           TextField(
             controller: objective,
+            readOnly: linked,
             enabled: !busy,
             minLines: 2,
             maxLines: 5,
             key: const ValueKey('daemon-mission-objective'),
             onChanged: (_) => setState(() {}),
-            decoration: const InputDecoration(labelText: '独立目标 · 最多 600 字节'),
+            decoration: InputDecoration(
+              labelText: linked ? '原会话目标 · 只读' : '独立目标 · 最多 600 字节',
+            ),
           ),
           FilledButton(
             onPressed:
@@ -312,10 +420,11 @@ class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
                   }),
             child: const Text('预览分工和预算'),
           ),
-          TextButton(
-            onPressed: busy ? null : () => run('delegated_missions'),
-            child: const Text('刷新委托记录'),
-          ),
+          if (!linked)
+            TextButton(
+              onPressed: busy ? null : () => run('delegated_missions'),
+              child: const Text('刷新委托记录'),
+            ),
           for (final record in records)
             ListTile(
               title: Text(record['title'] as String),

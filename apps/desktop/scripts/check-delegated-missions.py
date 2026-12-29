@@ -2,6 +2,7 @@
 import argparse
 from http.server import BaseHTTPRequestHandler
 import json
+import os
 from pathlib import Path
 import secrets
 import select
@@ -12,7 +13,7 @@ import threading
 import time
 
 
-def check(binary, root):
+def check(binary, root, desktop):
     service = root / 'service'
     service.mkdir(mode=0o700)
     credential = secrets.token_hex(32)
@@ -52,6 +53,10 @@ def check(binary, root):
             assert self.path == '/v1/chat/completions' and not request.get('tools')
             text = json.dumps(request['messages'], ensure_ascii=False)
             requests.append(text)
+            if len(requests) in (5,6):
+                # Lose the reply after receiving the request.
+                self.close_connection=True
+                return
             response = ['方案\nprice: 10', 'missing heading', '风险\nprice: 20',
                         '结论 [proposal] [audit] 价格存在分歧'][len(requests)-1]
             event = dict(id='fixture', choices=[dict(index=0,delta=dict(content=response),finish_reason='stop')],
@@ -137,6 +142,44 @@ def check(binary, root):
         assert review['conflicts'] and review['budget']==offer['plan']['budget']
         assert change(review,'accept_conflicts')['state']=='accepted'
         assert len(requests)==4
+        lost = call('preview_mission',objective='中断后核对原任务')
+        mid = lost['plan']['id']
+        call('delegate_mission',ticket=lost['ticket'])
+        row = await_state('uncertain')
+        for _ in range(30):
+            if row['can_end_uncertain']:
+                break
+            time.sleep(.1)
+            row = call('inspect_mission', id=mid)
+        assert row['can_end_uncertain'] and len(requests)==5
+        stop()
+        start()
+        row = await_state('uncertain')
+        ended = change(row,'end_uncertain')
+        assert ended['state']=='cancelled' and ended['spent']==row['spent']>0
+        assert ended['steps'][0]['state']=='uncertain' and len(requests)==5
+        if desktop:
+            for phase in ('submit','reopen'):
+                print('Studio handoff',phase,flush=True)
+                ui = subprocess.run(['flutter','--no-version-check','--suppress-analytics','test','--no-pub',
+                    '--reporter','expanded','acceptance/linked_service_test.dart'],
+                    cwd=Path(__file__).resolve().parents[1]/'apps/desktop', timeout=480,
+                    env=dict(os.environ, ORANGE_OWNED_FIXTURE=str(root.parent), OA_DELEGATION='1',
+                             ORANGE_OWNED_BRIDGE=os.environ['ORANGE_GOAL_BRIDGE'], ORANGE_LINK_CASE=phase),
+                    capture_output=True,text=True)
+                if ui.returncode or 'LINKED_MISSION '+phase+' verified' not in ui.stdout:
+                    raise AssertionError((ui.stdout+ui.stderr)[-3800:])
+                if phase=='submit':
+                    for _ in range(80):
+                        if len(requests)>=6:
+                            break
+                        time.sleep(.1)
+                    assert len(requests)==6
+                    stop()
+                    start()
+            assert len(requests)==6
+            print('PASS linked mission original_session=true clients=2 daemon_restarted=true requests=1 archive=denied')
+        print('PASS interrupted attempts=1 restart=true end=cancelled receipt=uncertain replay=0')
         print('PASS agentd clients=short-lived approval=single-use resumed=paused attempts=1/2/1 conflicts=preserved budget=80/1024 model=fixture')
     finally:
         stop()
@@ -150,5 +193,9 @@ if __name__ == '__main__':
         raise SystemExit('Assertions required')
     cli = argparse.ArgumentParser()
     cli.add_argument('--daemon', required=True, type=Path)
-    with tempfile.TemporaryDirectory(prefix='oa-collab-',dir='/private/tmp') as tmp:
-        check(cli.parse_args().daemon.resolve(strict=True),Path(tmp))
+    cli.add_argument('--desktop',action='store_true')
+    args=cli.parse_args()
+    with tempfile.TemporaryDirectory(prefix='oa-goal-',dir='/private/tmp') as tmp:
+        profile = Path(tmp)/'client'
+        profile.mkdir(mode=0o700)
+        check(args.daemon.resolve(strict=True),profile,args.desktop)

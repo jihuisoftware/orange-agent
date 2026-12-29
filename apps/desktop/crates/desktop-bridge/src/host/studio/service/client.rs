@@ -1,4 +1,5 @@
 use super::*;
+mod missions;
 use std::time::{Duration, Instant};
 
 async fn exchange(profile: &str, instance: Option<String>, cmd: Command) -> Result<ipc::Response> {
@@ -71,6 +72,7 @@ async fn preview(
         scope,
         instance,
         ticket_hash: fingerprint(&[token]),
+        mission: false,
         job: job.into(),
         limit,
         device,
@@ -99,6 +101,7 @@ async fn confirm(
     instance: String,
     source: StudioServiceSource,
     ticket: String,
+    mission: bool,
 ) -> Result<String> {
     let (h, p, s, i, nonce) = (
         handle.clone(),
@@ -112,7 +115,11 @@ async fn confirm(
         let offer = host
             .service_offer
             .take_if(|o| {
-                o.ticket_hash == nonce && o.scope == s && o.instance == i && o.source == source
+                o.mission == mission
+                    && o.ticket_hash == nonce
+                    && o.scope == s
+                    && o.instance == i
+                    && o.source == source
             })
             .ok_or_else(denied)?;
         let mut c = db(&host.root)?;
@@ -132,6 +139,9 @@ async fn confirm(
         }
     })?;
     // From this line onward, no failure is a reason to try a new submission.
+    if mission {
+        return missions::send(handle, profile, scope, instance, ticket, id, job).await;
+    }
     let reply = exchange(&profile, Some(instance), Command::Confirm { ticket }).await?;
     if reply.error.is_some() || reply.value["job"] != job {
         return Err(failure("IPC_UNCONFIRMED"));
@@ -178,14 +188,36 @@ pub(crate) async fn request(
     if let Some(src) = source {
         let instance = instance.ok_or_else(denied)?;
         return match command {
+            Command::PreviewMission { objective } => {
+                missions::preview(handle, profile, scope, instance, src, objective).await
+            }
+            Command::DelegateMission { ticket } => {
+                confirm(handle, profile, scope, instance, src, ticket, true).await
+            }
             Command::Preview { .. } => {
                 preview(handle, profile, scope, instance, src, command).await
             }
             Command::Confirm { ticket } => {
-                confirm(handle, profile, scope, instance, src, ticket).await
+                confirm(handle, profile, scope, instance, src, ticket, false).await
             }
             _ => Err(denied()),
         };
+    }
+    if matches!(
+        command,
+        Command::DelegatedMissions {}
+            | Command::InspectMission { .. }
+            | Command::ControlMission { .. }
+    ) {
+        return missions::focused(
+            handle,
+            profile,
+            scope,
+            instance.ok_or_else(denied)?,
+            focus.ok_or_else(denied)?,
+            command,
+        )
+        .await;
     }
     let snapshot = matches!(command, Command::Status | Command::Changes { .. });
     if let Some(id) = &focus {

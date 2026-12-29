@@ -89,6 +89,8 @@ impl State {
                 let frame = host::watch_host_activity(h, "0".into(), 0)
                     .await
                     .map_err(code)?;
+                item["can_end_uncertain"] =
+                    json!(m.state == "uncertain" && frame.running_id.as_deref() != Some(&m.id));
                 item["hold"] = json!(
                     frame
                         .blocked
@@ -105,6 +107,14 @@ impl State {
                 proof,
             } => {
                 let _gate = self.admission.lock().await;
+                if action == "end_uncertain" {
+                    let frame = host::watch_host_activity(h.clone(), "0".into(), 0)
+                        .await
+                        .map_err(code)?;
+                    if frame.running_id.as_deref() == Some(&id) {
+                        return Err("MISSION_BUSY".into());
+                    }
+                }
                 let preview = action == "preview_replan";
                 let m = DaemonMission::control(h.clone(), id, revision, action, proof)
                     .await

@@ -35,6 +35,13 @@ fn job_tag(profile: &str, job: &str) -> Result<String> {
     tag(&["service", profile, job])
 }
 
+// Mission phases use a separate namespace on the existing service link.
+// Store no raw daemon identifier. A matching UUID in the single-turn queue
+// must never address a delegated mission.
+fn mission_tag(profile: &str, id: &str) -> Result<String> {
+    tag(&["studio-mission-v1", profile, id])
+}
+
 fn required() -> BridgeError {
     failure("STUDIO_SERVICE_PENDING")
 }
@@ -46,7 +53,7 @@ pub(super) fn ensure_free(c: &Connection, room: &StudioSession, text: &str) -> R
     let busy: bool = c
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM studio_service_links_v1
-        WHERE session=? AND input_key=? AND phase NOT IN ('done','failed','cancelled'))",
+        WHERE session=? AND input_key=? AND phase NOT IN ('done','failed','cancelled','mission:accepted','mission:cancelled','mission:expired','mission:deleted'))",
             params![room.head.id, input_key(room, text)],
             |r| r.get(0),
         )
@@ -91,7 +98,7 @@ pub(crate) async fn list(
         let current=input_key(&room,&room.draft);
         let mut q=c.prepare("SELECT tag,scope,phase,device,codex,output_limit,input_key=?1
             FROM studio_service_links_v1 WHERE session=?2
-            ORDER BY input_key=?1 DESC, phase IN ('unknown','unconfirmed','review') DESC,rowid DESC").map_err(storage)?;
+            ORDER BY input_key=?1 DESC, phase IN ('unknown','unconfirmed','review','mission:uncertain','mission:unconfirmed','mission:review') DESC,rowid DESC").map_err(storage)?;
         let rows=q.query_map(params![current,sid],|r|Ok(StudioServiceLink{
             tag:r.get(0)?,scope:r.get(1)?,session_id:sid.clone(),phase:r.get(2)?,
             device:r.get(3)?,codex:r.get(4)?,output_limit:r.get(5)?,same_input:r.get(6)?,
@@ -107,6 +114,7 @@ pub(in crate::host) struct Offer {
     scope: String,
     instance: String,
     ticket_hash: String,
+    mission: bool,
     job: String,
     limit: u32,
     device: bool,
@@ -172,7 +180,14 @@ fn inspect(
 #[cfg(unix)]
 fn reserve(h: &Host, c: &Connection, offer: &Offer, profile: &str) -> Result<String> {
     let (input, _) = inspect(h, c, &offer.source, offer.limit)?;
-    let id = job_tag(profile, &offer.job)?;
+    let (id, phase) = if offer.mission {
+        if !offer.source.ordinals.is_empty() || offer.device || offer.codex || offer.limit != 256 {
+            return Err(denied());
+        }
+        (mission_tag(profile, &offer.job)?, "mission:unconfirmed")
+    } else {
+        (job_tag(profile, &offer.job)?, "unconfirmed")
+    };
     if offer.expires <= std::time::Instant::now() {
         return Err(denied());
     }
@@ -180,12 +195,13 @@ fn reserve(h: &Host, c: &Connection, offer: &Offer, profile: &str) -> Result<Str
         .execute(
             "INSERT OR IGNORE INTO studio_service_links_v1
         (tag,scope,session,input_key,phase,device,codex,output_limit)
-        VALUES(?,?,?,?,'unconfirmed',?,?,?)",
+        VALUES(?,?,?,?,?,?,?,?)",
             params![
                 id,
                 offer.scope,
                 offer.source.origin.session_id,
                 input,
+                phase,
                 offer.device,
                 offer.codex,
                 offer.limit
@@ -225,7 +241,7 @@ fn observe(c: &Connection, scope: &str, id: &str, row: &serde_json::Value) -> Re
     c.execute(
         "UPDATE studio_service_links_v1 SET phase=?1 WHERE scope=?2 AND tag=?3
         AND phase<>?1
-        AND phase NOT IN ('done','failed','cancelled')
+        AND phase NOT IN ('done','failed','cancelled','mission:accepted','mission:cancelled','mission:expired','mission:deleted')
         AND (phase!='unknown' OR ?1 IN ('done','failed','cancelled'))
         AND (phase NOT IN ('running','stopping') OR ?1 NOT IN ('queued','paused','review'))",
         params![phase, scope, id],
@@ -296,6 +312,7 @@ mod tests {
             source: src.clone(),
             job: key(),
             ticket_hash: "ephemeral".into(),
+            mission: false,
             instance: key(),
             scope: tag(&["daemon-profile-v1", profile]).unwrap(),
             limit: 256,

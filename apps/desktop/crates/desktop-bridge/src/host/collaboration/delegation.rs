@@ -88,6 +88,10 @@ fn control(
     }
     let changed = change_in(&tx, id, rev, |m| match (action, proof) {
         ("apply_replan", Some(p)) => replan::apply_set(m, p, now),
+        // Mark the workflow as ended, never the pending call as successful
+        // or refunded. No retry authorization survives this transition.
+        ("end_uncertain", None) if m.state == "uncertain" => command(m, "cancel", now),
+        ("cancel", None) if m.state == "uncertain" => Err(conflict()),
         ("pause" | "resume" | "cancel" | "accept" | "accept_conflicts", None) => {
             command(m, action, now)
         }
@@ -173,6 +177,31 @@ impl DaemonMission {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ending_an_interrupted_branch_retains_its_exact_reservation() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut c = db(&dir.path().canonicalize().unwrap()).unwrap();
+        let p = graph::pair("review".into(), String::new(), false).unwrap();
+        let draft = draft(p, format!("local-{}", "a".repeat(64)), "local".into()).unwrap();
+        let m = persist(&mut c, &draft, 100).unwrap();
+        assert!(control(&mut c, &m.id, &m.revision, "end_uncertain", None, 101).is_err());
+        let lost = change(&mut c, &m.id, &m.revision, |m| {
+            reserve_group(m, true, 101)?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(control(&mut c, &m.id, &m.revision, "end_uncertain", None, 102).is_err());
+        assert!(control(&mut c, &m.id, &lost.revision, "cancel", None, 102).is_err());
+        let ended = control(&mut c, &m.id, &lost.revision, "end_uncertain", None, 102).unwrap();
+        assert_eq!(ended.state, "cancelled");
+        assert_eq!(ended.spent, lost.spent);
+        assert!(ended.spent > 0);
+        assert_eq!(ended.progress[0].state, "uncertain");
+        assert_eq!(ended.progress[0].request, lost.progress[0].request);
+        assert!(control(&mut c, &m.id, &ended.revision, "resume", None, 103).is_err());
+        assert!(control(&mut c, &m.id, &ended.revision, "preview_replan", None, 103).is_err());
+    }
+
     #[test]
     fn only_delegated_receipts_resume_and_replan_spends_the_original_budget() {
         let dir = tempfile::tempdir().unwrap();

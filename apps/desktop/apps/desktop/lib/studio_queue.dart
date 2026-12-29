@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'daemon_client.dart';
+import 'studio_delegation.dart';
 import 'digest_panel.dart';
 import 'daemon_receipts.dart';
 import 'application_data.dart';
@@ -306,6 +307,11 @@ class StudioQueue extends ChangeNotifier {
   }
 }
 
+class _DelegationIssue implements Exception {
+  const _DelegationIssue(this.message);
+  final String message;
+}
+
 /// The chooser grants access to one running profile until the route exits.
 /// Never store a bookmark or start a service on the user's behalf.
 Future<String?> openIndependentService(
@@ -314,6 +320,7 @@ Future<String?> openIndependentService(
   PersonalExcerpt? Function(bool includeSelection)? workbench,
   bool prepareDraft = false,
   PersonalExcerpt? digest,
+  String? missionDraft,
   String? studioHost,
   StudioServiceSource? Function(bool history)? source,
   StudioServiceLink? focus,
@@ -342,25 +349,47 @@ Future<String?> openIndependentService(
       } else if (!current()) {
         issue = '来源已变化，请回到原会话重新核对。';
       } else {
+        Widget? mission;
+        if (missionDraft != null || focus?.isDelegation == true) {
+          try {
+            mission = await StudioDelegation(
+              profile: profile,
+              handle: studioHost!,
+              current: current,
+              focus: focus,
+              draft: missionDraft,
+              source: missionDraft != null ? source?.call(false) : null,
+            ).connect();
+          } on FormatException catch (e) {
+            throw _DelegationIssue(e.message);
+          }
+        }
+        if (!context.mounted || !current()) {
+          throw const _DelegationIssue('原会话已变化，未打开后台任务。');
+        }
         final route = MaterialPageRoute<void>(
-          builder: (_) => digest != null
-              ? DigestPanel(profile: profile, initial: digest)
-              : DaemonClient(
-                  profile: profile,
-                  receiptDirectory: applicationDataDirectory,
-                  standalone: false,
-                  workbench: workbench,
-                  prepareDraft: prepareDraft,
-                  studioHost: studioHost,
-                  source: source,
-                  focus: focus,
-                  toWorkspaceDraft: toWorkspaceDraft,
-                ),
+          builder: (_) =>
+              mission ??
+              (digest != null
+                  ? DigestPanel(profile: profile, initial: digest)
+                  : DaemonClient(
+                      profile: profile,
+                      receiptDirectory: applicationDataDirectory,
+                      standalone: false,
+                      workbench: workbench,
+                      prepareDraft: prepareDraft,
+                      studioHost: studioHost,
+                      source: source,
+                      focus: focus,
+                      toWorkspaceDraft: toWorkspaceDraft,
+                    )),
         );
         await Navigator.push(context, route);
         await route.completed;
       }
     }
+  } on _DelegationIssue catch (e) {
+    issue = e.message;
   } catch (_) {
     issue = '无法连接。请选择已启动的独立服务资料目录。';
   } finally {

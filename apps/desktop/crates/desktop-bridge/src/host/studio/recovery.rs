@@ -68,7 +68,7 @@ pub(super) fn tools(c: &Connection, project: &str) -> Result<Vec<ToolRecovery>> 
         queries.push(
             "SELECT 'service' kind,l.tag id,l.session,l.phase state,NULL record,0 created
             FROM studio_service_links_v1 l JOIN studio_sessions_v1 s ON s.id=l.session
-            WHERE s.project=?1 AND l.phase NOT IN ('done','cancelled','failed')",
+            WHERE s.project=?1 AND l.phase NOT IN ('done','cancelled','failed','mission:accepted','mission:cancelled','mission:expired','mission:deleted')",
         );
     }
     if exists(c, "studio_extension_flows_v1")? {

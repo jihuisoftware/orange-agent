@@ -161,6 +161,7 @@ enum TaskDestinationChoice {
   tools,
   flow,
   mission,
+  delegate,
   recall,
 }
 
@@ -223,6 +224,7 @@ class TaskPreview extends StatefulWidget {
     required this.canUseProject,
     this.linked = false,
     this.serviceLinked = false,
+    this.delegated = false,
     this.canUseService = false,
     this.canAnalyzeSales = false,
     this.mission,
@@ -241,7 +243,7 @@ class TaskPreview extends StatefulWidget {
   final bool localModel, localFiles, canRecall;
   final TaskIntent? selected;
   final ValueChanged<TaskIntent>? onIntentChanged;
-  final bool serviceLinked, missionLinked;
+  final bool serviceLinked, missionLinked, delegated;
   final MissionPlan? mission;
   final Future<FlowInventory> Function()? loadTools;
   final bool occupied, canUseProject, canUseService, linked, canAnalyzeSales;
@@ -294,6 +296,11 @@ class _TaskPreviewState extends State<TaskPreview> {
     if (collaboration && widget.mission != null) {
       return StudioMissionPreview(
         plan: widget.mission!,
+        delegated: widget.delegated,
+        delegate:
+            canUseService && size <= 600 && (!serviceLinked || widget.delegated)
+            ? () => choose(TaskDestinationChoice.delegate)
+            : null,
         back: () => setState(() => collaboration = false),
         save: () => choose(TaskDestinationChoice.mission),
       );
@@ -539,7 +546,13 @@ class _TaskPreviewState extends State<TaskPreview> {
           OutlinedButton(
             key: const ValueKey('task-to-service'),
             onPressed: () => choose(TaskDestinationChoice.service),
-            child: Text(serviceLinked ? '核对原后台任务' : '带入独立后台（单轮）'),
+            child: Text(
+              widget.delegated
+                  ? '核对原后台协作'
+                  : serviceLinked
+                  ? '核对原后台任务'
+                  : '带入独立后台（单轮）',
+            ),
           ),
         if (project)
           FilledButton(

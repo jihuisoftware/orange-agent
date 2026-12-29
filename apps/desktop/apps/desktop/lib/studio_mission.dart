@@ -15,9 +15,13 @@ class StudioMissionPreview extends StatelessWidget {
     required this.plan,
     required this.save,
     required this.back,
+    this.delegate,
+    this.delegated = false,
   });
   final MissionPlan plan;
   final VoidCallback save, back;
+  final bool delegated;
+  final VoidCallback? delegate;
 
   @override
   Widget build(BuildContext context) {
@@ -84,7 +88,13 @@ class StudioMissionPreview extends StatelessWidget {
                   ],
                 ),
               ),
-            const Text('保留原聊天草稿。协作记录随原会话归档或删除。保存后可编辑分工和预算，再选择模型并批准。'),
+            if (!delegated) const Text('保存前台协作草稿后可编辑分工、选择模型并批准。前台协作随原会话归档或删除。'),
+            if (delegate != null)
+              Text(
+                delegated
+                    ? '该草稿已有委托，请从原后台核对实际分工与进度。'
+                    : '独立后台将按本次目标另拟只读分工。可先核对，再决定是否委托。',
+              ),
           ],
         ),
       ),
@@ -94,11 +104,18 @@ class StudioMissionPreview extends StatelessWidget {
           child: const Text('取消'),
         ),
         TextButton(onPressed: back, child: const Text('其他任务方式')),
-        FilledButton(
-          key: const ValueKey('mission-save-studio'),
-          onPressed: save,
-          child: const Text('保存协作草稿'),
-        ),
+        if (delegate != null)
+          OutlinedButton(
+            key: const ValueKey('mission-to-daemon'),
+            onPressed: delegate,
+            child: Text(delegated ? '核对原后台协作' : '预览后台协作'),
+          ),
+        if (!delegated)
+          FilledButton(
+            key: const ValueKey('mission-save-studio'),
+            onPressed: save,
+            child: const Text('保存协作草稿'),
+          ),
       ],
     );
   }
