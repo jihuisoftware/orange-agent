@@ -46,8 +46,28 @@ pub enum Command {
     PreviewMission {
         objective: String,
     },
+    /// Select a directory target without granting any inference calls.
+    PreviewDeviceMission {
+        objective: String,
+        target: String,
+    },
     DelegateMission {
         ticket: String,
+    },
+    /// Preview one exact device payload, then consume its short-lived ticket.
+    ReviewMissionStep {
+        id: String,
+        revision: String,
+    },
+    ConfirmMissionStep {
+        id: String,
+        revision: String,
+        ticket: String,
+    },
+    /// Reconcile only the device request stored with this mission version.
+    SyncMissionStep {
+        id: String,
+        revision: String,
     },
     DelegatedMissions {},
     InspectMission {
@@ -244,6 +264,10 @@ mod tests {
             r#"{"op":"prepare_digest_inbox","path":"/tmp"}"#,
             r#"{"op":"approve_digest","ticket":"x","target":"different"}"#,
             r#"{"op":"control_digest","id":"x","revision":"y","action":"resume","submit":true}"#,
+            r#"{"op":"preview_device_mission","objective":"x","target":"x","send":true}"#,
+            r#"{"op":"review_mission_step","id":"x","revision":"r","question":"rogue"}"#,
+            r#"{"op":"confirm_mission_step","id":"x","revision":"r","ticket":"t","target":"other"}"#,
+            r#"{"op":"sync_mission_step","id":"x","revision":"r","retry":true}"#,
             r#"{"op":"wake_model","approve":true}"#,
             r#"{"op":"release_model"}"#,
             r#"{"op":"receipt","ticket":"a","retry":true}"#,
