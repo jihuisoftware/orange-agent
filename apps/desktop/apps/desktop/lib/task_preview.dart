@@ -271,7 +271,7 @@ class _TaskPreviewState extends State<TaskPreview> {
                   : '仅带入当前输入，原草稿保留。不会附带对话、文件或权限，也不会调用模型。',
             ),
             if (project) const Text('本机诊断不会上传源码或自动调用模型。'),
-            if (reader)
+            if (reader && plan.documentTask == null)
               Text(
                 size <= 600
                     ? '问题可带入首份资料的提问框和本机报告主题。请自行选择文件或输入网址，不会用草稿搜索网页。'
@@ -369,7 +369,10 @@ class _TaskPreviewState extends State<TaskPreview> {
           FilledButton(
             key: const ValueKey('task-to-reader'),
             onPressed: () => choose(TaskDestinationChoice.reader),
-            child: Text(size <= 600 ? '带着问题查阅资料' : '打开文档与网页'),
+            child: Text(
+              plan.documentTask?.label ??
+                  (size <= 600 ? '带着问题查阅资料' : '打开文档与网页'),
+            ),
           ),
         if (flow != null)
           FilledButton.icon(

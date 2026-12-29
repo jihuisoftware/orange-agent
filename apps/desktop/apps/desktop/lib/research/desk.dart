@@ -26,6 +26,7 @@ import 'reader.dart';
 import 'page_watch.dart';
 import 'report.dart';
 import 'sheet_view.dart';
+import 'workbook.dart';
 import 'web_brief_dialog.dart';
 
 part 'desk_actions.dart';
@@ -128,6 +129,11 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
 
   DialogRoute<bool>? approval;
   bool questionOffered = false;
+  DocumentTask? get localTask {
+    final source = widget.studioQuestion;
+    if (source == null || !source.current()) return null;
+    return DocumentTask.infer(source.text);
+  }
 
   // A handoff is bound to this reader session. It must never populate the
   // network address, search query, follow-up pages or scheduled website checks.
@@ -313,7 +319,8 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
     final source = widget.studioQuestion;
     if (!questionOffered && source != null) {
       questionOffered = true;
-      if (source.count == 0 &&
+      if (localTask == null &&
+          source.count == 0 &&
           source.current() &&
           utf8.encode(source.text).length <= 600 &&
           !ModelNeed.requiresLocal(source.text)) {
@@ -1158,7 +1165,9 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (!questionOffered && widget.studioQuestion != null)
+              if (localTask case final task?)
+                Text(task.steps.join(' '))
+              else if (!questionOffered && widget.studioQuestion != null)
                 const Text('问题已从工作台带入。打开资料并勾选段落后可核对问题。'),
               Wrap(
                 spacing: 12,
@@ -1576,6 +1585,14 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
                     sheet: sheet,
                     busy: busy,
                     onExport: (text) => perform((n) => export(n, text, 'csv')),
+                    onWorkbook: (rows) => perform(
+                      (n) => export(
+                        n,
+                        CsvSheet.analysisPayload(rows, doc.digest),
+                        'xlsx',
+                        report: true,
+                      ),
+                    ),
                   ),
                 Text(doc.name, style: theme.textTheme.titleMedium),
                 SelectableText(

@@ -118,6 +118,42 @@ class CsvSheet {
     ];
   }
 
+  static String analysisPayload(List<List<String>> rows, String digest) {
+    if (rows.length < 2 ||
+        rows.length > maxRows + 1 ||
+        !RegExp(r'^[a-f0-9]{64}$').hasMatch(digest) ||
+        !const [2, 3].contains(rows.first.length) ||
+        rows.any(
+          (row) =>
+              row.length != rows.first.length ||
+              row.any(
+                (v) =>
+                    v.length > 2048 ||
+                    RegExp(
+                      r'[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069\ufffe\uffff]',
+                    ).hasMatch(v),
+              ),
+        )) {
+      throw const FormatException('表格为空、字段过长或含不可安全显示的字符，请核对分组。');
+    }
+    if (rows.first.length == 3) {
+      var magnitude = BigInt.zero;
+      for (final row in rows.skip(1)) {
+        final n = decimal(row.last);
+        if (n == null) throw const FormatException('请检查汇总数值。');
+        magnitude += n.abs();
+      }
+      if (magnitude >= BigInt.from(1000000000) * _scale) {
+        throw const FormatException('汇总值绝对值之和达到十亿，请改用 CSV 以保留精度。');
+      }
+    }
+    return jsonEncode({
+      'kind': 'group-summary-v1',
+      'source': digest,
+      'rows': rows,
+    });
+  }
+
   static String encode(List<List<String>> data) {
     String quote(String value) {
       final safeNumber = decimal(value) != null && value == value.trim();

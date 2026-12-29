@@ -7,10 +7,12 @@ class SheetView extends StatefulWidget {
     super.key,
     required this.sheet,
     required this.onExport,
+    this.onWorkbook,
     required this.busy,
   });
   final CsvSheet sheet;
   final ValueChanged<String> onExport;
+  final ValueChanged<List<List<String>>>? onWorkbook;
   final bool busy;
   @override
   State<SheetView> createState() => _SheetViewState();
@@ -104,6 +106,14 @@ class _SheetViewState extends State<SheetView> {
             ),
           ),
           if (data.length > 11) Text('预览前 10 组，导出包含全部 ${data.length - 1} 组。'),
+          if (widget.onWorkbook case final export?) ...[
+            const Text('Excel 包含分组与核对两张表、合计公式、前 20 组柱状图和来源摘要。不含其他列，分组名称仅作文字。'),
+            TextButton.icon(
+              onPressed: widget.busy ? null : () => export(data),
+              icon: const Icon(Icons.bar_chart),
+              label: const Text('另存带图表的 Excel'),
+            ),
+          ],
           TextButton.icon(
             onPressed: widget.busy
                 ? null

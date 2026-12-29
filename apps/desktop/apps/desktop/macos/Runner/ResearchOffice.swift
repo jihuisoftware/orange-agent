@@ -50,6 +50,12 @@ enum ResearchOffice {
     guard formats.contains(ext), payload.count <= 192 * 1024,
           SHA256.hash(data: payload).map({ String(format: "%02x", $0) }).joined() == digest
     else { throw Invalid.invalid }
+    if ext == "xlsx", payload.first == 123 {
+      let workbook = try analysisWorkbook(payload)
+      guard (1...8*1024*1024).contains(workbook.count) else { throw Invalid.oversize }
+      try PersonalAttachment.writeFresh(workbook,to:url,ext:ext)
+      return
+    }
     let rows = try JSONDecoder().decode([[String]].self, from: payload)
     guard (1...12).contains(rows.count), rows.allSatisfy({ row in
       row.count == labels.count && !row[0].isEmpty && !row[5].isEmpty &&
@@ -283,5 +289,110 @@ enum ResearchOffice {
     files[main] = #"<p:presentation \#(attrs)><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst>\#(list)</p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>"#
     files["ppt/_rels/presentation.xml.rels"] = links(refs)
     return try package(main,types,files)
+  }
+}
+
+
+// Opt-in, separate from source import, report excerpts and the audited
+// sales workbook. No formula, relationship or chart XML comes from Dart.
+extension ResearchOffice {
+  private struct Analysis: Decodable {
+    let kind: String
+    let source: String
+    let rows: [[String]]
+  }
+
+  private static func analysisWorkbook(_ payload: Data) throws -> Data {
+    let request = try JSONDecoder().decode(Analysis.self, from: payload)
+    let rows = request.rows
+    guard request.kind == "group-summary-v1", (2...2001).contains(rows.count),
+      request.source.range(of: "^[a-f0-9]{64}$",options:.regularExpression) != nil,
+      (2...3).contains(rows[0].count), rows[0][1] == "行数",
+      rows.allSatisfy({ row in
+        row.count == rows[0].count && row.allSatisfy { text in
+          text.utf16.count <= 2048 && !text.unicodeScalars.contains(where: {
+            $0.value < 32 || (127...159).contains($0.value) ||
+              (0x202a...0x202e).contains($0.value) || (0x2066...0x2069).contains($0.value)
+              || $0.value == 65534 || $0.value == 65535
+          })
+        }
+      }) else { throw Invalid.invalid }
+    let spread = ns + "/spreadsheetml/2006/main"
+    let drawing = ns + "/drawingml/2006"
+    let columns = ["A","B","C"]
+    func text(_ ref: String, _ value: String) -> String {
+      let plain = value.replacingOccurrences(of:"_([xX][0-9a-fA-F]{4}_)",with:"_x005F_$1",options:.regularExpression)
+      return #"<c r="\#(ref)" t="inlineStr"><is><t xml:space="preserve">\#(escape(plain))</t></is></c>"#
+    }
+    let width = rows[0].count
+    var totals = [Decimal](repeating:0, count:width)
+    var magnitude = Decimal.zero
+    var detail = ""
+    for (i,row) in rows.enumerated() {
+      var cells = ""
+      for (j,value) in row.enumerated() {
+        let ref = columns[j] + String(i+1)
+        if i==0 || j==0 {
+          cells += text(ref,value)
+        } else {
+          let pattern = j==1 ? #"^[1-9][0-9]{0,3}$"# : #"^-?(0|[1-9][0-9]{0,8})(\.[0-9]{1,6})?$"#
+          guard value.range(of:pattern,options:.regularExpression) != nil,
+            let n = Decimal(string:value,locale:Locale(identifier:"en_US_POSIX")) else { throw Invalid.invalid }
+          totals[j] += n
+          if j==2 { magnitude += abs(n) }
+          cells += #"<c r="\#(ref)" t="n"><v>\#(value)</v></c>"#
+        }
+      }
+      detail += #"<row r="\#(i+1)">\#(cells)</row>"#
+    }
+    guard totals[1] <= 2000, magnitude < 1_000_000_000 else { throw Invalid.invalid }
+    var summary = ""
+    for j in 1..<width {
+      let column = columns[j]
+      let sum = NSDecimalNumber(decimal:totals[j]).stringValue
+      let range = "'分组'!\(column)2:\(column)\(rows.count)"
+      let formula = j == 2 ? "SUMPRODUCT(ROUND(\(range)*1000000,0))/1000000" : "SUM(\(range))"
+      summary += #"<row r="\#(j)">\#(text("A"+String(j),rows[0][j]))<c r="B\#(j)" t="n"><f>\#(formula)</f><v>\#(sum)</v></c></row>"#
+    }
+    summary += #"<row r="4">\#(text("A4","来源 SHA-256"))\#(text("B4",request.source))</row>"#
+    let shown = min(20, rows.count-1)
+    let col = columns[width-1]
+    func series(_ column: String) -> String {
+      "'分组'!$\(column)$2:$\(column)$\(shown+1)"
+    }
+    summary += #"<row r="5">\#(text("A5","图表范围"))\#(text("B5","前 \(shown) 组 · " + rows[0][width-1]))</row>"#
+    func sheet(_ body: String, _ suffix: String) -> String {
+      #"<worksheet xmlns="\#(spread)" xmlns:r="\#(rel)"><cols><col min="1" max="1" width="30" customWidth="1"/><col min="2" max="3" width="24" customWidth="1"/></cols><sheetData>\#(body)</sheetData>\#(suffix)</worksheet>"#
+    }
+    let main = "xl/workbook.xml", first = "xl/worksheets/sheet1.xml", second = "xl/worksheets/sheet2.xml"
+    let canvas = "xl/drawings/drawing1.xml", chart = "xl/charts/chart1.xml"
+    var files = [String:String]()
+    files[main] = #"<workbook xmlns="\#(spread)" xmlns:r="\#(rel)"><sheets><sheet name="分组" sheetId="1" r:id="rId1"/><sheet name="核对" sheetId="2" r:id="rId2"/></sheets><calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>"#
+    files["xl/_rels/workbook.xml.rels"] = links([("worksheet","worksheets/sheet1.xml"),("worksheet","worksheets/sheet2.xml")])
+    files[first] = sheet(detail,#"<autoFilter ref="A1:\#(col)\#(rows.count)"/>"#)
+    files[second] = sheet(summary,#"<drawing r:id="rId1"/>"#)
+    files["xl/worksheets/_rels/sheet2.xml.rels"] = links([("drawing","../drawings/drawing1.xml")])
+    files["xl/drawings/_rels/drawing1.xml.rels"] = links([("chart","../charts/chart1.xml")])
+    files[canvas] = #"""
+      <xdr:wsDr xmlns:xdr="\#(drawing)/spreadsheetDrawing" xmlns:a="\#(drawing)/main" xmlns:c="\#(drawing)/chart" xmlns:r="\#(rel)">
+      <xdr:oneCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>6</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>
+      <xdr:ext cx="7300000" cy="4200000"/><xdr:graphicFrame ><xdr:nvGraphicFramePr>
+      <xdr:cNvPr id="2" name="分组对照"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>
+      <xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm>
+      <a:graphic><a:graphicData uri="\#(drawing)/chart"><c:chart r:id="rId1"/></a:graphicData></a:graphic>
+      </xdr:graphicFrame><xdr:clientData/></xdr:oneCellAnchor></xdr:wsDr>
+      """#
+    files[chart] = #"""
+      <c:chartSpace xmlns:c="\#(drawing)/chart"><c:chart><c:plotArea><c:layout/>
+      <c:barChart><c:barDir val="col"/><c:grouping val="clustered"/><c:ser><c:idx val="0"/><c:order val="0"/>
+      <c:tx><c:v>分组对照</c:v></c:tx><c:cat><c:strRef><c:f>\#(series("A"))</c:f></c:strRef></c:cat>
+      <c:val><c:numRef><c:f>\#(series(col))</c:f></c:numRef></c:val></c:ser>
+      <c:axId val="1"/><c:axId val="2"/></c:barChart>
+      <c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="b"/><c:crossAx val="2"/></c:catAx>
+      <c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="l"/><c:majorGridlines/><c:crossAx val="1"/></c:valAx>
+      </c:plotArea><c:plotVisOnly val="1"/></c:chart></c:chartSpace>
+      """#
+    return try package(main, [main:"spreadsheetml.sheet.main",first:"spreadsheetml.worksheet",
+        second:"spreadsheetml.worksheet",canvas:"drawing",chart:"drawingml.chart"],files)
   }
 }

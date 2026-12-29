@@ -4,6 +4,52 @@ import 'package:orange_desktop/task_preview.dart';
 import 'package:orange_desktop/studio_routing.dart';
 
 void main() {
+  test(
+    'local file requests do not offer a website, model or independent service',
+    () {
+      for (final (request, label) in [
+        ('批量重命名并去重文件', '整理文件'),
+        ('比较两个PDF文档的差异', '对照文档'),
+        ('新建 Word 文档', '编写文档'),
+        ('CSV 分组合计并生成图表', '汇总表格'),
+      ]) {
+        final kind = TaskIntent.infer(request);
+        final plan = TaskPlan(
+          request,
+          kind,
+          const TaskAvailability(localFiles: true, canUseService: true),
+        );
+        expect(kind, TaskIntent.research);
+        expect(plan.documentTask?.label, label);
+        expect(plan.steps.join(), isNot(contains('网址')));
+        expect(
+          plan.offers.any(
+            (o) => o.tool.name == 'pages' || o.tool.name.startsWith('ask'),
+          ),
+          isFalse,
+        );
+        expect(plan.permits(TaskDestinationChoice.service), isFalse);
+        expect(plan.permits(TaskDestinationChoice.reader), isTrue);
+        expect(
+          TaskPlan(
+            request,
+            kind,
+            const TaskAvailability(),
+          ).permits(TaskDestinationChoice.reader),
+          isFalse,
+        );
+      }
+      const query = '调研两个网站并比较文档';
+      expect(
+        TaskPlan(
+          query,
+          TaskIntent.infer(query),
+          const TaskAvailability(),
+        ).documentTask,
+        isNull,
+      );
+    },
+  );
   test('one plan routes a documentation request and rechecks capability loss before handoff', () {
     const request = '调研 Python 官方文档';
     const allowed = TaskAvailability(canUseProject: true, canRecall: true);

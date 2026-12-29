@@ -88,10 +88,30 @@ enum DocumentChecks {
         precondition(plain.contains("Orange") && plain.contains("report evidence") && plain.contains("第 2 页"))
       }
     }
+    let groups: [[String]] = [["城市","行数","金额合计"],["=1+1","2","154.300001"],["橙 & 茶","1","-1.1"]]
+    func workbook(_ data:[[String]]) throws -> Data {
+      try JSONSerialization.data(withJSONObject:["kind":"group-summary-v1","source":hash,"rows":data])
+    }
+    let workbookURL = folder.appendingPathComponent("analysis.xlsx")
+    for bad in ["=1+1","0.0000001","1000000000","0</v>","NaN"] {
+      let bytes = try workbook([groups[0],["a","2",bad]])
+      precondition((try? ResearchOffice.save(bytes,to:workbookURL,ext:"xlsx",digest:pinText(bytes))) == nil)
+    }
+    let chart = try workbook(groups)
+    try ResearchOffice.save(chart,to:workbookURL,ext:"xlsx",digest:pinText(chart))
     let inspect = Process()
     inspect.executableURL = URL(fileURLWithPath:"/usr/bin/python3")
     inspect.arguments = ["-IB","-c",#"""
 import pathlib,zipfile,posixpath as pp,xml.etree.ElementTree as ET
+with zipfile.ZipFile("analysis.xlsx") as z:
+    xml={name:ET.fromstring(z.read(name)) for name in z.namelist()}
+    assert len(xml["xl/workbook.xml"].findall(".//{*}sheet"))==2
+    assert not xml["xl/worksheets/sheet1.xml"].findall(".//{*}f")
+    assert "=1+1" in "".join(xml["xl/worksheets/sheet1.xml"].itertext())
+    assert [f.text for f in xml["xl/worksheets/sheet2.xml"].findall(".//{*}f")]==["SUM('分组'!B2:B3)","SUMPRODUCT(ROUND('分组'!C2:C3*1000000,0))/1000000"]
+    assert [v.text for v in xml["xl/worksheets/sheet2.xml"].findall(".//{*}v")]==["3","153.200001"]
+    assert [f.text for f in xml["xl/charts/chart1.xml"].findall(".//{*}f")]==["'分组'!$A$2:$A$3","'分组'!$C$2:$C$3"]
+    print("EXCEL sheets=2 cached_total=153.200001 chart=column formula_injection=denied")
 for ext,expected in [('docx','word/document.xml'),('xlsx','xl/worksheets/sheet1.xml'),('pptx','ppt/slides/slide1.xml')]:
     with zipfile.ZipFile('research.'+ext) as z:
         names=z.namelist()

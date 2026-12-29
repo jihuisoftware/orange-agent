@@ -13,6 +13,10 @@ enum ToolEffect {
 
 enum PersonalTool {
   document(ToolEffect.read, '选定文件', 1, '份'),
+  organize(ToolEffect.write, '分类并另存副本', 8, '份'),
+  editCopy(ToolEffect.write, '新建 Word 或 PDF', 1, '份'),
+  compare(ToolEffect.read, '对照本机文档', 2, '份'),
+  workbook(ToolEffect.write, '汇总 CSV 并生成 Excel', 1, '份'),
   pages(ToolEffect.network, '阅读清单', 3, '页'),
   snapshots(ToolEffect.read, '本机网页快照', 6, '页'),
   askLocal(ToolEffect.inference, '本机选段问答', 4, '次'),
@@ -46,6 +50,71 @@ class ToolOffer {
     final name = '${tool.effect.label} · ${tool.label}';
     if (!available) return '$name · 暂不可用，${missing ?? "没有可用步骤"}';
     return '$name ≤ $count ${tool.unit}${detail == null ? "" : " · $detail"}';
+  }
+}
+
+/// Narrow local document tasks do not need a model or a website.
+enum DocumentTask {
+  organize(PersonalTool.organize, '整理文件', [
+    '选择最多 8 份文件，按内容摘要核对同格式重复项。',
+    '核对分类、编号和跳过项，选定目录后另存，原件不变。',
+  ]),
+  compare(PersonalTool.compare, '对照文档', [
+    '依次打开两份本机文件，选择基准稿和对照稿。',
+    '核对提取文字的增减，勾选差异段落，检查同名指标和引用。',
+    '确认后将报告保存为新文件。',
+  ]),
+  edit(PersonalTool.editCopy, '编写文档', [
+    '新建文档，或打开一份文件并编辑文字副本。',
+    '核对正文和标题，另存 Word 或 PDF。不会改变原件。',
+  ]),
+  workbook(PersonalTool.workbook, '汇总表格', [
+    '选择一份 CSV，核对分组列和求和列。',
+    '检查组数与合计，再确认导出带公式和图表的 Excel。',
+  ]);
+
+  const DocumentTask(this.tool, this.label, this.steps);
+  final PersonalTool tool;
+  final String label;
+  final List<String> steps;
+
+  static DocumentTask? infer(String text) {
+    final s = text.toLowerCase();
+    if (RegExp(
+      r'https?://|网页|网站|调研|搜索|联网|检索|查阅|网络|查找资料|\b(?:online|web|research|search)\b',
+    ).hasMatch(s)) {
+      return null;
+    }
+    if (RegExp(r'(?:整理|分类|改名|去重|重命名).{0,12}文件|文件.{0,12}(?:整理|分类|改名|去重|重命名)')
+        .hasMatch(s)) {
+      return organize;
+    }
+    if (RegExp('csv').hasMatch(s) &&
+        RegExp(r'图表|柱状|汇总|合计|分组|求和|计数|\b(chart|sum|group)\b').hasMatch(s)) {
+      return workbook;
+    }
+    if (!RegExp(r'文档|文稿|文件|pdf|docx|word|pptx').hasMatch(s)) return null;
+    if (RegExp(r'比较|差异|改动|对照|对比|\b(compare|diff)\b').hasMatch(s)) {
+      return compare;
+    }
+    if (RegExp(r'创建|新建|编辑|改写|撰写|修改|另存|\b(create|edit|rewrite)\b').hasMatch(s)) {
+      return edit;
+    }
+    return null;
+  }
+
+  List<ToolOffer> offers(bool files) {
+    final missing = files ? null : '需 macOS';
+    return [
+      if (this == workbook || this == edit)
+        PersonalTool.document.offer(
+          missing: missing,
+          detail: this == edit ? '可选' : 'CSV',
+        ),
+      tool.offer(missing: missing, detail: this == organize ? '原件不变' : null),
+      if (this == compare)
+        PersonalTool.report.offer(missing: missing, detail: '仅勾选的差异'),
+    ];
   }
 }
 

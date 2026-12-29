@@ -236,8 +236,8 @@ final class PersonalAttachmentPicker {
           guard self.copies === plan, plan.valid, let folder = try? SalesFolder(dir)
           else { result(invalid); return }
           self.destination = folder
-          DispatchQueue.main.asyncAfter(deadline:.now()+120) { [weak self, weak folder] in
-            if self?.destination === folder { self?.destination = nil }
+          DispatchQueue.main.asyncAfter(deadline:.now()+120) { [weak picker = self, weak old = folder] in
+            if let old, picker?.destination === old { picker?.destination = nil }
           }
           result(folder.token)
         }
@@ -293,8 +293,8 @@ final class PersonalAttachmentPicker {
               DispatchQueue.main.async {
                 self.copies = plan
                 self.destination = nil
-                DispatchQueue.main.asyncAfter(deadline:.now()+600) { [weak self, weak plan] in
-                  if self?.copies === plan { self?.copies = nil; self?.destination = nil }
+                DispatchQueue.main.asyncAfter(deadline:.now()+600) { [weak picker = self, weak old = plan] in
+                  if let old, picker?.copies === old { picker?.copies = nil; picker?.destination = nil }
                 }
                 result(plan.preview(rows))
               }

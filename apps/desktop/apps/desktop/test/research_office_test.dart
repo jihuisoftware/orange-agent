@@ -7,6 +7,17 @@ import 'package:orange_desktop/research/sheet_view.dart';
 import 'package:orange_desktop/research/workbook.dart';
 
 void main() {
+  test('chart workbook uses only reviewed groups and refuses lossy sums', () {
+    final sheet = CsvSheet.parse('城市,净额,其他\n=1+1,0.2,secret\n=1+1,0.1,x');
+    final payload = CsvSheet.analysisPayload(sheet.summarize(0, 1), 'a' * 64);
+    expect(payload, contains('["=1+1","2","0.3"]'));
+    expect(payload, isNot(contains('secret')));
+    final large = CsvSheet.parse('tag,total\nx,500000000\ny,-500000000');
+    expect(
+      () => CsvSheet.analysisPayload(large.summarize(0, 1), 'a' * 64),
+      throwsFormatException,
+    );
+  });
   test('real CSV records include escaped quotes, embedded CRLF and exact signed decimals', () {
     final sheet = CsvSheet.parse(
       '\uFEFFregion,total,notes\r\n"West,1",0.1,"quote ""x"""\r\n"West,1",0.2,"a\r\nb"\r\nEast,-3.030001,ok\r\n',

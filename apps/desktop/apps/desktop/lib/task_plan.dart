@@ -101,7 +101,9 @@ enum TaskIntent {
     if (_code.hasMatch(text)) return engineering;
     if (_tools.hasMatch(text)) return tools;
     if (_sales.hasMatch(text)) return sales;
-    if (_read.hasMatch(text)) return research;
+    if (_read.hasMatch(text) || DocumentTask.infer(text) != null) {
+      return research;
+    }
     if (_collaboration.hasMatch(text)) return collaboration;
     if (_write.hasMatch(text)) return writing;
     return general;
@@ -235,12 +237,14 @@ class TaskPlan {
   final TaskIntent intent;
   final TaskAvailability available;
   late final int size = utf8.encode(text).length;
+  late final documentTask = intent == TaskIntent.research
+      ? DocumentTask.infer(text)
+      : null;
   late final offers = switch (intent) {
     TaskIntent.engineering => TaskTools.engineering(available.canUseProject),
-    TaskIntent.research => TaskTools.reading(
-      available.localFiles,
-      available.readingModel,
-    ),
+    TaskIntent.research =>
+      documentTask?.offers(available.localFiles) ??
+          TaskTools.reading(available.localFiles, available.readingModel),
     TaskIntent.sales => TaskTools.sales(
       available.canAnalyzeSales,
       SalesBrief.fromText(text).previewOnly,
@@ -250,7 +254,9 @@ class TaskPlan {
   bool offered(PersonalTool tool) =>
       offers.any((o) => o.tool == tool && o.available);
   late final suggestions = MemoryFact.suggest(text);
-  bool get reader => intent == TaskIntent.research;
+  bool get reader =>
+      intent == TaskIntent.research &&
+      (documentTask == null || available.localFiles);
   bool get sales => offered(PersonalTool.tables);
   bool get project => offered(PersonalTool.project);
   bool get tools => intent == TaskIntent.tools;
@@ -259,27 +265,29 @@ class TaskPlan {
           (intent == TaskIntent.infer(text) || tools)
       ? ToolFlowIntent.suggest(text)
       : null;
-  List<String> get steps => reader
-      ? [
-          '手动搜索或添加公开网址，每页单独确认。',
-          '从已确认的快照匹配原文，复核段落与出处。',
-          if (offered(PersonalTool.report)) '核对引用后另存报告，回到原会话查看交付。',
-        ]
-      : project
-      ? const [
-          '配对原工程助手，核对获准目录和测试范围。',
-          '在隔离副本运行原测试，定位失败文件，能匹配时准备补丁。',
-          '按选择复测候选并展示差异，原件写入需另行批准。',
-        ]
-      : tools
-      ? const ['选择工具，核对服务来源和权限。', '手动填写参数，预览后单独批准本次调用。', '查看返回结果或只读核对调用记录。']
-      : sales
-      ? [
-          '选择销售文件或目录，核对识别出的字段。',
-          '计算净销售额、月度趋势和分组排名，并核对总额。',
-          if (offered(PersonalTool.office)) '预览后选择保存位置，导出 Excel 和 Word。',
-        ]
-      : intent.outline;
+  List<String> get steps =>
+      documentTask?.steps ??
+      (reader
+          ? [
+              '手动搜索或添加公开网址，每页单独确认。',
+              '从已确认的快照匹配原文，复核段落与出处。',
+              if (offered(PersonalTool.report)) '核对引用后另存报告，回到原会话查看交付。',
+            ]
+          : project
+          ? const [
+              '配对原工程助手，核对获准目录和测试范围。',
+              '在隔离副本运行原测试，定位失败文件，能匹配时准备补丁。',
+              '按选择复测候选并展示差异，原件写入需另行批准。',
+            ]
+          : tools
+          ? const ['选择工具，核对服务来源和权限。', '手动填写参数，预览后单独批准本次调用。', '查看返回结果或只读核对调用记录。']
+          : sales
+          ? [
+              '选择销售文件或目录，核对识别出的字段。',
+              '计算净销售额、月度趋势和分组排名，并核对总额。',
+              if (offered(PersonalTool.office)) '预览后选择保存位置，导出 Excel 和 Word。',
+            ]
+          : intent.outline);
 
   bool permits(TaskDestinationChoice choice) {
     if (text.trim().isEmpty) return false;
@@ -300,7 +308,11 @@ class TaskPlan {
       TaskDestinationChoice.digest =>
         a.canUseService && intent == TaskIntent.recurring && size <= 600,
       TaskDestinationChoice.service =>
-        a.canUseService && !sales && !tools && intent != TaskIntent.recurring,
+        a.canUseService &&
+            !sales &&
+            !tools &&
+            documentTask == null &&
+            intent != TaskIntent.recurring,
       TaskDestinationChoice.project => project,
       TaskDestinationChoice.reader => reader,
       TaskDestinationChoice.sales => sales,
