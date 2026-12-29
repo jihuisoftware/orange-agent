@@ -14,7 +14,7 @@ enum ResearchOffice {
 
   // The picker binds both the format and this plain-text payload. Even text
   // that looks like a report, Office XML or a link is only document content.
-  static func saveFinal(_ payload: Data, to url: URL, ext: String, digest: String) throws {
+  static func saveFinal(_ payload: Data, to url: URL, ext: String, digest: String, outline: Bool = false) throws {
     guard finalFormats.contains(ext), (1...16384).contains(payload.count),
           SHA256.hash(data: payload).map({ String(format: "%02x", $0) }).joined() == digest,
           let text = String(data: payload, encoding: .utf8),
@@ -26,7 +26,15 @@ enum ResearchOffice {
             default: return true
             }
           }) else { throw Invalid.invalid }
-    let lines = [(text.replacingOccurrences(of: "\r\n", with: "\n"), false)]
+    let plain = text.replacingOccurrences(of: "\r\n", with: "\n")
+    let lines = outline ? plain.components(separatedBy: "\n").map { line -> (String, Bool) in
+      if line.hasPrefix("# "), line.utf16.count <= 142 {
+        let title = String(line.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+        if !title.isEmpty { return (title, true) }
+      }
+      return (line, false)
+    } : [(plain, false)]
+    guard lines.count <= 1200, lines.filter({ $0.1 }).count <= 40 else { throw Invalid.oversize }
     let data: Data
     switch ext {
     case "txt": data = payload
@@ -180,10 +188,20 @@ enum ResearchOffice {
 
   private static func word(_ lines: [(String,Bool)]) throws -> Data {
     let main = "word/document.xml"
-    let text = lines.map { line, heading in
+    // Static contents, no executable fields, external relationships or macros.
+    let headings = lines.filter { $0.1 }.map { $0.0 }
+    var entries = lines
+    if headings.count >= 2 {
+      let contents = [("目录", false)] + headings.enumerated().map { i, title in
+        ("\(i+1)　\(title)", false)
+      }
+      entries.insert(contentsOf: contents, at: 0)
+    }
+    let text = entries.map { line, heading in
+      let outline = heading ? #"<w:outlineLvl w:val="0"/>"# : ""
       let prop = heading ? #"<w:rPr><w:b/><w:color w:val="A34415"/><w:sz w:val="32"/></w:rPr>"# : ""
       let value = line.components(separatedBy:.newlines).map { #"<w:t xml:space="preserve">\#(escape($0))</w:t>"# }.joined(separator:"<w:br/>")
-      return #"<w:p><w:pPr><w:spacing w:after="140"/></w:pPr><w:r>\#(prop)\#(value)</w:r></w:p>"#
+      return #"<w:p><w:pPr><w:spacing w:after="140"/>\#(outline)</w:pPr><w:r>\#(prop)\#(value)</w:r></w:p>"#
     }.joined()
     return try package(main,[main:"wordprocessingml.document.main"],[main:
       #"<w:document xmlns:w="\#(ns)/wordprocessingml/2006/main"><w:body>\#(text)<w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:body></w:document>"#])

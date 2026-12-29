@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'reader.dart';
 
+part 'evidence.dart';
+
 class ResearchNote {
   ResearchNote(
     ReadingPage page,
@@ -15,7 +17,11 @@ class ResearchNote {
        source = page.url?.toString() ?? '本机文件',
        digest = page.digest,
        paragraphs = List.unmodifiable(indexes.toSet().toList()..sort()),
-       evidence = page.extract(indexes);
+       evidence = page.extract(indexes),
+       _segments = Map.unmodifiable({
+         for (final i in indexes) i: page.blocks[i],
+       });
+  final Map<int, String> _segments;
   final String name, source, digest, evidence;
   final List<int> paragraphs;
 
@@ -86,18 +92,23 @@ class ResearchReport {
   void clear() => _items.clear();
   String office() {
     if (_items.isEmpty) throw const FormatException('没有可导出的摘录。');
+    final checks = _crossCheck(_items);
     return jsonEncode([
-      for (final note in _items)
+      for (final (i, note) in _items.indexed)
         [
               note.name,
               note.source,
               note.digest,
               note.question ?? '',
-              note.highlight != null
-                  ? '原文要点\n${note.highlight}'
-                  : note.answer == null
-                  ? ''
-                  : '${note.origin}\n${note.answer}',
+              [
+                if (i == 0 && checks.isNotEmpty) checks,
+                if (note.highlight != null || note.answer != null)
+                  note.highlight != null
+                      ? '原文要点\n${note.highlight}'
+                      : note.answer == null
+                      ? ''
+                      : '${note.origin}\n${note.answer}',
+              ].join('\n\n'),
               note.evidence,
             ]
             .map(
@@ -128,6 +139,8 @@ class ResearchReport {
     final out = StringBuffer(
       '# 资料研究报告\n\n共 ${notes.length} 条摘录，${notes.map((v) => v.digest).toSet().length} 份不同内容。\n',
     );
+    final checks = _crossCheck(notes);
+    if (checks.isNotEmpty) out.writeln('\n## 交叉核对\n\n${_literal(checks)}');
     if (notes.any((note) => note.highlight != null)) {
       out.writeln('\n## 主题与原文要点\n');
       for (final (i, note) in notes.indexed) {

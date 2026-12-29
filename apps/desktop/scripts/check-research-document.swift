@@ -66,6 +66,13 @@ enum DocumentChecks {
       if ext == "docx" { precondition(text.contains("& <w:instrText>")) }
       precondition((try? ResearchOffice.saveFinal(finalBytes,to:out,ext:ext,digest:finalPin)) == nil)
     }
+    let draft = Data("# 方法\n修订内容 & <literal>\n# 结论\n核对完毕".utf8)
+    let edited = folder.appendingPathComponent("edited.docx")
+    try ResearchOffice.saveFinal(draft, to:edited, ext:"docx", digest:pinText(draft), outline:true)
+    let (editedText,_) = try PersonalAttachment.documentText(edited)
+    precondition(editedText.contains("目录") && editedText.contains("修订内容 & <literal>"))
+    precondition(editedText.components(separatedBy:"结论").count == 3)
+    print("WORD_COPY static_toc=2 text=escaped")
     print("FINAL_EXPORT formats=3 digest=required overwrite=denied controls=denied")
     let note = ["Orange & <demo>", "https://example.invalid/notes", hash, "=1+1",
                 "Local analysis", String(repeating: "收入 12.50 & report evidence <foo> ", count: 110)]
@@ -105,6 +112,10 @@ for ext,expected in [('docx','word/document.xml'),('xlsx','xl/worksheets/sheet1.
                     assert 'TargetMode' not in item.attrib
                     dest=pp.normpath(pp.join(pp.dirname(pp.dirname(path)),item.attrib['Target']))
                     assert dest in names,dest
+        if ext=='docx':
+            document=parts[expected]
+            assert len(document.findall('.//{*}outlineLvl'))==3
+            assert '目录' in ''.join(document.itertext())
         if ext=='xlsx':
             cells=parts[expected].findall('.//{*}c')
             assert len(cells)==18 and all(c.get('t')=='inlineStr' for c in cells)

@@ -19,6 +19,8 @@ import '../studio_routing.dart' show ModelNeed;
 import '../studio_markdown.dart';
 import 'analysis.dart';
 import 'device.dart';
+import 'document_diff.dart';
+import 'document_editor.dart';
 import 'reader.dart';
 import 'page_watch.dart';
 import 'report.dart';
@@ -838,6 +840,53 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
     if (live(n)) fileIndex = content;
   }
 
+  Future<void> editDocument(int n, [ReadingPage? source]) async {
+    if (!await verifyStudio(n) || !mounted || !live(n)) return;
+    bool current() =>
+        live(n) &&
+        (source == null ||
+            (identical(page, source) &&
+                source.url == null &&
+                !source.truncated));
+    if (!current()) return;
+    final saved = await reviewDialog(
+      DialogRoute<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => DocumentEditor(
+          source: source,
+          current: current,
+          verify: () => verifyStudio(n),
+        ),
+      ),
+    );
+    if (saved && current()) message = '已另存新文档，原文件保持不变。';
+  }
+
+  Future<void> compareDocuments(int n) async {
+    if (!await verifyStudio(n) || !mounted || !live(n)) return;
+    final files = history.where((p) => p.url == null).toList();
+    if (files.length < 2) return;
+    late DocumentDiff diff;
+    late Set<int> selected;
+    final accepted = await reviewDialog(
+      DialogRoute<bool>(
+        context: context,
+        builder: (_) => DocumentComparison(
+          pages: files,
+          reviewed: (value, picks) {
+            diff = value;
+            selected = picks;
+          },
+        ),
+      ),
+    );
+    if (!accepted || !live(n) || !await canExport(n) || !live(n)) return;
+    brief.addAll(diff.selected(selected, history));
+    briefRevision++;
+    message = '已加入勾选的差异段落，核对原文后可另存。';
+  }
+
   Future<void> organizePages(int n, {List<ReadingPage>? batch}) async {
     if (!await verifyStudio(n) || !mounted || !live(n)) return;
     final pages =
@@ -1088,6 +1137,12 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
                     ),
                   if (Platform.isMacOS)
                     TextButton.icon(
+                      onPressed: busy ? null : () => perform(editDocument),
+                      icon: const Icon(Icons.note_add_outlined),
+                      label: const Text('新建文档'),
+                    ),
+                  if (Platform.isMacOS)
+                    TextButton.icon(
                       onPressed: busy ? null : () => perform(indexFiles),
                       icon: const Icon(Icons.folder_copy_outlined),
                       label: const Text('批量整理文件'),
@@ -1238,6 +1293,12 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
                       child: const Text('清除索引'),
                     ),
                   ],
+                ),
+              if (history.where((p) => p.url == null).length >= 2)
+                OutlinedButton.icon(
+                  onPressed: busy ? null : () => perform(compareDocuments),
+                  icon: const Icon(Icons.compare_arrows),
+                  label: const Text('比较两份本机文档'),
                 ),
               if (history.any((p) => p.url != null))
                 OutlinedButton.icon(
@@ -1475,6 +1536,14 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
                 SelectableText(
                   '${doc.url ?? "本机导入"} · 快照 ${doc.digest.substring(0, 12)}',
                 ),
+                if (Platform.isMacOS && doc.url == null && !doc.truncated)
+                  TextButton.icon(
+                    onPressed: busy
+                        ? null
+                        : () => perform((n) => editDocument(n, doc)),
+                    icon: const Icon(Icons.edit_note),
+                    label: const Text('编辑文字副本'),
+                  ),
                 if (doc.truncated) const Text('只展示前 600 段、最多 320,000 字节。'),
                 TextField(
                   key: const ValueKey('reader-find'),

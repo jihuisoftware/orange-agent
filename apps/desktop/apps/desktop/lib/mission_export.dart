@@ -112,7 +112,26 @@ enum FinalExport {
     verified: () async => await reload() == shown,
   );
 
+  static Future<FinalExport> saveDocumentCopy({
+    required String text,
+    required String extension,
+    required bool Function() current,
+    required Future<bool> Function() verified,
+  }) {
+    if (!const ['docx', 'pdf'].contains(extension)) {
+      throw const FormatException('请选择 Word 或 PDF。');
+    }
+    return _saveText(
+      text: text,
+      extension: extension,
+      current: current,
+      verified: verified,
+      outline: true,
+    );
+  }
+
   static Future<FinalExport> _saveText({
+    bool outline = false,
     required String? text,
     required String extension,
     required bool Function() current,
@@ -132,7 +151,11 @@ enum FinalExport {
     if (!await verified() || !current()) return stale;
     final token = await _channel.invokeMethod<String>(
       'chooseMissionDestination',
-      {'extension': extension, 'sha256': sha256.convert(bytes).toString()},
+      {
+        'extension': extension,
+        'sha256': sha256.convert(bytes).toString(),
+        if (outline) 'outline': true,
+      },
     );
     if (token == null) return cancelled;
     var submitted = false;

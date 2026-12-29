@@ -210,7 +210,7 @@ import FlutterMacOS
 import UniformTypeIdentifiers
 
 final class PersonalAttachmentPicker {
-  private var target: (token: String, url: URL, ext: String, digest: String, expiry: TimeInterval, mission: Bool)?
+  private var target: (token: String, url: URL, ext: String, digest: String, expiry: TimeInterval, mission: Bool, outline: Bool)?
 
   func perform(_ call: FlutterMethodCall, on window: NSWindow, result: @escaping FlutterResult) {
     let invalid = FlutterError(code: "MEDIA_DESTINATION", message: nil, details: nil)
@@ -288,6 +288,8 @@ final class PersonalAttachmentPicker {
             let type = UTType(filenameExtension: ext), let digest = args["sha256"] as? String,
             digest.utf8.count == 64, digest.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
       else { result(invalid); return }
+      let outline = args["outline"] as? Bool == true
+      guard !outline || (mission && ["docx","pdf"].contains(ext)) else { result(invalid); return }
       let panel = NSSavePanel()
       panel.allowedContentTypes = [type]
       panel.allowsOtherFileTypes = false
@@ -300,7 +302,7 @@ final class PersonalAttachmentPicker {
         guard url.isFileURL, url.pathExtension.lowercased() == ext,
               lstat(url.path, &st) != 0, errno == ENOENT else { result(invalid); return }
         let token = UUID().uuidString
-        self.target = (token, url, ext, digest, ProcessInfo.processInfo.systemUptime + 120, mission)
+        self.target = (token, url, ext, digest, ProcessInfo.processInfo.systemUptime + 120, mission, outline)
         DispatchQueue.main.asyncAfter(deadline: .now() + 120) { [weak owner = self] in
           if owner?.target?.token == token { owner?.target = nil }
         }
@@ -320,7 +322,7 @@ final class PersonalAttachmentPicker {
       defer { if scoped { selected.url.stopAccessingSecurityScopedResource() } }
       do {
         if selected.mission {
-          try ResearchOffice.saveFinal(bytes, to: selected.url, ext: selected.ext, digest: selected.digest)
+          try ResearchOffice.saveFinal(bytes, to: selected.url, ext: selected.ext, digest: selected.digest, outline: selected.outline)
         } else if ResearchOffice.formats.contains(selected.ext) {
           try ResearchOffice.save(bytes, to: selected.url, ext: selected.ext, digest: selected.digest)
         } else {
