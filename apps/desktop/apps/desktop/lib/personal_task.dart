@@ -222,14 +222,14 @@ class PersonalTask {
   factory PersonalTask.goal(GoalSummary row) => PersonalTask._(
     TaskSource.goal,
     row.id,
-    row.deliveryState == 'failed'
+    row.uncertain
+        ? TaskStage.uncertain
+        : row.deliveryState == 'failed'
         ? TaskStage.blocked
-        : row.deliveryState == 'correcting' && !row.uncertain
+        : row.deliveryState == 'correcting'
         ? TaskStage.manual
         : row.execution != null
         ? executionStage(row.execution!)
-        : row.uncertain
-        ? TaskStage.uncertain
         : row.accepted
         ? TaskStage.completed
         : row.total == 0
@@ -239,22 +239,11 @@ class PersonalTask {
         : TaskStage.paused,
   );
 
-  factory PersonalTask.mission(MissionSummary row) =>
-      PersonalTask._(TaskSource.mission, row.id, switch (row.state) {
-        'draft' => TaskStage.approval,
-        'active'
-            when row.issue == 'budget' ||
-                row.issue == 'repair' && !row.automatic =>
-          TaskStage.blocked,
-        'active' when !row.automatic => TaskStage.manual,
-        'active' => TaskStage.enabled,
-        'paused' => TaskStage.paused,
-        'review' => TaskStage.review,
-        'failed' || 'expired' => TaskStage.blocked,
-        'accepted' => TaskStage.completed,
-        'cancelled' => TaskStage.cancelled,
-        _ => TaskStage.uncertain,
-      });
+  factory PersonalTask.mission(MissionSummary row) => PersonalTask._(
+    TaskSource.mission,
+    row.id,
+    MissionContinuation(row).stage,
+  );
 
   factory PersonalTask.run(RunSummary row) =>
       PersonalTask._(TaskSource.workspace, row.runId, switch (row.phase) {
@@ -276,4 +265,85 @@ class PersonalTask {
         progress.uncertain ? TaskStage.uncertain : TaskStage.review,
         scope: project,
       );
+}
+
+/// Recompute these decisions from the current revision. A displayed next
+/// action can open the authoritative task but cannot spend a reservation.
+class MissionContinuation {
+  MissionContinuation(this.row, {int? at})
+    : now = at ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
+  final MissionSummary row;
+  final int now;
+
+  bool get terminal =>
+      const {'accepted', 'expired', 'cancelled'}.contains(row.state);
+  bool get expired =>
+      row.state == 'expired' ||
+      const {'active', 'paused', 'failed'}.contains(row.state) &&
+          (int.tryParse(row.expiresUnix) ?? 0) <= now;
+  int get remaining => (row.budget - row.spent).clamp(0, row.budget);
+  bool get limited => row.issue == 'budget' || remaining == 0;
+  TaskStage get stage {
+    if (row.state == 'uncertain' || row.issue == 'unconfirmed') {
+      return TaskStage.uncertain;
+    }
+    if (expired) return TaskStage.blocked;
+    return switch (row.state) {
+      'draft' => TaskStage.approval,
+      'active' || 'paused' when limited => TaskStage.blocked,
+      'active' when row.issue == 'repair' && !row.automatic =>
+        TaskStage.blocked,
+      'active' when !row.automatic => TaskStage.manual,
+      'active' => TaskStage.enabled,
+      'paused' => TaskStage.paused,
+      'review' => TaskStage.review,
+      'failed' => TaskStage.blocked,
+      'accepted' => TaskStage.completed,
+      'cancelled' => TaskStage.cancelled,
+      _ => TaskStage.uncertain,
+    };
+  }
+
+  String get summary => '${row.completed}/${row.total} 步 · $budgetLabel\n$next';
+  String get budgetLabel =>
+      '已用或预留 ${row.spent}/${row.budget} tokens · 余 $remaining';
+  String get next {
+    if (stage == TaskStage.uncertain) return '结果未确认，只核对原调用，不重发';
+    if (expired) return '执行窗口已结束，核对已有产出';
+    if (stage == TaskStage.blocked && limited) return '剩余预算不足，保留已完成步骤';
+    return switch (stage) {
+      TaskStage.approval => '核对分工与执行位置后批准',
+      TaskStage.paused => '核对已完成步骤，再继续原计划',
+      TaskStage.review => '核对分歧与来源后验收',
+      TaskStage.completed => '查看定稿',
+      TaskStage.cancelled => '已停止后续步骤',
+      TaskStage.blocked when row.issue == 'repair' => '等待手动执行纠正步骤',
+      TaskStage.blocked => '检查失败原因，仅重排未通过的分支',
+      TaskStage.manual => '等待手动执行下一步',
+      TaskStage.enabled when (int.tryParse(row.startUnix) ?? 0) > now =>
+        '等待定时启动',
+      TaskStage.enabled when row.issue == 'repair' => '下一步自动纠正',
+      TaskStage.enabled => '等待前台调度',
+      _ => '核对原记录',
+    };
+  }
+}
+
+String goalContinuation(GoalSummary row) {
+  final task = PersonalTask.goal(row);
+  final step = '${row.completed}/${row.total} 步';
+  final prefix = row.execution == null
+      ? step
+      : '自有设备 · $step · 上限 ${row.execution!.tokenLimit} tokens';
+  final next = switch (task.stage) {
+    TaskStage.uncertain => '仅核对原编号，不重发',
+    TaskStage.blocked => '检查失败原因，保留已有结果',
+    TaskStage.manual => '核对纠正内容',
+    TaskStage.draft => '补全步骤与验收条件',
+    TaskStage.review => '核对交付条件',
+    TaskStage.paused => '从第 ${row.completed + 1} 步继续',
+    TaskStage.completed => '查看定稿',
+    _ => task.stage.label,
+  };
+  return '$prefix · $next';
 }

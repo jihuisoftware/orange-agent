@@ -3,8 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'mission_driver.dart';
+import 'personal_task.dart';
 import 'mission_editor.dart' show roles;
-import 'mission_panel.dart' show phaseLabel, missionIssue, missionTime;
+import 'mission_panel.dart' show missionIssue, missionTime;
 import 'src/rust/api/collaboration.dart';
 import 'text_goal_session.dart';
 
@@ -112,50 +113,38 @@ class _MissionActivityState extends State<MissionActivity> {
     }
   }
 
-  bool done(MissionSummary row) =>
-      const {'accepted', 'expired', 'cancelled'}.contains(row.state);
+  bool done(MissionSummary row) => MissionContinuation(row).terminal;
 
-  String reason(MissionSummary row) {
+  String reason(MissionContinuation decision) {
+    final row = decision.row;
     if (driver.running == row.id) {
       return driver.pausing(row.id) ? '本步结束后暂停' : '正在执行当前步骤';
     }
-    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-    if (['active', 'paused', 'uncertain', 'failed'].contains(row.state) &&
-        int.parse(row.expiresUnix) <= now) {
-      return '执行窗口已结束';
+    if (decision.stage == TaskStage.uncertain ||
+        decision.expired ||
+        (decision.stage == TaskStage.blocked && decision.limited)) {
+      return decision.next;
     }
-    switch (row.state) {
-      case 'uncertain':
-        return '结果未确认，需要单独核对，未自动重试';
-      case 'failed':
-        return row.issue == null ? '请检查未通过的步骤' : missionIssue(row.issue);
-      case 'draft':
-        return '等待核对计划和批准';
-      case 'review':
-        return '等待验收最终产出';
-      case 'paused':
-        return '已暂停，需要手动继续';
-      case 'active':
-        if (int.parse(row.startUnix) > now) return '等待定时启动';
-        final blocked = driver.blockedReason(row.id, row.revision);
-        if (blocked != null) return blocked;
-        if (row.issue == 'budget') return '剩余预算不足';
-        if (row.automatic && !widget.modelReady) return '等待本机通用模型';
-        if (driver.busy) return '等待本机执行槽';
-        if (row.issue == 'repair') {
-          return row.automatic ? '下一步自动纠正' : '等待手动执行纠正步骤';
-        }
-        return row.automatic ? '等待前台调度' : '等待手动执行下一步';
-      default:
-        return phaseLabel(row.state);
+    if (row.state == 'failed' && row.issue != null) {
+      return missionIssue(row.issue);
     }
+    if (row.state == 'active' &&
+        row.automatic &&
+        (int.tryParse(row.startUnix) ?? 0) <= decision.now) {
+      final blocked = driver.blockedReason(row.id, row.revision);
+      if (blocked != null) return blocked;
+      if (!widget.modelReady) return '等待本机通用模型';
+      if (driver.busy) return '等待本机执行槽';
+    }
+    return decision.next;
   }
 
   Widget card(BuildContext context, MissionSummary row) {
     final theme = Theme.of(context);
     final running = driver.running == row.id;
-    final subtitle = reason(row);
-    final terminal = done(row);
+    final decision = MissionContinuation(row);
+    final subtitle = reason(decision);
+    final terminal = decision.terminal;
     return Card(
       clipBehavior: Clip.antiAlias,
       color: theme.colorScheme.surface,
@@ -202,7 +191,11 @@ class _MissionActivityState extends State<MissionActivity> {
                   color: theme.colorScheme.primary,
                 ),
               ),
-              if (!terminal && !running && row.nextRole != null)
+              if (!terminal &&
+                  !running &&
+                  decision.stage != TaskStage.blocked &&
+                  decision.stage != TaskStage.uncertain &&
+                  row.nextRole != null)
                 Text(
                   '下一步 · ${roles[row.nextRole] ?? row.nextRole}',
                   style: theme.textTheme.bodySmall,
@@ -214,10 +207,7 @@ class _MissionActivityState extends State<MissionActivity> {
                   '就绪 ${row.ready} · 等待上游 ${row.waiting} · 受阻 ${row.blocked}',
                   style: theme.textTheme.bodySmall,
                 ),
-              Text(
-                '已用或预留 ${row.spent}/${row.budget} tokens · 余 ${row.budget - row.spent}',
-                style: theme.textTheme.bodySmall,
-              ),
+              Text(decision.budgetLabel, style: theme.textTheme.bodySmall),
               if (!terminal &&
                   row.state != 'draft' &&
                   row.state != 'review') ...[

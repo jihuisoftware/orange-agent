@@ -11,7 +11,6 @@ import 'src/rust/api/collaboration.dart';
 import 'personal_task.dart';
 import 'studio_tools.dart' show toolScope;
 import 'run_phase.dart';
-import 'mission_panel.dart' as mission show phaseLabel;
 
 class RecoveryIndex extends StatefulWidget {
   const RecoveryIndex({
@@ -226,11 +225,7 @@ class _IndexState extends State<RecoveryIndex> with WidgetsBindingObserver {
       _Entry(
         PersonalTask.goal(g),
         '${g.origin == null ? "任务记忆" : "会话目标"} · ${g.title}',
-        g.execution != null
-            ? '自有设备 · ${g.completed}/${g.total} 步 · 上限 ${g.execution!.tokenLimit} tokens'
-            : g.uncertain
-            ? '结果未确认，先核对原任务'
-            : '${g.completed}/${g.total} 步 · 记忆需另行授权',
+        goalContinuation(g),
         (r) => r.goals.contains(g),
         widget.goal == null ? null : () => widget.goal!(g),
       ),
@@ -246,7 +241,7 @@ class _IndexState extends State<RecoveryIndex> with WidgetsBindingObserver {
       _Entry(
         PersonalTask.mission(m),
         '${m.origin == null ? "个人协作" : "会话协作"} · ${m.title}',
-        '${mission.phaseLabel(m.state)} · ${m.completed}/${m.total} 步 · ${m.spent}/${m.budget} tokens',
+        MissionContinuation(m).summary,
         (r) => r.missions.contains(m),
         widget.mission == null ? null : () => widget.mission!(m),
       ),

@@ -1059,6 +1059,9 @@ class _PanelState extends State<MissionPanel> {
         );
       }
     }
+    if (!remote && !running && m.state == 'uncertain') {
+      yield const Text('原调用结果未确认。保留原编号和预留额度，只可核对记录或结束后续执行。');
+    }
     if ((m.nextSlots ?? const <String>[]).isNotEmpty) {
       final slots = m.nextSlots!;
       final wave = p.assignments.where((a) => slots.contains(a.slot));
@@ -1355,10 +1358,9 @@ class _PanelState extends State<MissionPanel> {
           );
         }
       }
-      if (!(remote && m.state == 'uncertain') &&
-          ['failed', 'uncertain'].contains(status.state) &&
-          ['active', 'paused', 'failed', 'uncertain'].contains(m.state) &&
-          (m.state != 'uncertain' || status.state == 'uncertain') &&
+      if (status.state == 'failed' &&
+          ['active', 'paused', 'failed'].contains(m.state) &&
+          !m.progress.any((step) => step.state == 'uncertain') &&
           status.issue != 'context' &&
           status.issue != 'budget') {
         yield confirm(
@@ -1366,7 +1368,7 @@ class _PanelState extends State<MissionPanel> {
           '重试第 ${i + 1} 步',
           remote
               ? '仅恢复为待执行，下一步仍需预览并批准发送。'
-              : '将再次调用本机模型。原先未确认的额度不会退回。自动目标会继续调度。',
+              : '将为这次已确认的失败重新申请执行，沿用原预算。自动目标会继续调度。',
           () => unawaited(
             action(
               () => retryMissionAssignment(

@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/src/rust/api/host.dart';
+import 'package:orange_desktop/src/rust/api/collaboration.dart'
+    show MissionSummary;
+import 'package:orange_desktop/src/rust/api/goals.dart' show GoalSummary;
 import 'package:orange_desktop/src/rust/api/studio.dart';
 import 'package:orange_desktop/src/rust/frb_generated.dart';
 import 'package:orange_desktop/recovery_index.dart';
@@ -70,6 +73,56 @@ class Journal implements RustLibApi {
 }
 
 void main() {
+  test('receipts outrank expiry, budget and failed delivery; completed work remains reviewable', () {
+    MissionContinuation decision(
+      String state, {
+      int spent = 128,
+      String? issue,
+      int now = 100,
+    }) => MissionContinuation(
+      MissionSummary(
+        id: 'm',
+        revision: 'r',
+        title: 'one',
+        budget: 256,
+        spent: spent,
+        ready: 1,
+        waiting: 0,
+        blocked: 0,
+        state: state,
+        completed: 1,
+        total: 2,
+        automatic: true,
+        startUnix: '90',
+        expiresUnix: '120',
+        issue: issue,
+      ),
+      at: now,
+    );
+    expect(
+      decision('uncertain', spent: 256, now: 121).stage,
+      TaskStage.uncertain,
+    );
+    expect(decision('active', now: 121).stage, TaskStage.blocked);
+    expect(decision('active', issue: 'budget').stage, TaskStage.blocked);
+    expect(decision('active', spent: 256).stage, TaskStage.blocked);
+    expect(decision('active').remaining, 128);
+    expect(decision('review', spent: 256, now: 121).stage, TaskStage.review);
+    const lost = GoalSummary(
+      id: 'g',
+      revision: 'r',
+      title: 'draft',
+      total: 2,
+      completed: 1,
+      uncertain: true,
+      accepted: false,
+      deliveryState: 'failed',
+      updatedUnix: '90',
+    );
+    expect(PersonalTask.goal(lost).stage, TaskStage.uncertain);
+    expect(goalContinuation(lost), contains('不重发'));
+  });
+
   testWidgets(
     'an independent job stays bound to the original session and status',
     (t) async {

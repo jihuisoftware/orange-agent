@@ -92,13 +92,13 @@ class _Strip extends State<StudioGoalStrip> with WidgetsBindingObserver {
         return const SizedBox.shrink();
       }
       final current =
+          entries.where((e) => e.uncertain).firstOrNull ??
           entries
               .where((e) => e.origin?.sessionRevision == widget.head.revision)
               .firstOrNull ??
-          entries.where((e) => e.uncertain).firstOrNull ??
           entries.first;
       final stage = PersonalTask.goal(current).stage;
-      final label = current.accepted ? '查看定稿' : stage.label;
+      final label = stage == TaskStage.completed ? '查看定稿' : stage.label;
       return Material(
         color: Theme.of(context).colorScheme.surfaceContainerLow,
         child: Row(

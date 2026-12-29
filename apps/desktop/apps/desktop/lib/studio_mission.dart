@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'mission_driver.dart';
 import 'mission_editor.dart' show roles;
-import 'mission_panel.dart' show phaseLabel;
+import 'personal_task.dart';
 import 'personal_navigation.dart';
 import 'src/rust/api/collaboration.dart';
 import 'src/rust/api/studio.dart' show SessionHead;
@@ -149,12 +149,13 @@ class StudioMissionStrip extends StatelessWidget {
             e.origin?.sessionId == head.id,
       );
       final entry =
+          entries.where((e) => e.state == 'uncertain').firstOrNull ??
           entries
               .where((e) => e.origin!.sessionRevision == head.revision)
               .firstOrNull ??
-          entries.where((e) => e.state == 'uncertain').firstOrNull ??
           entries.firstOrNull;
       if (entry == null) return const SizedBox.shrink();
+      final continuation = MissionContinuation(entry);
       return Material(
         color: Theme.of(context).colorScheme.surfaceContainerLow,
         child: ListTile(
@@ -162,10 +163,10 @@ class StudioMissionStrip extends StatelessWidget {
           dense: true,
           leading: const Icon(Icons.groups_outlined),
           title: Text(
-            '协作 · ${phaseLabel(entry.state)} · ${entry.completed}/${entry.total} 步 · ${entry.spent}/${entry.budget} tokens',
+            '协作 · ${continuation.stage.label} · ${entry.completed}/${entry.total} 步 · ${entry.spent}/${entry.budget} tokens',
           ),
           subtitle: Text(
-            entry.title,
+            '${entry.title} · ${continuation.next}',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),

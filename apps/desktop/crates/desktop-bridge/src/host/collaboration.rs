@@ -732,13 +732,11 @@ fn room(m: &Mission, i: usize) -> bool {
     m.progress[i].attempts < 8 && m.spent + protected + m.plan.assignments[i].limit <= m.plan.budget
 }
 pub(super) fn retry_step(m: &mut Mission, slot: &str, at: i64) -> Result<()> {
-    if device::peer(m).is_some() && m.state == "uncertain" {
-        return Err(conflict());
-    }
-    if !matches!(
-        m.state.as_str(),
-        "failed" | "uncertain" | "active" | "paused"
-    ) {
+    // A lost receipt is not a failed result. Never replace its request ID,
+    // including via manual retry on the local model or a sibling branch.
+    if m.progress.iter().any(|p| p.state == "uncertain")
+        || !matches!(m.state.as_str(), "failed" | "active" | "paused")
+    {
         return Err(conflict());
     }
     if expired(m, at)? {
@@ -751,16 +749,13 @@ pub(super) fn retry_step(m: &mut Mission, slot: &str, at: i64) -> Result<()> {
         .iter()
         .position(|a| a.slot == slot)
         .ok_or_else(conflict)?;
-    if !matches!(m.progress[i].state.as_str(), "failed" | "uncertain")
-        || (m.state == "uncertain" && m.progress[i].state != "uncertain")
-    {
+    if m.progress[i].state != "failed" {
         return Err(conflict());
     }
     if !room(m, i) {
         return Err(failure("MISSION_BUDGET"));
     }
     let prior = &mut m.progress[i];
-    prior.estimated |= prior.state == "uncertain";
     prior.state = if prior.output.is_some() {
         "repair"
     } else {

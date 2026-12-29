@@ -174,7 +174,7 @@ fn timers_pause_and_expiry_are_authoritative() {
     assert!(reserve(&mut paused, false, 123).is_err());
 }
 #[test]
-fn a_crash_keeps_the_reservation_and_rejects_late_output_after_retry() {
+fn a_crash_keeps_the_reservation_and_only_a_settled_failure_allows_a_new_attempt() {
     let dir = tempfile::tempdir().expect("temp");
     let root = dir.path().canonicalize().expect("canonical");
     let mut c = db(&root).expect("open");
@@ -196,7 +196,31 @@ fn a_crash_keeps_the_reservation_and_rejects_late_output_after_retry() {
             .map(|_| ()))
         .is_err()
     );
-    let fresh = change(&mut c, &m.id, &lost.revision, |g| {
+    assert!(
+        change(&mut c, &m.id, &lost.revision, |g| retry_step(
+            g, "outline", 135
+        ))
+        .is_err()
+    );
+    let preserved = read(&c, &m.id).unwrap();
+    assert_eq!(preserved.revision, lost.revision);
+    assert_eq!(preserved.progress[0].request, lost.progress[0].request);
+    assert_eq!(preserved.progress[0].attempts, 1);
+    assert_eq!(preserved.spent, lost.spent);
+    // Only an actual result on that reservation can move this branch to
+    // failed. A new permit must still fence off its late duplicates.
+    let failed = change(&mut c, &m.id, &lost.revision, |g| {
+        finish(
+            g,
+            prior.as_ref().unwrap(),
+            "missing required word",
+            None,
+            139,
+        )
+    })
+    .unwrap();
+    assert_eq!(failed.progress[0].state, "failed");
+    let fresh = change(&mut c, &m.id, &failed.revision, |g| {
         retry_step(g, "outline", 140)
     })
     .expect("retry");
@@ -397,6 +421,12 @@ fn group_reservation_is_atomic_and_completed_sibling_survives_interruption() {
     assert_eq!(m.spent, 83);
     let mut restarted: Mission = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
     assert!(reserve_group(&mut restarted, true, 126).is_err());
+    let lost_slot = restarted.plan.assignments[group[0].index].slot.clone();
+    assert!(retry_step(&mut restarted, &lost_slot, 126).is_err());
+    assert_eq!(
+        restarted.progress[group[0].index].request.as_ref(),
+        Some(&group[0].request)
+    );
     assert!(finish(&mut restarted, &group[1], "ok duplicate", Some(9), 126).is_err());
     command(&mut restarted, "cancel", 127).unwrap();
     assert!(finish(&mut restarted, &group[0], "ok late", Some(4), 128).is_err());
