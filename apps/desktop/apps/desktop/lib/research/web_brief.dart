@@ -6,7 +6,8 @@ import 'report.dart';
 /// Rank literal passages from the last approved snapshot of each URL. No
 /// network, file, model, or browser capability is available to this step.
 class WebBrief {
-  const WebBrief._(this.topic, this.passages, this.skipped);
+  const WebBrief._(this.topic, this.passages, this.skipped, this.terms);
+  final Set<String> terms;
   final String topic;
   final List<WebPassage> passages;
   final int skipped;
@@ -86,7 +87,24 @@ class WebBrief {
     if (passages.isEmpty) {
       throw const FormatException('已打开的网页没有匹配段落。请调整主题或先打开相关网页。');
     }
-    return WebBrief._(topic, List.unmodifiable(passages), skipped);
+    return WebBrief._(
+      topic,
+      List.unmodifiable(passages),
+      skipped,
+      Set.unmodifiable(terms),
+    );
+  }
+
+  String coverage(Set<int> selected) {
+    final pages = <String>{};
+    final covered = <String>{};
+    for (final i in selected) {
+      pages.add(passages[i].page.digest);
+      covered.addAll(passages[i].hits);
+    }
+    final missing = terms.difference(covered);
+    return '已选 ${pages.length} 页 · ${selected.length} 段 · 命中 ${covered.length} / ${terms.length} 个检索词'
+        '${missing.isEmpty ? "" : "\n选段中未找到 ${missing.take(6).join("、")}${missing.length > 6 ? "…" : ""}"}';
   }
 
   List<ResearchNote> notes(Set<int> selected, List<ReadingPage> history) {
@@ -112,11 +130,16 @@ class WebBrief {
           entry.key,
           entry.value,
           question: topic,
-          highlight: passages
-              .firstWhere(
-                (p) => p.page == entry.key && entry.value.contains(p.index),
-              )
-              .highlight,
+          highlight: [
+            for (final p in passages)
+              if (p.page == entry.key && entry.value.contains(p.index))
+                p.highlight,
+          ].join('\n'),
+          matches: {
+            for (final p in passages)
+              if (p.page == entry.key && entry.value.contains(p.index))
+                p.index: List.unmodifiable(p.hits),
+          },
         ),
     ];
   }

@@ -304,6 +304,12 @@ class _SalesDesk extends State<SalesDesk> with WidgetsBindingObserver {
         ],
       ),
       const SizedBox(height: 12),
+      Text(
+        '核对通过 · ${p.sources.length} 张表 · ${p.groups.length} 个分组'
+        '${p.months.isEmpty ? "" : " · ${p.months.length} 个月"}'
+        '\n笔数、正向销售和冲减分别相符，净额精确到微美元。',
+        key: const ValueKey('sales-audit'),
+      ),
       ExpansionTile(
         key: const ValueKey('sales-source-breakdown'),
         title: Text('核对净额来源 · ${p.sources.length} 张表'),
@@ -513,6 +519,15 @@ class _SalesDesk extends State<SalesDesk> with WidgetsBindingObserver {
               onPressed: flow.busy ? null : () => Navigator.pop(ctx),
               child: const Text('关闭'),
             ),
+            if (!flow.readOnly &&
+                widget.head != null &&
+                (flow.phase == SalesPhase.saved ||
+                    flow.phase == SalesPhase.unknown))
+              FilledButton(
+                key: const ValueKey('sales-return'),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('返回原会话查看交付'),
+              ),
             if (!flow.finished && !flow.readOnly) ...[
               TextButton.icon(
                 key: const ValueKey('sales-files'),

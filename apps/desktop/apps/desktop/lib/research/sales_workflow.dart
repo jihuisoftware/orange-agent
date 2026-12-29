@@ -10,6 +10,7 @@ import '../src/rust/api/host.dart' show BridgeError;
 import '../src/rust/api/studio.dart';
 import '../studio_tools.dart' show toolScope;
 import 'sales_brief.dart';
+import 'sales_audit.dart';
 import 'sales_table.dart';
 
 enum SalesPhase {
@@ -294,6 +295,7 @@ class SalesWorkflow extends ChangeNotifier {
     try {
       final result = await _analyze();
       if (!_live(n)) return;
+      SalesAudit.verify(result, selected);
       preview = result;
       _state(SalesPhase.review);
     } catch (e) {
@@ -354,6 +356,7 @@ class SalesWorkflow extends ChangeNotifier {
         return;
       }
       final summary = SalesReadback.parse(item.output.report, data['summary']);
+      SalesAudit.verifyReadback(summary);
       await _confirm(item.output, data);
       final records = await studioSalesDeliveries(handle: handle, scope: scope);
       if (!_live(n)) return;
@@ -399,6 +402,7 @@ class SalesWorkflow extends ChangeNotifier {
     String? folder;
     _state(SalesPhase.choosing);
     try {
+      SalesAudit.verify(approved, selected);
       final chosen = await channel.invokeMapMethod<String, String>(
         'chooseSalesDestination',
         {
@@ -417,6 +421,7 @@ class SalesWorkflow extends ChangeNotifier {
         throw const FormatException('未获得保存许可。');
       }
       final expected = _proof(chosen, approved.digest);
+      SalesAudit.verify(approved, selected);
       // One transaction pins both expected hashes to this foreground report.
       // The first file operation cannot happen before that commit.
       final checked = await _analyze(reserve: expected);

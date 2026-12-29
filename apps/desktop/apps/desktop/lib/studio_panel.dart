@@ -3764,7 +3764,7 @@ class StudioPanelState extends State<StudioPanel> {
             linkedFolder == workspace &&
             (project.workspaceId == null || workspace != null);
         if (!live()) return;
-        await showDialog<void>(
+        final showDelivery = await showDialog<bool>(
           context: context,
           barrierDismissible: false,
           builder: (_) => SalesDesk(
@@ -3778,6 +3778,7 @@ class StudioPanelState extends State<StudioPanel> {
         );
         if (mounted) {
           setState(() {
+            if (showDelivery == true && live()) activity = true;
             salesRevision++;
             deliveryRevision++;
           });
@@ -3821,7 +3822,7 @@ class StudioPanelState extends State<StudioPanel> {
             ? connection?.modelId
             : null;
         final handle = widget.gateway.handle;
-        await showDialog<void>(
+        final showDelivery = await showDialog<bool>(
           context: context,
           barrierDismissible: false,
           builder: (_) => ResearchDesk(
@@ -3842,7 +3843,19 @@ class StudioPanelState extends State<StudioPanel> {
                     (remote == null && connection?.modelId == model)),
           ),
         );
-        if (mounted) setState(() => deliveryRevision++);
+        if (mounted) {
+          setState(() {
+            deliveryRevision++;
+            if (showDelivery == true &&
+                c.handle == handle &&
+                c.project == project &&
+                !c.hidden &&
+                c.room?.head == head &&
+                (readingQuestion?.current() ?? true)) {
+              activity = true;
+            }
+          });
+        }
       case 'sources':
         await openSources();
       case 'tools':

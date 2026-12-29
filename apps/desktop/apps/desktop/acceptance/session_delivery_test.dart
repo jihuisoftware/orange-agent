@@ -170,6 +170,13 @@ void main() {
           'duplicate blocked',
         );
         expect(picks, 1);
+        await tap(key('research-return'));
+        await wait(
+          () => key('studio-deliveries').evaluate().isNotEmpty,
+          'return to original session',
+        );
+        expect(c.room!.draft, task);
+        expect(writes, 1);
         await t.pumpWidget(const SizedBox());
         goal.dispose();
         await t.runAsync(() async {

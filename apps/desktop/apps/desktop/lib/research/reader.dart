@@ -412,6 +412,7 @@ Future<void> readSelection(
   required bool Function() current,
   required Future<bool> Function(Uri, int) allow,
   required void Function(ReadingPage) receive,
+  Future<bool> Function()? verify,
 }) async {
   final selected = List<Uri>.unmodifiable(urls);
   if (selected.isEmpty ||
@@ -422,8 +423,11 @@ Future<void> readSelection(
   }
   for (final (i, url) in selected.indexed) {
     if (!current() || !await allow(url, i + 1) || !current()) return;
+    if (verify != null && (!await verify() || !current())) return;
     final page = await client.open(url);
-    if (!current()) return;
+    if (!current() || (verify != null && (!await verify() || !current()))) {
+      return;
+    }
     if (page.url != url) throw const FormatException('页面来源已变化，停止访问。');
     receive(page);
   }

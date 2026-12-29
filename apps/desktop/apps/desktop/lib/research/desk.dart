@@ -68,6 +68,8 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
       question = TextEditingController();
   final history = <ReadingPage>[];
   final readingList = <Uri>{};
+  final reviewedPages = <Uri, String>{};
+  bool deliveryRecorded = false;
   final brief = ResearchReport();
   int briefRevision = 0;
   final pendingReports = <String>{};
@@ -249,6 +251,8 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
     history.clear();
     downloadWrites.clear();
     readingList.clear();
+    reviewedPages.clear();
+    deliveryRecorded = false;
     brief.clear();
     briefRevision = 0;
     fileIndex = null;
@@ -287,7 +291,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
         question.text = source.text;
       }
     }
-    history.removeRange(index + 1, history.length);
+    if (reviewedPages.isEmpty) history.removeRange(index + 1, history.length);
     history.add(value);
     if (history.length > PersonalTool.snapshots.limit) history.removeAt(0);
     index = history.length - 1;
@@ -557,19 +561,85 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
     });
   }
 
-  Future<void> readList(int n) async {
-    final selected = readingList.toList();
-    await readSelection(
-      selected,
-      client: client,
-      current: () => live(n),
-      allow: (uri, i) => allow(uri, '阅读清单 · $i / ${selected.length}'),
-      receive: (value) => setState(() {
-        readingList.remove(value.url);
-        showPage(value);
-        message = '已读取 ${selected.length - readingList.length} 页，可在最近的网页快照中查找。';
-      }),
-    );
+  void togglePage(Uri uri) {
+    if (busy || pendingReading != null) return;
+    setState(() {
+      if (readingList.remove(uri)) {
+        reviewedPages.remove(uri);
+      } else if (readingList.length < PersonalTool.pages.limit &&
+          permittedPage(uri)) {
+        readingList.add(uri);
+      }
+    });
+  }
+
+  // Keep only approved fingerprints between attempts. A replaced or evicted
+  // snapshot needs a new explicit selection, never a background refetch.
+  List<ReadingPage> reviewedSnapshots() => [
+    for (final uri in readingList)
+      if (reviewedPages.containsKey(uri)) reviewedSnapshot(uri),
+  ];
+
+  ReadingPage reviewedSnapshot(Uri uri) {
+    final latest = history.reversed
+        .where((page) => page.url == uri)
+        .firstOrNull;
+    if (latest == null || latest.digest != reviewedPages[uri]) {
+      throw FormatException('快照已变化或移出，请移除后重新选择 $uri');
+    }
+    return latest;
+  }
+
+  Future<void> readList(int n, {bool organize = false}) async {
+    if (pendingReading != null ||
+        monitor != null ||
+        !await verifyStudio(n) ||
+        !live(n)) {
+      return;
+    }
+    if (readingList.isEmpty || readingList.length > PersonalTool.pages.limit) {
+      return;
+    }
+    final done = reviewedSnapshots().length;
+    final total = readingList.length;
+    final remaining = readingList
+        .where((uri) => !reviewedPages.containsKey(uri))
+        .toList();
+    if (remaining.isNotEmpty) {
+      await readSelection(
+        remaining,
+        client: client,
+        current: () => live(n),
+        verify: () => verifyStudio(n),
+        allow: (uri, i) async {
+          if (!await allow(uri, '阅读清单 · ${done + i} / $total') || !live(n)) {
+            return false;
+          }
+          setState(() => message = '正在读取第 ${done + i} / $total 页…');
+          return true;
+        },
+        receive: (value) => setState(() {
+          showPage(value);
+          if (organize) {
+            reviewedPages[value.url!] = value.digest;
+          } else {
+            readingList.remove(value.url);
+          }
+          message = null;
+        }),
+      );
+    }
+    if (!live(n)) return;
+    if (!organize) {
+      message = '已读取 ${total - readingList.length} 页，可在最近的网页快照中查找。';
+      return;
+    }
+    final pages = reviewedSnapshots();
+    if (pages.length != total) {
+      message = '已暂停。继续时仅请求余下的 ${total - pages.length} 页。';
+      return;
+    }
+    await organizePages(n, batch: pages);
   }
 
   Future<void> search() => perform((n) async {
@@ -768,9 +838,10 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
     if (live(n)) fileIndex = content;
   }
 
-  Future<void> organizePages(int n) async {
+  Future<void> organizePages(int n, {List<ReadingPage>? batch}) async {
     if (!await verifyStudio(n) || !mounted || !live(n)) return;
-    final pages = history.where((p) => p.url != null).toList(growable: false);
+    final pages =
+        batch ?? history.where((p) => p.url != null).toList(growable: false);
     if (pages.isEmpty) return;
     final source = widget.studioQuestion;
     final topic =
@@ -802,6 +873,10 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
       throw const FormatException('来源已变化，请重新核对网页。');
     }
     brief.addAll(notes);
+    if (batch != null) {
+      readingList.clear();
+      reviewedPages.clear();
+    }
     briefRevision++;
     message = '已整理 ${notes.length} 份网页，核对下方报告后可另存。';
   }
@@ -941,7 +1016,10 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
       message = ok == true
           ? '已另存为本机 ${ext.toUpperCase()} 文件。'
           : '保存结果未确认，请核对文件。';
-      if (scope != null) message = '$message 可从原会话的任务进度核对。';
+      if (scope != null) {
+        deliveryRecorded = true;
+        message = '$message 可从原会话的任务进度核对。';
+      }
     }
   }
 
@@ -957,12 +1035,11 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
       tooltip: readingList.contains(item.url) ? '移出阅读清单' : '加入阅读清单',
       onPressed:
           busy ||
+              pendingReading != null ||
               (!readingList.contains(item.url) &&
                   readingList.length >= PersonalTool.pages.limit)
           ? null
-          : () => setState(() {
-              if (!readingList.remove(item.url)) readingList.add(item.url);
-            }),
+          : () => togglePage(item.url),
       icon: Icon(
         readingList.contains(item.url)
             ? Icons.playlist_add_check
@@ -1080,6 +1157,18 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
                       : '核对搜索请求',
                 ),
               ),
+              if (url != null && permittedPage(url) && !textUrl)
+                TextButton.icon(
+                  key: const ValueKey('reader-list-address'),
+                  onPressed:
+                      locked ||
+                          (!readingList.contains(url) &&
+                              readingList.length >= PersonalTool.pages.limit)
+                      ? null
+                      : () => togglePage(url),
+                  icon: const Icon(Icons.playlist_add),
+                  label: Text(readingList.contains(url) ? '移出阅读清单' : '加入阅读清单'),
+                ),
               if (doc == null)
                 Text(
                   '只读浏览，支持公开搜索表单与小型文本下载，不运行脚本或加载图片。支持 ${researchHosts.join("、")}。',
@@ -1099,18 +1188,35 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
                 for (final uri in readingList)
                   ListTile(
                     title: Text(uri.toString()),
+                    subtitle: Text(
+                      reviewedPages.containsKey(uri) ? '已核对 · 复用快照' : '待确认访问',
+                    ),
                     trailing: IconButton(
                       tooltip: '移除网址',
-                      onPressed: busy
-                          ? null
-                          : () => setState(() => readingList.remove(uri)),
+                      onPressed: locked ? null : () => togglePage(uri),
                       icon: const Icon(Icons.close),
                     ),
                   ),
-                OutlinedButton(
-                  onPressed: busy ? null : () => perform(readList),
-                  child: const Text('依次核对网址'),
+                FilledButton(
+                  key: const ValueKey('reader-list-report'),
+                  onPressed: locked || monitor != null
+                      ? null
+                      : () => perform((n) => readList(n, organize: true)),
+                  child: Text(
+                    reviewedPages.isEmpty
+                        ? '逐页核对并整理报告'
+                        : reviewedPages.length == readingList.length
+                        ? '核对已读原文'
+                        : '继续核对余下网页',
+                  ),
                 ),
+                if (reviewedPages.isEmpty)
+                  OutlinedButton(
+                    onPressed: locked || monitor != null
+                        ? null
+                        : () => perform(readList),
+                    child: const Text('依次核对网址'),
+                  ),
               ],
               if (busy && message != null) const LinearProgressIndicator(),
               if (message != null) Text(message!),
@@ -1619,6 +1725,12 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
           onPressed: () => Navigator.pop(context),
           child: Text(busy ? '停止等待并关闭' : '关闭'),
         ),
+        if (deliveryRecorded && !locked)
+          FilledButton(
+            key: const ValueKey('research-return'),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('返回原会话查看交付'),
+          ),
       ],
     );
   }

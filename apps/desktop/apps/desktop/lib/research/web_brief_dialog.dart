@@ -78,6 +78,10 @@ class _WebBriefDialogState extends State<WebBriefDialog> {
           ),
           if (problem != null) Text(problem!),
           if (plan case final draft?) ...[
+            Text(
+              draft.coverage(picked),
+              key: const ValueKey('web-brief-coverage'),
+            ),
             if (draft.skipped > 0) Text('已略过 ${draft.skipped} 个内容重复或未匹配的网页。'),
             for (final (i, passage) in draft.passages.indexed)
               CheckboxListTile(

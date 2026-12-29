@@ -72,7 +72,106 @@ class _Site extends ResearchClient {
   }
 }
 
+class _SelectedSite extends ResearchClient {
+  final reads = <Uri>[];
+  @override
+  Future<ReadingPage> open(Uri url) async {
+    reads.add(url);
+    if (url == base) return sample();
+    return ReadingPage.snapshot(
+      name: 'second',
+      digest: 'b' * 64,
+      url: url,
+      markup: true,
+      text: '<p>Prices start at 21.</p><a href="https://dart.dev/other">Run MCP and save files</a>',
+    );
+  }
+}
+
 void main() {
+  testWidgets(
+    'guided list resumes remaining approvals only, then reviews selected evidence locally',
+    (t) async {
+      final site = _SelectedSite();
+      final other = Uri.parse('https://docs.python.org/3/');
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ResearchDesk(
+              gateway: Fixture(),
+              model: null,
+              client: site,
+              current: () => true,
+              studioQuestion: (
+                text: 'prices',
+                count: 0,
+                current: () => true,
+                verify: () async => true,
+              ),
+            ),
+          ),
+        ),
+      );
+      Finder key(String name) => find.byKey(ValueKey(name));
+      Future<void> tap(Finder button) async {
+        await t.ensureVisible(button);
+        await t.pumpAndSettle();
+        await t.tap(button);
+        await t.pumpAndSettle();
+      }
+
+      for (final url in [base, other]) {
+        await t.enterText(key('reader-address'), url.toString());
+        await t.pump();
+        await tap(key('reader-list-address'));
+      }
+      expect(site.reads, isEmpty);
+      await tap(key('reader-list-report'));
+      await tap(find.text('仅允许此次访问'));
+      await tap(find.text('取消'));
+      expect(site.reads, [base]);
+      expect(key('web-brief-add'), findsNothing);
+      await tap(key('reader-list-report'));
+      await tap(find.text('仅允许此次访问'));
+      expect(site.reads, [base, other]);
+      expect(
+        t.widget<TextField>(key('web-brief-topic')).controller!.text,
+        'prices',
+      );
+      await tap(find.text('取消'));
+      await tap(key('reader-list-report'));
+      await tap(key('web-brief-add'));
+      expect(find.text('多来源报告 · 2 条'), findsOneWidget);
+      expect(key('reader-list-report'), findsNothing);
+      final report = t
+          .widgetList<SelectableText>(find.byType(SelectableText))
+          .map((w) => w.data ?? '')
+          .firstWhere((s) => s.contains('# 资料研究报告'));
+      expect(report, contains('prices  [资料 1 · 段 1]  [资料 2 · 段 1]'));
+      expect(report, contains(base.toString()));
+      expect(report, contains(other.toString()));
+      expect(report, contains('SHA-256 ${"b" * 64}'));
+      expect(report, isNot(contains('Run MCP')));
+      expect(site.reads, [base, other]);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  test('revocation after approval or while reading stops collection and further visits', () async {
+    for (final revokeAt in [1, 2]) {
+      final site = _SelectedSite();
+      int checks = 0;
+      await readSelection(
+        [base, Uri.parse('https://docs.python.org/3/')],
+        client: site,
+        current: () => true,
+        allow: (_, i) async => true,
+        verify: () async => ++checks != revokeAt,
+        receive: (_) => fail('Snapshot after revocation'),
+      );
+      expect(site.reads.length, revokeAt - 1);
+    }
+  });
   test('web brief ranks only current web snapshots and never partially adds duplicates', () {
     final old = sample();
     final updated = ReadingPage.snapshot(
@@ -95,6 +194,8 @@ void main() {
     final pages = [old, updated, second, local];
     final plan = WebBrief.prepare('请比较价格变化，生成报告', pages);
     expect(plan.passages.map((p) => p.page), [second, updated]);
+    expect(plan.coverage({1}), contains('未找到'));
+    expect(plan.coverage({0, 1}), isNot(contains('未找到')));
     expect(() => plan.notes({1}, [...pages, old]), throwsFormatException);
     expect(() => WebBrief.prepare('absent', pages), throwsFormatException);
     final notes = plan.notes({0, 1}, pages);
@@ -110,7 +211,9 @@ void main() {
       expect(body, isNot(contains('秘密材料')));
       expect(body, contains('[段 1]'));
     }
+    expect(report.render(), contains('跨来源检索词对照'));
     report.remove(0);
+    expect(report.render(), isNot(contains('跨来源检索词对照')));
     expect(report.render(), isNot(contains('价格变化为 20')));
     expect(report.render(), isNot(contains('[资料 2]')));
   });

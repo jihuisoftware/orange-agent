@@ -301,6 +301,7 @@ void main() {
         }
         await wait(() => key('sales-export').evaluate().isNotEmpty, 'preview');
         expect(calls, ['selectSalesFiles']);
+        expect(key('sales-audit'), findsOneWidget);
         expect(find.textContaining('22.50%'), findsWidgets);
         await tap('sales-source-breakdown');
         await t.pump(const Duration(milliseconds: 350));
@@ -323,7 +324,14 @@ void main() {
         expect(key('sales-export'), findsNothing);
         expect(studio.currentState!.c.room!.draft, task);
         expect(studio.currentState!.c.room!.turns, isEmpty);
-        debugPrint('SALES_UI verified mapping=2 rows=6 calls=0');
+        await tap('sales-return');
+        await wait(
+          () => key('studio-deliveries').evaluate().isNotEmpty,
+          'original session deliveries',
+        );
+        expect(studio.currentState!.c.room!.draft, task);
+        expect(calls.where((s) => s == 'saveSalesBundle'), hasLength(1));
+        debugPrint('SALES_UI verified mapping=2 rows=6 calls=0 returned=true');
       } finally {
         await t.pumpWidget(const SizedBox());
         t.binding.defaultBinaryMessenger.setMockMethodCallHandler(

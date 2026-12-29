@@ -8,6 +8,7 @@ class ResearchNote {
     List<int> indexes, {
     this.answer,
     this.highlight,
+    this.matches = const {},
     this.question,
     this.deviceExpiry,
   }) : name = page.name,
@@ -35,6 +36,7 @@ class ResearchNote {
 
   final String? answer, question;
   final String? highlight;
+  final Map<int, List<String>> matches;
   final String? deviceExpiry;
   String get origin => deviceExpiry == null ? '本机分析' : '自有设备 · Qwen3.5 9B';
 }
@@ -134,6 +136,27 @@ class ResearchReport {
         }
       }
       out.writeln('\n要点仅摘录所选段落，未核实资料中的主张。');
+      // Derive references at render time so removing an excerpt removes its
+      // index entries and renumbers the remaining sources.
+      final index = <String, Map<String, String>>{};
+      for (final (i, note) in notes.indexed) {
+        for (final passage in note.matches.entries) {
+          for (final word in passage.value) {
+            final refs = index[word] ??= {};
+            refs.putIfAbsent(
+              note.source,
+              () => '[资料 ${i + 1} · 段 ${passage.key + 1}]',
+            );
+          }
+        }
+      }
+      final shared = index.entries.where((e) => e.value.length > 1).take(12);
+      if (shared.isNotEmpty) {
+        out.writeln('\n## 跨来源检索词对照\n');
+        for (final term in shared) {
+          out.writeln(_literal('${term.key}  ${term.value.values.join("  ")}'));
+        }
+      }
     }
     for (final (i, n) in notes.indexed) {
       out.writeln('\n## 资料 ${i + 1}\n');
