@@ -619,7 +619,7 @@ class StudioPanelState extends State<StudioPanel> {
     final target = remote;
     final local = target == null ? connection?.modelId : null;
     final prefs = _preferences;
-    final plan = choices.plan(turns, text);
+    final plan = choices.plan(turns, text, remote: remote != null);
     if (!plan.valid) {
       setState(() => choosing = true);
       return;
@@ -1263,7 +1263,7 @@ class StudioPanelState extends State<StudioPanel> {
 
   ModelNeed modelNeed(String text) {
     try {
-      final plan = choices.plan(turns, text);
+      final plan = choices.plan(turns, text, remote: remote != null);
       return ModelNeed.fromTurn(
         text,
         turns,
@@ -1747,7 +1747,8 @@ class StudioPanelState extends State<StudioPanel> {
     }
     if (_dispatching) return;
     if (blockPrivateTransfer(before)) return;
-    if (lookup == null && !choices.plan(turns, before).valid) {
+    if (lookup == null &&
+        !choices.plan(turns, before, remote: remote != null).valid) {
       setState(() => choosing = true);
       return;
     }
@@ -3083,7 +3084,7 @@ class StudioPanelState extends State<StudioPanel> {
             )
           else if (remote != null && !c.sending)
             Text(
-              '${choices.plan(turns, draft.text).selection.ordinals.isEmpty ? "仅发送本条" : "包含已选历史"} · ${_path!.label} · 配对地址 ${remote!.endpoint}',
+              '${choices.plan(turns, draft.text, remote: true).selection.ordinals.isEmpty ? "仅发送本条" : "包含已选历史"} · ${_path!.label} · 配对地址 ${remote!.endpoint}',
               key: const ValueKey('studio-approved-path'),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
@@ -3109,7 +3110,7 @@ class StudioPanelState extends State<StudioPanel> {
                           ? '草稿未保存'
                           : draft.text.isNotEmpty
                           ? '草稿已保存在本机'
-                          : '引用 ${choices.plan(turns, draft.text).selection.ordinals.length} 轮 · 本机会话',
+                          : localHistoryLabel(),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.bodySmall,
@@ -3645,6 +3646,11 @@ class StudioPanelState extends State<StudioPanel> {
       ),
     ),
   );
+
+  String localHistoryLabel() {
+    final plan = choices.plan(turns, draft.text);
+    return '引用 ${plan.selection.ordinals.length} 轮 · ${plan.retained.isEmpty ? "本机会话" : "含早期要求"}';
+  }
 
   Widget composer() => Padding(
     // Keep the text input connection when the draft status row appears.

@@ -415,6 +415,43 @@ mod tests {
         assert!(purpose::group_key(Some("todo"), "scope: ").is_err());
     }
     #[test]
+    fn bilingual_memory_probe_compares_top_one_without_accepting_ties() {
+        // Deliberately small regression set. No claim of recall quality on an
+        // arbitrary personal corpus; all examples are synthetic.
+        let pairs = [
+            ("撤权", "revoke device permission"),
+            ("设备配对", "pairing guide"),
+            ("显存限制", "vram limit"),
+            ("断点续跑", "resume at checkpoint"),
+            ("推理耗时", "inference latency"),
+            ("回归测试", "regression tests"),
+            ("并行执行", "parallel workers"),
+            ("断网重试", "offline retry"),
+        ];
+        let mut exact_wins = 0;
+        let mut ranked_wins = 0;
+        for (query, expected) in pairs {
+            let words = tokens(query);
+            let anchors = concepts::Query::new(query);
+            let vector = VectorQuery::new(query);
+            let exact = |text: &str| words.iter().filter(|w| locate(text, w).is_some()).count();
+            let score = |text: &str| relevance(&words, &anchors, &vector, text);
+            let others = pairs.iter().map(|(_, s)| *s).filter(|s| *s != expected);
+            exact_wins += usize::from(others.clone().all(|s| exact(expected) > exact(s)));
+            ranked_wins += usize::from(
+                score(expected) > 0 && others.clone().all(|s| score(expected) > score(s)),
+            );
+        }
+        println!(
+            "MEMORY_PROBE synthetic={} exact_top1={} sparse_and_concepts_top1={}",
+            pairs.len(),
+            exact_wins,
+            ranked_wins
+        );
+        assert_eq!(ranked_wins, pairs.len());
+        assert!(ranked_wins > exact_wins);
+    }
+    #[test]
     fn authorized_memory_ranking_uses_normalized_terms_without_substring_matches() {
         let rank = |q: &str, t: &str| {
             relevance(

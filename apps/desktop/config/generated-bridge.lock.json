@@ -106,7 +106,7 @@
     "crates/desktop-bridge/src/host/memory/links/purpose.rs": "06d1303b0e807604d4711265de081636aff1bf305ed262966717406f6b7ad282",
     "crates/desktop-bridge/src/host/memory/links/recall/concepts.rs": "46fef16b1886cc3995bdeb112b5d84ace2473b23ef6b74ac9cc48fa357ed9c2c",
     "crates/desktop-bridge/src/host/memory/links/recall/device.rs": "7f86ab83b05eaa8a0f4011d423e010f3245785907499b50bd8daf4fafc082ec6",
-    "crates/desktop-bridge/src/host/memory/links/recall.rs": "1f38f23bb3b492e45c88360f44c1fa861d4e3075216f5f5ec41d616a9358dc55",
+    "crates/desktop-bridge/src/host/memory/links/recall.rs": "8b79918cd2c057c20b3623eb0af8f803f2c0e2c3f8b8f7951ed09ae4f9381d32",
     "crates/desktop-bridge/src/host/memory/links.rs": "829c2abecb83841c9287bc4f221d17e4628159abc03d273b6d539547c7a56ebc",
     "crates/desktop-bridge/src/host/memory.rs": "a4c7f45f916b38cad2f07572967449eabff461b3898cc80f5409717ed3e2f6a6",
     "crates/desktop-bridge/src/host/owned_node/directory.rs": "827e325787fb61ed3b693d41c1a43799b1ddc57c5399be204d06c9dec5e2ac5a",

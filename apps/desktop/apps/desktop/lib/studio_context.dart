@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 
 import 'chat_routes.dart';
+import 'history_focus.dart';
 import 'owned_model.dart';
 import 'src/rust/api/studio.dart';
 import 'studio_budget.dart';
@@ -37,6 +38,7 @@ class TurnChoices {
   }
 
   Set<int>? manual;
+  bool focusHistory = true;
   // Bind each pinned ordinal to its original text and provenance. Never
   // serialize pins into preferences, handoffs, or a separate history store.
   final _pins = <int, String>{};
@@ -103,6 +105,7 @@ class TurnChoices {
       return;
     }
     _pins.addAll(prior._pins);
+    focusHistory = prior.focusHistory;
   }
 
   // A durable remote history choice may include only contiguous turns made
@@ -117,12 +120,14 @@ class TurnChoices {
 
   static int cost(StudioTurn t) =>
       utf8.encode(t.question).length + utf8.encode(t.answer).length + 64;
-  ({StudioContext selection, int bytes, bool valid}) plan(
+  ({StudioContext selection, int bytes, bool valid, List<int> retained}) plan(
     List<StudioTurn> turns,
-    String text,
-  ) {
+    String text, {
+    bool remote = false,
+  }) {
     int used = utf8.encode(text.trim()).length;
     final indices = <int>[];
+    final retained = <int>[];
     if (manual case final picked?) {
       for (final n in picked.toList()..sort()) {
         if (n < 1 || n > turns.length) throw const FormatException('所选历史已经变化。');
@@ -151,8 +156,51 @@ class TurnChoices {
         used += delta;
       }
       indices.sort();
+      if (!remote &&
+          focusHistory &&
+          recentSource == null &&
+          indices.length < turns.length &&
+          indices.isNotEmpty &&
+          used <= inputLimit &&
+          indices.contains(turns.length)) {
+        // Keep pins and the latest two turns. Allocate at most two historical
+        // anchors; never let one oversized turn evict multiple recent turns.
+        final fixed = {...pins, turns.length, turns.length - 1};
+        for (final candidate in HistoryFocus.rank(turns, text, fixed)) {
+          if (retained.length >= 2) break;
+          if (indices.contains(candidate)) {
+            fixed.add(candidate);
+            continue;
+          }
+          final bytes = cost(turns[candidate - 1]);
+          final replace =
+              indices.length >= StudioBudget.maxTurns ||
+              used + bytes > inputLimit;
+          if (replace) {
+            final drop = indices
+                .where(
+                  (i) =>
+                      !fixed.contains(i) &&
+                      i > candidate &&
+                      used + bytes - cost(turns[i - 1]) <= inputLimit,
+                )
+                .firstOrNull;
+            if (drop == null) continue;
+            indices.remove(drop);
+            used -= cost(turns[drop - 1]);
+          }
+          if (used + bytes > inputLimit) continue;
+          indices.add(candidate);
+          fixed.add(candidate);
+          retained.add(candidate);
+          used += bytes;
+        }
+        indices.sort();
+        retained.sort();
+      }
     } else {
       return (
+        retained: const <int>[],
         selection: StudioContext(
           ordinals: Uint32List(0),
           protocol: protocol,
@@ -169,6 +217,7 @@ class TurnChoices {
     );
     return (
       selection: selection,
+      retained: List<int>.unmodifiable(retained),
       bytes: used,
       valid:
           inputLimit > 0 &&
@@ -213,7 +262,7 @@ class ContextPicker extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final plan = options.plan(turns, draft);
+    final plan = options.plan(turns, draft, remote: remote);
     final picks = plan.selection.ordinals;
     final pinned = options.pins;
     final first = options.firstEligible(turns);
@@ -278,6 +327,25 @@ class ContextPicker extends StatelessWidget {
           Text(
             '模型上下文 $capacity tokens · 预留输出 ${options.outputLimit} tokens · 按 UTF-8 保守估算',
           ),
+        if (!remote &&
+            (turns.length > StudioBudget.maxTurns ||
+                plan.retained.isNotEmpty) &&
+            options.manual == null)
+          SwitchListTile(
+            key: const ValueKey('context-focus-history'),
+            contentPadding: EdgeInsets.zero,
+            title: const Text('长会话优先保留相关要求'),
+            subtitle: Text(
+              plan.retained.isEmpty
+                  ? '本机最多保留两轮较早的决定、约束或待办，固定轮次优先。'
+                  : '已保留第 ${plan.retained.join("、")} 轮的完整问答，可在下方核对。',
+            ),
+            value: options.focusHistory,
+            onChanged: (enabled) {
+              options.focusHistory = enabled;
+              onUpdate();
+            },
+          ),
         if (omitted.isNotEmpty)
           Text(
             '未引用第 $omitted 轮',
@@ -329,9 +397,13 @@ class ContextPicker extends StatelessWidget {
               if (!remote)
                 ChoiceChip(
                   label: const Text('自动选最近几轮'),
-                  selected: options.manual == null,
+                  selected:
+                      options.manual == null &&
+                      (!options.focusHistory ||
+                          turns.length <= StudioBudget.maxTurns),
                   onSelected: (_) {
                     options.manual = null;
+                    options.focusHistory = false;
                     onUpdate();
                   },
                 ),

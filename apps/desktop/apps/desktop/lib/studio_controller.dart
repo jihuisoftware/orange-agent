@@ -441,7 +441,7 @@ class StudioController extends ChangeNotifier {
   }) => _run((n) async {
     if (room?.head.unconfirmed == true || room?.head.archived == true) return;
     final plan = lookup == null
-        ? choices.plan(room?.turns ?? const [], text)
+        ? choices.plan(room?.turns ?? const [], text, remote: true)
         : (TurnChoices()..manual = <int>{}).plan(const [], text);
     if (lookup != null &&
         (approveLookup == null ||
