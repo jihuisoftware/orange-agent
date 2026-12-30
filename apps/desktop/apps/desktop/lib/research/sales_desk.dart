@@ -310,6 +310,8 @@ class _SalesDesk extends State<SalesDesk> with WidgetsBindingObserver {
         '\n笔数、正向销售和冲减分别相符，净额精确到微美元。',
         key: const ValueKey('sales-audit'),
       ),
+      if (p.reusedSources > 0)
+        Text('沿用 ${p.reusedSources} 张未变动表的核验记录，已按本次明细重新汇总。'),
       ExpansionTile(
         key: const ValueKey('sales-source-breakdown'),
         title: Text('核对净额来源 · ${p.sources.length} 张表'),

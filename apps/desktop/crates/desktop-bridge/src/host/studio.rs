@@ -14,6 +14,7 @@ pub(crate) mod service;
 pub(crate) mod snapshots;
 pub(crate) mod source;
 pub(crate) mod tools;
+pub(crate) mod work;
 use super::{BridgeError, Host, chat, failure, personal_jobs, runs, selected_workspace_grant};
 use crate::api::{host::HostWorkspaceRef, studio::*};
 use orange_agent_runtime::workspace::{WorkspaceGrant, WorkspaceRequest, WorkspaceResult};
@@ -49,6 +50,7 @@ pub(super) fn db(root: &Path) -> Result<Connection> {
     service::install(&conn)?;
     sales::receipts::install(&conn)?;
     delivery::install(&conn)?;
+    work::install(&conn)?;
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS studio_diagnosis_v1(
         session TEXT PRIMARY KEY REFERENCES studio_sessions_v1(id) ON DELETE CASCADE,

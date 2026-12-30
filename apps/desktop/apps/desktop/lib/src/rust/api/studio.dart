@@ -37,6 +37,49 @@ Future<List<StudioDelivery>> studioDeliveries({
   scope: scope,
 );
 
+/// Input order is the user's reviewed list. The host retains only digests.
+Future<StudioWorkStep> studioResearchStep({
+  required String handle,
+  required StudioToolScope scope,
+  required List<String> targets,
+  required List<String> snapshots,
+}) => RustLib.instance.api.crateApiStudioStudioResearchStep(
+  handle: handle,
+  scope: scope,
+  targets: targets,
+  snapshots: snapshots,
+);
+
+Future<String> reserveResearchStep({
+  required String handle,
+  required StudioToolScope scope,
+  required List<String> targets,
+  required List<String> snapshots,
+  required String revision,
+  required String approved,
+}) => RustLib.instance.api.crateApiStudioReserveResearchStep(
+  handle: handle,
+  scope: scope,
+  targets: targets,
+  snapshots: snapshots,
+  revision: revision,
+  approved: approved,
+);
+
+Future<void> observeResearchStep({
+  required String handle,
+  required StudioToolScope scope,
+  required String ticket,
+  required String target,
+  required String digest,
+}) => RustLib.instance.api.crateApiStudioObserveResearchStep(
+  handle: handle,
+  scope: scope,
+  ticket: ticket,
+  target: target,
+  digest: digest,
+);
+
 Future<String> reserveResearchReport({
   required String handle,
   required StudioToolScope scope,
@@ -1382,22 +1425,34 @@ class StudioReferencePlan {
 /// Result of a bounded, local calculation over selected table columns.
 /// Issues identify source and row without echoing cells into diagnostics.
 class StudioSalesAnalysis {
+  final int reusedSources;
   final String? report;
   final String? issue;
   final int? source;
   final int? row;
 
-  const StudioSalesAnalysis({this.report, this.issue, this.source, this.row});
+  const StudioSalesAnalysis({
+    required this.reusedSources,
+    this.report,
+    this.issue,
+    this.source,
+    this.row,
+  });
 
   @override
   int get hashCode =>
-      report.hashCode ^ issue.hashCode ^ source.hashCode ^ row.hashCode;
+      reusedSources.hashCode ^
+      report.hashCode ^
+      issue.hashCode ^
+      source.hashCode ^
+      row.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is StudioSalesAnalysis &&
           runtimeType == other.runtimeType &&
+          reusedSources == other.reusedSources &&
           report == other.report &&
           issue == other.issue &&
           source == other.source &&
@@ -1724,6 +1779,35 @@ class StudioUsage {
           inputTokens == other.inputTokens &&
           outputTokens == other.outputTokens &&
           elapsedMs == other.elapsedMs;
+}
+
+/// A local scheduling decision, never an address, access grant or write token.
+class StudioWorkStep {
+  final String action;
+  final int slot;
+  final int remaining;
+  final String revision;
+
+  const StudioWorkStep({
+    required this.action,
+    required this.slot,
+    required this.remaining,
+    required this.revision,
+  });
+
+  @override
+  int get hashCode =>
+      action.hashCode ^ slot.hashCode ^ remaining.hashCode ^ revision.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StudioWorkStep &&
+          runtimeType == other.runtimeType &&
+          action == other.action &&
+          slot == other.slot &&
+          remaining == other.remaining &&
+          revision == other.revision;
 }
 
 /// A pointer to a scoped unresolved outcome or unfinished workflow. No

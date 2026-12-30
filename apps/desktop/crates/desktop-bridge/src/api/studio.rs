@@ -5,6 +5,7 @@ use crate::host::studio;
 /// Result of a bounded, local calculation over selected table columns.
 /// Issues identify source and row without echoing cells into diagnostics.
 pub struct StudioSalesAnalysis {
+    pub reused_sources: u32,
     pub report: Option<String>,
     pub issue: Option<String>,
     pub source: Option<u32>,
@@ -71,6 +72,45 @@ pub async fn studio_deliveries(
     scope: StudioToolScope,
 ) -> Result<Vec<StudioDelivery>, BridgeError> {
     studio::delivery::list(handle, scope).await
+}
+
+/// A local scheduling decision, never an address, access grant or write token.
+pub struct StudioWorkStep {
+    pub action: String,
+    pub slot: u32,
+    pub remaining: u32,
+    pub revision: String,
+}
+
+/// Input order is the user's reviewed list. The host retains only digests.
+pub async fn studio_research_step(
+    handle: String,
+    scope: StudioToolScope,
+    targets: Vec<String>,
+    snapshots: Vec<String>,
+) -> Result<StudioWorkStep, BridgeError> {
+    studio::work::plan(handle, scope, targets, snapshots).await
+}
+
+pub async fn reserve_research_step(
+    handle: String,
+    scope: StudioToolScope,
+    targets: Vec<String>,
+    snapshots: Vec<String>,
+    revision: String,
+    approved: String,
+) -> Result<String, BridgeError> {
+    studio::work::reserve(handle, scope, targets, snapshots, revision, approved).await
+}
+
+pub async fn observe_research_step(
+    handle: String,
+    scope: StudioToolScope,
+    ticket: String,
+    target: String,
+    digest: String,
+) -> Result<(), BridgeError> {
+    studio::work::observe(handle, scope, ticket, target, digest).await
 }
 
 pub async fn reserve_research_report(

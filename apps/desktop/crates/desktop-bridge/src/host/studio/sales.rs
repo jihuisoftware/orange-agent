@@ -12,7 +12,7 @@ type Outcome<T> = std::result::Result<T, Problem>;
 #[derive(Debug)]
 struct Problem(&'static str, Option<usize>, Option<u32>);
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Mapping {
     group: String,
@@ -23,7 +23,7 @@ struct Mapping {
     currency: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Table {
     name: String,
@@ -36,7 +36,7 @@ struct Table {
     rows: Vec<Line>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Line {
     row: u32,
@@ -545,6 +545,32 @@ fn calculate(tables: Vec<Table>) -> Outcome<Report> {
     Ok(report)
 }
 
+fn problem(Problem(code, source, row): Problem, reused_sources: u32) -> StudioSalesAnalysis {
+    StudioSalesAnalysis {
+        report: None,
+        issue: Some(code.into()),
+        source: source.map(|i| i as u32),
+        row,
+        reused_sources,
+    }
+}
+
+// The ordinal is display-only. Moving a verified sheet cannot change
+// its subtotal or make a different sheet eligible for its receipt.
+fn proof(source: &Source) -> Result<String> {
+    let f = &source.totals;
+    let values = (
+        &source.digest,
+        &source.sheet,
+        &source.mapping,
+        f.count,
+        &f.positive,
+        &f.refund,
+        &f.net,
+    );
+    Ok(work::digest(serde_json::to_vec(&values).map_err(storage)?))
+}
+
 pub(crate) async fn analyze(
     handle: String,
     scope: StudioToolScope,
@@ -555,43 +581,147 @@ pub(crate) async fn analyze(
         return Err(failure("SALES_LIMIT"));
     }
     let initial = scope.clone();
-    let guard = local(handle.clone(), move |h, c| verify_scope(h, c, &initial)).await?;
-    let result = tokio::task::spawn_blocking(move || {
+    let auth = local(handle.clone(), move |h, c| {
+        tools::ToolAuthority::capture(h, c, Some(initial))
+    })
+    .await?;
+    let (tables, inputs) = tokio::task::spawn_blocking(move || {
         let tables =
             serde_json::from_str::<Vec<Table>>(&json).map_err(|_| failure("SALES_INPUT"))?;
-        match calculate(tables) {
-            Ok(report) => {
-                let data = serde_json::to_string(&report).map_err(storage)?;
-                if data.len() > 2 * 1024 * 1024 {
-                    return Err(failure("SALES_LIMIT"));
-                }
-                Ok(StudioSalesAnalysis {
-                    report: Some(data),
-                    issue: None,
-                    source: None,
-                    row: None,
-                })
-            }
-            Err(Problem(code, source, row)) => Ok(StudioSalesAnalysis {
-                report: None,
-                issue: Some(code.into()),
-                source: source.map(|i| i as u32),
-                row,
-            }),
+        if !(1..=8).contains(&tables.len())
+            || tables.iter().map(|t| t.rows.len()).sum::<usize>() > 16_000
+        {
+            return Err(failure("SALES_LIMIT"));
         }
+        let inputs = tables
+            .iter()
+            .map(|t| serde_json::to_vec(t).map(work::digest).map_err(storage))
+            .collect::<Result<Vec<_>>>()?;
+        Ok((tables, inputs))
+    })
+    .await
+    .map_err(storage)??;
+    let mut keys = HashSet::new();
+    if let Some(i) = tables
+        .iter()
+        .position(|t| !keys.insert((&t.digest, &t.sheet)))
+    {
+        return Ok(problem(Problem("duplicate", Some(i), None), 0));
+    }
+    let aggregate = work::digest(inputs.join(""));
+    let batch = std::sync::Arc::new(work::Batch::new(work::Tool::Table, inputs.clone())?);
+    let mut reused = None;
+    let mut attempts = 0;
+
+    // Replan from verified observations after each successful projection.
+    // Only local, pure work can run here. Neither a picker nor a write is
+    // reachable from the planner, including after process recovery.
+    let proofs = loop {
+        let batch = batch.clone();
+        let grant = auth.clone();
+        let origin = scope.clone();
+        let (decision, claim) = local(handle.clone(), move |h, c| {
+            grant.check(h, c)?;
+            let next = batch.decide(c, &origin, &[])?;
+            let token = match next.step.action.as_str() {
+                "review" => None,
+                "check" if attempts < batch.len() => Some(batch.claim(c, &origin, &next.step)?),
+                _ => return Err(changed()),
+            };
+            Ok((next, token))
+        })
+        .await?;
+        let reused =
+            *reused.get_or_insert_with(|| decision.verified.iter().flatten().count() as u32);
+        let Some(token) = claim else {
+            break decision.verified;
+        };
+        attempts += 1;
+        let i = decision.step.slot as usize;
+        let t = tables[i].clone();
+        let outcome = tokio::task::spawn_blocking(move || calculate(vec![t]))
+            .await
+            .map_err(storage)?;
+        let output = outcome
+            .as_ref()
+            .ok()
+            .map(|r| proof(&r.sources[0]))
+            .transpose()?;
+        let input = inputs[i].clone();
+        let grant = auth.clone();
+        let origin = scope.clone();
+        local(handle.clone(), move |h, c| {
+            grant.check(h, c)?;
+            work::settle(
+                c,
+                &origin,
+                work::Tool::Table,
+                &input,
+                &token,
+                output.as_deref(),
+            )
+        })
+        .await?;
+        if let Err(Problem(code, _, row)) = outcome {
+            return Ok(problem(Problem(code, Some(i), row), reused));
+        }
+    };
+
+    // Recalculate the combined report from the supplied rows on every
+    // review and save. Never materialize an amount from cached metadata.
+    let input = aggregate.clone();
+    let grant = auth.clone();
+    let origin = scope.clone();
+    let ticket = local(handle.clone(), move |h, c| {
+        grant.check(h, c)?;
+        let merge = work::Batch::new(work::Tool::Aggregate, vec![input])?;
+        let next = merge.decide(c, &origin, &[])?;
+        merge.claim(c, &origin, &next.step)
+    })
+    .await?;
+    let reused_sources = reused.unwrap_or_default();
+    let result = tokio::task::spawn_blocking(move || {
+        let report = match calculate(tables) {
+            Ok(r) => r,
+            Err(issue) => return Ok(problem(issue, reused_sources)),
+        };
+        if report.sources.len() != proofs.len() {
+            return Err(failure("SALES_MISMATCH"));
+        }
+        for (source, expected) in report.sources.iter().zip(proofs) {
+            if Some(proof(source)?) != expected {
+                return Err(failure("SALES_MISMATCH"));
+            }
+        }
+        let data = serde_json::to_string(&report).map_err(storage)?;
+        if data.len() > 2 * 1024 * 1024 {
+            return Err(failure("SALES_LIMIT"));
+        }
+        Ok(StudioSalesAnalysis {
+            report: Some(data),
+            issue: None,
+            source: None,
+            row: None,
+            reused_sources,
+        })
     })
     .await
     .map_err(storage)??;
     local(handle, move |h, c| {
-        let fresh = verify_scope(h, c, &scope)?;
+        auth.check(h, c)?;
+        let output = result.report.as_ref().map(work::digest);
+        work::settle(
+            c,
+            &scope,
+            work::Tool::Aggregate,
+            &aggregate,
+            &ticket,
+            output.as_deref(),
+        )?;
         if let (Some(pair), Some(summary)) = (reserve, result.report.as_deref()) {
             receipts::reserve(c, &scope, summary, &pair)?;
         }
-        if fresh.as_ref().is_some_and(WorkspaceGrant::is_revoked)
-            || guard.as_ref().is_some_and(WorkspaceGrant::is_revoked)
-        {
-            return Err(failure("STUDIO_LOCKED"));
-        }
+        auth.check(h, c)?;
         Ok(result)
     })
     .await

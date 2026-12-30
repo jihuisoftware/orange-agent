@@ -79,6 +79,12 @@ pub(super) fn tools(c: &Connection, project: &str) -> Result<Vec<ToolRecovery>> 
     if c.query_row("SELECT count(*)=2 FROM pragma_table_info('extension_calls_v1') WHERE name IN ('project','session')",[],|r|r.get::<_,bool>(0)).map_err(storage)?{
         queries.push("SELECT 'mcp' kind,id,session,state,NULL,issued AS created FROM extension_calls_v1 WHERE project=?1 AND state='unknown'");
     }
+    if exists(c, "studio_work_v1")? {
+        queries.push(
+            "SELECT 'research_read' kind,ticket AS id,session,'unknown' state,NULL,0 created
+             FROM studio_work_v1 WHERE project=?1 AND tool='research.page.v1' AND state='pending'",
+        );
+    }
     if exists(c, "studio_sales_outputs_v1")? {
         queries.push("SELECT 'sales' kind,report AS id,session,'unknown' state,NULL,created FROM studio_sales_outputs_v1 WHERE project=?1 AND confirmed=0");
     }
@@ -121,6 +127,10 @@ pub(super) fn tools(c: &Connection, project: &str) -> Result<Vec<ToolRecovery>> 
             total: 1,
             pending_call: None,
         };
+        if item.kind == "research_read" {
+            // Never expose a live observation ticket in the recovery index.
+            item.id = work::digest(format!("research-recovery-v1:{}", item.id));
+        }
         if item.kind == "flow" {
             let run = crate::host::extensions::flows::decode(
                 item.id.clone(),

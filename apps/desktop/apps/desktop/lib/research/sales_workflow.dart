@@ -283,7 +283,11 @@ class SalesWorkflow extends ChangeNotifier {
       );
     }
     final body = result.report!;
-    return SalesPreview(body, sha256.convert(utf8.encode(body)).toString());
+    return SalesPreview(
+      body,
+      sha256.convert(utf8.encode(body)).toString(),
+      reusedSources: result.reusedSources,
+    );
   }
 
   Future<void> calculate() async {

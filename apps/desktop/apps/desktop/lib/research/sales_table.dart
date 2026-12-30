@@ -253,7 +253,8 @@ class SalesReadback {
 }
 
 class SalesPreview {
-  SalesPreview(this.json, this.digest)
+  final int reusedSources;
+  SalesPreview(this.json, this.digest, {this.reusedSources = 0})
     : data = jsonDecode(json) as Map<String, dynamic>;
   final String json, digest;
   final Map<String, dynamic> data;

@@ -185,12 +185,14 @@ class _IndexState extends State<RecoveryIndex> with WidgetsBindingObserver {
           'flow' => '插件工作流',
           'sales' => '销售报告',
           'markdown' => '研究报告',
+          'research_read' => '网页读取',
           _ => 'MCP 调用',
         }} · ${item.head?.title ?? "项目"}',
         switch ((item.kind, item.state)) {
           ('service', _) =>
             '上次记录 · 选择原后台资料目录，${PersonalTask.serviceNext(item.state)}',
           ('sales', _) => '只读核对原目录中的 Excel 和 Word 文件',
+          ('research_read', _) => '结果未确认，原地址已暂停。可移除该页后继续其余资料。',
           ('markdown', _) => '仅核对已保存的 Markdown 原文件，不重新生成',
           ('flow', _) => PersonalTask.flowNext(item),
           _ => '结果未确认，按原编号核对，不重发',
@@ -198,6 +200,7 @@ class _IndexState extends State<RecoveryIndex> with WidgetsBindingObserver {
         (r) => r.tools.contains(item),
         widget.tool == null ||
                 item.kind == 'mcp' ||
+                item.kind == 'research_read' ||
                 item.kind == 'flow' && item.state == 'unknown'
             ? null
             : () => widget.tool!(item),

@@ -23,6 +23,7 @@ import 'document_diff.dart';
 import 'document_copies.dart';
 import 'document_editor.dart';
 import 'reader.dart';
+import 'reading_work.dart';
 import 'page_watch.dart';
 import 'report.dart';
 import 'sheet_view.dart';
@@ -391,6 +392,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
         message = switch (e) {
           BridgeError(code: 'TEXT_LOCAL_ONLY') => ModelNeed.privateNotice,
           BridgeError(code: 'CHAT_LIMIT') => '选段与问题过长，请减少选段。',
+          BridgeError(code: 'WORK_UNCONFIRMED') => '本会话有未确认的阅读请求，未重复访问。',
           BridgeError(code: 'REPORT_RECORDED') =>
             '原会话已有这份报告，请到任务进度核对原文件。未重复写入。',
           BridgeError(code: 'STUDIO_CHANGED' || 'STUDIO_LOCKED') =>
@@ -673,31 +675,46 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
     }
     final done = reviewedSnapshots().length;
     final total = readingList.length;
-    final remaining = readingList
-        .where((uri) => !reviewedPages.containsKey(uri))
-        .toList();
-    if (remaining.isNotEmpty) {
+    Future<bool> approve(Uri uri, int position, bool restore) async {
+      final title = restore ? '原快照已清除，重新核对后访问' : '阅读清单';
+      if (!await allow(uri, '$title · $position / $total') || !live(n)) {
+        return false;
+      }
+      setState(() => message = '正在读取第 $position / $total 页…');
+      return true;
+    }
+
+    void receive(ReadingPage value) => setState(() {
+      showPage(value);
+      if (organize) {
+        reviewedPages[value.url!] = value.digest;
+      } else {
+        readingList.remove(value.url);
+      }
+      message = null;
+    });
+    final scope = widget.deliveryScope;
+    if (scope != null) {
+      await runReadingWork(
+        handle: widget.gateway.handle,
+        scope: scope,
+        addresses: readingList.toList(),
+        cached: reviewedPages,
+        client: client,
+        current: () => live(n) && widget.deliveryScope == scope,
+        verify: () => verifyStudio(n),
+        approve: approve,
+        receive: receive,
+      );
+    } else if (done < total) {
+      // Standalone reader windows have no durable session to bind.
       await readSelection(
-        remaining,
+        readingList.where((uri) => !reviewedPages.containsKey(uri)).toList(),
         client: client,
         current: () => live(n),
         verify: () => verifyStudio(n),
-        allow: (uri, i) async {
-          if (!await allow(uri, '阅读清单 · ${done + i} / $total') || !live(n)) {
-            return false;
-          }
-          setState(() => message = '正在读取第 ${done + i} / $total 页…');
-          return true;
-        },
-        receive: (value) => setState(() {
-          showPage(value);
-          if (organize) {
-            reviewedPages[value.url!] = value.digest;
-          } else {
-            readingList.remove(value.url);
-          }
-          message = null;
-        }),
+        allow: (uri, i) => approve(uri, done + i, false),
+        receive: receive,
       );
     }
     if (!live(n)) return;

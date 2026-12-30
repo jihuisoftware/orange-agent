@@ -1644,6 +1644,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StudioUsage dco_decode_studio_usage(dynamic raw);
 
   @protected
+  StudioWorkStep dco_decode_studio_work_step(dynamic raw);
+
+  @protected
   SupplyAuthorization dco_decode_supply_authorization(dynamic raw);
 
   @protected
@@ -3834,6 +3837,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StudioUsage sse_decode_studio_usage(SseDeserializer deserializer);
+
+  @protected
+  StudioWorkStep sse_decode_studio_work_step(SseDeserializer deserializer);
 
   @protected
   SupplyAuthorization sse_decode_supply_authorization(
@@ -6682,6 +6688,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_studio_usage(StudioUsage self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_studio_work_step(
+    StudioWorkStep self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_supply_authorization(
