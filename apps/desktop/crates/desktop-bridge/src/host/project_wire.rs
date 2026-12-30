@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const LABEL: &[u8] = b"orange.project.desk/6";
+const LABEL: &[u8] = b"orange.project.desk/7";
 const MAX: usize = 512 * 1024;
 pub const LIFE: Duration = Duration::from_secs(1800);
 
@@ -29,6 +29,17 @@ pub fn case_id(lang: &str, name: &str) -> String {
 }
 
 pub const MAX_CASE_HINTS: usize = 256;
+pub const RETEST_LIMIT: u32 = 8;
+
+/// Independent of the signed change receipt. Failed trials can only
+/// influence a later read-only preview, never the write gate.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct CaseDelta {
+    pub id: String,
+    pub before: bool,
+    pub after: bool,
+}
 
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -112,7 +123,7 @@ pub enum Reply<T> {
     },
     Guard,
     Model,
-    Done(T, Option<String>, Vec<(String, bool)>),
+    Done(T, Option<String>, Vec<(String, bool)>, Vec<CaseDelta>),
     Error(String),
     ModelFailure(ModelFault),
 }

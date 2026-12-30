@@ -25,10 +25,22 @@ impl Edit<'_> {
 }
 
 fn edits<'a>(files: &'a Files, failed: &BTreeSet<&str>) -> Vec<Edit<'a>> {
+    edits_in(files, failed, None)
+}
+
+fn edits_in<'a>(
+    files: &'a Files,
+    failed: &BTreeSet<&str>,
+    approved: Option<&[scope::Replacement]>,
+) -> Vec<Edit<'a>> {
     let production = coding::targets::production(files);
     let mut groups = vec![];
     for (name, body) in files {
         if !is_editable(name, body) || name.ends_with(".rs") && !production.contains(name) {
+            continue;
+        }
+        let allowed = approved.map(|items| suggestion_lines(name, body, items));
+        if allowed.as_ref().is_some_and(BTreeSet::is_empty) {
             continue;
         }
         let mut rules: Vec<&[&'static str]> = vec![
@@ -56,6 +68,9 @@ fn edits<'a>(files: &'a Files, failed: &BTreeSet<&str>) -> Vec<Edit<'a>> {
         for line in body.split_inclusive('\n') {
             let base = start;
             start += line.len();
+            if allowed.as_ref().is_some_and(|sites| !sites.contains(&base)) {
+                continue;
+            }
             let trimmed = line.trim_start();
             if trimmed.starts_with(['#', '/', '*', '@'])
                 || line.contains(['\'', '"', '`'])
@@ -85,12 +100,13 @@ fn edits<'a>(files: &'a Files, failed: &BTreeSet<&str>) -> Vec<Edit<'a>> {
                             if old == new {
                                 continue;
                             }
-                            list.push(Edit {
+                            let edit = Edit {
                                 path: name,
                                 at: base + pos,
                                 old,
                                 new,
-                            });
+                            };
+                            list.push(edit);
                             if list.len() == TRIALS {
                                 break;
                             }
@@ -199,6 +215,16 @@ pub(super) fn reviewed(
     suite: Option<&str>,
     items: &[scope::Replacement],
 ) -> Result<(Files, u32, Option<Outcome>)> {
+    let (candidate, attempts, observed) = isolated(initial, lang, suite, items)?;
+    Ok((candidate, attempts, observed.filter(Outcome::success)))
+}
+
+fn isolated(
+    initial: &Files,
+    lang: &str,
+    suite: Option<&str>,
+    items: &[scope::Replacement],
+) -> Result<(Files, u32, Option<Outcome>)> {
     let candidate = patch::replace(initial, lang, items).ok_or("unsupported source patch")?;
     let production =
         coding::targets::production(if suite.is_none() { &candidate } else { initial });
@@ -217,7 +243,135 @@ pub(super) fn reviewed(
     if suite.is_some_and(|expected| coding::suite(&verified).as_deref().ok() != Some(expected)) {
         return Err("test selection changed".into());
     }
-    Ok((candidate, 1, verified.success().then_some(verified)))
+    Ok((candidate, 1, Some(verified)))
+}
+
+/// Transport only a one-to-one mapping over the original unmodified suite.
+/// Colliding leaf names are deliberately not used as repair evidence.
+pub(super) fn case_delta(
+    lang: &str,
+    original: &Outcome,
+    candidate: &Outcome,
+) -> Result<Vec<wire::CaseDelta>> {
+    if coding::suite(original)? != coding::suite(candidate)? {
+        return Err("test selection changed".into());
+    }
+    if original.cases.len() > wire::MAX_CASE_HINTS {
+        return Ok(vec![]);
+    }
+    let rows = candidate
+        .cases
+        .iter()
+        .map(|(name, ok)| (name, *ok))
+        .collect::<BTreeMap<_, _>>();
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for (name, before) in &original.cases {
+        let id = wire::case_id(lang, name);
+        if !seen.insert(id.clone()) {
+            return Ok(vec![]);
+        }
+        out.push(wire::CaseDelta {
+            id,
+            before: *before,
+            after: rows[name],
+        });
+    }
+    Ok(out)
+}
+
+// Compute allowed line offsets once, before enumerating operators. If
+// several lines now look alike none of them is safe to select by text.
+fn suggestion_lines(name: &str, body: &str, items: &[scope::Replacement]) -> BTreeSet<usize> {
+    let key = digest(name);
+    items
+        .iter()
+        .filter(|item| item.key == key)
+        .filter_map(|item| {
+            let value = item.after.as_str();
+            if value.contains(['\n', '\r']) || value.is_empty() {
+                return None;
+            }
+            let pos = body.find(value)?;
+            let end = pos + value.len();
+            (body.rfind(value) == Some(pos)
+                && (pos == 0 || body[..pos].ends_with('\n'))
+                && (end == body.len()
+                    || body[end..].starts_with('\n')
+                    || body[end..].starts_with("\r\n")))
+            .then_some(pos)
+        })
+        .collect()
+}
+
+/// A manual patch always gets just its requested test. The Codex path can
+/// use one more search round only after a strictly improving first trial.
+/// All variants start from that same seed. No device calls or source writes.
+pub(super) fn refine(
+    initial: &Files,
+    lang: &str,
+    baseline: &Outcome,
+    items: &[scope::Replacement],
+) -> Result<(Files, u32, Option<Outcome>)> {
+    let suite = coding::suite(baseline)?;
+    let started = std::time::Instant::now();
+    let mut budget = TrialBudget::default();
+    if !budget.take_trial() {
+        return Err("trial budget".into());
+    }
+    let (seed, mut attempts, out) = isolated(initial, lang, Some(&suite), items)?;
+    let Some(observed) = out else {
+        return Ok((seed, attempts, None));
+    };
+    if observed.success()
+        || !budget.revise(
+            baseline.passed,
+            observed.passed,
+            maintains_passing_tests(&observed, baseline),
+        )
+    {
+        return Ok((seed, attempts, Some(observed)));
+    }
+    let initial_failures = observed.cases.clone();
+    let failed = initial_failures
+        .iter()
+        .filter(|(_, ok)| !*ok)
+        .map(|(name, _)| name.as_str())
+        .collect();
+    let mut seen = BTreeSet::from([hashes(initial), hashes(&seed)]);
+    let mut best = (seed.clone(), observed);
+    for edit in edits_in(&seed, &failed, Some(items)) {
+        if attempts >= wire::RETEST_LIMIT || started.elapsed().as_secs() >= 140 {
+            break;
+        }
+        let mut candidate = seed.clone();
+        edit.apply(&mut candidate)?;
+        if !patch::allowed(lang, edit.path, &initial[edit.path], &candidate[edit.path])
+            || !seen.insert(hashes(&candidate))
+        {
+            continue;
+        }
+        desk::guard()?;
+        if !budget.take_trial() {
+            break;
+        }
+        attempts += 1;
+        let trial = match runner::verify(&candidate, lang) {
+            Ok(report) => report,
+            Err(e) if e.is::<runner::compiler::Failure>() => continue,
+            Err(e) => return Err(e),
+        };
+        if coding::suite(&trial)? != suite {
+            return Err("test selection changed".into());
+        }
+        if trial.passed > best.1.passed && maintains_passing_tests(&trial, &best.1) {
+            best = (candidate, trial);
+            if best.1.success() {
+                break;
+            }
+        }
+    }
+    Ok((best.0, attempts, Some(best.1)))
 }
 
 fn maintains_passing_tests(out: &Outcome, prior: &Outcome) -> bool {
@@ -334,6 +488,120 @@ fn search_with_budget(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn review_scope_is_filtered_before_spending_the_trial_budget() {
+        let mut tree = Files::new();
+        for n in 0..48 {
+            tree.insert(
+                format!("src/decoy{n}.py"),
+                "def other(a,b):\n    return a + b\n".into(),
+            );
+        }
+        tree.insert(
+            "src/price.py".into(),
+            format!(
+                "{}def cost(x,y):\n    return x + y\n",
+                "    return 1 + 2\n".repeat(26)
+            ),
+        );
+        let approvals = [scope::Replacement {
+            key: digest("src/price.py"),
+            before: "    return x".into(),
+            after: "    return x + y".into(),
+        }];
+        let options = edits_in(&tree, &BTreeSet::new(), Some(&approvals));
+        assert_eq!(options.len(), 3);
+        assert!(
+            options
+                .iter()
+                .all(|e| e.path == "src/price.py" && e.at > 400)
+        );
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn approved_two_file_seed_gets_an_isolated_followup_only_on_improvement() {
+        let files = Files::from([
+            (
+                "Cargo.toml".into(),
+                "[package]\nname=\"orange_trial\"\nversion=\"0.1.0\"\nedition=\"2021\"\n".into(),
+            ),
+            (
+                "Cargo.lock".into(),
+                "version = 4\n\n[[package]]\nname = \"orange_trial\"\nversion = \"0.1.0\"\n".into(),
+            ),
+            (
+                "src/lib.rs".into(),
+                "pub mod amount;\npub mod net;\n".into(),
+            ),
+            (
+                "src/amount.rs".into(),
+                "pub fn amount(a:i32,b:i32) -> i32 { a }\n".into(),
+            ),
+            (
+                "src/net.rs".into(),
+                "pub fn net(x:i32,y:i32) -> i32 { x }\n".into(),
+            ),
+            (
+                "tests/price.rs".into(),
+                concat!(
+                    "use orange_trial::{amount::amount,net::net};\n",
+                    "#[test]\nfn correct_amount(){assert_eq!(amount(3,5),15);}\n",
+                    "#[test]\nfn correct_net(){assert_eq!(net(7,2),5);}\n",
+                    "#[test]\nfn zero_discount(){assert_eq!(net(4,0),4);}\n",
+                )
+                .into(),
+            ),
+        ]);
+        let original = files.clone();
+        let baseline = runner::verify(&files, "rust").unwrap();
+        assert_eq!((baseline.passed, baseline.failed), (1, 2));
+        let change = |name: &str, expr: &str| {
+            let path = format!("src/{name}.rs");
+            let before = files[&path].trim().to_owned();
+            let after = format!("{}{{ {expr} }}", before.split_once('{').unwrap().0);
+            scope::Replacement {
+                key: digest(&path),
+                before,
+                after,
+            }
+        };
+        let both = [change("amount", "a * b"), change("net", "x + y")];
+        let (_, manual, verified) = reviewed(
+            &files,
+            "rust",
+            Some(&coding::suite(&baseline).unwrap()),
+            &both,
+        )
+        .unwrap();
+        assert!(verified.is_none() && manual == 1);
+        let (fixed, trials, observed) = refine(&files, "rust", &baseline, &both).unwrap();
+        let actual = observed.unwrap();
+        assert!(actual.success() && (2..=wire::RETEST_LIMIT).contains(&trials));
+        assert_eq!(
+            case_delta("rust", &baseline, &actual)
+                .unwrap()
+                .iter()
+                .filter(|v| !v.before && v.after)
+                .count(),
+            2
+        );
+        assert!(fixed["src/net.rs"].contains("x - y"));
+        assert!(fixed["src/amount.rs"].contains("a * b"));
+        assert_eq!(fixed["tests/price.rs"], original["tests/price.rs"]);
+        assert_eq!(files, original);
+        let (_, trials, observed) =
+            refine(&files, "rust", &baseline, &[change("net", "x * y")]).unwrap();
+        assert_eq!(trials, 1);
+        let bad = observed.unwrap();
+        assert!(
+            case_delta("rust", &baseline, &bad)
+                .unwrap()
+                .iter()
+                .any(|v| v.before && !v.after)
+        );
+    }
+
     #[test]
     fn mixes_files_without_editing_tests_literals_or_comments() {
         let tree = Files::from([

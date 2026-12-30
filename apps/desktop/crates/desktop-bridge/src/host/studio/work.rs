@@ -29,6 +29,8 @@ pub(super) enum Tool {
     Page,
     Table,
     Aggregate,
+    #[cfg(target_os = "macos")]
+    Retest,
 }
 
 impl Tool {
@@ -37,6 +39,8 @@ impl Tool {
             Self::Page => "research.page.v1",
             Self::Table => "sales.check.v1",
             Self::Aggregate => "sales.aggregate.v1",
+            #[cfg(target_os = "macos")]
+            Self::Retest => "project.retest.v1",
         }
     }
     fn limit(self) -> usize {
@@ -44,6 +48,8 @@ impl Tool {
             Self::Page => 3,
             Self::Table => 8,
             Self::Aggregate => 1,
+            #[cfg(target_os = "macos")]
+            Self::Retest => 1,
         }
     }
 }
@@ -138,7 +144,9 @@ impl Batch {
             }
             // An ambiguous external operation remains fenced across draft
             // edits and list reordering. Pure local checks can be recomputed.
-            if self.tool == Tool::Page && row.as_ref().is_some_and(|r| r.state == "pending") {
+            if !matches!(self.tool, Tool::Table | Tool::Aggregate)
+                && row.as_ref().is_some_and(|r| r.state == "pending")
+            {
                 pending.get_or_insert(i);
             } else if self.tool == Tool::Page && !snapshots[i].is_empty() {
                 if known.as_deref() != Some(&snapshots[i]) {
@@ -166,6 +174,8 @@ impl Batch {
                     Tool::Page => "visit",
                     Tool::Table => "check",
                     Tool::Aggregate => "aggregate",
+                    #[cfg(target_os = "macos")]
+                    Tool::Retest => "retest",
                 },
                 i,
             )
@@ -211,7 +221,7 @@ impl Batch {
             "DELETE FROM studio_work_v1 WHERE rowid IN (
                 SELECT rowid FROM studio_work_v1
                 WHERE project=? AND session IS ? AND tool=?
-                  AND (state!='pending' OR tool!='research.page.v1')
+                  AND (state!='pending' OR tool IN ('sales.check.v1','sales.aggregate.v1'))
                   AND input NOT IN (SELECT value FROM json_each(?))
                 ORDER BY rowid DESC LIMIT -1 OFFSET 56
              )",
@@ -247,7 +257,7 @@ impl Batch {
                     self.tool.name(),
                     input,
                     token,
-                    self.tool != Tool::Page
+                    matches!(self.tool, Tool::Table | Tool::Aggregate)
                 ],
             )
             .map_err(storage)?;
@@ -348,6 +358,54 @@ pub(crate) async fn observe(
         auth.check(h, c)
     })
     .await
+}
+
+/// A single-use reservation for an isolated retest group. Only a matching
+/// completion can close it. The caller also binds its device task in this tx.
+#[cfg(target_os = "macos")]
+pub(in crate::host) struct Retest {
+    origin: StudioToolScope,
+    authority: tools::ToolAuthority,
+    input: String,
+    token: String,
+}
+
+#[cfg(target_os = "macos")]
+impl Retest {
+    pub(in crate::host) fn start(
+        h: &Host,
+        c: &Connection,
+        origin: StudioToolScope,
+        input: String,
+    ) -> Result<Self> {
+        install(c)?;
+        let authority = tools::ToolAuthority::capture(h, c, Some(origin.clone()))?;
+        let batch = Batch::new(Tool::Retest, vec![input.clone()])?;
+        let next = batch.decide(c, &origin, &[])?.step;
+        if next.action != "retest" || next.remaining != 1 {
+            return Err(changed());
+        }
+        let token = batch.claim(c, &origin, &next)?;
+        authority.check(h, c)?;
+        Ok(Self {
+            origin,
+            authority,
+            input,
+            token,
+        })
+    }
+
+    pub(in crate::host) fn finish(self, h: &Host, c: &Connection, output: &str) -> Result<()> {
+        self.authority.check(h, c)?;
+        settle(
+            c,
+            &self.origin,
+            Tool::Retest,
+            &self.input,
+            &self.token,
+            Some(output),
+        )
+    }
 }
 
 #[cfg(test)]

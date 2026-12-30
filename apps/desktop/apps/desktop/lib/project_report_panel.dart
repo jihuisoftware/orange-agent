@@ -485,6 +485,8 @@ class _ProjectReportPanelState extends State<ProjectReportPanel>
               else if (r.recheckedPassed != null)
                 Text('复测通过 ${r.recheckedPassed}，失败 ${r.recheckedFailed}。'),
               const Text('结果由外部项目工具报告。摘要一致只代表文件匹配，不能证明报告来源。'),
+              if (r.caseResults case final cases?)
+                ProjectCaseReview(cases: cases, attempts: r.attempts),
               if (r.coding != null) CodingReview(project: r),
               ExpansionTile(
                 title: const Text('检查范围与报告摘要'),
@@ -754,6 +756,51 @@ class DartBuildReview extends StatelessWidget {
             ),
           ),
         const SizedBox(height: 8),
+      ],
+    );
+  }
+}
+
+/// Local display only. Passing cases never create a patch or a write grant.
+class ProjectCaseReview extends StatelessWidget {
+  const ProjectCaseReview({
+    super.key,
+    required this.cases,
+    required this.attempts,
+  });
+  final List<ProjectCaseResult> cases;
+  final int attempts;
+
+  @override
+  Widget build(BuildContext context) {
+    final fixed = cases.where((v) => !v.before && v.after).length;
+    final broken = cases.where((v) => v.before && !v.after).length;
+    final failed = cases.where((v) => !v.after).length;
+    return ExpansionTile(
+      key: const ValueKey('desk-case-results'),
+      title: Text(
+        '隔离复测 $attempts 次 · 通过 ${cases.length - failed}/${cases.length}',
+      ),
+      subtitle: Text('修复 $fixed 项 · 新增失败 $broken 项 · 仍失败 ${failed - broken} 项'),
+      expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (failed > 0)
+          const Text('未生成可写入的补丁。下次使用同一设备和需求时，Codex 可根据本次结果重新选择断言。'),
+        for (final passed in [false, true])
+          for (final row in cases.where((v) => v.after == passed))
+            ListTile(
+              dense: true,
+              leading: Icon(
+                row.after ? Icons.check_circle_outline : Icons.error_outline,
+              ),
+              title: Text(row.label),
+              trailing: Text(switch ((row.before, row.after)) {
+                (true, false) => '新增失败',
+                (false, false) => '仍失败',
+                (false, true) => '已修复',
+                (true, true) => '保持通过',
+              }),
+            ),
       ],
     );
   }

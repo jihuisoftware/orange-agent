@@ -9,7 +9,7 @@ import 'owned_node.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<CheckReport> checkWorkspaceCases({
   required String handle,
@@ -89,11 +89,12 @@ Future<OwnedReview> reviewProjectRepair({
 
 /// Ephemeral local engine preparation; the subsequent device upload still
 /// requires the exact one-use approval. No remote tools or write permission.
-Future<OwnedReview> reviewCodexDeviceRepair({
+/// V2 also binds the permitted isolated follow-up trials to the reviewed turn.
+Future<OwnedReview> reviewCodexDeviceRepairV2({
   required String handle,
   required ProjectRepairRequest request,
   required String peer,
-}) => RustLib.instance.api.crateApiChecksReviewCodexDeviceRepair(
+}) => RustLib.instance.api.crateApiChecksReviewCodexDeviceRepairV2(
   handle: handle,
   request: request,
   peer: peer,
@@ -652,6 +653,34 @@ class ProjectActivityView {
           modelIssue == other.modelIssue;
 }
 
+class ProjectCaseResult {
+  final String id;
+  final String label;
+  final bool before;
+  final bool after;
+
+  const ProjectCaseResult({
+    required this.id,
+    required this.label,
+    required this.before,
+    required this.after,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^ label.hashCode ^ before.hashCode ^ after.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectCaseResult &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          label == other.label &&
+          before == other.before &&
+          after == other.after;
+}
+
 class ProjectCodingView {
   final List<CreatedModule> created;
   final String goal;
@@ -1130,6 +1159,8 @@ class ProjectRepairStatus {
 
 /// Descriptive output only. A project file cannot approve or execute a command.
 class ProjectReportView {
+  /// Only local test identities, never a command, path or an approval.
+  final List<ProjectCaseResult>? caseResults;
   final ProjectCodingView? coding;
   final String language;
   final String phase;
@@ -1144,6 +1175,7 @@ class ProjectReportView {
   final String diff;
 
   const ProjectReportView({
+    this.caseResults,
     this.coding,
     required this.language,
     required this.phase,
@@ -1160,6 +1192,7 @@ class ProjectReportView {
 
   @override
   int get hashCode =>
+      caseResults.hashCode ^
       coding.hashCode ^
       language.hashCode ^
       phase.hashCode ^
@@ -1178,6 +1211,7 @@ class ProjectReportView {
       identical(this, other) ||
       other is ProjectReportView &&
           runtimeType == other.runtimeType &&
+          caseResults == other.caseResults &&
           coding == other.coding &&
           language == other.language &&
           phase == other.phase &&

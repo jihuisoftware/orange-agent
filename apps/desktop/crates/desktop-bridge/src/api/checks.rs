@@ -92,6 +92,8 @@ pub async fn discard_workspace_repair(handle: String, run_id: String) -> Result<
 /// Descriptive output only. A project file cannot approve or execute a command.
 #[derive(Debug, Clone)]
 pub struct ProjectReportView {
+    /// Only local test identities, never a command, path or an approval.
+    pub case_results: Option<Vec<ProjectCaseResult>>,
     pub coding: Option<ProjectCodingView>,
     pub language: String,
     pub phase: String,
@@ -104,6 +106,13 @@ pub struct ProjectReportView {
     pub attempts: u32,
     pub diagnostics: String,
     pub diff: String,
+}
+#[derive(Debug, Clone)]
+pub struct ProjectCaseResult {
+    pub id: String,
+    pub label: String,
+    pub before: bool,
+    pub after: bool,
 }
 #[derive(Debug, Clone)]
 pub struct CreatedModule {
@@ -292,7 +301,8 @@ pub async fn review_project_repair(
 }
 /// Ephemeral local engine preparation; the subsequent device upload still
 /// requires the exact one-use approval. No remote tools or write permission.
-pub async fn review_codex_device_repair(
+/// V2 also binds the permitted isolated follow-up trials to the reviewed turn.
+pub async fn review_codex_device_repair_v2(
     handle: String,
     request: ProjectRepairRequest,
     peer: String,

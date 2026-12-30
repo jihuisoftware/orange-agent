@@ -95,7 +95,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 2140661874;
+  int get rustContentHash => -1515605789;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -2396,7 +2396,7 @@ abstract class RustLibApi extends BaseApi {
     required CodexRepairCommand command,
   });
 
-  Future<OwnedReview> crateApiChecksReviewCodexDeviceRepair({
+  Future<OwnedReview> crateApiChecksReviewCodexDeviceRepairV2({
     required String handle,
     required ProjectRepairRequest request,
     required String peer,
@@ -17331,7 +17331,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<OwnedReview> crateApiChecksReviewCodexDeviceRepair({
+  Future<OwnedReview> crateApiChecksReviewCodexDeviceRepairV2({
     required String handle,
     required ProjectRepairRequest request,
     required String peer,
@@ -17354,16 +17354,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_owned_review,
           decodeErrorData: sse_decode_bridge_error,
         ),
-        constMeta: kCrateApiChecksReviewCodexDeviceRepairConstMeta,
+        constMeta: kCrateApiChecksReviewCodexDeviceRepairV2ConstMeta,
         argValues: [handle, request, peer],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiChecksReviewCodexDeviceRepairConstMeta =>
+  TaskConstMeta get kCrateApiChecksReviewCodexDeviceRepairV2ConstMeta =>
       const TaskConstMeta(
-        debugName: "review_codex_device_repair",
+        debugName: "review_codex_device_repair_v2",
         argNames: ["handle", "request", "peer"],
       );
 
@@ -24811,6 +24811,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<ProjectCaseResult> dco_decode_list_project_case_result(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_project_case_result).toList();
+  }
+
+  @protected
   List<ProjectGitFile> dco_decode_list_project_git_file(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_project_git_file).toList();
@@ -26157,6 +26163,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<ProjectCaseResult>? dco_decode_opt_list_project_case_result(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_list_project_case_result(raw);
+  }
+
+  @protected
   OrderBudget dco_decode_order_budget(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -26605,6 +26619,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ProjectCaseResult dco_decode_project_case_result(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return ProjectCaseResult(
+      id: dco_decode_String(arr[0]),
+      label: dco_decode_String(arr[1]),
+      before: dco_decode_bool(arr[2]),
+      after: dco_decode_bool(arr[3]),
+    );
+  }
+
+  @protected
   ProjectCodingView dco_decode_project_coding_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -26836,21 +26864,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ProjectReportView dco_decode_project_report_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 12)
-      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
+    if (arr.length != 13)
+      throw Exception('unexpected arr length: expect 13 but see ${arr.length}');
     return ProjectReportView(
-      coding: dco_decode_opt_box_autoadd_project_coding_view(arr[0]),
-      language: dco_decode_String(arr[1]),
-      phase: dco_decode_String(arr[2]),
-      paths: dco_decode_list_String(arr[3]),
-      fingerprint: dco_decode_String(arr[4]),
-      passed: dco_decode_u_32(arr[5]),
-      failed: dco_decode_u_32(arr[6]),
-      recheckedPassed: dco_decode_opt_box_autoadd_u_32(arr[7]),
-      recheckedFailed: dco_decode_opt_box_autoadd_u_32(arr[8]),
-      attempts: dco_decode_u_32(arr[9]),
-      diagnostics: dco_decode_String(arr[10]),
-      diff: dco_decode_String(arr[11]),
+      caseResults: dco_decode_opt_list_project_case_result(arr[0]),
+      coding: dco_decode_opt_box_autoadd_project_coding_view(arr[1]),
+      language: dco_decode_String(arr[2]),
+      phase: dco_decode_String(arr[3]),
+      paths: dco_decode_list_String(arr[4]),
+      fingerprint: dco_decode_String(arr[5]),
+      passed: dco_decode_u_32(arr[6]),
+      failed: dco_decode_u_32(arr[7]),
+      recheckedPassed: dco_decode_opt_box_autoadd_u_32(arr[8]),
+      recheckedFailed: dco_decode_opt_box_autoadd_u_32(arr[9]),
+      attempts: dco_decode_u_32(arr[10]),
+      diagnostics: dco_decode_String(arr[11]),
+      diff: dco_decode_String(arr[12]),
     );
   }
 
@@ -32084,6 +32113,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<ProjectCaseResult> sse_decode_list_project_case_result(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <ProjectCaseResult>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_project_case_result(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<ProjectGitFile> sse_decode_list_project_git_file(
     SseDeserializer deserializer,
   ) {
@@ -34236,6 +34279,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<ProjectCaseResult>? sse_decode_opt_list_project_case_result(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_list_project_case_result(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   OrderBudget sse_decode_order_budget(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_id = sse_decode_String(deserializer);
@@ -34786,6 +34842,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ProjectCaseResult sse_decode_project_case_result(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_label = sse_decode_String(deserializer);
+    var var_before = sse_decode_bool(deserializer);
+    var var_after = sse_decode_bool(deserializer);
+    return ProjectCaseResult(
+      id: var_id,
+      label: var_label,
+      before: var_before,
+      after: var_after,
+    );
+  }
+
+  @protected
   ProjectCodingView sse_decode_project_coding_view(
     SseDeserializer deserializer,
   ) {
@@ -35081,6 +35154,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     SseDeserializer deserializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_caseResults = sse_decode_opt_list_project_case_result(deserializer);
     var var_coding = sse_decode_opt_box_autoadd_project_coding_view(
       deserializer,
     );
@@ -35096,6 +35170,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_diagnostics = sse_decode_String(deserializer);
     var var_diff = sse_decode_String(deserializer);
     return ProjectReportView(
+      caseResults: var_caseResults,
       coding: var_coding,
       language: var_language,
       phase: var_phase,
@@ -40214,6 +40289,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_project_case_result(
+    List<ProjectCaseResult> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_project_case_result(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_project_git_file(
     List<ProjectGitFile> self,
     SseSerializer serializer,
@@ -42012,6 +42099,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_list_project_case_result(
+    List<ProjectCaseResult>? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_list_project_case_result(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_order_budget(OrderBudget self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.id, serializer);
@@ -42360,6 +42460,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_project_case_result(
+    ProjectCaseResult self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_String(self.label, serializer);
+    sse_encode_bool(self.before, serializer);
+    sse_encode_bool(self.after, serializer);
+  }
+
+  @protected
   void sse_encode_project_coding_view(
     ProjectCodingView self,
     SseSerializer serializer,
@@ -42565,6 +42677,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     SseSerializer serializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_list_project_case_result(self.caseResults, serializer);
     sse_encode_opt_box_autoadd_project_coding_view(self.coding, serializer);
     sse_encode_String(self.language, serializer);
     sse_encode_String(self.phase, serializer);

@@ -8,7 +8,9 @@ use crate::host::project_wire::case_id;
 pub(super) enum Outcome {
     Passed,
     Unknown,
+    Restored,
     Failed,
+    Regressed,
 }
 
 struct Check<'a> {
@@ -23,7 +25,7 @@ pub(super) struct Evidence<'a> {
     imports: BTreeMap<&'a str, BTreeMap<String, BTreeSet<&'a str>>>,
 }
 
-fn case_name<'a>(row: &'a str, lang: &str) -> Option<&'a str> {
+pub(super) fn case_name<'a>(row: &'a str, lang: &str) -> Option<&'a str> {
     let row = row.trim_start();
     match lang {
         "python" => row
@@ -127,14 +129,25 @@ fn imported_names<'a>(line: &'a str, lang: &str) -> Vec<&'a str> {
 }
 
 impl<'a> Evidence<'a> {
-    pub(super) fn new(files: &'a Files, r: &Report) -> Result<Self> {
+    pub(super) fn new(
+        files: &'a Files,
+        r: &Report,
+        feedback: &[project_wire::CaseDelta],
+    ) -> Result<Self> {
+        if !super::feedback::matches_baseline(r, feedback) {
+            return Err(stale());
+        }
         let lang = r.language.as_str();
         let mut cases = BTreeMap::new();
         for (hash, passed) in &r.baseline.cases {
-            let state = if *passed {
-                Outcome::Passed
-            } else {
-                Outcome::Failed
+            let state = match (
+                *passed,
+                feedback.iter().find(|v| &v.id == hash).map(|v| v.after),
+            ) {
+                (true, Some(false)) => Outcome::Regressed,
+                (false, Some(true)) => Outcome::Restored,
+                (true, _) => Outcome::Passed,
+                (false, _) => Outcome::Failed,
             };
             // Duplicate short test names cannot identify a failed assertion.
             cases

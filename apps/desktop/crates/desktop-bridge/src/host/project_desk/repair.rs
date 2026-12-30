@@ -2,6 +2,7 @@
 //! preview. Results cannot grant access, apply patches, select new paths or
 //! start another request. The ledger contains hashes and task IDs only.
 pub(crate) mod batch;
+pub(super) mod feedback;
 mod source;
 use super::*;
 use crate::api::{
@@ -133,7 +134,8 @@ fn inputs(rt: &Runtime, read: &WorkspaceGrant, r: &Report) -> Result<Files> {
 
 fn state(db: &Connection, run: &str) -> Result<Option<Status>> {
     db.query_row(
-        "SELECT task,peer,phase,used FROM project_repairs_v1 WHERE run=?",
+        "SELECT task,peer,CASE WHEN phase='claimed' AND json_extract(lines,'$.pending_trial')=1
+             THEN 'retesting' ELSE phase END,used FROM project_repairs_v1 WHERE run=?",
         [run],
         |r| {
             Ok(Status {
@@ -151,6 +153,9 @@ fn state(db: &Connection, run: &str) -> Result<Option<Status>> {
 
 fn available(db: &Connection, run: &str) -> Result<Option<String>> {
     if let Some(row) = state(db, run)? {
+        if row.phase == "retesting" {
+            return Err(failure("REPAIR_UNCONFIRMED"));
+        }
         if row.phase == "waiting" {
             return Err(failure("REPAIR_PENDING"));
         }
@@ -166,6 +171,10 @@ fn available(db: &Connection, run: &str) -> Result<Option<String>> {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BoundEngine {
+    #[serde(default)]
+    origin: Option<String>,
+    #[serde(default)]
+    feedback: Vec<project_wire::CaseDelta>,
     profile: String,
     source: String,
     rejected: bool,
@@ -176,6 +185,10 @@ enum ApprovedLines {
     Bound {
         lines: Vec<String>,
         engine: BoundEngine,
+    },
+    Retested {
+        scope: String,
+        changes: Vec<project_wire::CaseDelta>,
     },
     Original(Vec<String>),
 }
@@ -201,6 +214,16 @@ impl Pending {
         let (run, r, grant) = repair_context(h, db, &self.request)?;
         if run != self.run || available(db, &run)? != self.previous {
             return Err(stale());
+        }
+        if let Some(engine) = &self.engine
+            && let Some(expected) = &engine.origin
+        {
+            let origin = feedback::origin(h, db, &self.request)?;
+            if feedback::tag(&origin)? != *expected
+                || feedback::prior(db, &run, &view.peer, &r, expected)? != engine.feedback
+            {
+                return Err(stale());
+            }
         }
         rt.block_on(project_report::validate_tree(&grant, &r))?;
         resources::before_dispatch(db)?;
@@ -592,6 +615,7 @@ pub(crate) async fn review(
     codex: bool,
 ) -> Result<OwnedReview> {
     let h = handle.clone();
+    let selected_peer = peer.clone();
     let (text, link, block) = crate::actor::call(handle.clone(), move |registry, rt| {
         let host = registry.current(&h)?;
         let db = personal_jobs::open(&host.root)?;
@@ -600,14 +624,26 @@ pub(crate) async fn review(
         let previous = available(&db, &run)?;
         let files = inputs(rt, &grant, &r)?;
         let rejected = state(&db, &run)?.is_some_and(|s| s.phase == "invalid");
+        let origin = if codex && r.version != scope::VERSION && !r.compilation_blocked() {
+            Some(feedback::tag(&feedback::origin(host, &db, &q)?)?)
+        } else {
+            None
+        };
+        let feedback = match &origin {
+            Some(scope) => feedback::prior(&db, &run, &selected_peer, &r, scope)?,
+            None => vec![],
+        };
         let (text, lines, block) = if codex && r.version != scope::VERSION {
-            let (text, lines, block) = source::prepare(&q.objective, &files, &r, rejected)?;
+            let (text, lines, block) =
+                source::with_feedback(&q.objective, &files, &r, rejected, &feedback)?;
             (text, lines, Some(block))
         } else {
             let (text, lines) = snippets(&q, &r, &files, rejected)?;
             (text, lines, None)
         };
         let engine = codex.then(|| BoundEngine {
+            origin,
+            feedback,
             profile: orange_agent_adapter::Engine::Codex.text_profile(),
             source: digest(text.as_bytes()),
             rejected,
@@ -730,12 +766,27 @@ pub(crate) async fn resolve(
         let encoded = approved(&db, &run, &ticket, &approval)?;
         match serde_json::from_str::<ApprovedLines>(&encoded).map_err(storage)? {
             ApprovedLines::Original(lines) => Ok((encoded, lines, None)),
+            ApprovedLines::Retested { .. } => Err(stale()),
             ApprovedLines::Bound { lines, engine } => {
                 if engine.profile != orange_agent_adapter::Engine::Codex.text_profile() {
                     return Err(failure("STUDIO_ENGINE_CHANGED"));
                 }
                 let files = inputs(rt, &grant, &report)?;
-                let (original, expected) = snippets(&query, &report, &files, engine.rejected)?;
+                let (original, expected) = if let Some(expected_origin) = &engine.origin {
+                    if feedback::tag(&feedback::origin(host, &db, &query)?)? != *expected_origin {
+                        return Err(stale());
+                    }
+                    let (text, keys, _) = source::with_feedback(
+                        &query.objective,
+                        &files,
+                        &report,
+                        engine.rejected,
+                        &engine.feedback,
+                    )?;
+                    (text, keys)
+                } else {
+                    snippets(&query, &report, &files, engine.rejected)?
+                };
                 if digest(original.as_bytes()) != engine.source
                     || expected != lines
                     || grant.is_revoked()
@@ -761,7 +812,7 @@ pub(crate) async fn resolve(
     }
     let h = handle.clone();
     let copy = q.clone();
-    let (operation,edits) = crate::actor::call(handle.clone(), move |registry, rt| {
+    let (operation,edits,round) = crate::actor::call(handle.clone(), move |registry, rt| {
         let host = registry.current(&h)?;
         let mut db = personal_jobs::open(&host.root)?;
         let (run, r, grant) = repair_context(host, &db, &copy)?;
@@ -771,6 +822,11 @@ pub(crate) async fn resolve(
             return Err(stale());
         }
         let scoped=r.version==scope::VERSION;
+        let (origin,feedback)=match serde_json::from_str::<ApprovedLines>(&encoded).map_err(storage)?{
+            ApprovedLines::Bound{engine,..}=>(engine.origin,engine.feedback),
+            ApprovedLines::Original(_)=>(None,Vec::new()),
+            ApprovedLines::Retested{..}=>return Err(stale()),
+        };
         let matches:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM owned_tasks WHERE id=? AND peer=? AND approval=? AND phase=?)",
             params![task,reply.peer,reply.approval,reply.phase],|row|row.get(0)).map_err(storage)?;
         if !matches || reply.id!=task {return Err(stale());}
@@ -780,7 +836,7 @@ pub(crate) async fn resolve(
                 return Err(stale());
             }
             let raw=reply.result.as_deref().ok_or_else(stale)?;
-            if scoped {replacements(&files,&lines,raw)} else {source::apply(&copy.objective,&files,&r,&lines,raw)}
+            if scoped {replacements(&files,&lines,raw)} else {source::apply_reviewed(&copy.objective,&files,&r,&lines,raw,&feedback)}
         } else {
             Err(failure("REPAIR_DEVICE_FAILED"))
         };
@@ -798,8 +854,12 @@ pub(crate) async fn resolve(
             )
             .map_err(storage)?,
         )?;
+        let round=if let (Ok(edits),Some(expected))=(&result,origin){
+            if scoped || r.compilation_blocked(){return Err(stale());}
+            Some(feedback::Round::start(host,&tx,&copy,&run,&task,edits,&expected)?)
+        }else{None};
         tx.commit().map_err(storage)?;
-        result.map(|edits| (if scoped {"patch_set"}else{"patch_sources"},edits))
+        result.map(|edits| (if scoped {"patch_set"}else{"patch_sources"},edits,round))
     })
     .await?;
     let cmd = ProjectDeskRequest {
@@ -813,6 +873,10 @@ pub(crate) async fn resolve(
         editing_token: None,
         creation_token: None,
     };
+    if let Some(round) = round {
+        let view = super::run_with_policy(handle.clone(), cmd, None, true).await?;
+        return round.finish(handle, view).await.map(Some);
+    }
     super::run(handle, cmd).await.map(Some)
 }
 

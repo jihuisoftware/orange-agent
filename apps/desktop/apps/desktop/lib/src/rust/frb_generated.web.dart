@@ -838,6 +838,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  List<ProjectCaseResult> dco_decode_list_project_case_result(dynamic raw);
+
+  @protected
   List<ProjectGitFile> dco_decode_list_project_git_file(dynamic raw);
 
   @protected
@@ -1300,6 +1303,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<MissionPlacement>? dco_decode_opt_list_mission_placement(dynamic raw);
 
   @protected
+  List<ProjectCaseResult>? dco_decode_opt_list_project_case_result(dynamic raw);
+
+  @protected
   OrderBudget dco_decode_order_budget(dynamic raw);
 
   @protected
@@ -1376,6 +1382,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectActivityView dco_decode_project_activity_view(dynamic raw);
+
+  @protected
+  ProjectCaseResult dco_decode_project_case_result(dynamic raw);
 
   @protected
   ProjectCodingView dco_decode_project_coding_view(dynamic raw);
@@ -2807,6 +2816,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
+  List<ProjectCaseResult> sse_decode_list_project_case_result(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<ProjectGitFile> sse_decode_list_project_git_file(
     SseDeserializer deserializer,
   );
@@ -3415,6 +3429,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<ProjectCaseResult>? sse_decode_opt_list_project_case_result(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   OrderBudget sse_decode_order_budget(SseDeserializer deserializer);
 
   @protected
@@ -3495,6 +3514,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectActivityView sse_decode_project_activity_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectCaseResult sse_decode_project_case_result(
     SseDeserializer deserializer,
   );
 
@@ -5361,6 +5385,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_project_case_result(
+    List<ProjectCaseResult> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_project_git_file(
     List<ProjectGitFile> self,
     SseSerializer serializer,
@@ -6138,6 +6168,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_list_project_case_result(
+    List<ProjectCaseResult>? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_order_budget(OrderBudget self, SseSerializer serializer);
 
   @protected
@@ -6236,6 +6272,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_project_activity_view(
     ProjectActivityView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_case_result(
+    ProjectCaseResult self,
     SseSerializer serializer,
   );
 

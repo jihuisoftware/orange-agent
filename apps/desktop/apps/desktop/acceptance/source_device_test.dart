@@ -152,7 +152,7 @@ void main() {
         Future<ProjectRepairStatus?> status() =>
             projectRepairStatus(handle: h, request: req());
         Future<node.OwnedReview> preview() => codex
-            ? reviewCodexDeviceRepair(handle: h, request: req(), peer: peer)
+            ? reviewCodexDeviceRepairV2(handle: h, request: req(), peer: peer)
             : reviewProjectRepair(handle: h, request: req(), peer: peer);
         Future<void> submit(node.OwnedReview v) => node.confirmOwnedAction(
           handle: h,
@@ -243,6 +243,23 @@ void main() {
           [proposal.phase, proposal.recheckedPassed, proposal.recheckedFailed],
           ['proposed', 3, 0],
         );
+        if (codex) {
+          final detailed = proposal.caseResults!;
+          expect(detailed.length, 3);
+          expect(detailed.where((v) => !v.before && v.after).length, 2);
+          expect(detailed.every((v) => v.after), isTrue);
+          expect(detailed.map((v) => v.label).toSet(), {
+            'test_order',
+            'test_without_discount',
+            'test_empty',
+          });
+          expect(proposal.attempts, inInclusiveRange(1, 8));
+          final checked = await action('validate', ref: proposal.fingerprint);
+          expect(checked.caseResults, detailed);
+          debugPrint(
+            'CODEX_EVIDENCE tests=3 repaired=2 preserved=1 trials=${proposal.attempts} review=verified',
+          );
+        }
         expect(proposal.diff, contains('src/line.py'));
         expect(proposal.diff, contains('src/discount.py'));
         expect(proposal.diff, isNot(contains('private.py')));

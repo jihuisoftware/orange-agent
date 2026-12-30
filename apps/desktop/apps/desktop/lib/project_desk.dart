@@ -1941,6 +1941,8 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
                 ? '原始编译错误已还原。'
                 : '复测通过 ${r.recheckedPassed}，失败 ${r.recheckedFailed}。',
           ),
+        if (r.caseResults case final cases?)
+          ProjectCaseReview(cases: cases, attempts: r.attempts),
         if (assertions.isNotEmpty)
           ExpansionTile(
             key: const ValueKey('desk-assertions'),

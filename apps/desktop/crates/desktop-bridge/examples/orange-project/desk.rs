@@ -85,7 +85,7 @@ fn case_hints(report: &Report) -> Vec<(String, bool)> {
         .collect()
 }
 
-fn completion(report: Report) -> Result<Reply<Report>> {
+fn completion(report: Report, trial: Vec<wire::CaseDelta>) -> Result<Reply<Report>> {
     let suite = if (report.phase == "checked"
         || report.version == SOURCE_REPORT && report.phase == "unresolved")
         && !report.compilation_blocked()
@@ -99,7 +99,7 @@ fn completion(report: Report) -> Result<Reply<Report>> {
     } else {
         vec![]
     };
-    Ok(Reply::Done(report, suite, hints))
+    Ok(Reply::Done(report, suite, hints, trial))
 }
 fn operate(
     root: &Path,
@@ -107,6 +107,7 @@ fn operate(
     req: Request,
     previous: &mut Option<(String, String)>,
     coder: bool,
+    trial: &mut Vec<wire::CaseDelta>,
 ) -> Result<Report> {
     guard()?;
     let state = changes::State::open(root)?;
@@ -196,6 +197,14 @@ fn operate(
                 return Err("test selection changed".into());
             }
             let (candidate, attempts, verified) = match edits {
+                Some(items) if guided => {
+                    let (candidate, count, observation) =
+                        repair::refine(&before, lang, &baseline, &items)?;
+                    if let Some(ref observed) = observation {
+                        *trial = repair::case_delta(lang, &baseline, observed)?;
+                    }
+                    (candidate, count, observation.filter(Outcome::success))
+                }
                 Some(items) => repair::reviewed(&before, lang, Some(&suite), &items)?,
                 None if guided => repair::guided(&before, lang, &baseline)?,
                 None => search(&before, lang, &baseline)?,
@@ -386,7 +395,9 @@ fn respond(
         prompt,
     } = req
     else {
-        return operate(root, lang, req, last, coder).and_then(completion);
+        let mut trial = Vec::new();
+        let report = operate(root, lang, req, last, coder, &mut trial)?;
+        return completion(report, trial);
     };
     if !coder
         || owner().is_none()

@@ -129,6 +129,13 @@ class _RepairPanelState extends State<_RepairPanel> {
     try {
       final status = await projectRepairStatus(handle: handle, request: q);
       if (!mounted) return;
+      if (status?.phase == 'retesting') {
+        setState(() {
+          stored = status;
+          message = '上次隔离复测尚未确认，请先核对工程助手中的原记录。未向设备重发。';
+        });
+        return;
+      }
       if (status?.phase == 'waiting') {
         await widget.resolve(q, status!.task);
         return;
@@ -150,7 +157,7 @@ class _RepairPanelState extends State<_RepairPanel> {
         });
         return;
       }
-      final prepare = codex ? reviewCodexDeviceRepair : reviewProjectRepair;
+      final prepare = codex ? reviewCodexDeviceRepairV2 : reviewProjectRepair;
       final view = await prepare(handle: handle, request: q, peer: device.peer);
       if (!mounted ||
           view.peer != device.peer ||
@@ -186,6 +193,7 @@ class _RepairPanelState extends State<_RepairPanel> {
             'CODEX_UNCONFIRMED' => '无法用已核验的 Codex 生成本次预览，未发送或切换引擎。',
             'REPAIR_NO_MATCH' => '未找到可安全修改的相关行，请检查测试范围。',
             'PROJECT_CHANGED' => '项目或测试已变化，请重新验证。',
+            'REPAIR_UNCONFIRMED' => '原复测结果未确认，未发起新请求。请核对原工程记录。',
             'REPAIR_PENDING' => '上次结果未确认，请查询原任务。',
             _ => '无法生成预览，请检查设备是否空闲、9B 是否可用以及项目权限。',
           },
@@ -283,6 +291,7 @@ class _RepairPanelState extends State<_RepairPanel> {
             Text(
               '${taskLabel(row.task)} · 9B 已调用 ${row.used}/${row.budget} · ${switch (row.phase) {
                 'waiting' => '待核对',
+                'retesting' => '隔离复测未确认，不重发',
                 'claimed' => '已取回建议',
                 'failed' => '设备未完成',
                 _ => '建议未通过校验',
@@ -327,6 +336,10 @@ class _RepairPanelState extends State<_RepairPanel> {
           Text(
             '仅发送下列需求和片段，不附加历史。输入 ${utf8.encode(v.question!).length}/3000 字节，预留 ${v.outputLimit} 个输出令牌。批准后生成建议并在本机复测，写入需另行批准。',
           ),
+          if (codex && widget.package)
+            const Text(
+              '普通工程的测试修复仅请求一次设备。若有改善且原通过用例全部保留，允许在已建议的行内继续尝试运算符调整，每次批准最多隔离复测 8 次。仍有失败时，下次发送前会重新预览。',
+            ),
           SelectableText(v.question!, key: const ValueKey('repair-content')),
           Wrap(
             children: [

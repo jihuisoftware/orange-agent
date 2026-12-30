@@ -33,6 +33,7 @@ pub(super) struct Session {
     stop: TcpStream,
     wire: Option<Wire>,
     review: Option<Report>,
+    cases: Option<Vec<crate::api::checks::ProjectCaseResult>>,
     origin: Option<crate::api::studio::StudioToolScope>,
     suite: Option<String>,
     syncing: Arc<AtomicBool>,
@@ -155,6 +156,7 @@ pub(crate) async fn pair(
             stop: wire.stream.try_clone().map_err(|_| lost())?,
             wire: Some(wire),
             review: None,
+            cases: None,
             origin: None,
             suite: None,
             syncing: Arc::new(AtomicBool::new(false)),
@@ -351,7 +353,7 @@ fn request(q: &ProjectDeskRequest, coder: bool) -> Result<Request> {
         _ => return Err(invalid()),
     })
 }
-type Completion = Result<(Report, Option<String>)>;
+type Completion = Result<(Report, Option<String>, Vec<project_wire::CaseDelta>)>;
 fn exchange(w: &mut Wire, req: &Envelope, permit: &mut Access) -> Result<Completion> {
     if !permit.valid() {
         return Err(lost());
@@ -389,7 +391,7 @@ fn exchange(w: &mut Wire, req: &Envelope, permit: &mut Access) -> Result<Complet
                 }
                 return Ok(Err(failure(fault.code())));
             }
-            Reply::Done(mut r, suite, hints) => {
+            Reply::Done(mut r, suite, hints, changes) => {
                 if !hints.is_empty() {
                     if suite.is_none()
                         || hints.len() > project_wire::MAX_CASE_HINTS
@@ -407,7 +409,8 @@ fn exchange(w: &mut Wire, req: &Envelope, permit: &mut Access) -> Result<Complet
                     // the digest of all exact runner IDs, not these hints.
                     r.baseline.cases = hints;
                 }
-                return Ok(Ok((r, suite)));
+                repair::feedback::validate(&req.request, &r, &changes)?;
+                return Ok(Ok((r, suite, changes)));
             }
             Reply::Error(code) => {
                 return Ok(Err(failure(match code.as_str() {
@@ -442,8 +445,17 @@ pub(crate) async fn run(handle: String, q: ProjectDeskRequest) -> Result<Project
 
 async fn run_step(
     handle: String,
+    q: ProjectDeskRequest,
+    expected: Option<String>,
+) -> Result<ProjectReportView> {
+    run_with_policy(handle, q, expected, false).await
+}
+
+async fn run_with_policy(
+    handle: String,
     mut q: ProjectDeskRequest,
     expected: Option<String>,
+    refine: bool,
 ) -> Result<ProjectReportView> {
     if q.operation == "validate" {
         return crate::actor::call(handle.clone(), move |registry, rt| {
@@ -463,7 +475,9 @@ async fn run_step(
                 return Err(invalid());
             }
             rt.block_on(project_report::validate_tree(&g, r))?;
-            Ok(project_report::view(r.clone(), q.reviewed))
+            let mut view = project_report::view(r.clone(), q.reviewed);
+            view.case_results = s.cases.clone();
+            Ok(view)
         })
         .await;
     }
@@ -555,7 +569,7 @@ async fn run_step(
                     }
                 } else {
                     Request::Repair {
-                        guided: expected.is_some(),
+                        guided: expected.is_some() || refine,
                         snapshot,
                         suite: s.suite.clone().ok_or_else(invalid)?,
                         passed: report.baseline.passed,
@@ -607,6 +621,7 @@ async fn run_step(
             let s = session(host, &q.session, &q.scope)?;
             let goal = ticket.as_mut().map(goals::Ticket::begin).transpose()?;
             s.review = None;
+            s.cases = None;
             s.suite = None;
             Ok((
                 s.wire.take().ok_or_else(lost)?,
@@ -634,7 +649,7 @@ async fn run_step(
             return Err(lost());
         }
         s.wire = Some(wire);
-        let (report, suite) = match result? {
+        let (report, suite, changes) = match result? {
             Ok(value) => value,
             Err(e) => {
                 if let Some(t) = &mut permit.ticket
@@ -672,7 +687,12 @@ async fn run_step(
                 || report.version != project_schema::SOURCE_REPORT
                 || report.scoped_suite.as_ref() != Some(suite)
                 || (report.baseline.passed, report.baseline.failed) != (*passed, *failed)
-                || (edits.is_some() && report.attempts != 1)
+                || (edits.is_some()
+                    && if refine {
+                        !(1..=repair::feedback::TRIALS).contains(&report.attempts)
+                    } else {
+                        report.attempts != 1
+                    })
             {
                 return Err(invalid());
             }
@@ -723,10 +743,14 @@ async fn run_step(
                 step,
             )?;
         }
+        let cases = repair::feedback::display(rt, &access, &report, changes)?;
         let s = session(host, &id, &scope)?;
+        s.cases = cases.clone();
         s.suite = suite;
         s.review = Some(report.clone());
-        Ok(project_report::view(report, hash))
+        let mut view = project_report::view(report, hash);
+        view.case_results = cases;
+        Ok(view)
     })
     .await
 }

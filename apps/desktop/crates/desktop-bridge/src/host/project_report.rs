@@ -343,6 +343,7 @@ pub(crate) async fn inspect(handle: String, scope: HostWorkspaceRef) -> Result<P
 }
 pub(super) fn view(r: Report, fingerprint: String) -> ProjectReportView {
     ProjectReportView {
+        case_results: None,
         coding: r.coding.map(|c| ProjectCodingView {
             created: c
                 .created
