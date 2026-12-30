@@ -71,14 +71,14 @@ class MemoryFact {
     caseSensitive: false,
   );
   static final _typed = RegExp(
-    r'^(?:请记住[，,：: ]*)?(约束|限制|要求|已决定|决定|决策|待办|下一步|constraint|decision|todo)\s*[：:]\s*([^=：:\n]{1,32})\s*[=：:]\s*(.+)$',
+    r'^(?:(?:请)?记住[，,：: ]*)?(约束|限制|要求|已决定|决定|决策|待办|下一步|constraint|decision|todo)\s*[：:]\s*([^=：:\n]{1,32})\s*[=：:]\s*(.+)$',
     caseSensitive: false,
   );
   static final _preference = RegExp(
-    r'^(?:请记住[，,：: ]*)?(?:以后|今后|默认|我希望以后|我偏好|请始终|请一直|一直|每次)(.{2,64})$',
+    r'^(?:(?:请)?记住[，,：: ]*)?(?:以后|今后|默认|我希望以后|我偏好|请始终|请一直|一直|每次)(.{2,64})$',
   );
   static final _plain = RegExp(
-    r'^(?:请记住[，,：: ]*)?(?:(?:我们|我)?(已决定|决定|确定)|(?:我的)?(待办|下一步)|(?:本项目|项目|后续)?(必须|只能|禁止|不得))\s*[：:]?\s*(.+)$',
+    r'^(?:(?:请)?记住[，,：: ]*)?(?:(?:我们|我)?(已决定|决定|确定)|(?:我的)?(待办|下一步)|(?:本项目|项目|后续)?(必须|只能|禁止|不得))\s*[：:]?\s*(.+)$',
   );
 
   static List<MemoryFact> suggest(String input) {
@@ -117,7 +117,12 @@ class MemoryFact {
             'format',
           _ when RegExp('简洁|简短|详细|语气|精简|字数').hasMatch(line) => 'style',
           _ when RegExp('美元|单位|公制|英制').hasMatch(line) => 'units',
-          _ when RegExp('代码|编程|缩进').hasMatch(line) => 'coding',
+          _
+              when RegExp(
+                r'代码|编程|缩进|\b(?:rust|dart|flutter|python|typescript|javascript)\b',
+                caseSensitive: false,
+              ).hasMatch(line) =>
+            'coding',
           _ => '',
         };
         body = line;

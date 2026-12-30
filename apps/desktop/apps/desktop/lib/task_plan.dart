@@ -194,6 +194,88 @@ typedef TaskSelection = ({
   TaskIntent intent,
 });
 
+/// A primary action can open a review surface, never run a model, approve
+/// a change or create a background task. Suggestions consume only the draft.
+enum TaskEntry {
+  project('检查工程', TaskDestinationChoice.project),
+  sales('分析销售', TaskDestinationChoice.sales),
+  reader('查阅资料', TaskDestinationChoice.reader),
+  documents('处理文档', TaskDestinationChoice.reader),
+  memory('核对记忆', TaskDestinationChoice.remember),
+  plan('查看计划', null);
+
+  const TaskEntry(this.label, this.destination);
+  final String label;
+  final TaskDestinationChoice? destination;
+
+  static final _prefix = RegExp(
+    r'^(?:请(?:你)?\s*|麻烦(?:你)?\s*|帮我\s*|给我\s*|please\s+){0,3}',
+    caseSensitive: false,
+  );
+  static final _question = RegExp(
+    r'[?？]|^(?:如何|怎么|为什么|解释|举例|假如|如果|比如|能否|可以|是否|什么|不要|先别|不用|只需|只回答)|(?:怎么做|是什么|可以吗|吗)[。！! ]*$',
+  );
+  static final _action = RegExp(
+    r'^(?:查阅|调研|检索|搜索|搜集|研究|对比|比较|核对|对照|整理|汇总|分析|按.{1,12}(?:统计|汇总|分析)|统计|计算|归类|分类|去重|批量|重命名|生成|制作|新建|创建|编辑|修改|重写|检查|诊断|修复|修好|跑测试|运行测试|排查|修正|撰写|用.{1,16}(?:生成|整理|分析)|(?:research|compare|analyze|fix|debug|summarize|create|edit|check)\b)',
+    caseSensitive: false,
+  );
+
+  static TaskEntry? suggest(String text, {TaskIntent? selected}) {
+    final request = text.trim().replaceFirst(_prefix, '');
+    if (request.isEmpty ||
+        _question.hasMatch(request) ||
+        ModelNeed.requiresLocal(text)) {
+      return null;
+    }
+    final intent = selected ?? TaskIntent.infer(text);
+    if (selected == null &&
+        request.startsWith('记住') &&
+        MemoryFact.suggest(text).isNotEmpty) {
+      return memory;
+    }
+    if (selected == null &&
+        TaskIntent.suggestsCollaboration(text) &&
+        (_action.hasMatch(request) || intent == TaskIntent.collaboration)) {
+      return plan;
+    }
+    if (intent == TaskIntent.recurring &&
+        RegExp(r'提醒|定时|自动|每.{1,8}(?:汇总|整理|生成)').hasMatch(request)) {
+      return plan;
+    }
+    if (!_action.hasMatch(request)) return null;
+    return switch (intent) {
+      TaskIntent.sales => sales,
+      TaskIntent.research =>
+        DocumentTask.infer(text) == null ? reader : documents,
+      TaskIntent.engineering
+          when RegExp(
+            r'工程|项目|仓库|测试|编译|报错|故障|\b(?:repo|project|tests?|build|compile)\b',
+            caseSensitive: false,
+          ).hasMatch(request) =>
+        project,
+      TaskIntent.collaboration || TaskIntent.tools => plan,
+      _ => null,
+    };
+  }
+
+  /// Do not skip the full preview for duplicate work, unavailable
+  /// capabilities, ambiguous requests or a handoff that would drop text.
+  TaskSelection? resolve(TaskPlan plan) {
+    final target = destination;
+    final a = plan.available;
+    if (target == null ||
+        a.linked ||
+        a.missionLinked ||
+        a.serviceLinked ||
+        !plan.permits(target) ||
+        target == TaskDestinationChoice.reader && plan.size > 600 ||
+        target == TaskDestinationChoice.remember && !a.canRecall) {
+      return null;
+    }
+    return (destination: target, intent: plan.intent);
+  }
+}
+
 /// Snapshot of routing inputs only. No permission tokens, file handles or
 /// device credentials may be retained by the planner.
 class TaskAvailability {

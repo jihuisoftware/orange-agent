@@ -14,6 +14,8 @@ void main() {
       'constraint',
       'todo',
     ]);
+    expect(MemoryFact.suggest('记住，以后优先用 Rust').single.kind, 'coding');
+    expect(MemoryFact.suggest('请记住，以后优先用 Rust').single.body, '请记住，以后优先用 Rust');
     expect(values[2].body, '部署地区=日本');
     expect(MemoryFact.suggest('本项目禁止删除原件').single.body, contains('禁止删除原件'));
     expect(MemoryFact.suggest('我们决定桌面采用 Flutter').single.bucket, 'decision#桌面');

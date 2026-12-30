@@ -4,6 +4,78 @@ import 'package:orange_desktop/task_preview.dart';
 import 'package:orange_desktop/studio_routing.dart';
 
 void main() {
+  test('opening the primary review is distinct from chat and execution', () {
+    const files = TaskAvailability(
+      localFiles: true,
+      canAnalyzeSales: true,
+      canUseProject: true,
+    );
+    for (final (request, kind, destination) in [
+      ('帮我修复这个项目中的错误', TaskEntry.project, TaskDestinationChoice.project),
+      (
+        '检查这个项目为什么测试失败，修好后告诉我改了什么',
+        TaskEntry.project,
+        TaskDestinationChoice.project,
+      ),
+      (
+        '请分析销售明细，生成月度趋势和 Excel 与 Word 报告',
+        TaskEntry.sales,
+        TaskDestinationChoice.sales,
+      ),
+      ('分析这个目录下的销售数据', TaskEntry.sales, TaskDestinationChoice.sales),
+      ('请帮我调研三个开源 Agent 框架', TaskEntry.reader, TaskDestinationChoice.reader),
+      ('比较两个PDF文档的差异', TaskEntry.documents, TaskDestinationChoice.reader),
+    ]) {
+      expect(TaskEntry.suggest(request), kind, reason: request);
+      final intent = TaskIntent.infer(request);
+      expect(
+        kind.resolve(TaskPlan(request, intent, files))?.destination,
+        destination,
+      );
+      expect(
+        kind.resolve(
+          TaskPlan(
+            request,
+            intent,
+            const TaskAvailability(
+              localFiles: true,
+              canAnalyzeSales: true,
+              canUseProject: true,
+              serviceLinked: true,
+            ),
+          ),
+        ),
+        isNull,
+      );
+      expect(TaskEntry.suggest(request, selected: TaskIntent.general), isNull);
+    }
+    for (final request in [
+      '你好',
+      '怎么分析销售数据',
+      '请问怎么修复这个项目',
+      '调研资料是什么？',
+      '不要分析销售数据',
+      '解释这段 Rust 代码',
+      '请帮我写一首诗',
+      '请教我怎么整理文档',
+    ]) {
+      expect(TaskEntry.suggest(request), isNull, reason: request);
+    }
+    expect(TaskEntry.suggest('请记住，以后优先使用 Rust'), TaskEntry.memory);
+    expect(TaskEntry.suggest('每天自动汇总销售额'), TaskEntry.plan);
+    expect(
+      TaskEntry.project.resolve(
+        TaskPlan('修复项目错误', TaskIntent.engineering, const TaskAvailability()),
+      ),
+      isNull,
+    );
+    expect(
+      TaskEntry.reader.resolve(
+        TaskPlan('调研${'资料' * 101}', TaskIntent.research, files),
+      ),
+      isNull,
+    );
+  });
   test(
     'local file requests do not offer a website, model or independent service',
     () {

@@ -3,7 +3,9 @@ part of 'studio_panel.dart';
 /// Bind the preview to an editor revision and resolve only the chosen route.
 /// Revalidate before the handoff, including when the user changes task kind.
 extension _StudioTaskDispatch on StudioPanelState {
-  bool get _canPlan =>
+  bool get _canPlan => !c.busy && _canRequestTask;
+
+  bool get _canRequestTask =>
       widget.goalSession?.matches(c.handle) == true &&
       c.project?.locked == false &&
       c.room?.head.unconfirmed != true &&
@@ -11,11 +13,69 @@ extension _StudioTaskDispatch on StudioPanelState {
       activeJob == null &&
       !c.hidden &&
       !_dispatching &&
-      !c.busy &&
+      (!c.busy || (c.savingEditor && _savingDraft != null)) &&
       !_pickingFolder &&
       !_composing;
 
-  Future<void> previewTask() async {
+  // Availability changes may block an action. They must never turn it
+  // into a chat request to a device behind the user's back.
+  TaskEntry? get _taskEntry {
+    if (widget.goalSession == null ||
+        draft.text.trim().isEmpty ||
+        _composing ||
+        ModelNeed.marked(draft.text)) {
+      return null;
+    }
+    final entry = TaskEntry.suggest(draft.text, selected: _selectedIntent);
+    if (entry == null || modelNeed(draft.text).localOnly) return null;
+    return entry;
+  }
+
+  Future<void> _submitDraft(String shown, TaskEntry? entry) async {
+    // Only wait for the foreground editor's own write. Never queue a send
+    // or carry an action across a session switch or a failed checkpoint.
+    if (!mounted || shown != draft.text || _dispatching || _composing) return;
+    if (entry != null && c.savingEditor) {
+      final saving = _savingDraft;
+      if (saving == null || !_canRequestTask || entry != _taskEntry) return;
+      final generation = c.generation,
+          origin = c.projectId,
+          room = c.room?.head.id;
+      final session = widget.goalSession;
+      _updateTask(() => _dispatching = true);
+      try {
+        if (!await saving ||
+            !mounted ||
+            !c.live(generation) ||
+            c.projectId != origin ||
+            session != widget.goalSession ||
+            (room != null && c.room?.head.id != room)) {
+          return;
+        }
+      } finally {
+        if (mounted) _updateTask(() => _dispatching = false);
+      }
+    }
+    if (!mounted ||
+        _dispatching ||
+        _composing ||
+        c.busy ||
+        c.hidden ||
+        shown != draft.text ||
+        entry != _taskEntry ||
+        (entry != null &&
+            PersonalNavigation.current(context) != PersonalSection.studio) ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    if (entry == null) {
+      await compose(true);
+    } else {
+      await previewTask(entry: entry);
+    }
+  }
+
+  Future<void> previewTask({TaskEntry? entry}) async {
     final session = widget.goalSession;
     final text = draft.text;
     if (session == null || text.trim().isEmpty) {
@@ -107,6 +167,7 @@ extension _StudioTaskDispatch on StudioPanelState {
         return;
       }
       final driver = widget.missions;
+      var checkedMissions = true;
       if (driver != null &&
           driver.handle == handle &&
           driver.visible &&
@@ -129,6 +190,7 @@ extension _StudioTaskDispatch on StudioPanelState {
             );
           }
         } catch (_) {
+          checkedMissions = false;
           notify('暂时无法核对协作分工，其余任务入口仍可使用。');
         }
       }
@@ -166,59 +228,68 @@ extension _StudioTaskDispatch on StudioPanelState {
           accessAtPreview != null &&
           current() &&
           sameMemoryAccess(widget.memoryAccess?.call(), accessAtPreview);
-      final route = DialogRoute<TaskSelection>(
-        context: context,
-        builder: (_) => TaskPreview(
-          text: text,
-          selected: _selectedIntent,
-          onIntentChanged: (next) {
-            if (current()) _updateTask(() => _selectedIntent = next);
-          },
-          loadTools: () => FlowInventory.read(handle, toolScope(project, head)),
-          available: shown,
-          loadRecall: shown.canRecall
-              ? () => recallHint(
-                  handle,
-                  project,
-                  text,
-                  () => widget.memoryAccess?.call(),
-                  recallCurrent,
-                )
-              : null,
-        ),
-      );
-      bool closed = false;
-      void close() {
-        closed = true;
-        scheduleMicrotask(() {
-          if (route.isActive) route.navigator?.removeRoute(route);
-        });
-      }
+      final intent = _selectedIntent ?? TaskIntent.infer(text);
+      TaskSelection? choice = checkedMissions
+          ? entry?.resolve(TaskPlan(text, intent, shown))
+          : null;
+      if (choice == null) {
+        final route = DialogRoute<TaskSelection>(
+          context: context,
+          builder: (_) => TaskPreview(
+            text: text,
+            selected: _selectedIntent,
+            onIntentChanged: (next) {
+              if (current()) _updateTask(() => _selectedIntent = next);
+            },
+            loadTools: () =>
+                FlowInventory.read(handle, toolScope(project, head)),
+            available: shown,
+            loadRecall: shown.canRecall
+                ? () => recallHint(
+                    handle,
+                    project,
+                    text,
+                    () => widget.memoryAccess?.call(),
+                    recallCurrent,
+                  )
+                : null,
+          ),
+        );
+        bool closed = false;
+        void close() {
+          closed = true;
+          scheduleMicrotask(() {
+            if (route.isActive) route.navigator?.removeRoute(route);
+          });
+        }
 
-      void onChange() {
-        if (!current()) close();
-      }
+        void onChange() {
+          if (!current()) close();
+        }
 
-      final lifecycle = AppLifecycleListener(onInactive: close, onHide: close);
-      c.addListener(onChange);
-      final watchMemory = accessAtPreview == null
-          ? null
-          : Timer.periodic(const Duration(seconds: 1), (_) {
-              if (!closed && !recallCurrent()) close();
-            });
-      TaskSelection? choice;
-      try {
-        choice = await Navigator.of(context).push(route);
-      } finally {
-        watchMemory?.cancel();
-        c.removeListener(onChange);
-        lifecycle.dispose();
-      }
-      if (closed ||
-          !mounted ||
-          !current() ||
-          PersonalNavigation.current(context) != PersonalSection.studio) {
-        return;
+        final lifecycle = AppLifecycleListener(
+          onInactive: close,
+          onHide: close,
+        );
+        c.addListener(onChange);
+        final watchMemory = accessAtPreview == null
+            ? null
+            : Timer.periodic(const Duration(seconds: 1), (_) {
+                if (!closed && !recallCurrent()) close();
+              });
+        try {
+          choice = await Navigator.of(context).push(route);
+        } finally {
+          watchMemory?.cancel();
+          c.removeListener(onChange);
+          lifecycle.dispose();
+        }
+        if (closed ||
+            !mounted ||
+            !current() ||
+            PersonalNavigation.current(context) != PersonalSection.studio) {
+          return;
+        }
       }
       if (choice == null) {
         editor.requestFocus();

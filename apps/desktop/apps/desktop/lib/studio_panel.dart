@@ -787,6 +787,7 @@ class StudioPanelState extends State<StudioPanel> {
 
   String? _initializedBlankProject;
   Timer? _saveTimer;
+  Future<bool>? _savingDraft;
   int _observedWrites = 0;
   bool _dispatching = false;
   String _preferredLocal = 'current';
@@ -867,7 +868,13 @@ class StudioPanelState extends State<StudioPanel> {
     if (_wrongProfile || differentModel && c.room?.modelId == null) {
       return false;
     }
-    return c.checkpoint(draft.text, prefs);
+    final saving = c.checkpoint(draft.text, prefs);
+    _savingDraft = saving;
+    try {
+      return await saving;
+    } finally {
+      if (identical(_savingDraft, saving)) _savingDraft = null;
+    }
   }
 
   void _restoreDefaults(StudioPreferences? saved) {
@@ -2315,7 +2322,10 @@ class StudioPanelState extends State<StudioPanel> {
     final keyboard = HardwareKeyboard.instance;
     if (!mounted ||
         c.hidden ||
-        c.busy ||
+        (c.busy &&
+            !(event.logicalKey == LogicalKeyboardKey.enter &&
+                c.savingEditor &&
+                _taskEntry != null)) ||
         widget.projectDesk != null ||
         _pickingFolder ||
         event is! KeyDownEvent ||
@@ -2336,7 +2346,7 @@ class StudioPanelState extends State<StudioPanel> {
       return true;
     }
     if (event.logicalKey == LogicalKeyboardKey.enter && editor.hasFocus) {
-      unawaited(compose(true));
+      unawaited(_submitDraft(draft.text, _taskEntry));
       return true;
     }
     return false;
@@ -2619,6 +2629,7 @@ class StudioPanelState extends State<StudioPanel> {
   }
 
   Widget conversation(bool compact) {
+    final entry = _taskEntry;
     final background = activeJob;
     final h = c.room?.head;
     final rows = c.room?.turns ?? const <StudioTurn>[];
@@ -3068,6 +3079,32 @@ class StudioPanelState extends State<StudioPanel> {
               onPressed: c.busy || _dispatching ? null : chooseModel,
               label: const Text('本轮或引用含本机标记或疑似凭据，选择本机模型'),
             )
+          else if (entry != null && !c.sending)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 15),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '先核对任务，不会直接发送给模型',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                  TextButton(
+                    key: const ValueKey('studio-chat-only'),
+                    onPressed: _dispatching || c.busy
+                        ? null
+                        : () {
+                            setState(
+                              () => _selectedIntent = TaskIntent.general,
+                            );
+                            editor.requestFocus();
+                          },
+                    child: const Text('仅聊天'),
+                  ),
+                ],
+              ),
+            )
           else if ((_unavailable || _wrongProfile) && !c.sending)
             TextButton.icon(
               icon: const Icon(Icons.link_off),
@@ -3156,7 +3193,7 @@ class StudioPanelState extends State<StudioPanel> {
                 ],
               ),
             ),
-          composer(),
+          composer(draft.text, entry),
         ],
       ],
     );
@@ -3652,7 +3689,7 @@ class StudioPanelState extends State<StudioPanel> {
     return '引用 ${plan.selection.ordinals.length} 轮 · ${plan.retained.isEmpty ? "本机会话" : "含早期要求"}';
   }
 
-  Widget composer() => Padding(
+  Widget composer(String shown, TaskEntry? entry) => Padding(
     // Keep the text input connection when the draft status row appears.
     key: const ValueKey('studio-composer'),
     padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
@@ -3699,7 +3736,7 @@ class StudioPanelState extends State<StudioPanel> {
                       child: modelPicker(),
                     ),
                   ),
-                  if (remote != null && linkedFolder != null)
+                  if (entry == null && remote != null && linkedFolder != null)
                     Tooltip(
                       message: '预览需求后在本机查找源码',
                       child: TextButton(
@@ -3747,6 +3784,17 @@ class StudioPanelState extends State<StudioPanel> {
                     onPressed: c.stopping ? null : c.stop,
                     icon: const Icon(Icons.stop_rounded),
                   )
+                else if (entry != null)
+                  FilledButton(
+                    key: const ValueKey('studio-open-task'),
+                    onPressed: !_canRequestTask
+                        ? null
+                        : () => _submitDraft(shown, entry),
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                    ),
+                    child: Text(entry.label),
+                  )
                 else
                   IconButton.filled(
                     key: const ValueKey('studio-send'),
@@ -3757,7 +3805,7 @@ class StudioPanelState extends State<StudioPanel> {
                             c.project == null ||
                             draft.text.trim().isEmpty
                         ? null
-                        : () => compose(true),
+                        : () => _submitDraft(shown, null),
                     icon: const Icon(Icons.arrow_upward_rounded),
                   ),
               ],

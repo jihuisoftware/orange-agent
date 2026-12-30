@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
@@ -182,6 +184,68 @@ void main() {
       expect(input('studio-input'), '你好');
       expect(find.text('预览任务'), findsOneWidget);
       expect(workbench.currentState!.c.room!.turns, isEmpty);
+
+      // An explicit request may open a local workbench without a model.
+      // Neither the button nor the shortcut grants file or inference access.
+      const inquiry = '帮我调研三个开源 Agent 框架';
+      await t.enterText(field, inquiry);
+      await t.pumpAndSettle();
+      final staleOpen = t
+          .widget<FilledButton>(key('studio-open-task'))
+          .onPressed!;
+      await tap('studio-chat-only');
+      expect(key('studio-open-task'), findsNothing);
+      expect(key('studio-send'), findsOneWidget);
+      expect(input('studio-input'), inquiry);
+      staleOpen();
+      await t.pumpAndSettle();
+      expect(key('read-file'), findsNothing);
+      expect(workbench.currentState!.c.room!.turns, isEmpty);
+      await t.enterText(field, '$inquiry。');
+      await t.pump(const Duration(milliseconds: 651));
+      expect(workbench.currentState!.c.savingEditor, isTrue);
+      expect(
+        t.widget<FilledButton>(key('studio-open-task')).onPressed,
+        isNotNull,
+      );
+      expect(find.text('查阅资料'), findsOneWidget);
+      await tap('studio-open-task');
+      await wait(() => key('read-file').evaluate().isNotEmpty, 'direct reader');
+      expect(find.byType(TaskPreview), findsNothing);
+      expect(workbench.currentState!.c.room!.draft, '$inquiry。');
+      expect(workbench.currentState!.c.room!.turns, isEmpty);
+      await t.tap(find.text('关闭').last);
+      await t.pumpAndSettle();
+      final oldTarget = debugDefaultTargetPlatformOverride;
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      try {
+        const sales = '请分析销售明细，生成月度趋势和 Excel 与 Word 报告';
+        await t.enterText(field, sales);
+        await t.pumpAndSettle();
+        await wait(
+          () =>
+              t.widget<FilledButton>(key('studio-open-task')).onPressed != null,
+          'sales enabled',
+        );
+        await t.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await t.sendKeyEvent(LogicalKeyboardKey.enter);
+        await t.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await wait(
+          () =>
+              key('sales-request').evaluate().isNotEmpty &&
+              t.widget<TextField>(key('sales-request')).enabled == true,
+          'direct sales',
+        );
+        expect(input('sales-request'), sales);
+        expect(find.byType(TaskPreview), findsNothing);
+        expect(workbench.currentState!.c.room!.turns, isEmpty);
+        await t.pumpAndSettle();
+        await t.tap(find.text('关闭').last);
+        await t.pumpAndSettle();
+        expect(input('studio-input'), sales);
+      } finally {
+        debugDefaultTargetPlatformOverride = oldTarget;
+      }
 
       Future<void> preview(String text) async {
         await t.enterText(key('studio-input'), text);
