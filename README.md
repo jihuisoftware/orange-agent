@@ -2,17 +2,17 @@
 
 面向个人的 AI 助手。先让一台 Mac 在断网时完成本地任务，再连接自己的 GPU，最后验证可信算力共享。
 
-**V0.6.3 个人版 · 开发候选**　当前源码版本为 [`0.6.3+131`](apps/desktop/apps/desktop/pubspec.yaml)。打包和验收均读取此版本。请通过安装包清单中的 Git 提交识别对应源码。此仓库提供源码，模型权重、安装包、测试资料和开发机配置单独管理。
+**V0.6.4 个人版 · 开发候选**　当前源码版本为 [`0.6.4+132`](apps/desktop/apps/desktop/pubspec.yaml)。打包和验收均读取此版本。请通过安装包清单中的 Git 提交识别对应源码。此仓库提供源码，模型权重、安装包、测试资料和开发机配置单独管理。
 
 在「项目与会话」的输入框下方选择本机或已配对设备。点星标设置项目首选，已有会话保留各自模型。输入问题后选「＋ → 后台执行这一轮」核对文本和目标，按需启用本机 Codex。标题栏「后台任务」可查看进度或回到原会话。详见[会话与多任务](apps/desktop/docs/studio-preview.md#后台执行与任务中心)。
 
-编程操作通过 Orange-Project 连接本机项目，先审阅变更，再批准写入。[个人设备配对与撤权](network/network-coordinator/README.md)介绍默认中继、可选私网直连和断网后的恢复。真实异地网络与外部支付渠道仍待验证，个人交易仅使用[美元测试账本](server/docs/personal-checkout.md)，以整数微美元记账。官方公共和好友付费算力按实扣收取 5%，独立自建、本机、自有设备和免费共享免抽成。Orange 测试卡和赠卡无需用户绑卡，不开放真实收付款或提现。
+明确的工程、调研和销售请求可以直接打开核对界面，选「仅聊天」可改回对话。编程操作通过同版 Orange-Project（协议 7）连接本机项目，先审阅变更，再批准写入。[个人设备配对与撤权](network/network-coordinator/README.md)介绍默认中继、可选私网直连和断网后的恢复。真实异地网络与外部支付渠道仍待验证，个人交易仅使用[美元测试账本](server/docs/personal-checkout.md)，以整数微美元记账。官方公共和好友付费算力按实扣收取 5%，独立自建、本机、自有设备和免费共享免抽成。Orange 测试卡和赠卡无需用户绑卡，不开放真实收付款或提现。
 
 在「项目与会话 → 任务进度」中可[绑定个人记忆、继续已有任务](apps/desktop/docs/personal-agent.md)。[Codex 适配器开发预览](apps/desktop/docs/codex-adapter.md)支持本机与远程文本推理、五步角色协作、MCP 检索和 Flutter 局部测试驱动的自动修订。项目文件写入须单独批准。默认仍使用 Orange。可按需[独立构建稳定版 Codex](engines/codex/README.md)。
 
 在「项目与会话」点「＋ → 预览任务」，可以[逐步执行长任务、调整剩余计划或安排周期摘要](apps/desktop/docs/personal-agent.md)，也可以[编排本机插件工作流](apps/desktop/docs/local-extensions.md)。销售分析支持将 CSV 和 XLSX 汇总为 Excel 和 Word 报告。点「＋ → 文档与网页」可[查阅文件、搜索公开网页和下载小型文本](apps/desktop/docs/research.md)。
 
-多 Agent 草稿可查询空闲设备并分配步骤。混合分工在前台执行，逐步批准，结果不明时只查原请求。需要退出桌面后继续执行时，请在原会话选择独立后台支持的任务并另行委托。
+多 Agent 草稿可查询空闲设备并分配步骤。混合分工在前台执行，逐步批准，结果不明时只查原请求。需要退出桌面后继续执行时，请在原会话选择独立后台支持的任务并另行委托。核对清单引用的项目记忆仅留在桌面，重新连接时需核对原版本。
 
 项目工具还可以[隔离测试与修复 Rust、Dart、Python 和 TypeScript 工程](apps/desktop/docs/portable-projects.md)。
 
