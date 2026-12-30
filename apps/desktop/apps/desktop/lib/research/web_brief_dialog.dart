@@ -47,10 +47,7 @@ class _WebBriefDialogState extends State<WebBriefDialog> {
     reset();
     try {
       final result = WebBrief.prepare(topic.text, widget.pages);
-      final seen = <String>{};
-      for (final (i, p) in result.passages.indexed) {
-        if (seen.add(p.page.digest)) picked.add(i);
-      }
+      picked.addAll(result.suggested);
       plan = result;
     } on FormatException catch (error) {
       problem = error.message;
@@ -66,7 +63,7 @@ class _WebBriefDialogState extends State<WebBriefDialog> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text('仅在本机匹配已打开的网页。每页预选一段，主题和勾选的原文将写入报告。'),
+          const Text('仅在已打开的网页中查找。根据缺失词和跨站匹配补选原文，每页最多两段。核对勾选内容后再加入报告。'),
           TextField(
             key: const ValueKey('web-brief-topic'),
             controller: topic,

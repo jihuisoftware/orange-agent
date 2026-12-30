@@ -27,6 +27,7 @@ import 'page_watch.dart';
 import 'report.dart';
 import 'sheet_view.dart';
 import 'workbook.dart';
+import 'web_brief.dart';
 import 'web_brief_dialog.dart';
 
 part 'desk_actions.dart';
@@ -129,6 +130,39 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
 
   DialogRoute<bool>? approval;
   bool questionOffered = false;
+  bool usedProposal = false;
+
+  ReadingProposal? get proposedPages {
+    final source = widget.studioQuestion;
+    if (source == null ||
+        source.count != 0 ||
+        !source.current() ||
+        usedProposal ||
+        readingList.isNotEmpty ||
+        history.isNotEmpty ||
+        ModelNeed.requiresLocal(source.text)) {
+      return null;
+    }
+    return ReadingProposal.fromDraft(source.text);
+  }
+
+  Future<void> reviewProposal(int n, ReadingProposal shown) async {
+    if (!await verifyStudio(n) || !live(n)) return;
+    final current = proposedPages;
+    if (current == null ||
+        shown.topic != current.topic ||
+        shown.urls.length != current.urls.length ||
+        shown.urls.indexed.any((item) => current.urls[item.$1] != item.$2)) {
+      throw const FormatException('清单已变化，请重新核对。');
+    }
+    setState(() {
+      usedProposal = true;
+      readingList.addAll(current.urls);
+    });
+    // Each URL still requires its own approval, then a fresh grant check.
+    await readList(n, organize: true);
+  }
+
   DocumentTask? get localTask {
     final source = widget.studioQuestion;
     if (source == null || !source.current()) return null;
@@ -274,6 +308,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
   void clear() {
     ++epoch;
     questionOffered = true;
+    usedProposal = true;
     final pending = approval;
     approval = null;
     if (pending != null && pending.isActive) {
@@ -941,7 +976,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
             source.current() &&
             source.count == 0 &&
             utf8.encode(source.text).length <= 600
-        ? source.text
+        ? (ReadingProposal.fromDraft(source.text)?.topic ?? source.text)
         : '';
     List<ResearchNote> notes = const [];
     final accepted = await reviewDialog(
@@ -1165,7 +1200,18 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (localTask case final task?)
+              if (proposedPages case final proposal?) ...[
+                Text('来自本条输入的 ${proposal.urls.length} 个公开地址，尚未访问。'),
+                for (final target in proposal.urls) Text(target.toString()),
+                FilledButton.icon(
+                  key: const ValueKey('review-draft-pages'),
+                  onPressed: locked || monitor != null
+                      ? null
+                      : () => perform((n) => reviewProposal(n, proposal)),
+                  icon: const Icon(Icons.fact_check_outlined),
+                  label: const Text('逐页确认并整理原文'),
+                ),
+              ] else if (localTask case final task?)
                 Text(task.steps.join(' '))
               else if (!questionOffered && widget.studioQuestion != null)
                 const Text('问题已从工作台带入。打开资料并勾选段落后可核对问题。'),

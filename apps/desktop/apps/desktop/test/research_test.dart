@@ -89,6 +89,107 @@ class _SelectedSite extends ResearchClient {
 }
 
 void main() {
+  test('literal draft URLs have a closed scope and a page budget', () {
+    final proposal = ReadingProposal.fromDraft('调研 prices $base $base')!;
+    expect(proposal.topic, '调研 prices');
+    expect(proposal.urls, [base]);
+    for (final extra in [
+      'https://docs.python.org/3/?key=x',
+      'http://dart.dev/',
+      'https://dart.dev/#intro',
+      'https://u@dart.dev/',
+      'https://dart.dev.bad.invalid/',
+      'https://dart.dev/a https://dart.dev/b https://dart.dev/c',
+    ]) {
+      expect(ReadingProposal.fromDraft('prices $base $extra'), isNull);
+    }
+  });
+  test('supplemental reads find missing evidence before duplicates and stop at the per-page bound', () {
+    final first = ReadingPage.snapshot(
+      name: 'first',
+      url: base,
+      digest: 'a' * 64,
+      text: 'prices dates\nprices dates repeated\nrefunds\nshipping',
+    );
+    final second = ReadingPage.snapshot(
+      name: 'second',
+      url: Uri.parse('https://docs.python.org/3/'),
+      digest: 'b' * 64,
+      text: 'prices support\nprices\nrefunds dates',
+    );
+    final plan = WebBrief.prepare('prices dates refunds support shipping', [
+      first,
+      second,
+    ]);
+    final selected = plan.notes(plan.suggested, [first, second]);
+    expect(selected.map((n) => n.paragraphs), [
+      [0, 2],
+      [0, 3],
+    ]);
+    expect(selected.last.evidence, isNot(contains('repeated')));
+    expect(plan.coverage(plan.suggested), contains('5 / 5'));
+    expect(plan.coverage(plan.suggested), contains('仅命中一个站点'));
+    final incomplete = WebBrief.prepare('prices dates refunds shipping', [
+      first,
+    ]);
+    expect(incomplete.suggested.length, 2);
+    expect(incomplete.coverage(incomplete.suggested), contains('未找到 shipping'));
+    expect(() => plan.notes(plan.suggested, [second]), throwsFormatException);
+  });
+  testWidgets(
+    'draft sources require approval and resume without repeating a read',
+    (t) async {
+      final site = _SelectedSite();
+      final other = Uri.parse('https://docs.python.org/3/');
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ResearchDesk(
+              gateway: Fixture(),
+              model: null,
+              client: site,
+              current: () => true,
+              studioQuestion: (
+                text: '调研 prices $base $other',
+                count: 0,
+                current: () => true,
+                verify: () async => true,
+              ),
+            ),
+          ),
+        ),
+      );
+      Finder key(String id) => find.byKey(ValueKey(id));
+      Future<void> tap(Finder control) async {
+        await t.ensureVisible(control);
+        await t.pumpAndSettle();
+        await t.tap(control);
+        await t.pumpAndSettle();
+      }
+
+      expect(site.reads, isEmpty);
+      expect(
+        t.widget<TextField>(key('reader-address')).controller!.text,
+        isEmpty,
+      );
+      await tap(key('review-draft-pages'));
+      expect(site.reads, isEmpty);
+      await tap(find.text('仅允许此次访问'));
+      await tap(find.text('取消'));
+      expect(site.reads, [base]);
+      await tap(key('reader-list-report'));
+      await tap(find.text('仅允许此次访问'));
+      expect(site.reads, [base, other]);
+      expect(
+        t.widget<TextField>(key('web-brief-topic')).controller!.text,
+        '调研 prices',
+      );
+      await tap(key('web-brief-add'));
+      expect(find.text('多来源报告 · 2 条'), findsOneWidget);
+      expect(site.reads, [base, other]);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
   testWidgets(
     'guided list resumes remaining approvals only, then reviews selected evidence locally',
     (t) async {
