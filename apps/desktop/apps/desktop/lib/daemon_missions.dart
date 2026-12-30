@@ -4,6 +4,10 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import 'daemon_models.dart';
+import 'mission_checklist.dart';
+import 'src/rust/api/owned_node.dart' show OwnedDevice;
+import 'src/rust/api/host.dart' show BridgeError;
+import 'src/rust/api/studio.dart' show StudioMissionCheck;
 import 'daemon_device_step.dart';
 import 'owned_model.dart';
 import 'mission_panel.dart' show phaseLabel, missionIssue;
@@ -17,12 +21,19 @@ class DaemonMissions extends StatefulWidget {
     required this.instance,
     required this.send,
     this.initialObjective,
+    this.memory,
+    this.sendChecked,
+    this.preferredDevice,
     this.original,
     this.current,
     this.owned = false,
     this.local = true,
   });
   final bool owned, local;
+  final MissionMemory? memory;
+  final OwnedDevice? preferredDevice;
+  final Future<String> Function(String, String?, String, StudioMissionCheck)?
+  sendChecked;
   final String profile, instance;
   final String? initialObjective, original;
   final bool Function()? current;
@@ -33,7 +44,16 @@ class DaemonMissions extends StatefulWidget {
 
 class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
   final objective = TextEditingController();
+  MissionChecklist? checklist;
   Timer? expiry, scopeWatch;
+
+  void refreshChecks() {
+    if (mounted && !closed) setState(() {});
+  }
+
+  bool ready(Map m) =>
+      checklist?.ready(m) ?? MissionChecklist.requiredRefs(m).isEmpty;
+
   bool closed = false;
   bool get linked => widget.current != null;
   int generation = 0;
@@ -52,6 +72,12 @@ class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
     if (!linked) {
       unawaited(run('delegated_missions'));
       return;
+    }
+    if (widget.memory case final source?) {
+      checklist = MissionChecklist(
+        source,
+        () => mounted && !closed && visible && widget.current!(),
+      )..addListener(refreshChecks);
     }
     scopeWatch = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!widget.current!()) invalidate();
@@ -81,6 +107,7 @@ class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
 
   void discard() {
     expiry?.cancel();
+    checklist?.clear();
     final previous = ticket ?? deviceStep?.ticket;
     deviceStep = null;
     models = const [];
@@ -121,6 +148,9 @@ class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
   @override
   void dispose() {
     scopeWatch?.cancel();
+    checklist?.removeListener(refreshChecks);
+    checklist?.dispose();
+    checklist = null;
     WidgetsBinding.instance.removeObserver(this);
     discard();
     objective.dispose();
@@ -132,6 +162,16 @@ class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
     if (widget.current?.call() == false) {
       invalidate();
       return;
+    }
+    StudioMissionCheck? check;
+    if (MissionChecklist.gated(op, args['action'])) {
+      final item = selected;
+      if (item == null || !ready(item)) {
+        setState(() => notice = '请先重新核对原项目记忆。');
+        return;
+      }
+      check = checklist?.selection(item);
+      if (check != null && widget.sendChecked == null) return;
     }
     final n = ++generation;
     bool current() => mounted && visible && generation == n;
@@ -152,11 +192,15 @@ class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
       notice = null;
     });
     try {
-      final raw = await widget.send(
-        widget.profile,
-        widget.instance,
-        jsonEncode({'op': op, ...args}),
-      );
+      final command = jsonEncode({'op': op, ...args});
+      final raw = check == null
+          ? await widget.send(widget.profile, widget.instance, command)
+          : await widget.sendChecked!(
+              widget.profile,
+              widget.instance,
+              command,
+              check,
+            );
       if (!current()) return;
       if (widget.current?.call() == false) {
         invalidate();
@@ -250,6 +294,15 @@ class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
       }
     } catch (e) {
       if (!current()) return;
+      if (op == 'delegate_mission' &&
+          e is BridgeError &&
+          e.code == 'STUDIO_SERVICE_NOT_SENT') {
+        pending = null;
+        discard();
+        selected = null;
+        notice = '原会话、记忆或委托预览已变化，未提交。请重新核对。';
+        return;
+      }
       if (op == 'review_mission_step' || op == 'sync_mission_step') {
         pending = args['id'] as String;
       }
@@ -292,7 +345,10 @@ class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
   Future<void> inspect(String id) => run('inspect_mission', {'id': id});
   Widget action(String code, String title) => OutlinedButton(
     key: ValueKey('mission-daemon-$code'),
-    onPressed: busy
+    onPressed:
+        busy ||
+            (MissionChecklist.gated('control_mission', code) &&
+                !ready(selected!))
         ? null
         : () => run('control_mission', {
             'id': selected!['id'],
@@ -328,12 +384,23 @@ class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
       label: const Text('查看后台已配对的 9B'),
     );
     final text = objective.text.trim();
+    final pick = DaemonModel.forMission(models, text, widget.preferredDevice);
+    if (models.isNotEmpty && widget.preferredDevice != null && pick == null) {
+      yield const Text('原会话设备未匹配或暂不可用。可明确选择下列其他设备，不会自动切换。');
+    }
     for (final model in models) {
       final issue = model.restriction(DaemonModel.need(text, 256));
       yield ListTile(
         key: ValueKey('daemon-mission-peer-${model.target}'),
         title: Text('Qwen3.5 9B · ${model.option.device!.endpoint}'),
-        subtitle: Text(issue ?? '用此设备预览分工 · 每步单独确认'),
+        subtitle: Text(
+          issue ??
+              (identical(pick, model)
+                  ? (widget.preferredDevice != null
+                        ? '匹配原会话设备 · 逐步确认'
+                        : '当前推荐 · 逐步确认')
+                  : '用此设备预览分工 · 每步单独确认'),
+        ),
         onTap:
             busy ||
                 issue != null ||
@@ -359,6 +426,11 @@ class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
     yield Text(
       '${m["model"]} · ${phaseLabel(state as String)} · ${m["spent"]} / ${m["budget"]} 输出 token',
     );
+    if (checklist case final checks?) {
+      yield checks.panel(m, busy);
+    } else if (MissionChecklist.requiredRefs(m).isNotEmpty) {
+      yield const Text('本任务需要核对原项目记忆，请回到原会话授权。');
+    }
     yield SelectableText('任务编号 ${m["id"]}');
     if (m['hold'] != null) yield const Text('后台已停止推进，请核对模型和执行条件。');
     for (final step in (m['steps'] as List).cast<Map>()) {
@@ -374,7 +446,8 @@ class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
               ),
               Text(inputs.isEmpty ? '只读目标' : '读取目标及 $inputs 的结果'),
               Text(step['instruction'] as String),
-              Text('必含「${step["required"]}」 · 已调用 ${step["attempts"]} 次'),
+              if (step['required'] != '') Text('必含「${step["required"]}」'),
+              Text('已调用 ${step["attempts"]} 次'),
               if (step['issue'] != null)
                 Text(missionIssue(step['issue'] as String)),
               if (step['output'] case final String output)
@@ -383,6 +456,9 @@ class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
           ),
         ),
       );
+    }
+    if (state == 'review' || state == 'accepted') {
+      yield MissionSources(steps: (m['steps'] as List).cast<Map>());
     }
     if (conflicts.isNotEmpty) {
       yield Text('分支存在分歧，请对照原文核实\n${conflicts.join("\n")}');
@@ -402,7 +478,9 @@ class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
       yield DeviceStepReview(
         step: step,
         cancel: busy ? null : () => setState(discard),
-        send: busy ? null : () => stepCommand('confirm_mission_step', m),
+        send: busy || !ready(m)
+            ? null
+            : () => stepCommand('confirm_mission_step', m),
       );
       return;
     }
@@ -413,7 +491,7 @@ class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
         if (ticket != null)
           FilledButton(
             key: const ValueKey('mission-daemon-confirm'),
-            onPressed: busy
+            onPressed: busy || !ready(m)
                 ? null
                 : () => run('delegate_mission', {'ticket': ticket}),
             child: Text(remote ? '批准分工，逐步核对' : '批准并委托后台执行'),
@@ -447,7 +525,7 @@ class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
           if (remote && state == 'active')
             FilledButton(
               key: const ValueKey('daemon-device-review'),
-              onPressed: busy
+              onPressed: busy || !ready(m)
                   ? null
                   : () => stepCommand('review_mission_step', m),
               child: const Text('预览发给 9B 的本步内容'),
@@ -555,4 +633,56 @@ class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
       ],
     ),
   );
+}
+
+/// Derived only from the recorded input edges. A label in model text cannot
+/// invent an input, and absence of a label never rewrites the model's answer.
+class MissionSources extends StatelessWidget {
+  const MissionSources({super.key, required this.steps});
+  final List<Map> steps;
+  @override
+  Widget build(BuildContext context) {
+    if (steps.isEmpty) return const SizedBox.shrink();
+    final available = <String, List<String>>{};
+    for (final step in steps) {
+      final slot = step['slot'], inputs = step['inputs'];
+      if (slot is! String ||
+          inputs is! List ||
+          available.containsKey(slot) ||
+          step['state'] != 'passed' ||
+          step['output'] is! String ||
+          !inputs.every((id) => id is String && available.containsKey(id))) {
+        return const Text('无法核对完整的分支记录，请刷新原任务。');
+      }
+      available[slot] = inputs.cast<String>();
+    }
+    final result = steps.last;
+    final direct = available[result['slot']]!;
+    final all = direct.toSet();
+    for (final step in steps.reversed) {
+      if (all.contains(step['slot'])) all.addAll(available[step['slot']]!);
+    }
+    final missing = direct
+        .where((id) => !(result['output'] as String).contains('[$id]'))
+        .toList();
+    return ExpansionTile(
+      key: const ValueKey('mission-sources'),
+      title: Text('定稿来源 · ${direct.length} 个直接输入'),
+      subtitle: Text(
+        missing.isEmpty
+            ? '分支编号均已标出，仍需核实内容。'
+            : '定稿未明确标注 ${missing.join("、")}，可按执行记录核对。',
+      ),
+      children: [
+        for (final row in steps)
+          if (all.contains(row['slot']))
+            ListTile(
+              title: Text(
+                '[${row["slot"]}] · ${direct.contains(row['slot']) ? '直接输入' : '上游输入'}',
+              ),
+              subtitle: SelectableText(row['output'] as String),
+            ),
+      ],
+    );
+  }
 }

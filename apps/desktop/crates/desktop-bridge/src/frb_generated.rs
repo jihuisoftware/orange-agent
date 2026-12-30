@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1515605789;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 2023861334;
 
 // Section: executor
 
@@ -19181,7 +19181,7 @@ fn wire__crate__api__studio__studio_service_jobs_impl(
         },
     )
 }
-fn wire__crate__api__studio__studio_service_request_impl(
+fn wire__crate__api__studio__studio_service_request_v2_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -19189,7 +19189,7 @@ fn wire__crate__api__studio__studio_service_request_impl(
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "studio_service_request",
+            debug_name: "studio_service_request_v2",
             port: Some(port_),
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
@@ -19210,17 +19210,20 @@ fn wire__crate__api__studio__studio_service_request_impl(
             let api_source =
                 <Option<crate::api::studio::StudioServiceSource>>::sse_decode(&mut deserializer);
             let api_focus = <Option<String>>::sse_decode(&mut deserializer);
+            let api_mission_check =
+                <Option<crate::api::studio::StudioMissionCheck>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, crate::api::host::BridgeError>(
                     (move || async move {
-                        let output_ok = crate::api::studio::studio_service_request(
+                        let output_ok = crate::api::studio::studio_service_request_v2(
                             api_handle,
                             api_profile,
                             api_instance,
                             api_command_json,
                             api_source,
                             api_focus,
+                            api_mission_check,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)
@@ -25941,6 +25944,19 @@ impl SseDecode for Option<crate::api::personal_supply::SharingRate> {
     }
 }
 
+impl SseDecode for Option<crate::api::studio::StudioMissionCheck> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::studio::StudioMissionCheck>::sse_decode(
+                deserializer,
+            ));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<crate::api::studio::StudioPreferences> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -26927,6 +26943,7 @@ impl SseDecode for crate::api::checks::ProjectModelIssue {
 impl SseDecode for crate::api::memory::ProjectRecallHit {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_missionReference = <Option<String>>::sse_decode(deserializer);
         let mut var_purpose = <Option<String>>::sse_decode(deserializer);
         let mut var_alternatives = <Option<u32>>::sse_decode(deserializer);
         let mut var_target = <crate::api::memory::GoalMemoryTarget>::sse_decode(deserializer);
@@ -26936,6 +26953,7 @@ impl SseDecode for crate::api::memory::ProjectRecallHit {
         let mut var_clipped = <bool>::sse_decode(deserializer);
         let mut var_receipt = <String>::sse_decode(deserializer);
         return crate::api::memory::ProjectRecallHit {
+            mission_reference: var_missionReference,
             purpose: var_purpose,
             alternatives: var_alternatives,
             target: var_target,
@@ -28253,6 +28271,18 @@ impl SseDecode for crate::api::studio::StudioMatch {
             line: var_line,
             excerpt: var_excerpt,
             shortened: var_shortened,
+        };
+    }
+}
+
+impl SseDecode for crate::api::studio::StudioMissionCheck {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_query = <crate::api::memory::ProjectRecallQuery>::sse_decode(deserializer);
+        let mut var_receipts = <Vec<String>>::sse_decode(deserializer);
+        return crate::api::studio::StudioMissionCheck {
+            query: var_query,
+            receipts: var_receipts,
         };
     }
 }
@@ -31127,9 +31157,12 @@ fn pde_ffi_dispatcher_primary_impl(
         442 => {
             wire__crate__api__studio__studio_service_jobs_impl(port, ptr, rust_vec_len, data_len)
         }
-        443 => {
-            wire__crate__api__studio__studio_service_request_impl(port, ptr, rust_vec_len, data_len)
-        }
+        443 => wire__crate__api__studio__studio_service_request_v2_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
         444 => wire__crate__api__studio__studio_sessions_impl(port, ptr, rust_vec_len, data_len),
         445 => {
             wire__crate__api__studio__studio_task_recovery_impl(port, ptr, rust_vec_len, data_len)
@@ -35613,6 +35646,7 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::checks::ProjectModelIssue>
 impl flutter_rust_bridge::IntoDart for crate::api::memory::ProjectRecallHit {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.mission_reference.into_into_dart().into_dart(),
             self.purpose.into_into_dart().into_dart(),
             self.alternatives.into_into_dart().into_dart(),
             self.target.into_into_dart().into_dart(),
@@ -37191,6 +37225,27 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::studio::StudioMatch>
     for crate::api::studio::StudioMatch
 {
     fn into_into_dart(self) -> crate::api::studio::StudioMatch {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::studio::StudioMissionCheck {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.query.into_into_dart().into_dart(),
+            self.receipts.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::studio::StudioMissionCheck
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::studio::StudioMissionCheck>
+    for crate::api::studio::StudioMissionCheck
+{
+    fn into_into_dart(self) -> crate::api::studio::StudioMissionCheck {
         self
     }
 }
@@ -41812,6 +41867,16 @@ impl SseEncode for Option<crate::api::personal_supply::SharingRate> {
     }
 }
 
+impl SseEncode for Option<crate::api::studio::StudioMissionCheck> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::studio::StudioMissionCheck>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<crate::api::studio::StudioPreferences> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -42425,6 +42490,7 @@ impl SseEncode for crate::api::checks::ProjectModelIssue {
 impl SseEncode for crate::api::memory::ProjectRecallHit {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<String>>::sse_encode(self.mission_reference, serializer);
         <Option<String>>::sse_encode(self.purpose, serializer);
         <Option<u32>>::sse_encode(self.alternatives, serializer);
         <crate::api::memory::GoalMemoryTarget>::sse_encode(self.target, serializer);
@@ -43208,6 +43274,14 @@ impl SseEncode for crate::api::studio::StudioMatch {
         <u32>::sse_encode(self.line, serializer);
         <String>::sse_encode(self.excerpt, serializer);
         <bool>::sse_encode(self.shortened, serializer);
+    }
+}
+
+impl SseEncode for crate::api::studio::StudioMissionCheck {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <crate::api::memory::ProjectRecallQuery>::sse_encode(self.query, serializer);
+        <Vec<String>>::sse_encode(self.receipts, serializer);
     }
 }
 

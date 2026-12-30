@@ -1,5 +1,6 @@
 use super::*;
 mod missions;
+use crate::host::memory::links::recall::mission::{Selection, Verified};
 use std::time::{Duration, Instant};
 
 async fn exchange(profile: &str, instance: Option<String>, cmd: Command) -> Result<ipc::Response> {
@@ -102,6 +103,7 @@ async fn confirm(
     source: StudioServiceSource,
     ticket: String,
     mission: bool,
+    checklist: Option<Selection>,
 ) -> Result<String> {
     let (h, p, s, i, nonce) = (
         handle.clone(),
@@ -110,7 +112,7 @@ async fn confirm(
         instance.clone(),
         fingerprint(&[&ticket]),
     );
-    let (id, job) = crate::actor::call(handle.clone(), move |registry, _| {
+    let (id, job) = crate::actor::call(handle.clone(), move |registry, rt| {
         let host = registry.current(&h)?;
         let offer = host
             .service_offer
@@ -122,11 +124,26 @@ async fn confirm(
                     && o.source == source
             })
             .ok_or_else(denied)?;
+        let verified = checklist
+            .map(|review| review.verify(host, rt))
+            .transpose()?;
         let mut c = db(&host.root)?;
         let tx = c
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(storage)?;
+        if let Some(check) = &verified {
+            if !offer.mission
+                || check.project != offer.source.origin.project_id
+                || check.question != inspect(host, &tx, &offer.source, offer.limit)?.1
+            {
+                return Err(denied());
+            }
+        }
         let id = reserve(host, &tx, &offer, &p)?;
+        if let Some(check) = verified {
+            missions::bind(&tx, &id, &check)?;
+            check.live()?;
+        }
         tx.commit().map_err(storage)?;
         Ok((id, offer.job))
     })
@@ -179,12 +196,22 @@ pub(crate) async fn request(
     raw: String,
     source: Option<StudioServiceSource>,
     focus: Option<String>,
+    mission_check: Option<StudioMissionCheck>,
 ) -> Result<String> {
     if raw.len() > ipc::MAX_REQUEST || source.is_some() && focus.is_some() {
         return Err(denied());
     }
     let command: Command = serde_json::from_str(&raw).map_err(|_| denied())?;
     let scope = tag(&["daemon-profile-v1", &profile])?;
+    if mission_check.is_some()
+        && !matches!(command, Command::DelegateMission { .. })
+        && !missions::guarded(&command)
+    {
+        return Err(denied());
+    }
+    let checklist = mission_check
+        .map(|check| Selection::capture(&handle, check))
+        .transpose()?;
     if let Some(src) = source {
         let instance = instance.ok_or_else(denied)?;
         return match command {
@@ -204,13 +231,16 @@ pub(crate) async fn request(
                 .await
             }
             Command::DelegateMission { ticket } => {
-                confirm(handle, profile, scope, instance, src, ticket, true).await
+                confirm(
+                    handle, profile, scope, instance, src, ticket, true, checklist,
+                )
+                .await
             }
             Command::Preview { .. } => {
                 preview(handle, profile, scope, instance, src, command).await
             }
             Command::Confirm { ticket } => {
-                confirm(handle, profile, scope, instance, src, ticket, false).await
+                confirm(handle, profile, scope, instance, src, ticket, false, None).await
             }
             _ => Err(denied()),
         };
@@ -231,6 +261,7 @@ pub(crate) async fn request(
             instance.ok_or_else(denied)?,
             focus.ok_or_else(denied)?,
             command,
+            checklist,
         )
         .await;
     }

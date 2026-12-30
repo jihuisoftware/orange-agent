@@ -319,6 +319,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StudioMatch dco_decode_box_autoadd_studio_match(dynamic raw);
 
   @protected
+  StudioMissionCheck dco_decode_box_autoadd_studio_mission_check(dynamic raw);
+
+  @protected
   StudioPreferences dco_decode_box_autoadd_studio_preferences(dynamic raw);
 
   @protected
@@ -1261,6 +1264,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SharingRate? dco_decode_opt_box_autoadd_sharing_rate(dynamic raw);
 
   @protected
+  StudioMissionCheck? dco_decode_opt_box_autoadd_studio_mission_check(
+    dynamic raw,
+  );
+
+  @protected
   StudioPreferences? dco_decode_opt_box_autoadd_studio_preferences(dynamic raw);
 
   @protected
@@ -1603,6 +1611,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StudioMatch dco_decode_studio_match(dynamic raw);
+
+  @protected
+  StudioMissionCheck dco_decode_studio_mission_check(dynamic raw);
 
   @protected
   StudioModelOption dco_decode_studio_model_option(dynamic raw);
@@ -2161,6 +2172,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StudioMatch sse_decode_box_autoadd_studio_match(SseDeserializer deserializer);
+
+  @protected
+  StudioMissionCheck sse_decode_box_autoadd_studio_mission_check(
+    SseDeserializer deserializer,
+  );
 
   @protected
   StudioPreferences sse_decode_box_autoadd_studio_preferences(
@@ -3375,6 +3391,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  StudioMissionCheck? sse_decode_opt_box_autoadd_studio_mission_check(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   StudioPreferences? sse_decode_opt_box_autoadd_studio_preferences(
     SseDeserializer deserializer,
   );
@@ -3801,6 +3822,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StudioMatch sse_decode_studio_match(SseDeserializer deserializer);
+
+  @protected
+  StudioMissionCheck sse_decode_studio_mission_check(
+    SseDeserializer deserializer,
+  );
 
   @protected
   StudioModelOption sse_decode_studio_model_option(
@@ -4511,6 +4537,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_studio_match(
     StudioMatch self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_studio_mission_check(
+    StudioMissionCheck self,
     SseSerializer serializer,
   );
 
@@ -6105,6 +6137,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_studio_mission_check(
+    StudioMissionCheck? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_studio_preferences(
     StudioPreferences? self,
     SseSerializer serializer,
@@ -6649,6 +6687,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_studio_match(StudioMatch self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_studio_mission_check(
+    StudioMissionCheck self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_studio_model_option(

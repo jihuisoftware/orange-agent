@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 
 import 'daemon_missions.dart';
 import 'personal_task.dart';
+import 'mission_checklist.dart';
+import 'src/rust/api/owned_node.dart' show OwnedDevice;
 import 'src/rust/api/host.dart' show agentdRequest;
 import 'src/rust/api/studio.dart';
 
@@ -16,6 +18,8 @@ class StudioDelegation {
     required this.current,
     this.draft,
     this.source,
+    this.memory,
+    this.preferredDevice,
     StudioServiceLink? focus,
   }) : _tag = focus?.tag {
     if (focus != null
@@ -28,10 +32,17 @@ class StudioDelegation {
   final String handle, profile;
   final bool Function() current;
   final StudioServiceSource? source;
+  final MissionMemory? memory;
+  final OwnedDevice? preferredDevice;
   final String? draft;
   String? _tag;
 
-  Future<String> send(String directory, String? instance, String raw) async {
+  Future<String> send(
+    String directory,
+    String? instance,
+    String raw, [
+    StudioMissionCheck? check,
+  ]) async {
     if (!current() || directory != profile) throw StateError('Source changed');
     final op = (jsonDecode(raw) as Map)['op'];
     if (op == 'discard' || (op == 'models' && source != null)) {
@@ -49,13 +60,14 @@ class StudioDelegation {
         !creating && op != 'status' && _tag == null) {
       throw StateError('Missing source');
     }
-    final result = await studioServiceRequest(
+    final result = await studioServiceRequestV2(
       handle: handle,
       profile: profile,
       instance: instance,
       commandJson: raw,
       source: creating ? source : null,
       focus: creating ? null : _tag,
+      missionCheck: check,
     );
     if (!current()) throw StateError('Source changed');
     if (op == 'preview_mission' || op == 'preview_device_mission') {
@@ -95,6 +107,9 @@ class StudioDelegation {
       profile: profile,
       instance: instance,
       send: send,
+      sendChecked: send,
+      memory: memory,
+      preferredDevice: preferredDevice,
       owned: status['value']['owned'] == true,
       local: const {
         'attached',

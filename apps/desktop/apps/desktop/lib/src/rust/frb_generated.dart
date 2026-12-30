@@ -95,7 +95,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1515605789;
+  int get rustContentHash => 2023861334;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -2941,13 +2941,14 @@ abstract class RustLibApi extends BaseApi {
     required String sessionId,
   });
 
-  Future<String> crateApiStudioStudioServiceRequest({
+  Future<String> crateApiStudioStudioServiceRequestV2({
     required String handle,
     required String profile,
     String? instance,
     required String commandJson,
     StudioServiceSource? source,
     String? focus,
+    StudioMissionCheck? missionCheck,
   });
 
   Future<List<SessionHead>> crateApiStudioStudioSessions({
@@ -20577,13 +20578,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<String> crateApiStudioStudioServiceRequest({
+  Future<String> crateApiStudioStudioServiceRequestV2({
     required String handle,
     required String profile,
     String? instance,
     required String commandJson,
     StudioServiceSource? source,
     String? focus,
+    StudioMissionCheck? missionCheck,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -20595,6 +20597,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(commandJson, serializer);
           sse_encode_opt_box_autoadd_studio_service_source(source, serializer);
           sse_encode_opt_String(focus, serializer);
+          sse_encode_opt_box_autoadd_studio_mission_check(
+            missionCheck,
+            serializer,
+          );
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -20606,16 +20612,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_String,
           decodeErrorData: sse_decode_bridge_error,
         ),
-        constMeta: kCrateApiStudioStudioServiceRequestConstMeta,
-        argValues: [handle, profile, instance, commandJson, source, focus],
+        constMeta: kCrateApiStudioStudioServiceRequestV2ConstMeta,
+        argValues: [
+          handle,
+          profile,
+          instance,
+          commandJson,
+          source,
+          focus,
+          missionCheck,
+        ],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiStudioStudioServiceRequestConstMeta =>
+  TaskConstMeta get kCrateApiStudioStudioServiceRequestV2ConstMeta =>
       const TaskConstMeta(
-        debugName: "studio_service_request",
+        debugName: "studio_service_request_v2",
         argNames: [
           "handle",
           "profile",
@@ -20623,6 +20637,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           "commandJson",
           "source",
           "focus",
+          "missionCheck",
         ],
       );
 
@@ -22969,6 +22984,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   StudioMatch dco_decode_box_autoadd_studio_match(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_studio_match(raw);
+  }
+
+  @protected
+  StudioMissionCheck dco_decode_box_autoadd_studio_mission_check(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_studio_mission_check(raw);
   }
 
   @protected
@@ -26079,6 +26100,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  StudioMissionCheck? dco_decode_opt_box_autoadd_studio_mission_check(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null
+        ? null
+        : dco_decode_box_autoadd_studio_mission_check(raw);
+  }
+
+  @protected
   StudioPreferences? dco_decode_opt_box_autoadd_studio_preferences(
     dynamic raw,
   ) {
@@ -26802,17 +26833,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ProjectRecallHit dco_decode_project_recall_hit(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 8)
-      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return ProjectRecallHit(
-      purpose: dco_decode_opt_String(arr[0]),
-      alternatives: dco_decode_opt_box_autoadd_u_32(arr[1]),
-      target: dco_decode_goal_memory_target(arr[2]),
-      goalTitle: dco_decode_String(arr[3]),
-      excerpt: dco_decode_memory_excerpt(arr[4]),
-      pinned: dco_decode_bool(arr[5]),
-      clipped: dco_decode_bool(arr[6]),
-      receipt: dco_decode_String(arr[7]),
+      missionReference: dco_decode_opt_String(arr[0]),
+      purpose: dco_decode_opt_String(arr[1]),
+      alternatives: dco_decode_opt_box_autoadd_u_32(arr[2]),
+      target: dco_decode_goal_memory_target(arr[3]),
+      goalTitle: dco_decode_String(arr[4]),
+      excerpt: dco_decode_memory_excerpt(arr[5]),
+      pinned: dco_decode_bool(arr[6]),
+      clipped: dco_decode_bool(arr[7]),
+      receipt: dco_decode_String(arr[8]),
     );
   }
 
@@ -27831,6 +27863,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       line: dco_decode_u_32(arr[2]),
       excerpt: dco_decode_String(arr[3]),
       shortened: dco_decode_bool(arr[4]),
+    );
+  }
+
+  @protected
+  StudioMissionCheck dco_decode_studio_mission_check(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return StudioMissionCheck(
+      query: dco_decode_project_recall_query(arr[0]),
+      receipts: dco_decode_list_String(arr[1]),
     );
   }
 
@@ -29565,6 +29609,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_studio_match(deserializer));
+  }
+
+  @protected
+  StudioMissionCheck sse_decode_box_autoadd_studio_mission_check(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_studio_mission_check(deserializer));
   }
 
   @protected
@@ -34129,6 +34181,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  StudioMissionCheck? sse_decode_opt_box_autoadd_studio_mission_check(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_studio_mission_check(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   StudioPreferences? sse_decode_opt_box_autoadd_studio_preferences(
     SseDeserializer deserializer,
   ) {
@@ -35074,6 +35139,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   ProjectRecallHit sse_decode_project_recall_hit(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_missionReference = sse_decode_opt_String(deserializer);
     var var_purpose = sse_decode_opt_String(deserializer);
     var var_alternatives = sse_decode_opt_box_autoadd_u_32(deserializer);
     var var_target = sse_decode_goal_memory_target(deserializer);
@@ -35083,6 +35149,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_clipped = sse_decode_bool(deserializer);
     var var_receipt = sse_decode_String(deserializer);
     return ProjectRecallHit(
+      missionReference: var_missionReference,
       purpose: var_purpose,
       alternatives: var_alternatives,
       target: var_target,
@@ -36384,6 +36451,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       excerpt: var_excerpt,
       shortened: var_shortened,
     );
+  }
+
+  @protected
+  StudioMissionCheck sse_decode_studio_mission_check(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_query = sse_decode_project_recall_query(deserializer);
+    var var_receipts = sse_decode_list_String(deserializer);
+    return StudioMissionCheck(query: var_query, receipts: var_receipts);
   }
 
   @protected
@@ -38318,6 +38395,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_studio_match(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_studio_mission_check(
+    StudioMissionCheck self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_studio_mission_check(self, serializer);
   }
 
   @protected
@@ -41949,6 +42035,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_studio_mission_check(
+    StudioMissionCheck? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_studio_mission_check(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_studio_preferences(
     StudioPreferences? self,
     SseSerializer serializer,
@@ -42623,6 +42722,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     SseSerializer serializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_String(self.missionReference, serializer);
     sse_encode_opt_String(self.purpose, serializer);
     sse_encode_opt_box_autoadd_u_32(self.alternatives, serializer);
     sse_encode_goal_memory_target(self.target, serializer);
@@ -43462,6 +43562,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_32(self.line, serializer);
     sse_encode_String(self.excerpt, serializer);
     sse_encode_bool(self.shortened, serializer);
+  }
+
+  @protected
+  void sse_encode_studio_mission_check(
+    StudioMissionCheck self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_project_recall_query(self.query, serializer);
+    sse_encode_list_String(self.receipts, serializer);
   }
 
   @protected

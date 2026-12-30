@@ -535,6 +535,8 @@ pub struct ProjectRecallQuery {
 }
 
 pub struct ProjectRecallHit {
+    /// Display matching only. This opaque version cannot authorize a read.
+    pub mission_reference: Option<String>,
     pub purpose: Option<String>,
     /// Other distinct, live alternatives. Counts include those outside the display budget.
     pub alternatives: Option<u32>,

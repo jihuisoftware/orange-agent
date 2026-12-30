@@ -13,11 +13,13 @@ import threading
 import time
 
 
-def check(binary, root, desktop):
+def check(binary, root, desktop, continuity=False):
     service = root / 'service'
     service.mkdir(mode=0o700)
     credential = secrets.token_hex(32)
     requests = []
+    released = threading.Event()
+    private = []
     pin = dict(model_version='fixture-mission', model_sha256='1'*64,
                executable_sha256='2'*64, instance_id='test-local')
     for name, value in {
@@ -48,16 +50,21 @@ def check(binary, root, desktop):
 
         def do_POST(self):
             request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            if 'GARDEN742' in json.dumps(request):
+                private.append(self.path)
             if self.path.endswith('/input_tokens'):
                 return self.reply({'input_tokens': 60})
             assert self.path == '/v1/chat/completions' and not request.get('tools')
             text = json.dumps(request['messages'], ensure_ascii=False)
             requests.append(text)
-            if len(requests) in (5,6):
+            continued = 'D64' in text
+            if continued:
+                assert released.wait(20), 'desktop did not exit'
+            elif len(requests) in (5,6):
                 # Lose the reply after receiving the request.
                 self.close_connection=True
                 return
-            response = ['方案\nprice: 10', 'missing heading', '风险\nprice: 20',
+            response = '结论 D64 核对完成' if continued else ['方案\nprice: 10', 'missing heading', '风险\nprice: 20',
                         '结论 [proposal] [audit] 价格存在分歧'][len(requests)-1]
             event = dict(id='fixture', choices=[dict(index=0,delta=dict(content=response),finish_reason='stop')],
                          usage=dict(prompt_tokens=60,completion_tokens=20))
@@ -179,6 +186,28 @@ def check(binary, root, desktop):
                     start()
             assert len(requests)==6
             print('PASS linked mission original_session=true clients=2 daemon_restarted=true requests=1 archive=denied')
+        if continuity:
+            before=len(requests)
+            for phase in ('submit','reopen'):
+                ui=subprocess.run(['flutter','--no-version-check','--suppress-analytics','test','--no-pub',
+                    '--reporter','expanded','acceptance/mission_continuity_test.dart'],
+                    cwd=Path(__file__).resolve().parents[1]/'apps/desktop',timeout=480,
+                    env=dict(os.environ,ORANGE_OWNED_FIXTURE=str(root.parent),ORANGE_LINK_CASE=phase),
+                    capture_output=True,text=True)
+                if phase=='submit':
+                    released.set()
+                if ui.returncode or 'MISSION_CONTINUITY '+phase+' verified' not in ui.stdout:
+                    raise AssertionError((ui.stdout+ui.stderr)[-3500:])
+                if phase=='submit':
+                    [mid]=[r['id'] for r in call('delegated_missions') if 'D64' in r['title']]
+                    row=await_state('review')
+                    assert len(row['steps'])==6 and row['spent']==120 and 'local_checks' not in row
+                    assert len(requests)==before+6 and all('D64' in msg for msg in requests[before:])
+                    stop()
+                    start()
+            assert len(requests)==before+6 and not private
+            assert call('inspect_mission',id=mid)['state']=='accepted'
+            print('PASS continuity steps=6 desktop_exit=true replay=0 memory_in_ipc=false stale=denied fresh=accepted model=fixture')
         health=json.loads(subprocess.check_output([binary,'health',root],env=env,cwd=root,timeout=12))
         assert health['instance']==instance and health['local']=='attached' and health['missions_enabled']
         assert 'jobs' not in health and 'model' not in health
@@ -204,8 +233,9 @@ if __name__ == '__main__':
     cli = argparse.ArgumentParser()
     cli.add_argument('--daemon', required=True, type=Path)
     cli.add_argument('--desktop',action='store_true')
+    cli.add_argument('--continuity',action='store_true')
     args=cli.parse_args()
     with tempfile.TemporaryDirectory(prefix='oa-goal-',dir='/private/tmp') as tmp:
         profile = Path(tmp)/'client'
         profile.mkdir(mode=0o700)
-        check(args.daemon.resolve(strict=True),profile,args.desktop)
+        check(args.daemon.resolve(strict=True),profile,args.desktop,args.continuity)

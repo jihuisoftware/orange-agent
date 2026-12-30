@@ -28,6 +28,7 @@ import 'studio_service_strip.dart';
 import 'studio_lookup.dart';
 import 'text_goal_session.dart';
 import 'mission_driver.dart';
+import 'mission_checklist.dart';
 import 'studio_mission.dart';
 import 'src/rust/api/collaboration.dart' as coop;
 import 'personal_navigation.dart';
@@ -528,6 +529,12 @@ class StudioPanelState extends State<StudioPanel> {
     );
   }
 
+  MissionMemory? _missionMemory(StudioProject? project) {
+    final access = widget.memoryAccess;
+    if (access == null || project == null || project.locked) return null;
+    return (handle: c.handle, project: project, access: access);
+  }
+
   Future<void> openServiceTask(StudioServiceLink link) async {
     if (!mounted || c.hidden || c.busy || _dispatching || _pickingFolder) {
       return;
@@ -550,6 +557,7 @@ class StudioPanelState extends State<StudioPanel> {
       current: current,
       studioHost: handle,
       focus: link,
+      missionMemory: _missionMemory(project),
       toWorkspaceDraft: widget.toWorkspaceDraft,
     );
     if (mounted) {

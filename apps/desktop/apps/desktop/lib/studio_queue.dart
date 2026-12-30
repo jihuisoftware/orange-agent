@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import 'daemon_client.dart';
 import 'studio_delegation.dart';
+import 'mission_checklist.dart';
 import 'digest_panel.dart';
 import 'daemon_receipts.dart';
 import 'application_data.dart';
@@ -13,6 +14,7 @@ import 'personal_identity.dart' show PersonalExcerpt;
 import 'personal_task.dart';
 
 import 'owned_model.dart';
+import 'src/rust/api/owned_node.dart' show OwnedDevice;
 import 'queue_renewal.dart';
 import 'src/rust/api/studio.dart';
 import 'src/rust/api/host.dart'
@@ -321,6 +323,8 @@ Future<String?> openIndependentService(
   bool prepareDraft = false,
   PersonalExcerpt? digest,
   String? missionDraft,
+  MissionMemory? missionMemory,
+  OwnedDevice? preferredDevice,
   String? studioHost,
   StudioServiceSource? Function(bool history)? source,
   StudioServiceLink? focus,
@@ -358,6 +362,8 @@ Future<String?> openIndependentService(
               current: current,
               focus: focus,
               draft: missionDraft,
+              memory: missionMemory,
+              preferredDevice: preferredDevice,
               source: missionDraft != null ? source?.call(false) : null,
             ).connect();
           } on FormatException catch (e) {

@@ -790,6 +790,7 @@
         "StudioServiceSource",
         "StudioSalesAnalysis",
         "StudioWorkStep",
+        "StudioMissionCheck",
         "StudioToolScope",
         "StudioToolEvent",
         "SalesOutput",
@@ -816,7 +817,7 @@
       "functions": [
         "studioJobs",
         "studioServiceJobs",
-        "studioServiceRequest",
+        "studioServiceRequestV2",
         "validateStudioToolScope",
         "studioToolHistory",
         "analyzeStudioSales",

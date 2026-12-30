@@ -495,6 +495,8 @@ extension _StudioTaskDispatch on StudioPanelState {
                 ? text.trim()
                 : null,
             studioHost: handle,
+            missionMemory: _missionMemory(project),
+            preferredDevice: remote,
             source: serviceSource,
           );
           if (mounted) _updateTask(() => serviceRevision++);

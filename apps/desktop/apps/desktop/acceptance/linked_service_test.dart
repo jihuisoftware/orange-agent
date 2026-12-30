@@ -198,14 +198,14 @@ void main() {
           expect(index.tools, isEmpty);
           await t.runAsync(() async {
             final status = jsonDecode(
-              await studioServiceRequest(
+              await studioServiceRequestV2(
                 handle: h,
                 profile: profile,
                 focus: row.tag,
                 commandJson: jsonEncode({'op': 'status'}),
               ),
             ) as Map;
-            Future<String> request(Map data) => studioServiceRequest(
+            Future<String> request(Map data) => studioServiceRequestV2(
               handle: h,
               profile: profile,
               instance: status['instance'] as String,
@@ -307,7 +307,7 @@ void main() {
         expect(done.phase, 'done');
         await t.runAsync(() async {
           final frame = jsonDecode(
-            await studioServiceRequest(
+            await studioServiceRequestV2(
               handle: h,
               profile: profile,
               focus: done.tag,
@@ -315,7 +315,7 @@ void main() {
             ),
           );
           expect((frame['value']['jobs'] as List).single['id'], job);
-          Future<String> query(String jobId) => studioServiceRequest(
+          Future<String> query(String jobId) => studioServiceRequestV2(
             handle: h,
             profile: profile,
             focus: done.tag,

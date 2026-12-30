@@ -93,7 +93,7 @@ class StudioMissionPreview extends StatelessWidget {
               Text(
                 delegated
                     ? '该草稿已有委托，请从原后台核对实际分工与进度。'
-                    : '独立后台将按本次目标另拟只读分工。可先核对，再决定是否委托。',
+                    : '独立后台按目标生成只读分工，在一个执行位置依次处理。核对分工和预算后再委托。',
               ),
           ],
         ),

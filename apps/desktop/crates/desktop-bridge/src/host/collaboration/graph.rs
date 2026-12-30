@@ -15,6 +15,20 @@ fn task(slot: &str, role: &str, instruction: &str, inputs: &[&str]) -> AgentAssi
     }
 }
 
+pub(super) fn explicit_collaboration(objective: &str) -> bool {
+    let lower = objective.to_ascii_lowercase();
+    [
+        "多agent",
+        "多 agent",
+        "multi-agent",
+        "双分支",
+        "两个分支",
+        "双视角",
+    ]
+    .iter()
+    .any(|s| lower.contains(s))
+}
+
 pub(crate) fn suggest(objective: String, required: String, codex: bool) -> Result<MissionPlan> {
     let objective = objective.trim().to_owned();
     if !text(&objective, 600) {
@@ -38,17 +52,7 @@ pub(crate) fn suggest(objective: String, required: String, codex: bool) -> Resul
     ]
     .iter()
     .any(|s| objective.to_lowercase().contains(s));
-    let lower = objective.to_ascii_lowercase();
-    let explicit = [
-        "多agent",
-        "多 agent",
-        "multi-agent",
-        "双分支",
-        "两个分支",
-        "双视角",
-    ]
-    .iter()
-    .any(|s| lower.contains(s));
+    let explicit = explicit_collaboration(&objective);
     let parts: Vec<_> = objective
         .split(['，', ',', '；', ';', '。', '、', '\n'])
         .map(str::trim)

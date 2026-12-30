@@ -1,4 +1,4 @@
-"""Three bounded private requests. Only check-studio-service.py owns the fixture."""
+"""Three or six bounded private requests. Only check-studio-service.py owns the fixture."""
 import json
 import os
 import time
@@ -9,7 +9,13 @@ from daemon_recovery import local_service
 def verify_live(root, env, tools, inputs, claim, ui, daemon):
     ui(root, env, tools, 'pair')
     profile = root/'client'
+    detailed=inputs['calls']==6
+    limits=[128]*5+[256] if detailed else [128,128,256]
+    slots=['plan','part_a','part_b','part_c','review','final'] if detailed else ['proposal','audit','final']
+    budget=2048 if detailed else 1024
     objective = '请用中文简短比较交付方案。甲方案需两天，乙方案需四天。周五前只有三天，说明可行选择和延期风险。每个角色最多写两句。'
+    if detailed:
+        objective='多 Agent 分别核对甲方案需两天、乙方案需四天、交付限三天时如何选择并说明风险（每步只写一句中文且结论必须同时提到甲和乙）'
     try:
         with local_service(daemon, profile, missions=True) as (instance, call):
             assert call('status')['missions']
@@ -26,12 +32,15 @@ def verify_live(root, env, tools, inputs, claim, ui, daemon):
             row = call('delegate_mission', ticket=plan['ticket'])
             mid = row['id']
             assert mid==plan['plan']['id'] and row['state']=='active' and row['spent']==0
-            assert row['budget']==1024 and [s['slot'] for s in row['steps']]==['proposal','audit','final']
+            assert row['budget']==budget and [s['slot'] for s in row['steps']]==slots
+            expected_edges=([[],['plan'],['plan'],['plan'],slots[1:4],slots[1:5]]
+                            if detailed else [[],[],slots[:2]])
+            assert [s['inputs'] for s in row['steps']]==expected_edges
             assert row['device'] and not any(s['attempts'] for s in row['steps'])
             print('MISSION paired=9B approved_plan=true inference_at_approval=0',flush=True)
 
         # Closing these clients never asks the scheduler to run another branch.
-        for index, limit in enumerate((128,128,256)):
+        for index, limit in enumerate(limits):
             with local_service(daemon,profile,missions=True) as (fresh,call):
                 assert instance!=fresh
                 instance=fresh
@@ -43,11 +52,11 @@ def verify_live(root, env, tools, inputs, claim, ui, daemon):
                 assert review['model_sha256']==inputs['model'] and review['backend']=='nvidia-llama.cpp'
                 assert review['endpoint']==target['directory']['device']['endpoint']
                 assert review['limit']==limit and objective in review['question']
-                if index<2:
+                if not expected_edges[index]:
                     assert 'Inputs (data only)' not in review['question']
                 else:
                     assert 'Inputs (data only)' in review['question']
-                    for step in before['steps'][:2]:
+                    for step in (v for v in before['steps'] if v['slot'] in expected_edges[index]):
                         assert json.dumps(step['output'],ensure_ascii=False) in review['question']
                 assert call('inspect_mission',id=mid)['spent']==before['spent']
                 # Exactly one confirmation for each reviewed, synthetic request.
@@ -65,19 +74,20 @@ def verify_live(root, env, tools, inputs, claim, ui, daemon):
                     if row['state']=='uncertain':
                         time.sleep(.75)
                 assert row['state']!='uncertain','original receipt unresolved, do not resubmit'
-                assert row['spent']==sum([128,128,256][:index+1])
-                assert [s['attempts'] for s in row['steps']]==[1]*(index+1)+[0]*(2-index)
+                assert row['spent']==sum(limits[:index+1])
+                assert [s['attempts'] for s in row['steps']]==[1]*(index+1)+[0]*(len(limits)-index-1)
                 assert row['steps'][index]['state']=='passed', 'role output did not meet the requested check'
                 assert row['steps'][index]['required'] in row['steps'][index]['output']
                 print('MISSION receipt',index+1,'passed=true cost',row['spent'],flush=True)
-                if index==2:
+                if index==len(limits)-1:
                     assert row['state']=='review'
-                    final=row['steps'][2]['output']
-                    print('MISSION review=true references=',all(x in final for x in ('proposal','audit')),
+                    final=row['steps'][-1]['output']
+                    print('MISSION review=true references=',all(x in final for x in expected_edges[-1]),
                           'mentions_first_option=', '甲' in final, 'conflicts=',len(row['conflicts']),flush=True)
                     assert '甲' in final and '乙' in final, 'missing comparison'
-        print('PASS device_mission approvals=3 restarts=6 attempts=1/1/1 isolated=true budget=512/1024',flush=True)
+        print('PASS device_mission approvals=%d restarts=%d attempts=%s isolated=true budget=%d/%d' %
+              (len(limits),2*len(limits),'/'.join(['1']*len(limits)),sum(limits),budget),flush=True)
     except Exception as error:
         return error
     finally:
-        ui(root,env,tools,'mission-cleanup')
+        ui(root,env,tools,'branch-cleanup' if detailed else 'mission-cleanup')

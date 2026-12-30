@@ -3,6 +3,8 @@
 //! generated summaries, persistent prompt copies, or cross-project fallbacks.
 mod concepts;
 pub(crate) mod device;
+#[cfg(unix)]
+pub(in crate::host) mod mission;
 use super::*;
 use crate::api::{
     gateway::TextReceipt,
@@ -226,6 +228,33 @@ fn candidates(host: &Host, rt: &Runtime, q: &Query) -> Result<Context> {
         if let Some(end) = group.and_then(|g| g.earliest).or(link.expires) {
             expires = Some(expires.map_or(end, |n: i64| n.min(end)));
         }
+        // Stable across fresh grants, but not across an edit, a rebind,
+        // a competing value or a different objective. No text is persisted.
+        let mission_reference = if !clipped
+            && value.start_byte == 0
+            && alternatives == Some(0)
+            && !matches!(
+                link.purpose.as_deref(),
+                None | Some("reference" | "experience")
+            ) {
+            Some(hash(
+                serde_json::to_vec(&(
+                    "mission-check-v1",
+                    &q.project_id,
+                    &q.question,
+                    &link.scope,
+                    &link.id,
+                    &link.purpose,
+                    &membership,
+                    &link.intent,
+                    &link.version,
+                    &link.digest,
+                ))
+                .map_err(storage)?,
+            ))
+        } else {
+            None
+        };
         let receipt = hash(
             serde_json::to_vec(&(
                 "recall-v3",
@@ -246,6 +275,7 @@ fn candidates(host: &Host, rt: &Runtime, q: &Query) -> Result<Context> {
             .map_err(storage)?,
         );
         hits.push(Hit {
+            mission_reference,
             purpose: link.purpose,
             alternatives,
             target,
@@ -263,6 +293,57 @@ fn candidates(host: &Host, rt: &Runtime, q: &Query) -> Result<Context> {
         workspace,
         expires,
     })
+}
+
+fn verify_declarations(
+    host: &Host,
+    rt: &Runtime,
+    q: &Query,
+    ctx: &Context,
+    receipts: &[String],
+    outbound: bool,
+) -> Result<()> {
+    let source = selected(host, &q.selection)?;
+    for id in receipts {
+        let hit = ctx
+            .hits
+            .iter()
+            .find(|h| &h.receipt == id)
+            .ok_or_else(stale)?;
+        let e = &hit.excerpt;
+        // Do not export a clipped region that could hide a private marker
+        // or an unreviewed dependency elsewhere in the source record.
+        if hit.clipped || e.start_byte != 0 {
+            return Err(failure("MEMORY_DEVICE_PARTIAL"));
+        }
+        let receipt = rt
+            .block_on(host.journal.read_memory_verified(
+                source.authority(),
+                MemoryReadSelection {
+                    entry_id: e.entry_id.clone(),
+                    expected_version: Some(e.version.clone()),
+                    start_byte: 0,
+                    max_bytes: MAX_BYTES as u32,
+                    include_disabled: false,
+                },
+            ))
+            .map_err(|_| denied())?;
+        let row = receipt.view(&host.journal).map_err(|_| denied())?;
+        if row.origin != store::MemoryOrigin::UserDeclaration
+            || row.next_byte.is_some()
+            || row.total_bytes != e.text.len().to_string()
+            || row.content != e.text
+            || !row.enabled
+        {
+            return Err(failure("MEMORY_DEVICE_PARTIAL"));
+        }
+        if outbound {
+            crate::host::gateway::allow_outbound(&row.title)?;
+            crate::host::gateway::allow_outbound(&row.content)?;
+        }
+    }
+
+    Ok(())
 }
 
 pub(crate) async fn preview(handle: String, q: Query) -> Result<Vec<Hit>> {
@@ -352,6 +433,7 @@ mod tests {
     use super::*;
     fn choice(id: &str, kind: &str) -> Hit {
         Hit {
+            mission_reference: None,
             purpose: Some(kind.into()),
             alternatives: Some(1),
             target: Target {

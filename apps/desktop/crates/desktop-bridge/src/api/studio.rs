@@ -266,18 +266,34 @@ pub async fn studio_service_jobs(
     studio::service::list(handle, project_id, project_revision, session_id).await
 }
 
+/// Desktop-only acceptance checklist. Never serialized into daemon IPC.
+pub struct StudioMissionCheck {
+    pub query: super::memory::ProjectRecallQuery,
+    pub receipts: Vec<String>,
+}
+
 /// Explicit IPC to a user-selected, already running profile. This interface
 /// cannot grant management permissions or start a daemon.
-pub async fn studio_service_request(
+pub async fn studio_service_request_v2(
     handle: String,
     profile: String,
     instance: Option<String>,
     command_json: String,
     source: Option<StudioServiceSource>,
     focus: Option<String>,
+    mission_check: Option<StudioMissionCheck>,
 ) -> Result<String, BridgeError> {
     #[cfg(unix)]
-    return studio::service::request(handle, profile, instance, command_json, source, focus).await;
+    return studio::service::request(
+        handle,
+        profile,
+        instance,
+        command_json,
+        source,
+        focus,
+        mission_check,
+    )
+    .await;
     #[cfg(not(unix))]
     {
         let _ = (handle, profile, instance, command_json, source, focus);

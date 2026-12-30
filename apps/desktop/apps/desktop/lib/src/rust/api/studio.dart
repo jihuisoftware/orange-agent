@@ -7,6 +7,7 @@ import '../frb_generated.dart';
 import 'collaboration.dart';
 import 'goals.dart';
 import 'host.dart';
+import 'memory.dart';
 import 'owned_node.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
@@ -161,20 +162,22 @@ Future<List<StudioServiceLink>> studioServiceJobs({
 
 /// Explicit IPC to a user-selected, already running profile. This interface
 /// cannot grant management permissions or start a daemon.
-Future<String> studioServiceRequest({
+Future<String> studioServiceRequestV2({
   required String handle,
   required String profile,
   String? instance,
   required String commandJson,
   StudioServiceSource? source,
   String? focus,
-}) => RustLib.instance.api.crateApiStudioStudioServiceRequest(
+  StudioMissionCheck? missionCheck,
+}) => RustLib.instance.api.crateApiStudioStudioServiceRequestV2(
   handle: handle,
   profile: profile,
   instance: instance,
   commandJson: commandJson,
   source: source,
   focus: focus,
+  missionCheck: missionCheck,
 );
 
 Future<StudioSession> checkpointStudioEditor({
@@ -1208,6 +1211,25 @@ class StudioMatch {
           line == other.line &&
           excerpt == other.excerpt &&
           shortened == other.shortened;
+}
+
+/// Desktop-only acceptance checklist. Never serialized into daemon IPC.
+class StudioMissionCheck {
+  final ProjectRecallQuery query;
+  final List<String> receipts;
+
+  const StudioMissionCheck({required this.query, required this.receipts});
+
+  @override
+  int get hashCode => query.hashCode ^ receipts.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StudioMissionCheck &&
+          runtimeType == other.runtimeType &&
+          query == other.query &&
+          receipts == other.receipts;
 }
 
 /// One concrete choice. The catalog is read-only and grants no right to send.

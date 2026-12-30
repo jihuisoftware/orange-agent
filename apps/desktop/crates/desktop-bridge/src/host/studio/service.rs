@@ -13,7 +13,11 @@ pub(super) fn install(c: &Connection) -> Result<()> {
         input_key TEXT NOT NULL, phase TEXT NOT NULL, device INTEGER NOT NULL,
         codex INTEGER NOT NULL, output_limit INTEGER NOT NULL CHECK(output_limit IN (64,128,256,512)),
         UNIQUE(session,input_key));
-        CREATE INDEX IF NOT EXISTS service_by_scope_v1 ON studio_service_links_v1(scope);")
+        CREATE INDEX IF NOT EXISTS service_by_scope_v1 ON studio_service_links_v1(scope);
+        CREATE TABLE IF NOT EXISTS studio_mission_checks_v1(
+            tag TEXT PRIMARY KEY REFERENCES studio_service_links_v1(tag) ON DELETE CASCADE,
+            objective_hash TEXT NOT NULL, versions TEXT NOT NULL
+        ) WITHOUT ROWID;")
         .map_err(storage)
 }
 

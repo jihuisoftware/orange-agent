@@ -105,6 +105,33 @@ class DaemonModel {
     true,
   );
 
+  /// Pairing identifiers belong to different profiles. Compare the
+  /// underlying device, endpoint and weights for a recommendation only.
+  static DaemonModel? forMission(
+    List<DaemonModel> options,
+    String objective,
+    OwnedDevice? preferred,
+  ) {
+    final need = DaemonModel.need(objective, 256);
+    final matches = options.where((row) {
+      final device = row.option.device;
+      return preferred != null &&
+          device != null &&
+          device.device == preferred.device &&
+          device.endpoint == preferred.endpoint &&
+          device.backend == preferred.backend &&
+          device.modelSha256 == preferred.modelSha256;
+    }).toList();
+    if (preferred != null && matches.length != 1) return null;
+    final best = need.suggest(
+      (preferred == null ? options : matches).map((m) => m.option),
+      RoutePreference.task,
+      null,
+      purpose: RoutePurpose.collaboration,
+    );
+    return options.where((m) => identical(m.option, best)).firstOrNull;
+  }
+
   static DaemonModel? suggest(
     List<DaemonModel> models,
     ModelNeed need,

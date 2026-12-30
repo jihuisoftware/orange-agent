@@ -127,6 +127,25 @@ fn control(
     Ok(changed)
 }
 
+/// Derive the same bounded graph in the desktop and the independent
+/// profile. A delegation grants one target, never cross-device routing.
+pub(crate) fn plan(objective: &str, device: bool) -> Result<MissionPlan> {
+    let objective = objective.trim();
+    let multi = graph::explicit_collaboration(objective)
+        || ["分别分析", "并行", "分工", "协作", "in parallel"]
+            .iter()
+            .any(|term| objective.to_ascii_lowercase().contains(term));
+    let mut plan = if multi {
+        graph::suggest(objective.into(), String::new(), false)?
+    } else {
+        graph::pair(objective.into(), String::new(), false)?
+    };
+    plan.parallel = None;
+    plan.automatic = !device;
+    validate_plan(&plan)?;
+    Ok(plan)
+}
+
 pub struct DaemonMission(Mission);
 impl DaemonMission {
     pub async fn enable(handle: String, owned: bool) -> Result<()> {
@@ -147,8 +166,7 @@ impl DaemonMission {
                 return Err(conflict());
             }
             let (id, label) = model(h)?;
-            let mut p = graph::pair(objective.trim().to_owned(), String::new(), false)?;
-            p.automatic = true;
+            let p = plan(&objective, false)?;
             Ok(Self(draft(p, id, label)?))
         })
         .await
@@ -160,9 +178,7 @@ impl DaemonMission {
             }
             gateway::allow_outbound(&objective)?;
             let endpoint = device::paired(c, &peer)?;
-            let mut plan = graph::pair(objective.trim().to_owned(), String::new(), false)?;
-            // An approved plan never authorizes the next remote request.
-            plan.automatic = false;
+            let plan = plan(&objective, true)?;
             Ok(Self(draft(
                 plan,
                 format!("{}{peer}", device::DEVICE),

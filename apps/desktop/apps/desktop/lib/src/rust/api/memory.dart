@@ -1053,6 +1053,8 @@ class OwnerEntry {
 }
 
 class ProjectRecallHit {
+  /// Display matching only. This opaque version cannot authorize a read.
+  final String? missionReference;
   final String? purpose;
 
   /// Other distinct, live alternatives. Counts include those outside the display budget.
@@ -1065,6 +1067,7 @@ class ProjectRecallHit {
   final String receipt;
 
   const ProjectRecallHit({
+    this.missionReference,
     this.purpose,
     this.alternatives,
     required this.target,
@@ -1077,6 +1080,7 @@ class ProjectRecallHit {
 
   @override
   int get hashCode =>
+      missionReference.hashCode ^
       purpose.hashCode ^
       alternatives.hashCode ^
       target.hashCode ^
@@ -1091,6 +1095,7 @@ class ProjectRecallHit {
       identical(this, other) ||
       other is ProjectRecallHit &&
           runtimeType == other.runtimeType &&
+          missionReference == other.missionReference &&
           purpose == other.purpose &&
           alternatives == other.alternatives &&
           target == other.target &&

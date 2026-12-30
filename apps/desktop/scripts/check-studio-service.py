@@ -31,6 +31,7 @@ def ui(root, env, tools, phase):
                'acceptance/daemon_recovery.dart', phase]
         expected = {'probe':'DAEMON profile=fresh', 'pair':'DAEMON paired=temporary',
                     'mission-cleanup':'DAEMON mission receipts removed revoked=true',
+                    'branch-cleanup':'DAEMON mission receipts removed revoked=true',
                     'digest-cleanup':'DAEMON digests=2 deleted=true revoked=true',
                     'cleanup':'DAEMON done=1 cross_project_hits=0 stale_citation=denied revoked=true'}[phase]
     finished = sp.run(cmd, env=dict(env, ORANGE_LINK_CASE=phase), cwd=APP, timeout=125,
@@ -88,6 +89,7 @@ def main():
     choice=parser.add_mutually_exclusive_group()
     choice.add_argument('--recall',action='store_true',help='One explicitly reviewed synthetic user declaration, isolated profile')
     choice.add_argument('--mission', action='store_true', help='Three individually authorized 9B text steps on a temporary profile')
+    parser.add_argument('--branch-plan',action='store_true',help='With --mission, check three separate branches and their review')
     choice.add_argument('--digests',action='store_true',help='Two different reviewed files, two timed 9B jobs and three independent service instances')
     for arg in ('socket','node','claim'):
         parser.add_argument('--'+arg,required=True,type=Path)
@@ -95,6 +97,7 @@ def main():
     parser.add_argument('--bridge',type=Path)
     parser.add_argument('--daemon',type=Path)
     args=parser.parse_args()
+    if args.branch_plan and not args.mission:parser.error('--branch-plan requires --mission')
     if (args.bridge or args.daemon) and not (args.bridge and args.daemon and (args.digests or args.mission)):
         parser.error('The digest trial needs a matching bridge and daemon')
     if not __debug__ or args.claim.exists() or args.claim.is_symlink():
@@ -114,7 +117,7 @@ def main():
     if args.recall:
         inputs.update(driver=sha(APP/'acceptance/device_recall_test.dart'))
     if args.mission:
-        inputs.update(driver=sha(ROOT/'scripts/check-device-mission.py'), calls=3)
+        inputs.update(driver=sha(ROOT/'scripts/check-device-mission.py'), calls=6 if args.branch_plan else 3)
     if args.digests:
         inputs.update(driver=sha(APP/'acceptance/digest_service_test.dart'),calls=2,
                       fixture=sha(ROOT/'scripts/check-digests.py'))

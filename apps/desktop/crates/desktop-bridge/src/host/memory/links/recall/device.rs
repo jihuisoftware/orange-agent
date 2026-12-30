@@ -39,43 +39,7 @@ impl Selection {
         gateway::allow_outbound(&q.question)?;
         let ctx = candidates(host, rt, q)?;
         let base = selected_prompt(&ctx.hits, &self.receipts, &q.question)?;
-        let source = selected(host, &q.selection)?;
-        for id in &self.receipts {
-            let hit = ctx
-                .hits
-                .iter()
-                .find(|h| &h.receipt == id)
-                .ok_or_else(stale)?;
-            let e = &hit.excerpt;
-            // Do not export a clipped region that could hide a private marker
-            // or an unreviewed dependency elsewhere in the source record.
-            if hit.clipped || e.start_byte != 0 {
-                return Err(failure("MEMORY_DEVICE_PARTIAL"));
-            }
-            let receipt = rt
-                .block_on(host.journal.read_memory_verified(
-                    source.authority(),
-                    MemoryReadSelection {
-                        entry_id: e.entry_id.clone(),
-                        expected_version: Some(e.version.clone()),
-                        start_byte: 0,
-                        max_bytes: MAX_BYTES as u32,
-                        include_disabled: false,
-                    },
-                ))
-                .map_err(|_| denied())?;
-            let row = receipt.view(&host.journal).map_err(|_| denied())?;
-            if row.origin != store::MemoryOrigin::UserDeclaration
-                || row.next_byte.is_some()
-                || row.total_bytes != e.text.len().to_string()
-                || row.content != e.text
-                || !row.enabled
-            {
-                return Err(failure("MEMORY_DEVICE_PARTIAL"));
-            }
-            gateway::allow_outbound(&row.title)?;
-            gateway::allow_outbound(&row.content)?;
-        }
+        verify_declarations(host, rt, q, &ctx, &self.receipts, true)?;
         let prompt = format!(
             "Answer in the question's language. Cite the supplied memory numbers in brackets.\n{base}"
         );

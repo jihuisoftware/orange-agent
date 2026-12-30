@@ -387,10 +387,14 @@ class _RecallState extends State<ProjectRecallDialog>
               if (loading || asking) const LinearProgressIndicator(),
               if (notice != null) Text(notice!),
               if (matches.any((h) => (h.alternatives ?? 0) > 0))
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 8),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
                   child: Text(
-                    '同一主题有不同内容，已取消默认选择。每个冲突主题只能选一条。请在个人记忆中纠正或删除原文，修改后重新绑定。',
+                    matches.any(
+                          (h) => (h.alternatives ?? 0) > 0 && isFact(h.purpose),
+                        )
+                        ? '同一主题有不同内容，已取消默认选择。每个冲突主题只能选一条。请在个人记忆中纠正或删除原文，修改后重新绑定。'
+                        : '同类偏好有不同内容，已取消默认选择。每类只能选一条。请在个人记忆中核对原文。',
                   ),
                 ),
               for (final hit in matches)

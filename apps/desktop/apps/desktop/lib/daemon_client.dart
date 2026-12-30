@@ -18,7 +18,7 @@ import 'personal_identity.dart' show PersonalExcerpt;
 
 import 'src/rust/api/host.dart';
 import 'src/rust/api/studio.dart'
-    show StudioServiceSource, StudioServiceLink, studioServiceRequest;
+    show StudioServiceSource, StudioServiceLink, studioServiceRequestV2;
 import 'owned_model.dart';
 
 typedef DaemonCall = Future<String> Function(
@@ -295,7 +295,7 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
     final raw = jsonEncode(command);
     final data = jsonDecode(
       host != null && (isStatus || source != null || focus != null)
-          ? await studioServiceRequest(
+          ? await studioServiceRequestV2(
               handle: host,
               profile: widget.profile,
               instance: id,
