@@ -8,6 +8,12 @@ import 'personal_task.dart';
 import 'text_goal_session.dart';
 
 import 'chat_gateway.dart';
+
+import 'dart:typed_data';
+
+import 'external_models.dart';
+import 'provider_manager.dart';
+import 'src/rust/api/studio.dart' show StudioContext;
 import 'text_goal.dart';
 import 'goal_journal.dart';
 import 'goal_rules.dart';
@@ -302,6 +308,87 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
       session?.edit((id: id, revision: revision), text, goal.proposal);
       final dirty = text != goal.proposal;
       if (edited != dirty) setState(() => edited = dirty);
+    }
+  }
+
+  Future<void> externalStep({bool planning = false}) async {
+    final api = widget.panel.gateway;
+    final ticket = epoch;
+    final initial = goal.reviewable;
+    final before = plan.text;
+    if (initial == null ||
+        !goal.canUseExternal ||
+        widget.panel.journal?.handle != api.handle) {
+      return;
+    }
+    bool live() => mounted && ticket == epoch && goal.savedId == initial.id;
+    try {
+      final book = await ProviderBook.load(api.handle);
+      if (!live() || !mounted) return;
+      final choice = await showDialog<SavedModel>(
+        context: context,
+        builder: (_) => ProviderManager(api, book, only: initial.modelId),
+      );
+      if (choice == null || !live()) return;
+      final current = await ProviderBook.load(api.handle);
+      final model = current.find(choice.id);
+      if (!live() ||
+          initial.revision != goal.savedRevision ||
+          before != plan.text ||
+          model == null) {
+        return;
+      }
+      final freeze = !planning && initial.steps.isEmpty;
+      if (freeze) {
+        if (!mounted) return;
+        final yes = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('锁定计划并预览第一步？'),
+            scrollable: true,
+            content: Text('锁定后不能再编辑步骤。每次只执行单独批准的一步。\n\n$before'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('锁定并预览'),
+              ),
+            ],
+          ),
+        );
+        if (!live() || yes != true || initial.revision != goal.savedRevision) {
+          return;
+        }
+      }
+      await goal.externalStep(freeze ? before : null, (g, valid) {
+        if (!mounted || !live()) return Future.value(false);
+        return runExternalWork(
+          context: context,
+          api: api,
+          book: current,
+          model: model,
+          record: g.id,
+          revision: g.revision,
+          goal: true,
+          selection: StudioContext(
+            ordinals: Uint32List(0),
+            protocol: model.provider.protocol,
+            outputLimit: model.provider.limit,
+          ),
+          active: () => valid() && live(),
+        );
+      });
+      if (live() && planning && goal.phase == GoalPhase.review) {
+        plan.text = goal.proposal;
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(providerError(e))));
+      }
     }
   }
 
@@ -1054,14 +1141,26 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
                     icon: const Icon(Icons.fact_check_outlined),
                     label: const Text('逐步执行 · 本机或自有 9B'),
                   ),
-                FilledButton(
-                  onPressed: () => goal.run(plan.text),
-                  child: Text(
-                    goal.planningSource?.planning == null
-                        ? '批准并依次执行'
-                        : '批准后在本机依次执行',
+                if (ProviderBook.supported &&
+                    goal.canUseExternal &&
+                    widget.panel.journal?.handle == widget.panel.gateway.handle)
+                  OutlinedButton.icon(
+                    onPressed: () =>
+                        externalStep(planning: plan.text.trim().isEmpty),
+                    icon: const Icon(Icons.cloud_outlined),
+                    label: Text(
+                      plan.text.trim().isEmpty ? '用常用外部模型生成计划' : '用常用外部模型逐步执行',
+                    ),
                   ),
-                ),
+                if (!goal.externalBound)
+                  FilledButton(
+                    onPressed: () => goal.run(plan.text),
+                    child: Text(
+                      goal.planningSource?.planning == null
+                          ? '批准并依次执行'
+                          : '批准后在本机依次执行',
+                    ),
+                  ),
               ],
               if (goal.steps.isNotEmpty) ...[
                 Text('已完成 ${outputs.length} / ${goal.steps.length} 步'),
@@ -1083,7 +1182,17 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
                   child: Text(phase == GoalPhase.planning ? '停止生成计划' : '暂停执行'),
                 ),
               ],
+              if (ProviderBook.supported &&
+                  goal.canUseExternal &&
+                  phase == GoalPhase.paused &&
+                  widget.panel.journal?.handle == widget.panel.gateway.handle)
+                OutlinedButton.icon(
+                  onPressed: () => externalStep(),
+                  icon: const Icon(Icons.cloud_outlined),
+                  label: Text('用常用外部模型执行第 ${outputs.length + 1} 步'),
+                ),
               if (!goal.syncing &&
+                  !goal.externalBound &&
                   phase == GoalPhase.paused &&
                   !goal.uncertain &&
                   !goal.guided)

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'studio_routing.dart';
 
 import 'chat_gateway.dart';
+import 'external_models.dart';
 import 'src/rust/api/gateway.dart';
 import 'src/rust/api/host.dart' show BridgeError;
 
@@ -106,12 +107,7 @@ class _LocalServiceState extends State<LocalServiceDialog>
   final origin = TextEditingController(), credential = TextEditingController();
   // Rust binds credentials to an origin and supplies /v1 for both requests.
   // Match the entire input before dropping the optional API version.
-  static final _apiBase = RegExp(
-    r'^(https://[a-z0-9.-]+\.[a-z0-9-]+)(?:/v1)?/?$',
-    caseSensitive: false,
-  );
-  String get address =>
-      _apiBase.firstMatch(origin.text.trim())?.group(1)?.toLowerCase() ?? '';
+  String get address => httpsOrigin(origin.text);
   final question = TextEditingController();
   late String protocol = widget.https ? 'chat_completions' : 'ollama_chat';
   int limit = 256, epoch = 0;

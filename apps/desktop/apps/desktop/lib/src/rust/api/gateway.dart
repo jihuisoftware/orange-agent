@@ -10,6 +10,7 @@ import 'owned_node.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'personal_order.dart';
+import 'studio.dart';
 
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`
 
@@ -154,6 +155,42 @@ Future<TextReceipt> confirmExternalChat({
   required String requestId,
   required String digest,
 }) => RustLib.instance.api.crateApiGatewayConfirmExternalChat(
+  handle: handle,
+  origin: origin,
+  key: key,
+  requestId: requestId,
+  digest: digest,
+);
+
+Future<String> externalProfileScope({required String handle}) =>
+    RustLib.instance.api.crateApiGatewayExternalProfileScope(handle: handle);
+
+/// Preview the exact prompt for this revision. No authority to execute tools.
+Future<LoopbackReview> reviewExternalWork({
+  required String handle,
+  required String routeId,
+  required String provider,
+  required String record,
+  required String revision,
+  required bool goal,
+  required StudioContext selection,
+}) => RustLib.instance.api.crateApiGatewayReviewExternalWork(
+  handle: handle,
+  routeId: routeId,
+  provider: provider,
+  record: record,
+  revision: revision,
+  goal: goal,
+  selection: selection,
+);
+
+Future<TextReceipt> confirmExternalWork({
+  required String handle,
+  required String origin,
+  required String key,
+  required String requestId,
+  required String digest,
+}) => RustLib.instance.api.crateApiGatewayConfirmExternalWork(
   handle: handle,
   origin: origin,
   key: key,

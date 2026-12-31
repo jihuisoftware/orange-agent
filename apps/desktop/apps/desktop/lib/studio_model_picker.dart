@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'external_models.dart';
 import 'owned_model.dart';
 import 'owned_path.dart';
 import 'studio_routing.dart';
@@ -19,6 +20,7 @@ enum ModelSetup {
   publicTask,
   service,
   https,
+  providers,
 }
 
 class ProjectModelChoice {
@@ -36,12 +38,16 @@ class StudioModelPicker extends StatefulWidget {
     required this.localSettings,
     required this.localCompatible,
     this.sharedTasks = false,
+    this.providers,
+    this.externalId,
     this.need = const ModelNeed(),
     this.purpose = RoutePurpose.chat,
     this.projectName,
     this.preferred,
     super.key,
   });
+  final ProviderBook? providers;
+  final String? externalId;
   final ModelNeed need;
   final RoutePurpose purpose;
   final StudioDirectoryLoader load;
@@ -87,7 +93,9 @@ class _PickerState extends State<StudioModelPicker> {
 
   Widget optionRow(StudioModelOption option, {bool nested = false}) {
     final d = option.device;
-    final selected = d == null ? widget.selected == null : d == widget.selected;
+    final selected =
+        widget.externalId == null &&
+        (d == null ? widget.selected == null : d == widget.selected);
     final restriction = widget.need.restriction(option);
     final enabled = restriction == null;
     final info = [
@@ -392,6 +400,31 @@ class _PickerState extends State<StudioModelPicker> {
                   return catalog(snapshot.requireData);
                 },
               ),
+              if (ProviderBook.supported) ...[
+                const Divider(),
+                ListTile(
+                  leading: const Icon(Icons.https_outlined),
+                  title: const Text('管理常用外部模型'),
+                  subtitle: const Text('添加提供商、刷新列表、设置默认模型'),
+                  onTap: () => Navigator.pop(context, ModelSetup.providers),
+                ),
+                if (!widget.need.localOnly)
+                  for (final m
+                      in widget.providers?.models ?? const <SavedModel>[])
+                    ListTile(
+                      title: Text(m.label),
+                      subtitle: Text(m.provider.origin),
+                      leading: Icon(
+                        m.id == widget.providers?.preferred
+                            ? Icons.star
+                            : Icons.cloud_outlined,
+                      ),
+                      trailing: m.id == widget.externalId
+                          ? const Icon(Icons.check)
+                          : null,
+                      onTap: () => Navigator.pop(context, m),
+                    ),
+              ],
               if (!widget.need.localOnly) ...[
                 const Divider(),
                 ExpansionTile(

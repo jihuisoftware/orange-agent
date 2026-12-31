@@ -50,8 +50,10 @@ fn validate(g: &Goal) -> Result<()> {
         || g.outputs.len() > g.steps.len()
         || g.outputs.iter().any(|s| !valid_text(s, 16384))
         || g.model_id.as_ref().is_some_and(|m| {
-            !m.strip_prefix("local-")
-                .is_some_and(orange_protocol::valid_digest)
+            !super::gateway::external_model(m)
+                && !m
+                    .strip_prefix("local-")
+                    .is_some_and(orange_protocol::valid_digest)
         })
         || ((!g.outputs.is_empty() || (g.pending.is_some() && !planning::waiting(g)))
             && g.model_id.is_none()
@@ -411,6 +413,62 @@ fn finish(g: &mut Goal, request: &str, output: String) -> Result<()> {
     Ok(())
 }
 
+use super::gateway::ExternalWork;
+use crate::api::gateway::{LoopbackReview, TextReceipt};
+fn checked_external(g: &Goal) -> Result<String> {
+    if g.planning.is_some() || g.guide.is_some() || g.execution.is_some() || g.accepted {
+        return Err(conflict());
+    }
+    for s in [&g.objective, &g.criterion, &g.proposal]
+        .into_iter()
+        .chain(&g.steps)
+        .chain(&g.outputs)
+    {
+        super::gateway::allow_outbound(s)?;
+    }
+    prompt(g)
+}
+pub(super) async fn external_prompt(handle: String, w: ExternalWork) -> Result<String> {
+    origin::scoped(handle, w.record, move |c, id| {
+        let mut g = read(c, id)?;
+        if g.revision != w.revision {
+            return Err(conflict());
+        }
+        let text = checked_external(&g)?;
+        begin(&mut g, &key(), w.model, false)?;
+        Ok(text)
+    })
+    .await
+}
+pub(super) async fn reserve_external(
+    handle: String,
+    w: ExternalWork,
+    v: LoopbackReview,
+) -> Result<String> {
+    origin::scoped(handle, w.record, move |c, id| {
+        super::resources::before_dispatch(c)?;
+        Ok(change(c, id, &w.revision, |g| {
+            if checked_external(g)? != v.question {
+                return Err(conflict());
+            }
+            begin(g, &v.request_id, w.model, false)
+        })?
+        .revision)
+    })
+    .await
+}
+pub(super) async fn finish_external(
+    handle: String,
+    w: ExternalWork,
+    rev: String,
+    r: TextReceipt,
+) -> Result<()> {
+    origin::scoped(handle, w.record, move |c, id| {
+        change(c, id, &rev, |g| finish(g, &r.request_id, r.text))?;
+        Ok(())
+    })
+    .await
+}
 pub(crate) async fn run(
     handle: String,
     id: String,

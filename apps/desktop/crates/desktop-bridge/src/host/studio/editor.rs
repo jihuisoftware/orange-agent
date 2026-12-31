@@ -155,13 +155,18 @@ fn validate(prefs: &StudioPreferences) -> Result<()> {
     if prefs.output_limit != 0 {
         super::super::gateway::chat_budget(prefs.output_limit)?;
     }
-    if !matches!(
-        prefs.local_profile.as_str(),
-        "general" | "coder" | "current"
-    ) || !matches!(
-        prefs.protocol.as_str(),
-        super::super::gateway::CHAT | super::super::gateway::RESPONSES
-    ) || (prefs.recent_device && prefs.device.is_none())
+    let external = super::super::gateway::external_model(&prefs.local_profile);
+    if external && (prefs.device.is_some() || prefs.output_limit > 512)
+        || !external
+            && !matches!(
+                prefs.local_profile.as_str(),
+                "general" | "coder" | "current"
+            )
+        || !matches!(
+            prefs.protocol.as_str(),
+            super::super::gateway::CHAT | super::super::gateway::RESPONSES
+        )
+        || (prefs.recent_device && prefs.device.is_none() && !external)
     {
         return Err(invalid());
     }
@@ -191,7 +196,10 @@ pub(super) fn store(
             return Err(failure("STUDIO_DEVICE_UNAVAILABLE"));
         }
     }
-    let model = if d.is_none() && !draft.is_empty() {
+    let model = if d.is_none()
+        && !super::super::gateway::external_model(&prefs.local_profile)
+        && !draft.is_empty()
+    {
         local_model
     } else {
         None

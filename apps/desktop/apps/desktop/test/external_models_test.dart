@@ -1,0 +1,131 @@
+import 'dart:typed_data';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orange_desktop/external_models.dart';
+import 'package:orange_desktop/provider_manager.dart';
+import 'package:orange_desktop/studio_context.dart';
+import 'package:orange_desktop/src/rust/api/studio.dart';
+
+import 'chat_routes_test.dart' show ExternalFixture;
+
+void main() {
+  const channel = MethodChannel('orange_agent/platform');
+  const scope = 'fixture-profile';
+  Map<String, Object> provider() => {
+    'id': 'id',
+    'name': 'Example',
+    'origin': 'https://api.example.org',
+    'models': {'https-test': 'sample'},
+    'protocol': 'chat_completions',
+    'limit': 256,
+    'protected': true,
+  };
+  ProviderBook book() => ProviderBook(scope, {
+    'revision': 'rev',
+    'preferred': 'https:id:https-test',
+    'providers': [provider()],
+  });
+  test('saved model restores only its own bounded consecutive turns', () {
+    final saved = book();
+    final model = saved.find(saved.preferred)!;
+    expect(model.matches(ExternalFixture.target), isTrue);
+    final choices = TurnChoices()
+      ..recentSource = model.id
+      ..externalLimit = model.provider.limit
+      ..useRecentDevice(true);
+    StudioTurn turn(String source) => StudioTurn(
+      question: 'a',
+      answer: 'b',
+      usage: StudioUsage(
+        selection: StudioContext(
+          ordinals: Uint32List(0),
+          protocol: source,
+          outputLimit: 256,
+        ),
+        elapsedMs: 1,
+      ),
+    );
+    final history = [turn('https:other:https-test'), turn(model.id)];
+    final plan = choices.plan(history, 'next', remote: true);
+    expect(plan.selection.ordinals, [2]);
+    expect(plan.selection.outputLimit, 256);
+    choices.useRecentDevice(false);
+    expect(
+      choices.plan(history, 'next', remote: true).selection.ordinals,
+      isEmpty,
+    );
+  });
+  testWidgets(
+    'discovery, save, change default and delete do not generate a reply',
+    (t) async {
+      await t.binding.setSurfaceSize(const Size(960, 980));
+      addTearDown(() => t.binding.setSurfaceSize(null));
+      final api = ExternalFixture();
+      final calls = <String>[];
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        final args = call.arguments as Map;
+        expect(args['scope'], scope);
+        final op = args['op'] as String;
+        calls.add(op);
+        if (op == 'save') {
+          expect(args['token'], 'temporary-token');
+          expect(args['origin'], 'https://api.example.org');
+          expect(args['models'], {'https-test': 'sample'});
+        } else {
+          expect(args.containsKey('token'), isFalse);
+        }
+        return {
+          'revision': 'rev',
+          'preferred': args['model'] ?? '',
+          'providers': [if (op != 'delete') provider()],
+        };
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final empty = ProviderBook(scope, {
+        'revision': '',
+        'preferred': '',
+        'providers': [],
+      });
+      await t.pumpWidget(
+        MaterialApp(home: Scaffold(body: ProviderManager(api, empty))),
+      );
+      Future<void> press(Finder f) async {
+        await t.ensureVisible(f);
+        await t.tap(f);
+        await t.pumpAndSettle();
+      }
+
+      await press(find.text('添加提供商'));
+      await t.enterText(
+        find.byType(TextField).at(1),
+        'https://api.example.org/v1',
+      );
+      final key = find.byKey(const ValueKey('provider-key'));
+      expect(t.widget<TextField>(key).obscureText, isTrue);
+      await t.enterText(key, 'temporary-token');
+      await press(find.text('授权读取模型列表'));
+      expect(api.loads, 1);
+      expect(calls, isEmpty);
+      await press(find.text('保存常用模型'));
+      await press(find.byTooltip('设为默认'));
+      expect(find.byTooltip('取消默认'), findsOneWidget);
+      await press(find.byTooltip('编辑或刷新'));
+      expect(find.textContaining('使用已保存的令牌'), findsOneWidget);
+      await t.enterText(
+        find.byType(TextField).at(1),
+        'https://other.example.org',
+      );
+      await t.pumpAndSettle();
+      expect(t.widget<TextField>(key).controller!.text, isEmpty);
+      await press(find.text('取消'));
+      await press(find.byTooltip('删除提供商'));
+      await press(find.text('删除'));
+      expect(find.text('sample'), findsNothing);
+      expect(calls, ['save', 'default', 'delete']);
+      expect(api.posts, 0);
+    },
+  );
+}

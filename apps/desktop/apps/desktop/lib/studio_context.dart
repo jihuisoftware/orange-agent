@@ -57,6 +57,7 @@ String continuationText(
 class TurnChoices {
   TurnChoices({this.localContextTokens});
   int? localContextTokens;
+  int? externalLimit;
   int? capacityFor(int tokens) => recentSource == null
       ? localContextTokens
       : StudioBudget.privateContext(tokens);
@@ -64,6 +65,9 @@ class TurnChoices {
   int get inputLimit => StudioBudget.input(capacity, limitFor(''));
 
   List<int> get supportedLimits {
+    if (externalLimit case final n?) {
+      return StudioBudget.limits.where((v) => v <= n).toList();
+    }
     final digest = recentSource?.split(':').last;
     final max = recentSource != null
         ? LocalWeights.chatLimit(digest)
@@ -75,6 +79,7 @@ class TurnChoices {
 
   int limitFor(String text) {
     if (outputLimit != 0) return outputLimit;
+    if (externalLimit case final n?) return n;
     final target =
         RegExp(
           r'简短|一句话|简答|简要|简洁|\bbrief(ly)?\b',
@@ -398,7 +403,11 @@ class ContextPicker extends StatelessWidget {
             key: const ValueKey('studio-same-device-context'),
             contentPadding: EdgeInsets.zero,
             title: const Text('在这条会话中连续对话'),
-            subtitle: const Text('仅自动引用这台设备上此模型最近的问答'),
+            subtitle: Text(
+              options.externalLimit == null
+                  ? '仅自动引用这台设备上此模型最近的问答'
+                  : '仅引用同一提供商和模型的最近问答，发送前核对全文',
+            ),
             value: options.recentDevice,
             onChanged: (enabled) {
               options.useRecentDevice(enabled);
@@ -591,8 +600,9 @@ class TurnUsage extends StatelessWidget {
     final history = s.ordinals.isEmpty
         ? '未引用历史'
         : '引用第 ${s.ordinals.join("、")} 轮';
-    final protocol =
-        s.protocol.replaceFirst('partial:', '').startsWith('owned:')
+    final protocol = s.protocol.startsWith('https:')
+        ? '外部 HTTPS'
+        : s.protocol.replaceFirst('partial:', '').startsWith('owned:')
         ? '自有设备 · ${ownedModelLabel(s.protocol.split(":").last)}'
         : s.protocol == 'responses'
         ? 'Responses'

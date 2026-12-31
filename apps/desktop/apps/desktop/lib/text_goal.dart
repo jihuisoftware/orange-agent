@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import 'chat_gateway.dart';
+import 'external_models.dart';
 import 'goal_journal.dart';
 import 'src/rust/api/goals.dart'
     show GoalCheckpoint, GoalOrigin, GoalExecution, GoalDelivery, GoalRules;
@@ -224,6 +225,45 @@ class TextGoal extends ChangeNotifier {
       rethrow;
     } finally {
       if (identical(work, _writing)) _writing = null;
+    }
+  }
+
+  bool get externalBound => _model?.startsWith('https:') == true;
+  bool get canUseExternal =>
+      reviewable != null &&
+      !uncertain &&
+      !guided &&
+      execution == null &&
+      _record?.planning == null &&
+      (_model == null || externalBound) &&
+      (phase == GoalPhase.review || phase == GoalPhase.paused);
+
+  Future<void> externalStep(
+    String? approvedPlan,
+    Future<bool> Function(GoalCheckpoint, bool Function()) run,
+  ) async {
+    if (!canUseExternal) return;
+    final n = ++_generation;
+    final id = savedId!;
+    syncing = true;
+    notifyListeners();
+    try {
+      if (approvedPlan != null) {
+        final frozen = parse(approvedPlan, maximum: 12);
+        final next = await journal!.edit(
+          _record!,
+          approvedPlan,
+          approved: frozen,
+        );
+        if (!_current(n)) return;
+        _apply(next);
+      }
+      final sent = await run(_record!, () => _current(n));
+      if (_current(n)) {
+        await _reload(id, n, note: sent ? '已保存本次外部模型结果。' : '未发送，已保存的计划仍可继续。');
+      }
+    } catch (e) {
+      if (_current(n)) await _reload(id, n, note: providerError(e));
     }
   }
 

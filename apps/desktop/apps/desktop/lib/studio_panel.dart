@@ -7,6 +7,8 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/services.dart';
 
 import 'chat_gateway.dart';
+import 'external_models.dart';
+import 'provider_manager.dart';
 import 'chat_reference.dart';
 import 'chat_routes.dart' show LocalServiceDialog;
 import 'src/rust/api/memory.dart' show MemorySelection;
@@ -613,6 +615,7 @@ class StudioPanelState extends State<StudioPanel> {
   }
 
   Future<void> enqueue() async {
+    if (usingExternal) return;
     if (_dispatching ||
         !canSend ||
         c.busy ||
@@ -747,7 +750,9 @@ class StudioPanelState extends State<StudioPanel> {
   bool inspecting = false;
   String? get sourceModel => c.room?.modelId ?? editingModel;
   bool get differentModel =>
+      !usingExternal &&
       remote == null &&
+      !(sourceModel?.startsWith('https:') ?? false) &&
       connection != null &&
       !(sourceModel?.startsWith("owned:") ?? false) &&
       sourceModel != null &&
@@ -757,7 +762,9 @@ class StudioPanelState extends State<StudioPanel> {
       !_unavailable &&
       !_wrongProfile &&
       draft.text.trim() != ModelNeed.localMarker.trim() &&
-      (remote != null
+      (usingExternal
+          ? external != null && !modelNeed(draft.text).localOnly
+          : remote != null
           ? _path != null && !modelNeed(draft.text).localOnly
           : connection != null && !differentModel);
   String get modelLabel => widget.coder ? '代码 0.5B' : '通用 0.5B';
@@ -811,6 +818,7 @@ class StudioPanelState extends State<StudioPanel> {
       ? 'coder'
       : 'general';
   bool get _wrongProfile =>
+      !usingExternal &&
       remote == null &&
       _preferredLocal != 'current' &&
       _localProfile != 'current' &&
@@ -824,8 +832,10 @@ class StudioPanelState extends State<StudioPanel> {
               : _preferredLocal)
         : 'current',
     protocol: choices.protocol,
-    outputLimit: choices.outputLimit,
-    recentDevice: remote != null && choices.recentDevice,
+    outputLimit: usingExternal
+        ? choices.limitFor(draft.text)
+        : choices.outputLimit,
+    recentDevice: (usingExternal || remote != null) && choices.recentDevice,
   );
 
   void _toggleActivity() {
@@ -899,6 +909,10 @@ class StudioPanelState extends State<StudioPanel> {
       choices.outputLimit = saved.outputLimit;
       choices.protocol = saved.protocol;
     }
+    if (usingExternal) {
+      _bindExternal(recent: saved?.recentDevice ?? false);
+      return;
+    }
     final d = remote;
     if (d != null) {
       choices.recentSource = 'owned:${d.peer}:${d.modelSha256}';
@@ -918,7 +932,65 @@ class StudioPanelState extends State<StudioPanel> {
     return '${d.backend == 'nvidia-llama.cpp' ? 'GPU' : 'CPU'} · ${ownedModelLabel(d.modelSha256)}';
   }
 
-  String get pickerLabel => remote == null
+  ProviderBook? providers;
+  bool get usingExternal => _preferredLocal.startsWith('https:');
+  SavedModel? get external => providers?.find(_preferredLocal);
+  void _bindExternal({bool recent = true}) {
+    final m = external;
+    final max = m?.provider.limit ?? choices.outputLimit.clamp(64, 512);
+    choices = TurnChoices()
+      ..protocol = m?.provider.protocol ?? choices.protocol
+      ..recentSource = _preferredLocal
+      ..externalLimit = max
+      ..outputLimit = choices.outputLimit == 0
+          ? max
+          : choices.outputLimit.clamp(64, max)
+      ..useRecentDevice(recent);
+  }
+
+  void _chooseExternal(SavedModel model) {
+    _setDestination(null);
+    _preferredLocal = model.id;
+    choices = TurnChoices();
+    _bindExternal();
+    choosing = false;
+    showList = false;
+    activity = false;
+    editingModel = null;
+  }
+
+  Future<void> loadProviders({bool initial = false}) async {
+    if (!ProviderBook.supported) return;
+    final handle = c.handle;
+    try {
+      final book = await ProviderBook.load(handle);
+      if (!mounted || c.handle != handle) return;
+      setState(() {
+        providers = book;
+        if (usingExternal) {
+          _bindExternal(recent: choices.recentDevice);
+        } else if (initial &&
+            c.room == null &&
+            remote == null &&
+            draft.text.isEmpty &&
+            _preferredLocal == 'current' &&
+            c.project?.preferredDevice == null &&
+            !c.hidden) {
+          final favorite = book.find(book.preferred);
+          if (favorite != null) _chooseExternal(favorite);
+        }
+      });
+    } catch (e) {
+      if (mounted && !initial) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(providerError(e))));
+      }
+    }
+  }
+
+  String get pickerLabel => usingExternal
+      ? external?.label ?? '外部模型不可用，请重选'
+      : remote == null
       ? (connection == null ? '选择模型' : '本机 · $modelLabel')
       : deviceName;
 
@@ -1299,7 +1371,9 @@ class StudioPanelState extends State<StudioPanel> {
   }
 
   bool blockPrivateTransfer(String text) {
-    if (remote == null || !modelNeed(text).localOnly) return false;
+    if ((!usingExternal && remote == null) || !modelNeed(text).localOnly) {
+      return false;
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('内容包含仅本机标记或疑似凭据，尚未发送。请选本机模型或移除敏感内容及相关历史。')),
     );
@@ -1323,6 +1397,8 @@ class StudioPanelState extends State<StudioPanel> {
         need: modelNeed(draft.text),
         purpose: (_selectedIntent ?? TaskIntent.infer(draft.text)).route,
         selected: before,
+        providers: providers,
+        externalId: usingExternal ? _preferredLocal : null,
         projectName: activeProject?.locked == false
             ? activeProject?.title
             : null,
@@ -1347,6 +1423,32 @@ class StudioPanelState extends State<StudioPanel> {
         c.room?.head != origin ||
         c.projectId != project ||
         remote != before) {
+      return;
+    }
+    if (choice is SavedModel || choice == ModelSetup.providers) {
+      SavedModel? model = choice is SavedModel ? choice : null;
+      if (choice == ModelSetup.providers) {
+        await loadProviders();
+        if (!mounted || c.hidden || providers == null) return;
+        model = await showDialog<SavedModel>(
+          context: context,
+          builder: (_) => ProviderManager(widget.gateway, providers!),
+        );
+        if (!mounted) return;
+        await loadProviders();
+      }
+      if (!mounted ||
+          c.hidden ||
+          c.busy ||
+          c.room?.head != origin ||
+          c.projectId != project) {
+        return;
+      }
+      final selected = providers?.find(model?.id);
+      if (selected != null && !modelNeed(draft.text).localOnly) {
+        setState(() => _chooseExternal(selected));
+        _scheduleSave();
+      }
       return;
     }
     if (choice is ProjectModelChoice) {
@@ -1483,6 +1585,7 @@ class StudioPanelState extends State<StudioPanel> {
     HardwareKeyboard.instance.addHandler(shortcuts);
     draft.addListener(_compositionChanged);
     c.addListener(sync);
+    unawaited(loadProviders(initial: true));
     queue.addListener(_queueChanged);
     unawaited(queue.refresh());
     unawaited(inspectModel());
@@ -1608,8 +1711,13 @@ class StudioPanelState extends State<StudioPanel> {
       if (draft.text.isEmpty &&
           remote == null &&
           _preferredLocal == 'current') {
-        _setDestination(c.project?.preferredDevice);
-        resetChoices();
+        final favorite = providers?.find(providers?.preferred);
+        if (c.project?.preferredDevice == null && favorite != null) {
+          _chooseExternal(favorite);
+        } else {
+          _setDestination(c.project?.preferredDevice);
+          resetChoices();
+        }
       }
     }
     setState(() {});
@@ -1714,6 +1822,27 @@ class StudioPanelState extends State<StudioPanel> {
     clearSearch();
     showList = false;
     await c.newSession();
+    if (!mounted || c.hidden) return;
+    final fresh = c.room;
+    if (fresh != null &&
+        fresh.preferences == null &&
+        fresh.turns.isEmpty &&
+        fresh.draft.isEmpty &&
+        c.project?.preferredDevice == null &&
+        ProviderBook.supported) {
+      // The task panel can change the default in its own provider manager.
+      await loadProviders();
+      if (!mounted || c.hidden || c.room?.head != fresh.head) return;
+      final favorite = providers?.find(providers?.preferred);
+      if (favorite != null &&
+          draft.text.isEmpty &&
+          remote == null &&
+          _preferredLocal == 'current' &&
+          !c.busy) {
+        setState(() => _chooseExternal(favorite));
+        await _saveEditor();
+      }
+    }
     if (mounted && !c.hidden) editor.requestFocus();
   }
 
@@ -1751,7 +1880,8 @@ class StudioPanelState extends State<StudioPanel> {
   }
 
   bool canContinue(StudioTurn turn) {
-    if (!isPartial(turn) ||
+    if (usingExternal ||
+        !isPartial(turn) ||
         turns.lastOrNull != turn ||
         draft.text.isNotEmpty ||
         dirty ||
@@ -1817,6 +1947,11 @@ class StudioPanelState extends State<StudioPanel> {
     }
     if (_dispatching) return;
     if (blockPrivateTransfer(before)) return;
+    final selectedExternal = external;
+    if (usingExternal &&
+        (selectedExternal == null || lookup != null || continuation != null)) {
+      return;
+    }
     final editorOptions = choices;
     final options = continuation ?? editorOptions;
     if (lookup == null &&
@@ -1858,7 +1993,27 @@ class StudioPanelState extends State<StudioPanel> {
           !canSend) {
         return;
       }
-      if (target != null) {
+      if (selectedExternal != null) {
+        final book = providers!;
+        final plan = options.plan(turns, before, remote: true);
+        await c.sendExternal(
+          (room, live) => runExternalWork(
+            context: context,
+            api: widget.gateway,
+            book: book,
+            model: selectedExternal,
+            record: room.head.id,
+            revision: room.head.revision,
+            goal: false,
+            selection: plan.selection,
+            active: () =>
+                mounted &&
+                live() &&
+                draft.text == before &&
+                external?.id == selectedExternal.id,
+          ),
+        );
+      } else if (target != null) {
         if (selectedPath == null || selectedPath != _path) return;
         await c.sendToDevice(
           target,
@@ -2919,7 +3074,7 @@ class StudioPanelState extends State<StudioPanel> {
                     turns: rows,
                     draft: draft.text,
                     options: choices,
-                    remote: remote != null,
+                    remote: remote != null || usingExternal,
                     onUpdate: _updateChoices,
                     onSources: c.busy ? null : openSources,
                     onClose: () => setState(() => choosing = false),
@@ -3178,7 +3333,9 @@ class StudioPanelState extends State<StudioPanel> {
             child: const Text('移出归档后继续'),
           )
         else if (!locked) ...[
-          if (remote != null && !c.sending && modelNeed(draft.text).localOnly)
+          if ((remote != null || usingExternal) &&
+              !c.sending &&
+              modelNeed(draft.text).localOnly)
             TextButton.icon(
               key: const ValueKey('studio-local-only'),
               icon: const Icon(Icons.lock_outline),
@@ -3229,6 +3386,15 @@ class StudioPanelState extends State<StudioPanel> {
             Text(
               '${choices.plan(turns, draft.text, remote: true).selection.ordinals.isEmpty ? "仅发送本条" : "包含已选历史"} · ${_path!.label} · 配对地址 ${remote!.endpoint}',
               key: const ValueKey('studio-approved-path'),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall,
+            )
+          else if (usingExternal)
+            Text(
+              external == null
+                  ? '原外部模型不可用，请重新选择'
+                  : '外部 HTTPS · ${external!.provider.origin} · 仅预览后发送 · 最多 ${choices.limitFor(draft.text)} tokens',
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.bodySmall,
@@ -3716,7 +3882,7 @@ class StudioPanelState extends State<StudioPanel> {
       itemBuilder: (_) => [
         for (final (id, title, icon) in [
           if (canSend && draft.text.trim().isNotEmpty)
-            ('queue', '后台执行这一轮', Icons.playlist_add),
+            if (!usingExternal) ('queue', '后台执行这一轮', Icons.playlist_add),
           if (!ModelNeed.marked(draft.text))
             ('local-only', '添加「仅本机」标记', Icons.lock_outline),
           if (widget.chooseFolder != null)
@@ -3772,7 +3938,11 @@ class StudioPanelState extends State<StudioPanel> {
         mainAxisSize: MainAxisSize.min,
         children: [
           Icon(
-            remote == null ? Icons.laptop_mac_outlined : Icons.dns_outlined,
+            usingExternal
+                ? Icons.cloud_outlined
+                : remote == null
+                ? Icons.laptop_mac_outlined
+                : Icons.dns_outlined,
             size: 16,
           ),
           const SizedBox(width: 6),
@@ -3904,7 +4074,11 @@ class StudioPanelState extends State<StudioPanel> {
                 else
                   IconButton.filled(
                     key: const ValueKey('studio-send'),
-                    tooltip: remote == null ? '发送' : '发送到 $deviceName',
+                    tooltip: usingExternal
+                        ? '预览外部问答'
+                        : remote == null
+                        ? '发送'
+                        : '发送到 $deviceName',
                     onPressed:
                         c.busy ||
                             !canSend ||

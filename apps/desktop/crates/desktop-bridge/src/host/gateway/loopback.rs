@@ -145,7 +145,9 @@ pub(super) fn catalog_for(
             needs_approval: true,
             permits_references: false,
         })?);
-        if out.len() > 128 {
+        // Remote providers often aggregate multiple vendors. Keep the byte
+        // bound and a separate count cap so discovery remains finite.
+        if out.len() > if location == "https" { 1024 } else { 128 } {
             return Err(protocol_error());
         }
     }

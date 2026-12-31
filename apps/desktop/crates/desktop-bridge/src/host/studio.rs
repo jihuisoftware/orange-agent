@@ -587,11 +587,12 @@ fn reserve(
     if room.turns.len() >= 64 {
         return Err(failure("STUDIO_LIMIT"));
     }
-    if room
-        .model_id
-        .as_deref()
-        .is_some_and(|old| old != model && !old.starts_with("owned:"))
-    {
+    if room.model_id.as_deref().is_some_and(|old| {
+        old != model
+            && !old.starts_with("owned:")
+            && !super::gateway::external_model(old)
+            && !super::gateway::external_model(model)
+    }) {
         return Err(failure("CHAT_MODEL_CHANGED"));
     }
     if question.trim().is_empty()
@@ -900,6 +901,101 @@ pub(crate) async fn ask_attachment(
     let current = linked(handle, project, scope).await?;
     preview_file(&current, f.path, Some(f.sha256)).await?;
     Ok(result)
+}
+
+use super::gateway::ExternalWork;
+use crate::api::gateway::{LoopbackReview, TextReceipt};
+
+pub(crate) async fn provider_scope(handle: String) -> Result<String> {
+    local(handle,|_,c|{
+        c.execute_batch("CREATE TABLE IF NOT EXISTS personal_external_scope(singleton INTEGER PRIMARY KEY CHECK(singleton=1),scope TEXT NOT NULL);").map_err(storage)?;
+        c.execute("INSERT OR IGNORE INTO personal_external_scope VALUES(1,?)",[key()]).map_err(storage)?;
+        c.query_row("SELECT scope FROM personal_external_scope WHERE singleton=1",[],|r|r.get(0)).map_err(storage)
+    }).await
+}
+
+fn external_text(room: &StudioSession, w: &ExternalWork) -> Result<String> {
+    let prefs = room.preferences.as_ref().ok_or_else(changed)?;
+    if !prefs.recent_device && !w.selection.ordinals.is_empty()
+        || room.head.archived
+        || room.head.unconfirmed
+        || room.head.revision != w.revision
+        || prefs.local_profile != w.model
+        || prefs.protocol != w.selection.protocol
+        || prefs.output_limit != w.selection.output_limit
+        || room.draft.trim().is_empty()
+    {
+        return Err(changed());
+    }
+    device::check_selected(&room.draft, &room.turns, &w.selection)?;
+    for i in &w.selection.ordinals {
+        if room
+            .turns
+            .get(i.wrapping_sub(1) as usize)
+            .and_then(|t| t.usage.as_ref())
+            .is_none_or(|u| u.selection.protocol != w.model)
+        {
+            return Err(changed());
+        }
+    }
+    device::queued_text(room, &w.selection)
+}
+pub(super) async fn external_prompt(handle: String, w: ExternalWork) -> Result<String> {
+    local(handle, move |h, c| {
+        external_text(&load(h, c, &w.record)?, &w)
+    })
+    .await
+}
+pub(super) async fn reserve_external(
+    handle: String,
+    w: ExternalWork,
+    v: LoopbackReview,
+) -> Result<String> {
+    local(handle, move |h, c| {
+        let room = load(h, c, &w.record)?;
+        if external_text(&room, &w)? != v.question {
+            return Err(changed());
+        }
+        super::resources::before_dispatch(c)?;
+        Ok(reserve(
+            c,
+            &w.record,
+            &w.revision,
+            &v.request_id,
+            &w.model,
+            room.draft.trim(),
+            &w.selection,
+        )?
+        .0)
+    })
+    .await
+}
+pub(super) async fn finish_external(
+    handle: String,
+    mut w: ExternalWork,
+    rev: String,
+    r: TextReceipt,
+) -> Result<()> {
+    local(handle, move |h, c| {
+        load(h, c, &w.record)?;
+        w.selection.protocol = w.model.clone();
+        finish(
+            c,
+            &w.record,
+            &rev,
+            &r.request_id,
+            &w.model,
+            &r.text,
+            &StudioUsage {
+                selection: w.selection,
+                input_tokens: r.input_tokens,
+                output_tokens: r.output_tokens,
+                elapsed_ms: r.elapsed_ms,
+            },
+        )?;
+        Ok(())
+    })
+    .await
 }
 
 #[cfg(test)]

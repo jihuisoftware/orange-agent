@@ -887,6 +887,9 @@
         "discoverLoopbackModels",
         "discoverExternalModels",
         "confirmExternalChat",
+        "externalProfileScope",
+        "reviewExternalWork",
+        "confirmExternalWork",
         "reviewLoopbackChat",
         "confirmLoopbackChat",
         "discardLoopbackChat"

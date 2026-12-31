@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import 'external_models.dart';
 import 'chat_gateway.dart';
 import 'owned_path.dart';
 import 'personal_inference.dart';
@@ -430,6 +431,33 @@ class StudioController extends ChangeNotifier {
       room = value;
     }
   });
+  Future<void> sendExternal(
+    Future<bool> Function(StudioSession, bool Function()) submit,
+  ) => _run((n) async {
+    final original = room;
+    if (original == null ||
+        original.head.unconfirmed ||
+        original.head.archived ||
+        project?.locked != false) {
+      return;
+    }
+    try {
+      final sent = await submit(
+        original,
+        () => live(n) && room?.head == original.head,
+      );
+      if (live(n) && !sent) notice = '未发送，草稿已保留。';
+    } catch (e) {
+      if (live(n)) notice = providerError(e);
+    }
+    if (!live(n)) return;
+    final fresh = await openStudioSession(handle: handle, id: original.head.id);
+    if (live(n)) {
+      room = fresh;
+      if (fresh.head.unconfirmed) notice = '外部请求结果未确认，未自动重发。';
+    }
+  });
+
   bool deviceTurn = false;
   bool waitingForGpu = false;
   bool reconnectingDevice = false;
@@ -709,6 +737,7 @@ class StudioController extends ChangeNotifier {
         ((expectedModel != null && expectedModel != model.modelId) ||
             (room?.modelId != null &&
                 !room!.modelId!.startsWith('owned:') &&
+                !room!.modelId!.startsWith('https:') &&
                 room!.modelId != model.modelId))) {
       notice = '本机模型已变化，请切回原模型或另开会话。';
       return;

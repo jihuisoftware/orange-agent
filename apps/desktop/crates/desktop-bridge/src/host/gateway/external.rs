@@ -145,7 +145,7 @@ impl Binding {
     pub(super) async fn models(&self, key: &str) -> Result<Vec<TextRoute>> {
         self.catalog(&self.connection(key).await?).await
     }
-    pub(super) async fn send(&self, p: &Pending, key: &str) -> Result<TextReceipt> {
+    pub(super) async fn send(&self, p: &Pending, key: &str, handle: &str) -> Result<TextReceipt> {
         let v = &p.view;
         if v.route.location != "https"
             || v.route.endpoint != self.origin
@@ -164,6 +164,21 @@ impl Binding {
             return Err(stale());
         }
         let (path, body) = loopback::payload(v)?;
+        let reserved = if let Some(work) = &p.work {
+            let rev = if work.goal {
+                super::super::goals::reserve_external(handle.into(), work.clone(), v.clone())
+                    .await?
+            } else {
+                super::super::studio::reserve_external(handle.into(), work.clone(), v.clone())
+                    .await?
+            };
+            Some((work.clone(), rev))
+        } else {
+            None
+        };
+        if p.issued.elapsed() >= Duration::from_secs(TTL as u64) {
+            return Err(stale());
+        }
         let start = Instant::now();
         let response = client
             .post(format!("{}/{path}", self.origin))
@@ -171,7 +186,17 @@ impl Binding {
             .send()
             .await
             .map_err(|_| failure("ROUTE_UNCONFIRMED"))?;
-        loopback::parse_reply(v, loopback::bounded(response).await?, start)
+        let receipt = loopback::parse_reply(v, loopback::bounded(response).await?, start)?;
+        if let Some((work, rev)) = reserved {
+            if work.goal {
+                super::super::goals::finish_external(handle.into(), work, rev, receipt.clone())
+                    .await?
+            } else {
+                super::super::studio::finish_external(handle.into(), work, rev, receipt.clone())
+                    .await?
+            }
+        }
+        Ok(receipt)
     }
 }
 

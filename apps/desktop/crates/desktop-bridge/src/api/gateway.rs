@@ -175,3 +175,32 @@ pub async fn confirm_external_chat(
 ) -> Result<TextReceipt, BridgeError> {
     gateway::send_reviewed(handle, request_id, digest, Some((origin, key))).await
 }
+
+pub async fn external_profile_scope(handle: String) -> Result<String, BridgeError> {
+    crate::host::studio::provider_scope(handle).await
+}
+
+/// Preview the exact prompt for this revision. No authority to execute tools.
+pub async fn review_external_work(
+    handle: String,
+    route_id: String,
+    provider: String,
+    record: String,
+    revision: String,
+    goal: bool,
+    selection: super::studio::StudioContext,
+) -> Result<LoopbackReview, BridgeError> {
+    gateway::review_work(
+        handle, route_id, provider, record, revision, goal, selection,
+    )
+    .await
+}
+pub async fn confirm_external_work(
+    handle: String,
+    origin: String,
+    key: String,
+    request_id: String,
+    digest: String,
+) -> Result<TextReceipt, BridgeError> {
+    gateway::submit_review(handle, request_id, digest, Some((origin, key)), true).await
+}

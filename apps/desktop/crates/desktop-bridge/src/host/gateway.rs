@@ -184,7 +184,21 @@ struct Loopback {
     route: TextRoute,
     port: u16,
 }
+#[derive(Clone)]
+pub(super) struct ExternalWork {
+    pub record: String,
+    pub revision: String,
+    pub goal: bool,
+    pub model: String,
+    pub selection: crate::api::studio::StudioContext,
+}
+pub(super) fn external_model(s: &str) -> bool {
+    s.strip_prefix("https:")
+        .and_then(|x| x.split_once(':'))
+        .is_some_and(|(p, r)| Uuid::parse_str(p).is_ok() && orange_protocol::valid_digest(r))
+}
 struct Pending {
+    work: Option<ExternalWork>,
     external: Option<external::Binding>,
     view: LoopbackReview,
     issued: Instant,
@@ -265,6 +279,7 @@ impl Registry {
         )
         .map_err(|_| invalid())?;
         self.pending = Some(Pending {
+            work: None,
             external: self.external.clone(),
             view: view.clone(),
             port: item.port,
@@ -364,9 +379,77 @@ pub(crate) async fn send_reviewed(
     proof: String,
     credential: Option<(String, String)>,
 ) -> Result<TextReceipt> {
+    submit_review(handle, id, proof, credential, false).await
+}
+
+pub(crate) async fn review_work(
+    handle: String,
+    route_id: String,
+    provider: String,
+    record: String,
+    revision: String,
+    goal: bool,
+    selection: crate::api::studio::StudioContext,
+) -> Result<LoopbackReview> {
+    let model = format!("https:{provider}:{route_id}");
+    if !external_model(&model) || goal && !selection.ordinals.is_empty() {
+        return Err(invalid());
+    }
+    let work = ExternalWork {
+        record,
+        revision,
+        goal,
+        model,
+        selection,
+    };
+    let text = if goal {
+        super::goals::external_prompt(handle.clone(), work.clone()).await?
+    } else {
+        super::studio::external_prompt(handle.clone(), work.clone()).await?
+    };
+    crate::actor::call(handle.clone(), move |r, _| {
+        let reg = &mut r.current(&handle)?.routes;
+        if reg.external.is_none() {
+            return Err(stale());
+        }
+        let mut view = reg.preview(route_id, text, work.selection.output_limit)?;
+        let p = reg.pending.as_mut().ok_or_else(stale)?;
+        if view.route.protocol != work.selection.protocol || view.route.location != "https" {
+            reg.pending = None;
+            return Err(stale());
+        }
+        view.digest = orange_protocol::request_digest(
+            "external-work-v1",
+            &(
+                &view.digest,
+                &work.model,
+                &work.record,
+                &work.revision,
+                goal,
+                &work.selection,
+            ),
+        )
+        .map_err(|_| invalid())?;
+        p.view.digest = view.digest.clone();
+        p.work = Some(work);
+        Ok(view)
+    })
+    .await
+}
+
+pub(crate) async fn submit_review(
+    handle: String,
+    id: String,
+    proof: String,
+    credential: Option<(String, String)>,
+    saved: bool,
+) -> Result<TextReceipt> {
     let (host, request) = (handle.clone(), id.clone());
     let (pending, mut cancellation) = crate::actor::call(handle.clone(), move |r, _| {
         let pending = r.current(&host)?.routes.take(&request, &proof)?;
+        if pending.work.is_some() != saved {
+            return Err(stale());
+        }
         let mut state = r.signals.lock().map_err(|_| failure("HOST_INTERNAL"))?;
         if state
             .loopback
@@ -385,7 +468,7 @@ pub(crate) async fn send_reviewed(
         match (&pending.external, credential) {
             (None, None) => loopback::send(&pending).await,
             (Some(link), Some((origin, key))) if link.origin() == origin => {
-                link.send(&pending, &key).await
+                link.send(&pending, &key, &handle).await
             }
             _ => Err(stale()),
         }
@@ -539,5 +622,215 @@ fn shared_outbound_policy_recognizes_selected_text_and_wrapped_data() {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod saved_provider_tests {
+    use super::*;
+    use crate::{
+        api::studio::{StudioContext, StudioPreferences},
+        host::{goals, studio},
+    };
+    fn sample(work: &ExternalWork, text: String) -> (LoopbackReview, TextReceipt) {
+        let mut catalog = loopback::catalog_for(
+            "https://api.example.org",
+            "https",
+            CHAT,
+            json!({"data":[{"id":"test"}]}),
+        )
+        .unwrap();
+        let route = catalog.pop().unwrap();
+        assert!(work.model.ends_with(&route.id));
+        let id = Uuid::new_v4().to_string();
+        (
+            LoopbackReview {
+                route: route.clone(),
+                request_id: id.clone(),
+                question: text,
+                output_limit: 256,
+                expires_unix: "4102444800".into(),
+                digest: "test".into(),
+            },
+            TextReceipt {
+                route,
+                request_id: id,
+                text: "approved output".into(),
+                output_limit: 256,
+                input_tokens: None,
+                output_tokens: None,
+                elapsed_ms: 3,
+            },
+        )
+    }
+
+    #[test]
+    fn aggregated_external_catalog_keeps_local_bound_and_rejects_excess() {
+        let body =
+            |n| json!({"data":(0..n).map(|i|json!({"id":format!("m-{i}")})).collect::<Vec<_>>()});
+        assert_eq!(
+            loopback::catalog_for("https://example.org", "https", CHAT, body(145))
+                .unwrap()
+                .len(),
+            145
+        );
+        assert!(
+            loopback::catalog_for("http://127.0.0.1:9000", "loopback", CHAT, body(145)).is_err()
+        );
+        assert!(loopback::catalog_for("https://example.org", "https", CHAT, body(1025)).is_err());
+    }
+    #[tokio::test]
+    async fn saved_route_binds_history_revision_and_goal_without_network() {
+        let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+        let h = crate::api::host::initialize_host(dir.path().to_str().unwrap().into())
+            .unwrap()
+            .handle;
+        let scope = studio::provider_scope(h.clone()).await.unwrap();
+        assert_eq!(scope, studio::provider_scope(h.clone()).await.unwrap());
+        let route = loopback::catalog_for(
+            "https://api.example.org",
+            "https",
+            CHAT,
+            json!({"data":[{"id":"test"}]}),
+        )
+        .unwrap()
+        .pop()
+        .unwrap();
+        let provider = Uuid::new_v4().to_string();
+        let model = format!("https:{provider}:{}", route.id);
+        let prefs = StudioPreferences {
+            device: None,
+            local_profile: model.clone(),
+            protocol: CHAT.into(),
+            output_limit: 256,
+            recent_device: true,
+        };
+        let room = studio::editor::checkpoint(
+            h.clone(),
+            "personal".into(),
+            None,
+            None,
+            "first".into(),
+            prefs.clone(),
+        )
+        .await
+        .unwrap();
+        let mut work = ExternalWork {
+            record: room.head.id,
+            revision: room.head.revision,
+            goal: false,
+            model,
+            selection: StudioContext {
+                ordinals: vec![],
+                protocol: CHAT.into(),
+                output_limit: 256,
+            },
+        };
+        let text = studio::external_prompt(h.clone(), work.clone())
+            .await
+            .unwrap();
+        assert_eq!(text, "first");
+        let (preview, receipt) = sample(&work, text);
+        let mut wrong = preview.clone();
+        wrong.question = "different".into();
+        assert!(
+            studio::reserve_external(h.clone(), work.clone(), wrong)
+                .await
+                .is_err()
+        );
+        let rev = studio::reserve_external(h.clone(), work.clone(), preview.clone())
+            .await
+            .unwrap();
+        assert!(
+            studio::reserve_external(h.clone(), work.clone(), preview)
+                .await
+                .is_err()
+        );
+        studio::finish_external(h.clone(), work.clone(), rev.clone(), receipt.clone())
+            .await
+            .unwrap();
+        assert!(
+            studio::finish_external(h.clone(), work.clone(), rev, receipt)
+                .await
+                .is_err()
+        );
+        let first = studio::open(h.clone(), work.record.clone()).await.unwrap();
+        assert_eq!(first.turns.len(), 1);
+        let second = studio::editor::checkpoint(
+            h.clone(),
+            "personal".into(),
+            Some(work.record.clone()),
+            Some(first.head.revision),
+            "second".into(),
+            prefs.clone(),
+        )
+        .await
+        .unwrap();
+        work.selection.ordinals = vec![1];
+        work.revision = second.head.revision;
+        assert!(
+            studio::external_prompt(h.clone(), work.clone())
+                .await
+                .unwrap()
+                .contains("approved output")
+        );
+        let mut other = prefs.clone();
+        other.local_profile = format!("https:{}:{}", Uuid::new_v4(), route.id);
+        let third = studio::editor::checkpoint(
+            h.clone(),
+            "personal".into(),
+            Some(work.record.clone()),
+            Some(work.revision),
+            "third".into(),
+            other.clone(),
+        )
+        .await
+        .unwrap();
+        work.revision = third.head.revision;
+        let original = work.model.clone();
+        work.model = other.local_profile;
+        assert!(
+            studio::external_prompt(h.clone(), work.clone())
+                .await
+                .is_err()
+        );
+
+        let g = goals::create(h.clone(), "write report".into(), String::new())
+            .await
+            .unwrap();
+        let g = goals::edit(
+            h.clone(),
+            g.id,
+            g.revision,
+            "draft".into(),
+            Some(vec!["draft".into()]),
+        )
+        .await
+        .unwrap();
+        work.goal = true;
+        work.record = g.id;
+        work.revision = g.revision;
+        work.model = original;
+        work.selection.ordinals.clear();
+        let payload = goals::external_prompt(h.clone(), work.clone())
+            .await
+            .unwrap();
+        let (preview, receipt) = sample(&work, payload);
+        let rev = goals::reserve_external(h.clone(), work.clone(), preview.clone())
+            .await
+            .unwrap();
+        assert!(
+            goals::reserve_external(h.clone(), work.clone(), preview)
+                .await
+                .is_err()
+        );
+        goals::finish_external(h.clone(), work.clone(), rev, receipt)
+            .await
+            .unwrap();
+        assert_eq!(
+            goals::load(h.clone(), work.record).await.unwrap().outputs,
+            ["approved output"]
+        );
+        crate::api::host::close_host(h).unwrap();
     }
 }

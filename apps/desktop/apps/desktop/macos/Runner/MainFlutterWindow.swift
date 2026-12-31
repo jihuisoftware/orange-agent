@@ -177,6 +177,10 @@ class MainFlutterWindow: NSWindow {
       binaryMessenger: flutterViewController.engine.binaryMessenger)
     platformChannel?.setMethodCallHandler { [weak self] call, result in
       guard let self = self else { result(FlutterError(code: "WINDOW_CLOSED", message: nil, details: nil)); return }
+      if call.method == "personalExternalProviders" {
+        ExternalProviders.handle(call, result)
+        return
+      }
       if ["discardSalesFiles","discardSalesDestination"].contains(call.method) {
         self.sales.perform(call,on:self,result:result)
         return
