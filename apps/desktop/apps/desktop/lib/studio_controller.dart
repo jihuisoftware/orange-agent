@@ -250,6 +250,7 @@ class StudioController extends ChangeNotifier {
         _clearStream();
         request = null;
         busy = false;
+        externalTurn = false;
         deviceTurn = false;
         waitingForGpu = false;
         reconnectingDevice = false;
@@ -268,6 +269,7 @@ class StudioController extends ChangeNotifier {
     if (id != null) unawaited(_cancel(id));
     hidden = true;
     savingEditor = false;
+    externalTurn = false;
     deviceTurn = false;
     waitingForGpu = false;
     reconnectingDevice = false;
@@ -285,7 +287,11 @@ class StudioController extends ChangeNotifier {
 
   Future<void> _cancel(String id) async {
     try {
-      await gateway.cancelLocal(id);
+      if (externalTurn) {
+        await gateway.stopService(id);
+      } else {
+        await gateway.cancelLocal(id);
+      }
     } catch (_) {
       // The original request may already have completed. Only a fresh read may reveal it.
     }
@@ -432,7 +438,8 @@ class StudioController extends ChangeNotifier {
     }
   });
   Future<void> sendExternal(
-    Future<bool> Function(StudioSession, bool Function()) submit,
+    Future<bool> Function(StudioSession, bool Function(), void Function(String))
+    submit,
   ) => _run((n) async {
     final original = room;
     if (original == null ||
@@ -441,14 +448,21 @@ class StudioController extends ChangeNotifier {
         project?.locked != false) {
       return;
     }
+    externalTurn = true;
+    sending = true;
+    pendingQuestion = original.draft.trim();
+    notifyListeners();
     try {
       final sent = await submit(
         original,
-        () => live(n) && room?.head == original.head,
+        () => live(n) && !stopping && room?.head == original.head,
+        (id) {
+          if (live(n)) request = id;
+        },
       );
       if (live(n) && !sent) notice = '未发送，草稿已保留。';
     } catch (e) {
-      if (live(n)) notice = providerError(e);
+      if (live(n)) notice = stopping ? '已停止等待，未自动重发。' : providerError(e);
     }
     if (!live(n)) return;
     final fresh = await openStudioSession(handle: handle, id: original.head.id);
@@ -458,6 +472,7 @@ class StudioController extends ChangeNotifier {
     }
   });
 
+  bool externalTurn = false;
   bool deviceTurn = false;
   bool waitingForGpu = false;
   bool reconnectingDevice = false;

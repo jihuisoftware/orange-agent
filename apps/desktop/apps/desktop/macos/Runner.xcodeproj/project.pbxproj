@@ -38,6 +38,7 @@
 		73E00AF45169E1AFB7936A02 /* SalesFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73E00AF45169E1AFB7936A01 /* SalesFiles.swift */; };
 		70D00AF45169E1AFB7936B02 /* LocalImageText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70D00AF45169E1AFB7936B01 /* LocalImageText.swift */; };
 		9F100AF45169E1AFB7936B02 /* ExternalProviders.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F100AF45169E1AFB7936B01 /* ExternalProviders.swift */; };
+		E5010AF45169E1AFB7936B02 /* ExternalProviderStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5010AF45169E1AFB7936B01 /* ExternalProviderStore.swift */; };
 		A93B772011CC3D011A500A42 /* WorkerInspection.swift in Sources */ = {isa = PBXBuildFile; fileRef = A93B772011CC3D011A500A41 /* WorkerInspection.swift */; };
 		A93B772011CC3D011A500B72 /* ProjectToolInspection.swift in Sources */ = {isa = PBXBuildFile; fileRef = A93B772011CC3D011A500B71 /* ProjectToolInspection.swift */; };
 		A93B772011CC3D011A500A52 /* DesktopUpdate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A93B772011CC3D011A500A51 /* DesktopUpdate.swift */; };
@@ -96,6 +97,7 @@
 		73E00AF45169E1AFB7936A01 /* SalesFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SalesFiles.swift; sourceTree = "<group>"; };
 		70D00AF45169E1AFB7936B01 /* LocalImageText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalImageText.swift; sourceTree = "<group>"; };
 		9F100AF45169E1AFB7936B01 /* ExternalProviders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalProviders.swift; sourceTree = "<group>"; };
+		E5010AF45169E1AFB7936B01 /* ExternalProviderStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalProviderStore.swift; sourceTree = "<group>"; };
 		A93B772011CC3D011A500A41 /* WorkerInspection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkerInspection.swift; sourceTree = "<group>"; };
 		A93B772011CC3D011A500B71 /* ProjectToolInspection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectToolInspection.swift; sourceTree = "<group>"; };
 		A93B772011CC3D011A500A51 /* DesktopUpdate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopUpdate.swift; sourceTree = "<group>"; };
@@ -207,6 +209,7 @@
 				73E00AF45169E1AFB7936A01 /* SalesFiles.swift */,
 				70D00AF45169E1AFB7936B01 /* LocalImageText.swift */,
 				9F100AF45169E1AFB7936B01 /* ExternalProviders.swift */,
+				E5010AF45169E1AFB7936B01 /* ExternalProviderStore.swift */,
 				A93B772011CC3D011A500A41 /* WorkerInspection.swift */,
 				A93B772011CC3D011A500B71 /* ProjectToolInspection.swift */,
 				A93B772011CC3D011A500A51 /* DesktopUpdate.swift */,
@@ -432,6 +435,7 @@
 				73E00AF45169E1AFB7936A02 /* SalesFiles.swift in Sources */,
 				70D00AF45169E1AFB7936B02 /* LocalImageText.swift in Sources */,
 				9F100AF45169E1AFB7936B02 /* ExternalProviders.swift in Sources */,
+				E5010AF45169E1AFB7936B02 /* ExternalProviderStore.swift in Sources */,
 				A93B772011CC3D011A500A42 /* WorkerInspection.swift in Sources */,
 				A93B772011CC3D011A500B72 /* ProjectToolInspection.swift in Sources */,
 				A93B772011CC3D011A500A52 /* DesktopUpdate.swift in Sources */,

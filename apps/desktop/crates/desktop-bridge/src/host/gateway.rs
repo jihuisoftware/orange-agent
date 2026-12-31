@@ -336,6 +336,24 @@ pub(crate) async fn confirm(handle: String, id: String, proof: String) -> Result
     send_reviewed(handle, id, proof, None).await
 }
 
+pub(crate) async fn bind_saved_model(
+    handle: String,
+    provider: String,
+    route: TextRoute,
+    key: String,
+) -> Result<()> {
+    let binding = external::Binding::saved(&route, &provider, &key)?;
+    crate::actor::call(handle.clone(), move |r, _| {
+        r.current(&handle)?.routes = Registry {
+            external: Some(binding),
+            available: vec![Loopback { route, port: 443 }],
+            ..Registry::default()
+        };
+        Ok(())
+    })
+    .await
+}
+
 pub(crate) async fn discover_external(
     handle: String,
     origin: String,

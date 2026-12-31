@@ -356,6 +356,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TextResultKey dco_decode_box_autoadd_text_result_key(dynamic raw);
 
   @protected
+  TextRoute dco_decode_box_autoadd_text_route(dynamic raw);
+
+  @protected
   int dco_decode_box_autoadd_u_16(dynamic raw);
 
   @protected
@@ -2231,6 +2234,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TextResultKey sse_decode_box_autoadd_text_result_key(
     SseDeserializer deserializer,
   );
+
+  @protected
+  TextRoute sse_decode_box_autoadd_text_route(SseDeserializer deserializer);
 
   @protected
   int sse_decode_box_autoadd_u_16(SseDeserializer deserializer);
@@ -4613,6 +4619,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_text_result_key(
     TextResultKey self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_text_route(
+    TextRoute self,
     SseSerializer serializer,
   );
 

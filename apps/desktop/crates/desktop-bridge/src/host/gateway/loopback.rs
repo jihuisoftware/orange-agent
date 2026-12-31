@@ -54,6 +54,14 @@ fn parse_list(port: u16, protocol: &str, body: Value) -> Result<Vec<TextRoute>> 
         body,
     )
 }
+pub(super) fn text_model_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 160
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.-:/".contains(&b))
+        && !name.to_ascii_lowercase().contains("cloud")
+}
 pub(super) fn catalog_for(
     endpoint: &str,
     location: &str,
@@ -69,12 +77,7 @@ pub(super) fn catalog_for(
         let Some(name) = item[if ollama { "name" } else { "id" }].as_str() else {
             continue;
         };
-        if name.is_empty()
-            || name.len() > 160
-            || !name
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"_.-:/".contains(&b))
-            || name.to_ascii_lowercase().contains("cloud")
+        if !text_model_name(name)
             || !item["remote_host"].is_null()
             || !item["remote_model"].is_null()
         {
@@ -136,7 +139,7 @@ pub(super) fn catalog_for(
         }
         // Retain v1's identity projection so existing Keychain entries and
         // conversation history survive a client-side budget upgrade. The actual
-        // ceiling remains bound in the review digest and the final catalog check.
+        // ceiling remains bound in the review digest.
         let mut route = pin(TextRoute {
             id: String::new(),
             location: location.into(),

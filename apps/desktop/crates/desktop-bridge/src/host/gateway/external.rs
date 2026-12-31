@@ -14,6 +14,7 @@ pub(super) struct Binding {
     protocol: String,
     nonce: String,
     key_stamp: String,
+    saved_model: Option<String>,
 }
 fn domain(origin: &str) -> Result<&str> {
     let host = origin.strip_prefix("https://").ok_or_else(invalid)?;
@@ -76,6 +77,7 @@ impl Binding {
         let nonce = Uuid::new_v4().to_string();
         let key_stamp = orange_agent_host::journal::fingerprint(&[&nonce, key]);
         Ok(Self {
+            saved_model: None,
             origin: origin.to_string(),
             domain: domain.into(),
             protocol: protocol.into(),
@@ -83,6 +85,40 @@ impl Binding {
             key_stamp,
         })
     }
+    pub(super) fn saved(route: &TextRoute, provider: &str, key: &str) -> Result<Self> {
+        let mut binding = Self::new(&route.endpoint, &route.protocol, key)?;
+        let model = format!("https:{provider}:{}", route.id);
+        if !external_model(&model)
+            || route.location != "https"
+            || !route.needs_approval
+            || route.permits_references
+            || route.backend != "OpenAI-compatible"
+            || !loopback::text_model_name(&route.model)
+            || !orange_protocol::valid_digest(&route.identity)
+            || route
+                .context_tokens
+                .is_some_and(|c| !(128..=16_777_216).contains(&c))
+        {
+            return Err(invalid());
+        }
+        limits::check(route.max_output)?;
+        // Reconstruct the original v1 catalog identity. Metadata that narrows
+        // the effective limit is checked separately at dispatch.
+        let mut original = route.clone();
+        original.id.clear();
+        original.max_output = original.max_output.min(MAX);
+        // A smaller context or max_completion_tokens may further narrow
+        // the original advertised limit after pinning (at most 512).
+        if !(original.max_output..=MAX).any(|n| {
+            original.max_output = n;
+            pin(original.clone()).is_ok_and(|candidate| candidate.id == route.id)
+        }) {
+            return Err(stale());
+        }
+        binding.saved_model = Some(model);
+        Ok(binding)
+    }
+
     pub(super) fn origin(&self) -> &str {
         &self.origin
     }
@@ -155,10 +191,20 @@ impl Binding {
         {
             return Err(stale());
         }
+        if let Some(expected) = &self.saved_model
+            && p.work
+                .as_ref()
+                .is_none_or(|w| w.goal || &w.model != expected)
+        {
+            return Err(stale());
+        }
         let client = self.connection(key).await?;
-        let current = self.catalog(&client).await?;
-        if !current.contains(&v.route)
-            || p.issued.elapsed() >= Duration::from_secs(TTL as u64)
+        // A saved studio turn already has an authenticated local catalog
+        // snapshot. Temporary endpoints and goal approvals still recheck live.
+        if self.saved_model.is_none() && !self.catalog(&client).await?.contains(&v.route) {
+            return Err(stale());
+        }
+        if p.issued.elapsed() >= Duration::from_secs(TTL as u64)
             || v.expires_unix.parse::<i64>().map_err(|_| stale())? <= runs::now()?
         {
             return Err(stale());
@@ -210,6 +256,50 @@ impl Binding {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cached_chat_reconstructs_pinned_catalog_identity() {
+        let id = Uuid::new_v4().to_string();
+        let mut routes=loopback::catalog_for("https://api.example.org","https",CHAT,
+          json!({"data":[{"id":"alpha","max_output_tokens":256,"max_completion_tokens":128},{"id":"beta"}]})).unwrap();
+        for route in &mut routes {
+            let saved = Binding::saved(route, &id, "fixture").unwrap();
+            assert!(saved.credentials("different").is_err());
+            assert!(Binding::saved(route, "wrong", "fixture").is_err());
+            assert!(
+                Binding::saved(
+                    &TextRoute {
+                        model: "other".into(),
+                        ..route.clone()
+                    },
+                    &id,
+                    "fixture"
+                )
+                .is_err()
+            );
+            assert!(
+                Binding::saved(
+                    &TextRoute {
+                        permits_references: true,
+                        ..route.clone()
+                    },
+                    &id,
+                    "fixture"
+                )
+                .is_err()
+            );
+            assert!(
+                Binding::saved(
+                    &TextRoute {
+                        endpoint: "https://other.example.org".into(),
+                        ..route.clone()
+                    },
+                    &id,
+                    "fixture"
+                )
+                .is_err()
+            );
+        }
+    }
     #[test]
     fn exact_origin_only_no_inline_secrets_or_non_public_targets() {
         for unsafe_url in [

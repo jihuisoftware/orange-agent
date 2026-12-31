@@ -208,3 +208,14 @@ pub async fn confirm_external_work(
 pub async fn external_model_presets(models: Vec<String>) -> Vec<u32> {
     models.iter().map(|m| gateway::limits::preset(m)).collect()
 }
+
+/// Bind one encrypted database snapshot for a saved foreground chat.
+/// This local operation never starts a model request or a catalog lookup.
+pub async fn bind_saved_external_model(
+    handle: String,
+    provider: String,
+    route: TextRoute,
+    key: String,
+) -> Result<(), BridgeError> {
+    gateway::bind_saved_model(handle, provider, route, key).await
+}

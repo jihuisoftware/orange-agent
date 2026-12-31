@@ -201,6 +201,20 @@ Future<TextReceipt> confirmExternalWork({
 Future<Uint32List> externalModelPresets({required List<String> models}) =>
     RustLib.instance.api.crateApiGatewayExternalModelPresets(models: models);
 
+/// Bind one encrypted database snapshot for a saved foreground chat.
+/// This local operation never starts a model request or a catalog lookup.
+Future<void> bindSavedExternalModel({
+  required String handle,
+  required String provider,
+  required TextRoute route,
+  required String key,
+}) => RustLib.instance.api.crateApiGatewayBindSavedExternalModel(
+  handle: handle,
+  provider: provider,
+  route: route,
+  key: key,
+);
+
 class LoopbackReview {
   final TextRoute route;
   final String requestId;

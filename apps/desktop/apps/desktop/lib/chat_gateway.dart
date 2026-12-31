@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'src/rust/api/gateway.dart' as gateway;
+import 'src/rust/api/studio.dart' show StudioContext;
 import 'src/rust/api/chat.dart' as chat;
 import 'src/rust/api/host.dart' as host;
 import 'src/rust/api/owned_node.dart' as node;
@@ -217,6 +218,42 @@ class ChatGateway {
     origin: origin,
     protocol: protocol,
     key: key,
+  );
+  Future<void> bindSaved(
+    String provider,
+    gateway.TextRoute route,
+    String key,
+  ) => gateway.bindSavedExternalModel(
+    handle: handle,
+    provider: provider,
+    route: route,
+    key: key,
+  );
+  Future<gateway.LoopbackReview> prepareExternal({
+    required String provider,
+    required String routeId,
+    required String record,
+    required String revision,
+    required bool goal,
+    required StudioContext selection,
+  }) => gateway.reviewExternalWork(
+    handle: handle,
+    provider: provider,
+    routeId: routeId,
+    record: record,
+    revision: revision,
+    goal: goal,
+    selection: selection,
+  );
+  Future<gateway.TextReceipt> submitExternal(
+    gateway.LoopbackReview review,
+    String key,
+  ) => gateway.confirmExternalWork(
+    handle: handle,
+    origin: review.route.endpoint,
+    key: key,
+    requestId: review.requestId,
+    digest: review.digest,
   );
   Future<gateway.TextReceipt> sendHttps(
     gateway.LoopbackReview review,

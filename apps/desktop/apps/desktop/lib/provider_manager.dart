@@ -52,7 +52,7 @@ class _Manager extends State<ProviderManager> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('删除 ${p.name}？'),
-        content: const Text('移除钥匙串中的配置与令牌。保留历史回答，原会话不会自动切换模型。'),
+        content: const Text('删除本机数据库中的配置与令牌。保留历史回答，原会话不会自动切换模型。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
@@ -77,7 +77,7 @@ class _Manager extends State<ProviderManager> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('点击模型使用。星标设为新会话默认，项目首选设备优先。发送前逐次核对，不自动重试。'),
+          const Text('点击模型使用。星标设为新会话默认，项目首选设备优先。聊天点发送后直接调用，服务商可能计费。'),
           if (widget.only != null) const Text('此任务只能使用原模型。'),
           if (error != null)
             Text(
@@ -230,6 +230,10 @@ class _Editor extends State<ProviderEditor> with WidgetsBindingObserver {
           'token': token.text.trim(),
           'reuse': reuse,
           'models': selected,
+          'snapshots': {
+            for (final r in routes)
+              if (selected.containsKey(r.id)) r.id: routeSnapshot(r),
+          },
           'outputCaps': {
             for (final r in routes)
               if (selected.containsKey(r.id)) r.id: r.maxOutput,
@@ -341,7 +345,7 @@ class _Editor extends State<ProviderEditor> with WidgetsBindingObserver {
                 decoration: const InputDecoration(
                   labelText: 'API Key（可选）',
                   counterText: '',
-                  helperText: '无需 Bearer 前缀。保存至此 Mac 的钥匙串。',
+                  helperText: '无需 Bearer 前缀。加密保存在此 Mac 的个人数据库。',
                 ),
                 onChanged: (_) => setState(() => reset(clear: false)),
               ),

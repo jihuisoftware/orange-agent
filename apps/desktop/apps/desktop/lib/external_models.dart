@@ -17,7 +17,9 @@ String httpsOrigin(String input) =>
 
 String providerError(Object error) => switch (error) {
   PlatformException(code: 'PROVIDER_CHANGED') => '提供商已变化，请重新打开模型列表。',
-  PlatformException() || MissingPluginException() => '无法使用本机钥匙串。请确认已解锁并允许访问。',
+  PlatformException(code: 'PROVIDER_UNLOCK') =>
+    '本机配置未解锁，请允许 Orange Agent 访问钥匙串。',
+  PlatformException() || MissingPluginException() => '无法读写外部模型数据库，请检查本机存储。',
   BridgeError(code: 'ROUTE_MODEL_MISMATCH') => '响应模型与选中模型不一致，未接收回答。',
   BridgeError(code: 'ROUTE_PARAMETERS') => '服务拒绝请求参数，请核对模型、输出上限和协议。',
   BridgeError(code: 'ROUTE_NOT_FOUND') => '接口路径或模型不存在，请检查地址并刷新模型列表。',
@@ -81,7 +83,7 @@ class SavedModel {
 
 /// No API key is included in this snapshot, the task or the session.
 class ProviderBook {
-  ProviderBook(this.scope, Map data)
+  ProviderBook(this.scope, Map data, {this.handle})
     : revision = data['revision'] as String,
       preferred = data['preferred'] as String,
       providers = (data['providers'] as List)
@@ -90,6 +92,7 @@ class ProviderBook {
           .toList();
   static const _channel = MethodChannel('orange_agent/platform');
   final String scope, revision, preferred;
+  final String? handle;
   final List<ProviderInfo> providers;
   late final List<SavedModel> models = _models().toList();
   Iterable<SavedModel> _models() sync* {
@@ -102,15 +105,24 @@ class ProviderBook {
 
   SavedModel? find(String? id) => models.where((m) => m.id == id).firstOrNull;
   static bool get supported => Platform.isMacOS;
+  static ({String handle, String scope})? _current;
   static Future<ProviderBook> load(String handle) async {
-    final scope = await externalProfileScope(handle: handle);
-    return _read({'op': 'list', 'scope': scope});
+    final current = _current;
+    final scope = current != null && current.handle == handle
+        ? current.scope
+        : await externalProfileScope(handle: handle);
+    _current = (handle: handle, scope: scope);
+    return _read({'op': 'list', 'scope': scope}, handle);
   }
 
-  static Future<ProviderBook> _read(Map<String, Object> data) async {
+  static Future<ProviderBook> _read(
+    Map<String, Object> data,
+    String? handle,
+  ) async {
     final book = ProviderBook(
       data['scope']! as String,
       (await _channel.invokeMapMethod('personalExternalProviders', data))!,
+      handle: handle,
     );
     final missing = book.models
         .where(
@@ -130,7 +142,56 @@ class ProviderBook {
   }
 
   Future<ProviderBook> change(String op, Map<String, Object> data) =>
-      _read({...data, 'scope': scope, 'revision': revision, 'op': op});
+      _read({...data, 'scope': scope, 'revision': revision, 'op': op}, handle);
+
+  Map<String, Object> _target(SavedModel model) => {
+    'scope': scope,
+    'revision': revision,
+    'id': model.provider.id,
+    'origin': model.provider.origin,
+    'protocol': model.provider.protocol,
+    'route': model.route,
+    'model': model.name,
+  };
+  Future<({String key, TextRoute? route})> resolve(SavedModel model) async {
+    final row = (await _channel.invokeMapMethod('personalExternalProviders', {
+      ..._target(model),
+      'op': 'resolve',
+    }))!;
+    if (row['origin'] != model.provider.origin ||
+        row['protocol'] != model.provider.protocol ||
+        row['route'] != model.route ||
+        row['model'] != model.name) {
+      throw const FormatException('提供商或模型已变化，请重新选择。');
+    }
+    final stored = row['snapshot'] as Map?;
+    final route = stored == null
+        ? null
+        : TextRoute(
+            id: row['route'] as String,
+            location: 'https',
+            protocol: row['protocol'] as String,
+            model: row['model'] as String,
+            backend: 'OpenAI-compatible',
+            endpoint: row['origin'] as String,
+            identity: stored['identity'] as String,
+            contextTokens: stored['context'] as int?,
+            maxOutput: stored['maxOutput'] as int,
+            needsApproval: true,
+            permitsReferences: false,
+          );
+    return (key: row['token'] as String, route: route);
+  }
+
+  Future<void> cache(SavedModel model, TextRoute route) async {
+    if (!model.matches(route)) throw const FormatException('原模型已变化，请刷新提供商。');
+    await _channel.invokeMethod<bool>('personalExternalProviders', {
+      ..._target(model),
+      'op': 'cache',
+      'snapshot': routeSnapshot(route),
+    });
+  }
+
   Future<String> credential(ProviderInfo p) async =>
       (await _channel.invokeMethod<String>('personalExternalProviders', {
         'scope': scope,
@@ -142,7 +203,15 @@ class ProviderBook {
       }))!;
 }
 
-/// Confirm exactly one revision. Never queue or retry an external call.
+Map<String, Object> routeSnapshot(TextRoute route) => {
+  'identity': route.identity,
+  'maxOutput': route.maxOutput,
+  if (route.contextTokens != null) 'context': route.contextTokens!,
+};
+
+/// The foreground send action authorizes one pinned chat turn. A separate
+/// text goal still requires approval of its assembled step.
+
 Future<bool> runExternalWork({
   required BuildContext context,
   required ChatGateway api,
@@ -153,30 +222,39 @@ Future<bool> runExternalWork({
   required bool goal,
   required StudioContext selection,
   required bool Function() active,
+  void Function(String)? onPrepared,
 }) async {
   final p = model.provider;
   if (selection.outputLimit > model.maxOutput ||
       selection.protocol != p.protocol ||
       book.find(model.id) == null ||
-      book.scope != await externalProfileScope(handle: api.handle)) {
+      book.handle != api.handle) {
     throw const FormatException('提供商或预算已变化，请重新选择。');
   }
   if (!active()) return false;
-  final key = await book.credential(p);
+  final connection = await book.resolve(model);
   if (!active()) return false;
-  final catalog = await api.discoverHttps(p.origin, p.protocol, key);
-  if (!active()) return false;
-  final route = catalog.where(model.matches).firstOrNull;
-  if (route == null) {
-    throw const FormatException('原模型已下架或配置已变化，请刷新提供商。');
+  final key = connection.key;
+  var route = connection.route;
+  if (goal || route == null) {
+    // Pre-database configurations lack catalog identity fields. Populate
+    // those fields once on first use, never while opening the application.
+    final catalog = await api.discoverHttps(p.origin, p.protocol, key);
+    if (!active()) return false;
+    route = catalog.where(model.matches).firstOrNull;
+    if (route == null) throw const FormatException('原模型已下架或配置已变化，请刷新提供商。');
+    if (!goal) await book.cache(model, route);
   }
+  if (!model.matches(route)) throw const FormatException('连接信息已变化。');
   if (selection.outputLimit > route.maxOutput) {
     throw FormatException(
       '当前目录最多允许 ${route.maxOutput} tokens，请刷新提供商或调低本轮输出上限。',
     );
   }
-  final review = await reviewExternalWork(
-    handle: api.handle,
+  if (!active()) return false;
+  if (!goal) await api.bindSaved(p.id, route, key);
+  if (!active()) return false;
+  final review = await api.prepareExternal(
     routeId: model.route,
     provider: p.id,
     record: record,
@@ -192,57 +270,49 @@ Future<bool> runExternalWork({
         review.outputLimit != selection.outputLimit) {
       return false;
     }
-    final approved = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(goal ? '核对外部任务步骤' : '核对外部问答'),
-        scrollable: true,
-        content: SizedBox(
-          width: 500,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('${model.label}\n${p.origin} · ${p.protocol}'),
-              Text(
-                '本次仅 1 次推理，最多 ${review.outputLimit} 输出 tokens。外部服务可能收费，平台无法限制实际金额。',
+    onPrepared?.call(review.requestId);
+    final approved =
+        !goal ||
+        await showDialog<bool>(
+              context: context,
+              builder: (ctx) => AlertDialog(
+                title: const Text('核对外部任务步骤'),
+                scrollable: true,
+                content: SizedBox(
+                  width: 500,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('${model.label}\n${p.origin} · ${p.protocol}'),
+                      Text(
+                        '本次仅 1 次推理，最多 ${review.outputLimit} 输出 tokens。外部服务可能收费，平台无法限制实际金额。',
+                      ),
+                      const Divider(),
+                      const Text('将发送以下任务文本'),
+                      SelectableText(review.question),
+                    ],
+                  ),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx, false),
+                    child: const Text('取消'),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(ctx, true),
+                    child: const Text('仅批准本次发送'),
+                  ),
+                ],
               ),
-              const Divider(),
-              Text(
-                goal
-                    ? '将发送以下任务文本'
-                    : '将发送以下文本，含 ${selection.ordinals.length} 轮历史',
-              ),
-              SelectableText(review.question),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('仅批准本次发送'),
-          ),
-        ],
-      ),
-    );
-    if (approved != true ||
-        !active() ||
-        !ChatGateway.validUntil(review.expiresUnix)) {
+            ) ==
+            true;
+    if (!approved || !active() || !ChatGateway.validUntil(review.expiresUnix)) {
       return false;
     }
-    final fresh = await book.credential(p);
+    final fresh = goal ? await book.credential(p) : key;
     if (!active() || fresh != key) return false;
     consumed = true;
-    await confirmExternalWork(
-      handle: api.handle,
-      origin: p.origin,
-      key: fresh,
-      requestId: review.requestId,
-      digest: review.digest,
-    );
+    await api.submitExternal(review, fresh);
     return true;
   } finally {
     if (!consumed) {

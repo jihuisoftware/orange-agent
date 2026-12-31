@@ -7,8 +7,34 @@ import 'package:orange_desktop/external_models.dart';
 import 'package:orange_desktop/provider_manager.dart';
 import 'package:orange_desktop/studio_context.dart';
 import 'package:orange_desktop/src/rust/api/studio.dart';
+import 'package:orange_desktop/src/rust/api/gateway.dart';
 
 import 'chat_routes_test.dart' show ExternalFixture;
+
+class SavedFixture extends ExternalFixture {
+  int bindings = 0;
+  @override
+  Future<void> bindSaved(String provider, TextRoute route, String key) async {
+    expect(key, 'temporary-token');
+    expect(route.id, ExternalFixture.target.id);
+    expect(route.identity, ExternalFixture.target.identity);
+    expect(route.contextTokens, 4096);
+    bindings++;
+  }
+
+  @override
+  Future<LoopbackReview> prepareExternal({
+    required String provider,
+    required String routeId,
+    required String record,
+    required String revision,
+    required bool goal,
+    required StudioContext selection,
+  }) => reviewService(routeId, 'approved text', selection.outputLimit);
+  @override
+  Future<TextReceipt> submitExternal(LoopbackReview review, String key) =>
+      sendHttps(review, review.route.endpoint, key);
+}
 
 void main() {
   const channel = MethodChannel('orange_agent/platform');
@@ -105,6 +131,95 @@ void main() {
         512,
       );
       expect(TurnChoices().supportedLimits.contains(393216), isFalse);
+    },
+  );
+  testWidgets(
+    'a single tap sends, legacy discovery runs once, goal still asks',
+    (t) async {
+      final api = SavedFixture();
+      final saved = ProviderBook(scope, {
+        'revision': 'rev',
+        'preferred': '',
+        'providers': [provider()],
+      }, handle: api.handle);
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final ops = <String>[];
+      Map? snapshot;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        final data = call.arguments as Map;
+        ops.add(data['op'] as String);
+        if (data['op'] == 'cache') {
+          snapshot = data['snapshot'] as Map;
+          return true;
+        }
+        expect(data['op'], 'resolve');
+        return {...data, 'token': 'temporary-token', 'snapshot': snapshot};
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      late BuildContext ctx;
+      late Future<bool> result;
+      Future<bool> send(bool goal) => runExternalWork(
+        context: ctx,
+        api: api,
+        book: saved,
+        model: saved.models.single,
+        record: 'session',
+        revision: 'revision',
+        goal: goal,
+        selection: StudioContext(
+          protocol: 'chat_completions',
+          ordinals: Uint32List(0),
+          outputLimit: 256,
+        ),
+        active: () => true,
+      );
+      await t.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) {
+              ctx = context;
+              return Scaffold(
+                body: Row(
+                  children: [
+                    TextButton(
+                      onPressed: () {
+                        result = send(false);
+                      },
+                      child: const Text('send'),
+                    ),
+                    TextButton(
+                      onPressed: () {
+                        result = send(true);
+                      },
+                      child: const Text('step'),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      );
+      for (final n in [1, 2]) {
+        await t.tap(find.text('send'));
+        await t.pumpAndSettle();
+        expect(find.byType(AlertDialog), findsNothing);
+        expect(await result, isTrue);
+        expect(api.posts, n);
+        expect(api.bindings, n);
+        expect(api.loads, 1);
+      }
+      expect(ops, ['resolve', 'cache', 'resolve']);
+      await t.tap(find.text('step'));
+      final goal = result;
+      await t.pumpAndSettle();
+      expect(find.text('核对外部任务步骤'), findsOneWidget);
+      await t.tap(find.text('取消'));
+      await t.pumpAndSettle();
+      expect(await goal, isFalse);
+      expect(api.posts, 2);
+      expect(api.discarded, ['one']);
     },
   );
   testWidgets(

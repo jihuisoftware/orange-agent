@@ -2006,7 +2006,8 @@ class StudioPanelState extends State<StudioPanel> {
         final book = providers!;
         final plan = options.plan(turns, before, remote: true);
         await c.sendExternal(
-          (room, live) => runExternalWork(
+          (room, live, prepared) => runExternalWork(
+            onPrepared: prepared,
             context: context,
             api: widget.gateway,
             book: book,
@@ -3143,6 +3144,8 @@ class StudioPanelState extends State<StudioPanel> {
                                             ? (c.waitingForGpu
                                                   ? '等待显卡释放，最多 30 秒…'
                                                   : '正在等待设备回答…')
+                                            : c.externalTurn
+                                            ? '正在等待外部模型…'
                                             : '正在等待本机模型…')
                                       : '生成中 · 未保存',
                                   style: Theme.of(context).textTheme.labelLarge,
@@ -3410,7 +3413,7 @@ class StudioPanelState extends State<StudioPanel> {
               label: Text(
                 external == null
                     ? '原外部模型不可用，请重新选择'
-                    : '${external!.provider.origin} · 本轮 ${choices.limitFor(draft.text)} tokens · 调整上限',
+                    : '${external!.provider.origin} · 直接发送 · 本轮 ${choices.limitFor(draft.text)} tokens · 调整上限',
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -4067,6 +4070,8 @@ class StudioPanelState extends State<StudioPanel> {
                           ? '等待显卡释放…'
                           : c.deviceTurn
                           ? '设备正在回答…'
+                          : c.externalTurn
+                          ? '外部模型正在回答…'
                           : '本机正在回答…',
                     ),
                   ),
@@ -4091,7 +4096,7 @@ class StudioPanelState extends State<StudioPanel> {
                   IconButton.filled(
                     key: const ValueKey('studio-send'),
                     tooltip: usingExternal
-                        ? '预览外部问答'
+                        ? '发送到外部模型'
                         : remote == null
                         ? '发送'
                         : '发送到 $deviceName',
