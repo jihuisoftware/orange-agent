@@ -536,7 +536,7 @@ fn selected_history(
     question: &str,
     selection: &StudioContext,
 ) -> Result<Vec<String>> {
-    super::gateway::budget(selection.output_limit)?;
+    super::gateway::chat_budget(selection.output_limit)?;
     if !matches!(
         selection.protocol.as_str(),
         super::gateway::CHAT | super::gateway::RESPONSES
@@ -552,6 +552,13 @@ fn selected_history(
             return Err(invalid());
         }
         let turn = &turns[n as usize - 1];
+        if turn
+            .usage
+            .as_ref()
+            .is_some_and(|u| u.selection.protocol.starts_with("partial:"))
+        {
+            return Err(failure("STUDIO_PARTIAL_HISTORY"));
+        }
         used += turn.question.len() + turn.answer.len() + 64;
         if used > 3000 {
             return Err(failure("CHAT_LIMIT"));
@@ -636,7 +643,7 @@ fn finish(
     answer: &str,
     usage: &StudioUsage,
 ) -> Result<StudioSession> {
-    if answer.trim().is_empty() || answer.len() > 16384 {
+    if answer.trim().is_empty() || answer.len() > 32768 || answer.contains('\0') {
         return Err(invalid());
     }
     let room = read(c, id)?;
@@ -662,7 +669,9 @@ fn finish(
         ],
     )
     .map_err(storage)?;
-    queue::terminal(c, id, request, "done")?;
+    if !usage.selection.protocol.starts_with("partial:") {
+        queue::terminal(c, id, request, "done")?;
+    }
     touch(c, &room.head.project_id)?;
     read(c, id)
 }
@@ -706,6 +715,10 @@ pub(crate) async fn send(
     .await?;
     local(handle, move |h, c| {
         load(h, c, &id)?;
+        let mut selection = selection;
+        if answer.route.protocol == "partial:chat_completions" {
+            selection.protocol = answer.route.protocol;
+        }
         let usage = StudioUsage {
             selection,
             input_tokens: answer.input_tokens,

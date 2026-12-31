@@ -49,6 +49,14 @@ fn stale() -> BridgeError {
 fn protocol_error() -> BridgeError {
     failure("ROUTE_PROTOCOL")
 }
+/// Interactive conversation only. Automation, tools and orders keep their own caps.
+pub(super) fn chat_budget(limit: u32) -> Result<()> {
+    if matches!(limit, 1024 | 2048 | 4096 | 8192) {
+        Ok(())
+    } else {
+        budget(limit)
+    }
+}
 pub(super) fn budget(limit: u32) -> Result<()> {
     if matches!(limit, 64 | 128 | 256 | 512) {
         Ok(())

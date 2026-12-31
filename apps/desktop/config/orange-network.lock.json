@@ -1,11 +1,11 @@
 {
   "enrollment": {
-    "producer_commit": "53d26c1a969ef33b80c89dbcc5d04da36492bac3",
+    "producer_commit": "825c97c8c036493bf74a6f00ebf3cd3116fae2b6",
     "sha256": "148822c3eb6ddbb7052a8c4872aae65912a7ac84a7ac2a543f7b522073341889",
     "snapshot": "crates/desktop-bridge/src/host/owned_node/network_wire.rs",
     "source": "contracts/personal-node/network_v1.rs"
   },
-  "producer_commit": "53d26c1a969ef33b80c89dbcc5d04da36492bac3",
+  "producer_commit": "825c97c8c036493bf74a6f00ebf3cd3116fae2b6",
   "producer_repository": "orange-agent",
   "sha256": {
     "network/orange-network-protocol/Cargo.toml": "7d4fd374e895f68d5bda32389f8d9006d0b5752fde4832ebe682853e7f3a324b",

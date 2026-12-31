@@ -140,7 +140,9 @@ fn validate(
     #[cfg(unix)]
     digest::verify_input(&h.root, c, &job.id, &room.draft)?;
     let prefs = room.preferences.as_ref().ok_or_else(changed)?;
-    if prefs.output_limit != job.selection.output_limit || prefs.protocol != job.selection.protocol
+    gateway::budget(job.selection.output_limit)?;
+    if (prefs.output_limit != 0 && prefs.output_limit.min(512) != job.selection.output_limit)
+        || prefs.protocol != job.selection.protocol
     {
         return Err(changed());
     }
@@ -223,6 +225,7 @@ fn enqueue_in(
     codex: bool,
     network_review: Option<String>,
 ) -> Result<String> {
+    gateway::budget(selection.output_limit)?;
     service::ensure_free(c, room, &room.draft)?;
     let (lane, model, route) = match (device, model) {
         (Some(d), None) if d.state == "ready" => (

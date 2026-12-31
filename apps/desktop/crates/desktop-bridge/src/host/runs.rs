@@ -161,9 +161,15 @@ impl LocalGateway {
         } else {
             None
         };
-        let routed = super::chat::selected_protocol(&wire.invocation_id)
-            .map(|mode| client.clone().with_protocol(mode));
+        let route = super::chat::selected_protocol(&wire.invocation_id);
+        let routed = route.map(|(mode, _)| client.clone().with_protocol(mode));
         let client = routed.as_ref().unwrap_or(client);
+        if route.is_some_and(|(_, interactive)| interactive) && projection.is_none() {
+            return client
+                .generate_interactive(wire, cancel, preview)
+                .await
+                .map_err(GatewayIssue::from);
+        }
         let (answer, _) = client
             .generate_observed(wire, cancel, preview)
             .await

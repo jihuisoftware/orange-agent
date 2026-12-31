@@ -376,16 +376,21 @@ pub(crate) async fn devices(handle: String) -> Result<Vec<OwnedDevice>> {
 /// Discover model choices only on an explicitly opened picker. The paired
 /// device identity and primary profile remain pinned and immutable.
 pub(crate) async fn studio_models(handle: String, peer: String) -> Result<Vec<OwnedDevice>> {
-    model_catalog(handle, peer, "studio-models").await
+    model_catalog(handle, peer, "studio-models")
+        .await
+        .map(|v| v.0)
 }
 pub(crate) async fn plan_models(handle: String, peer: String) -> Result<Vec<OwnedDevice>> {
-    model_catalog(handle, peer, "plan-models").await
+    model_catalog(handle, peer, "plan-models")
+        .await
+        .map(|v| v.0)
 }
 async fn model_catalog(
     handle: String,
     peer: String,
     route: &'static str,
-) -> Result<Vec<OwnedDevice>> {
+) -> Result<(Vec<OwnedDevice>, bool)> {
+    let mut interactive = false;
     let a = local(&handle, move |h| access(&db(h)?, &peer)).await?;
     if a.view.state != "ready" {
         return Err(changed());
@@ -398,7 +403,13 @@ async fn model_catalog(
         let req = a
             .request(Method::GET, route)?
             .timeout(Duration::from_secs(5));
-        match response(req).await {
+        let reply = req.send().await.map_err(unknown)?;
+        interactive = reply
+            .headers()
+            .get("x-orange-interactive")
+            .and_then(|h| h.to_str().ok())
+            == Some(INTERACTIVE);
+        match decode_response(reply).await {
             Ok(list) => list,
             Err(err) if err.code == "OWNED_NOT_FOUND" => {
                 vec![identity::inspect(&handle, &a).await?]
@@ -452,13 +463,21 @@ async fn model_catalog(
         {
             return Err(changed());
         }
-        Ok(choices)
+        Ok((choices, interactive))
     })
     .await
 }
 
 pub(super) async fn preflight(handle: &str, peer: &str, sha: &str) -> Result<()> {
-    let available = studio_models(handle.into(), peer.into())
+    preflight_chat(handle, peer, sha, 0).await.map(|_| ())
+}
+pub(super) async fn preflight_chat(
+    handle: &str,
+    peer: &str,
+    sha: &str,
+    limit: u32,
+) -> Result<bool> {
+    let (available, interactive) = model_catalog(handle.into(), peer.into(), "studio-models")
         .await
         .map_err(|e| {
             if e.code == "OWNED_UNCONFIRMED" {
@@ -471,10 +490,26 @@ pub(super) async fn preflight(handle: &str, peer: &str, sha: &str) -> Result<()>
         .iter()
         .find(|p| p.model_sha256 == sha && p.peer == peer)
         .ok_or_else(|| failure("STUDIO_MODEL_MISSING"))?;
+    if !interactive && limit > 512 {
+        return Err(failure("STUDIO_NODE_UPGRADE"));
+    }
     for attempt in 0..2 {
         let state = pool::readiness(handle.into(), peer.into()).await?;
         match directory::eligibility(chosen, &state.state, state.free_mib) {
-            "idle" | "unsupported" | "owner_wait" => return Ok(()),
+            "idle" | "unsupported" | "owner_wait" => {
+                if limit > 2048 {
+                    let minimum = match (sha, limit) {
+                        (QWEN35_9B, 4096) => 11264,
+                        (QWEN35_9B, 8192) => 12288,
+                        (QWEN3_14B, 4096) => 15360,
+                        _ => return Err(failure("CHAT_LIMIT")),
+                    };
+                    if state.free_mib.is_none_or(|free| free < minimum) {
+                        return Err(failure("STUDIO_GPU_MEMORY"));
+                    }
+                }
+                return Ok(interactive && limit > 0);
+            }
             "probe_unavailable" if attempt == 0 => {
                 tokio::time::sleep(Duration::from_millis(200)).await
             }
@@ -637,14 +672,19 @@ fn build_pending(
         id: Uuid::new_v4().to_string(),
         device: a.view.device,
         peer,
-        purpose: PURPOSE.into(),
+        purpose: if matches!(&purpose,Purpose::Chat(link) if link.interactive) {
+            INTERACTIVE
+        } else {
+            PURPOSE
+        }
+        .into(),
         backend: a.view.backend,
         model_sha256: purpose.model(&a.view.model_sha256),
         text,
         max_tokens: limit,
         expires: approval_deadline(now()?),
     };
-    if !q.valid() {
+    if !q.valid_submission() {
         return Err(invalid());
     }
     let view = OwnedReview {
@@ -724,7 +764,11 @@ async fn prepare_review(
     limit: u32,
     purpose: Purpose,
 ) -> Result<OwnedReview> {
-    super::gateway::budget(limit)?;
+    if matches!(&purpose,Purpose::Chat(link) if link.interactive) {
+        super::gateway::chat_budget(limit)?;
+    } else {
+        super::gateway::budget(limit)?;
+    }
     local(&handle, move |h| {
         h.owned_review = None;
         let pending = build_pending(h, peer, text, limit, purpose)?;
@@ -958,7 +1002,7 @@ pub(crate) async fn task(
 ) -> Result<OwnedTask> {
     task_detail(handle, peer, id, action)
         .await
-        .map(|(task, _)| task)
+        .map(|(task, _, _)| task)
 }
 
 // Diagnostic metadata is advisory. Never let an HTTP header change the
@@ -983,7 +1027,7 @@ pub(super) async fn task_detail(
     peer: String,
     id: String,
     action: Action,
-) -> Result<(OwnedTask, Option<&'static str>)> {
+) -> Result<(OwnedTask, Option<&'static str>, Option<String>)> {
     read_detail(handle, peer, id, action, None).await
 }
 
@@ -995,7 +1039,7 @@ pub(super) async fn recall_result(
 ) -> Result<OwnedTask> {
     read_detail(handle, peer, id, Action::Read, Some(seal))
         .await
-        .map(|(task, _)| task)
+        .map(|(task, _, _)| task)
 }
 
 fn recall_seal(c: &Connection, id: &str) -> Result<Option<String>> {
@@ -1012,11 +1056,12 @@ async fn read_detail(
     id: String,
     action: Action,
     seal: Option<String>,
-) -> Result<(OwnedTask, Option<&'static str>)> {
+) -> Result<(OwnedTask, Option<&'static str>, Option<String>)> {
     let reference = id.clone();
     if !uuid4(&id) {
         return Err(invalid());
     }
+    let plain_read = seal.is_none() && matches!(action, Action::Read);
     let (a, proof, revision, redact) = local(&handle, move |h| {
         let db = db(h)?;
         let required = recall_seal(&db, &reference)?;
@@ -1042,7 +1087,7 @@ async fn read_detail(
         if redact {
             row.result = None;
         }
-        return Ok((row, None));
+        return Ok((row, None, None));
     }
     let path = format!("tasks/{id}");
     let request = match action {
@@ -1057,7 +1102,7 @@ async fn read_detail(
         .and_then(|v| v.to_str().ok())
         .filter(|s| s.len() <= 32)
         .map(str::to_owned);
-    let receipt = match decode_response(response).await {
+    let receipt: Receipt = match decode_response(response).await {
         Ok(v) => v,
         Err(e) if e.code == "OWNED_DENIED" => {
             clear_access(&handle, a.view.peer).await?;
@@ -1065,12 +1110,25 @@ async fn read_detail(
         }
         Err(e) => return Err(e),
     };
+    let partial = if !redact
+        && plain_read
+        && receipt.phase == Phase::Failed
+        && diagnostic_code.as_deref() == Some("output_limit")
+        && receipt.expires > now()?
+    {
+        receipt
+            .partial
+            .clone()
+            .filter(|s| !s.trim().is_empty() && s.len() <= 32768 && !s.contains('\0'))
+    } else {
+        None
+    };
     let mut task = save_receipt(&handle, a, id, proof, revision, receipt).await?;
     if redact {
         task.result = None;
     }
     let detail = diagnostic(&task.phase, diagnostic_code.as_deref());
-    Ok((task, detail))
+    Ok((task, detail, partial))
 }
 
 #[test]

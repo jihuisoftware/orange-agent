@@ -52,7 +52,9 @@ fn request(
         tools: vec![],
         max_output_tokens: output_limit,
     };
-    request.validate().map_err(|_| failure("CHAT_INVALID"))?;
+    request
+        .validate_interactive()
+        .map_err(|_| failure("CHAT_INVALID"))?;
     Ok(request)
 }
 
@@ -142,11 +144,11 @@ pub(super) async fn perform(
 }
 
 tokio::task_local! {
-    static ROUTED_PROTOCOL: (String, LocalTextProtocol);
+    static ROUTED_PROTOCOL: (String, LocalTextProtocol,bool);
 }
-pub(super) fn selected_protocol(id: &str) -> Option<LocalTextProtocol> {
+pub(super) fn selected_protocol(id: &str) -> Option<(LocalTextProtocol, bool)> {
     ROUTED_PROTOCOL
-        .try_with(|(request, mode)| (request == id).then_some(*mode))
+        .try_with(|(request, mode, interactive)| (request == id).then_some((*mode, *interactive)))
         .ok()
         .flatten()
 }
@@ -424,8 +426,21 @@ impl Invocation {
             Delivery::Agent { limit, .. } => (gateway::CHAT, *limit),
             _ => (gateway::CHAT, 256),
         };
-        gateway::budget(limit)?;
-        let route = match &delivery {
+        let interactive = signals.is_some()
+            && matches!(
+                delivery,
+                Delivery::Saved {
+                    engine: Engine::Orange,
+                    ..
+                }
+            )
+            && protocol == gateway::CHAT;
+        if interactive {
+            gateway::chat_budget(limit)?;
+        } else {
+            gateway::budget(limit)?;
+        }
+        let mut route = match &delivery {
             Delivery::Saved { .. } => gateway::studio(connection, protocol)?,
             _ => gateway::managed(connection, protocol)?,
         };
@@ -538,7 +553,7 @@ impl Invocation {
                 let model = async {
                     if revoked() {return Err(GatewayIssue::Cancelled);}
                     let response = connection.gateway.generate_observed(&input, cancel);
-                    let routed = ROUTED_PROTOCOL.scope((id.clone(), mode), response);
+                    let routed = ROUTED_PROTOCOL.scope((id.clone(), mode,interactive), response);
                     match live {
                         Some(sender) => PREVIEW.scope((id.clone(), sender), routed).await,
                         None => routed.await,
@@ -574,7 +589,7 @@ impl Invocation {
                 _ = stop.changed(), if engine == Engine::Orange => return Err(failure("CHAT_CANCELLED")),
                 _ = revoked_wait, if grant.is_some() || matches!(delivery, Delivery::Recall{..}) => return Err(failure("STUDIO_LOCKED")),
                 _ = change => return Err(failure("STUDIO_FILE_CHANGED")),
-                result = tokio::time::timeout(Duration::from_secs(120), generate) => result,
+                result = tokio::time::timeout(Duration::from_secs(if interactive && limit>2048{490}else if interactive{190}else{120}), generate) => result,
             };
             output
                 .map_err(|_| failure("CHAT_UNCONFIRMED"))?
@@ -600,12 +615,16 @@ impl Invocation {
         if *stop.borrow() || revoked() {
             return Err(failure("CHAT_CANCELLED"));
         }
-        if response.finish_reason != "stop"
+        let partial = interactive && response.finish_reason == "length";
+        if (!partial && response.finish_reason != "stop")
             || !response.tool_calls.is_empty()
             || response.text.trim().is_empty()
-            || response.text.len() > 16384
+            || response.text.len() > if interactive { 32768 } else { 16384 }
         {
             return Err(failure("CHAT_UNCONFIRMED"));
+        }
+        if partial {
+            route.protocol = "partial:chat_completions".into();
         }
         let usage = response.native_usage;
         if usage

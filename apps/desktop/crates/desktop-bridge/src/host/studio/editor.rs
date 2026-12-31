@@ -48,7 +48,7 @@ pub(super) fn preferred(c: &Connection, project: &str) -> Result<Option<OwnedDev
 pub(super) fn seed_preferred(c: &Connection, project: &str, id: &str) -> Result<()> {
     c.execute(
         "INSERT INTO studio_editor_v1(session,peer,device,model_sha,local_profile,protocol,output_limit,recent_device)
-         SELECT s.id,p.peer,p.device,p.model_sha,'current',?,256,0
+         SELECT s.id,p.peer,p.device,p.model_sha,'current',?,0,0
          FROM studio_preferred_device_v1 p JOIN studio_sessions_v1 s ON p.project=s.project
          WHERE p.project=? AND s.id=? AND s.pending IS NULL AND s.draft='' AND s.archived=0
            AND NOT EXISTS(SELECT 1 FROM studio_turns_v1 WHERE session=s.id)",
@@ -151,7 +151,10 @@ pub(super) fn read_defaults(c: &Connection, id: &str) -> Result<Option<StudioPre
 }
 
 fn validate(prefs: &StudioPreferences) -> Result<()> {
-    super::super::gateway::budget(prefs.output_limit)?;
+    // Zero is the saved automatic preference, never a dispatch limit.
+    if prefs.output_limit != 0 {
+        super::super::gateway::chat_budget(prefs.output_limit)?;
+    }
     if !matches!(
         prefs.local_profile.as_str(),
         "general" | "coder" | "current"

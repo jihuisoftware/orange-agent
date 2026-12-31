@@ -159,6 +159,7 @@ mod tests {
             approval: "grant".into(),
             phase,
             result,
+            partial: None,
             expires: i64::MAX,
         };
         commit(c, &device, "job".into(), "grant".into(), revision, r)

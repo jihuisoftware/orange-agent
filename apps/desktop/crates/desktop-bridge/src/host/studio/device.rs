@@ -7,6 +7,7 @@ use crate::{
 };
 
 pub(crate) struct Link {
+    pub(in crate::host) interactive: bool,
     queued: Option<String>,
     pub id: String,
     pub model_sha256: String,
@@ -106,6 +107,7 @@ pub(super) async fn submit_queued(
     selection: StudioContext,
 ) -> Result<()> {
     let link = Link {
+        interactive: false,
         queued: Some(job),
         id: room.head.id.clone(),
         model_sha256: device.model_sha256.clone(),
@@ -129,6 +131,7 @@ pub(crate) async fn review(
     selection: StudioContext,
 ) -> Result<OwnedReview> {
     let link = Link {
+        interactive: false,
         queued: None,
         id,
         model_sha256,
@@ -156,6 +159,7 @@ pub(crate) async fn review_lookup(
     )
     .await?;
     let link = Link {
+        interactive: false,
         queued: None,
         id,
         revision,
@@ -171,14 +175,20 @@ pub(crate) async fn review_lookup(
     prepare(handle, peer, link).await
 }
 async fn prepare(handle: String, peer: String, link: Link) -> Result<OwnedReview> {
-    let (link, text) = local(handle.clone(), move |h, c| {
+    let (mut link, text) = local(handle.clone(), move |h, c| {
         let room = load(h, c, &link.id)?;
         let text = payload(&room, &link)?;
         Ok((link, text))
     })
     .await?;
     super::super::gateway::allow_outbound(&text)?;
-    owned_node::preflight(&handle, &peer, &link.model_sha256).await?;
+    let requested = if link.queued.is_none() && link.lookup.is_none() {
+        link.selection.output_limit
+    } else {
+        0
+    };
+    link.interactive =
+        owned_node::preflight_chat(&handle, &peer, &link.model_sha256, requested).await?;
     owned_node::review_bound(handle, peer, text, link.selection.output_limit, Some(link)).await
 }
 
@@ -219,7 +229,12 @@ pub(in crate::host) fn reserve_turn(
         &link.question,
         &link.selection,
     )?;
-    link.selection.protocol = format!("owned:{}:{}", v.peer, v.model_sha256);
+    link.selection.protocol = format!(
+        "{}owned:{}:{}",
+        if link.interactive { "chat:" } else { "" },
+        v.peer,
+        v.model_sha256
+    );
     c.execute(
         "INSERT INTO studio_device_pending_v1 VALUES(?,?,?,?,?,?)",
         params![
@@ -276,7 +291,7 @@ pub(super) async fn sync_bound(
     } else {
         owned_node::Action::Read
     };
-    let (receipt, detail) =
+    let (receipt, detail, partial) =
         owned_node::task_detail(handle.clone(), peer.clone(), task.clone(), action).await?;
     if receipt.phase == "completed" {
         let sid = id.clone();
@@ -331,12 +346,24 @@ pub(super) async fn sync_bound(
                 if stopping{return Err(changed())}
                 let answer=receipt.result.ok_or_else(changed)?;
                 let mut selection:StudioContext=serde_json::from_str(&encoded).map_err(storage)?;
+                if let Some(protocol)=selection.protocol.strip_prefix("chat:"){selection.protocol=protocol.into();}
                 if !selection.protocol.starts_with("owned:") {
                     selection.protocol=format!("owned:{peer}:{sha}");
                 }
                 let usage=StudioUsage{selection,input_tokens:None,output_tokens:None,
                     elapsed_ms:runs::now()?.saturating_sub(start).clamp(0,4294967) as u32 * 1000};
                 finish(c,&id,&revision,&task,room.model_id.as_deref().ok_or_else(changed)?,&answer,&usage)?
+            }
+            "failed" if !cancel && partial.is_some() && detail==Some("failed_output_limit")=>{
+                let mut selection:StudioContext=serde_json::from_str(&encoded).map_err(storage)?;
+                let expected=format!("owned:{peer}:{sha}");
+                if selection.protocol!=format!("chat:{expected}") ||
+                    c.query_row("SELECT EXISTS(SELECT 1 FROM studio_jobs_v1 WHERE request=?)",[&task],|r|r.get::<_,bool>(0)).map_err(storage)?{
+                    return Err(changed());
+                }
+                selection.protocol=format!("partial:{expected}");
+                let usage=StudioUsage{selection,input_tokens:None,output_tokens:None,elapsed_ms:runs::now()?.saturating_sub(start).clamp(0,4294967) as u32*1000};
+                finish(c,&id,&revision,&task,room.model_id.as_deref().ok_or_else(changed)?,&partial.ok_or_else(changed)?,&usage)?
             }
             "cancelled"|"expired"|"failed"|"deleted"=>{
                 queue::terminal(c,&id,&task,if receipt.phase=="cancelled"{"cancelled"}else{"failed"})?;
