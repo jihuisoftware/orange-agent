@@ -234,6 +234,7 @@ pub struct StudioSession {
     pub turns: Vec<StudioTurn>,
     pub model_id: Option<String>,
     pub pending_peer: Option<String>,
+    pub interrupted_text: Option<String>,
     pub preferences: Option<StudioPreferences>,
 }
 

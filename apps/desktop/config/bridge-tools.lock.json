@@ -891,7 +891,7 @@
         "externalModelPresets",
         "bindSavedExternalModel",
         "reviewExternalWork",
-        "confirmExternalWork",
+        "confirmExternalWorkV2",
         "reviewLoopbackChat",
         "confirmLoopbackChat",
         "discardLoopbackChat"

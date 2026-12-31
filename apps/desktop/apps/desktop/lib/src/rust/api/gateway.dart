@@ -184,13 +184,13 @@ Future<LoopbackReview> reviewExternalWork({
   selection: selection,
 );
 
-Future<TextReceipt> confirmExternalWork({
+Future<TextReceipt> confirmExternalWorkV2({
   required String handle,
   required String origin,
   required String key,
   required String requestId,
   required String digest,
-}) => RustLib.instance.api.crateApiGatewayConfirmExternalWork(
+}) => RustLib.instance.api.crateApiGatewayConfirmExternalWorkV2(
   handle: handle,
   origin: origin,
   key: key,

@@ -70,7 +70,9 @@ class StudioController extends ChangeNotifier {
         // Preview loss never cancels or resubmits the in-flight turn.
         return;
       }
-      await Future<void>.delayed(const Duration(milliseconds: 42));
+      await Future<void>.delayed(
+        Duration(milliseconds: externalTurn ? 95 : 42),
+      );
     }
   }
 
@@ -466,11 +468,18 @@ class StudioController extends ChangeNotifier {
         original,
         () => live(n) && !stopping && room?.head == original.head,
         (id) {
-          if (live(n)) request = id;
+          if (live(n)) {
+            request = id;
+            unawaited(_follow(n, id));
+          }
         },
       );
     } catch (e) {
-      if (live(n) && !stopping) notice = providerError(e);
+      if (live(n) &&
+          !stopping &&
+          !(e is BridgeError && e.code == 'ROUTE_OUTPUT_LIMIT')) {
+        notice = providerError(e);
+      }
     }
     if (!live(n)) return;
     final fresh = await openStudioSession(handle: handle, id: original.head.id);

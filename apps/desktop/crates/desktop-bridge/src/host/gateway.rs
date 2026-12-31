@@ -9,6 +9,7 @@ use uuid::Uuid;
 mod external;
 pub(crate) mod limits;
 mod loopback;
+mod stream;
 type Result<T> = std::result::Result<T, BridgeError>;
 pub(super) const CHAT: &str = "chat_completions";
 pub(super) const RESPONSES: &str = "responses";
@@ -549,6 +550,7 @@ pub(crate) async fn submit_review(
         {
             let cancelled = *tx.borrow();
             state.loopback = None;
+            state.live_external = None;
             if !cancelled {
                 return answer;
             }

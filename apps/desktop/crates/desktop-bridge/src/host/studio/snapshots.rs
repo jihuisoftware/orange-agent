@@ -83,7 +83,9 @@ fn validate(b: &Body) -> Result<()> {
             t.question.trim().is_empty()
                 || t.question.len()
                     > if t.usage.as_ref().is_some_and(|u| {
-                        super::super::gateway::external_model(&u.selection.protocol)
+                        super::super::gateway::external_model(
+                            u.selection.protocol.trim_start_matches("partial:"),
+                        )
                     }) {
                         super::super::gateway::limits::CHAT_INPUT
                     } else {

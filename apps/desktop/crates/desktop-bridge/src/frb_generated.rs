@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1049161915;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -2127357620;
 
 // Section: executor
 
@@ -4673,7 +4673,7 @@ fn wire__crate__api__gateway__confirm_external_chat_impl(
         },
     )
 }
-fn wire__crate__api__gateway__confirm_external_work_impl(
+fn wire__crate__api__gateway__confirm_external_work_v2_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -4681,7 +4681,7 @@ fn wire__crate__api__gateway__confirm_external_work_impl(
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "confirm_external_work",
+            debug_name: "confirm_external_work_v2",
             port: Some(port_),
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
@@ -4704,7 +4704,7 @@ fn wire__crate__api__gateway__confirm_external_work_impl(
             move |context| async move {
                 transform_result_sse::<_, crate::api::host::BridgeError>(
                     (move || async move {
-                        let output_ok = crate::api::gateway::confirm_external_work(
+                        let output_ok = crate::api::gateway::confirm_external_work_v2(
                             api_handle,
                             api_origin,
                             api_key,
@@ -28693,6 +28693,7 @@ impl SseDecode for crate::api::studio::StudioSession {
         let mut var_turns = <Vec<crate::api::studio::StudioTurn>>::sse_decode(deserializer);
         let mut var_modelId = <Option<String>>::sse_decode(deserializer);
         let mut var_pendingPeer = <Option<String>>::sse_decode(deserializer);
+        let mut var_interruptedText = <Option<String>>::sse_decode(deserializer);
         let mut var_preferences =
             <Option<crate::api::studio::StudioPreferences>>::sse_decode(deserializer);
         return crate::api::studio::StudioSession {
@@ -28701,6 +28702,7 @@ impl SseDecode for crate::api::studio::StudioSession {
             turns: var_turns,
             model_id: var_modelId,
             pending_peer: var_pendingPeer,
+            interrupted_text: var_interruptedText,
             preferences: var_preferences,
         };
     }
@@ -30081,9 +30083,12 @@ fn pde_ffi_dispatcher_primary_impl(
         106 => {
             wire__crate__api__gateway__confirm_external_chat_impl(port, ptr, rust_vec_len, data_len)
         }
-        107 => {
-            wire__crate__api__gateway__confirm_external_work_impl(port, ptr, rust_vec_len, data_len)
-        }
+        107 => wire__crate__api__gateway__confirm_external_work_v2_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
         108 => wire__crate__api__personal_jobs__confirm_job_login_impl(
             port,
             ptr,
@@ -37723,6 +37728,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::studio::StudioSession {
             self.turns.into_into_dart().into_dart(),
             self.model_id.into_into_dart().into_dart(),
             self.pending_peer.into_into_dart().into_dart(),
+            self.interrupted_text.into_into_dart().into_dart(),
             self.preferences.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -43644,6 +43650,7 @@ impl SseEncode for crate::api::studio::StudioSession {
         <Vec<crate::api::studio::StudioTurn>>::sse_encode(self.turns, serializer);
         <Option<String>>::sse_encode(self.model_id, serializer);
         <Option<String>>::sse_encode(self.pending_peer, serializer);
+        <Option<String>>::sse_encode(self.interrupted_text, serializer);
         <Option<crate::api::studio::StudioPreferences>>::sse_encode(self.preferences, serializer);
     }
 }

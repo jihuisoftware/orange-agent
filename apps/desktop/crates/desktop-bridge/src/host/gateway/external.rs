@@ -239,6 +239,24 @@ impl Binding {
         if p.issued.elapsed() >= Duration::from_secs(TTL as u64) {
             return Err(stale());
         }
+        let live = match &reserved {
+            Some((work, revision)) if !work.goal => {
+                body["stream"] = json!(true);
+                if v.route.protocol == CHAT {
+                    body["stream_options"] = json!({"include_usage":true});
+                }
+                Some(
+                    super::super::studio::external_stream::Live::start(
+                        handle,
+                        work,
+                        revision,
+                        &v.request_id,
+                    )
+                    .await?,
+                )
+            }
+            _ => None,
+        };
         let start = Instant::now();
         let response = client
             .post(format!("{}/{path}", self.origin))
@@ -249,11 +267,30 @@ impl Binding {
             .send()
             .await
             .map_err(|_| failure("ROUTE_UNCONFIRMED"))?;
-        let receipt = loopback::parse_reply(
-            v,
-            loopback::bounded_bytes(response, 8 * 1024 * 1024).await?,
-            start,
-        )?;
+        let receipt = if let Some(live) = live {
+            match super::stream::receive(v, response, &live, start).await {
+                Err(e) if e.code == "ROUTE_OUTPUT_LIMIT" => {
+                    if let Some((w, rev)) = &reserved {
+                        super::super::studio::change_session(
+                            handle.into(),
+                            w.record.clone(),
+                            rev.clone(),
+                            "retain_fragment".into(),
+                            String::new(),
+                        )
+                        .await?;
+                    }
+                    return Err(e);
+                }
+                other => other?,
+            }
+        } else {
+            loopback::parse_reply(
+                v,
+                loopback::bounded_bytes(response, 8 * 1024 * 1024).await?,
+                start,
+            )?
+        };
         if let Some((work, rev)) = reserved {
             if work.goal {
                 super::super::goals::finish_external(handle.into(), work, rev, receipt.clone())

@@ -195,7 +195,7 @@ pub async fn review_external_work(
     )
     .await
 }
-pub async fn confirm_external_work(
+pub async fn confirm_external_work_v2(
     handle: String,
     origin: String,
     key: String,

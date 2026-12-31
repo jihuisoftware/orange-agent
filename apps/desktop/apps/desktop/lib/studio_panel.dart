@@ -1888,9 +1888,8 @@ class StudioPanelState extends State<StudioPanel> {
     await compose(true, lookup: roots);
   }
 
-  bool canContinue(StudioTurn turn) {
-    if (usingExternal ||
-        !isPartial(turn) ||
+  bool canContinue(StudioTurn turn, {bool regenerate = false}) {
+    if ((!regenerate && !isPartial(turn)) ||
         turns.lastOrNull != turn ||
         draft.text.isNotEmpty ||
         dirty ||
@@ -1904,29 +1903,54 @@ class StudioPanelState extends State<StudioPanel> {
         c.project?.locked != false) {
       return false;
     }
-    final protocol = turn.usage!.selection.protocol;
+    final source = turn.usage?.selection;
+    if (source == null) return false;
+    final protocol = source.protocol.replaceFirst('partial:', '');
+    if (regenerate &&
+        (ModelNeed.restrictedHistory(turns, source.ordinals) ||
+            source.ordinals.isNotEmpty &&
+                choices.recentSource != null &&
+                !choices.recentDevice)) {
+      return false;
+    }
+    if (usingExternal) {
+      return protocol == external?.id &&
+          !ModelNeed.requiresLocal(turn.question) &&
+          (regenerate || !ModelNeed.requiresLocal(turn.answer));
+    }
     final target = remote;
     if (target != null) {
-      return protocol == 'partial:owned:${target.peer}:${target.modelSha256}' &&
+      return protocol == 'owned:${target.peer}:${target.modelSha256}' &&
           !ModelNeed.requiresLocal(turn.answer) &&
           !ModelNeed.requiresLocal(turn.question);
     }
-    return protocol == 'partial:chat_completions' &&
+    return protocol == choices.protocol &&
         connection?.modelId == c.room?.modelId;
   }
 
-  Future<void> continueReply(StudioTurn turn, {int? limit}) async {
-    if (!canContinue(turn)) return;
+  Future<void> continueReply(
+    StudioTurn turn, {
+    int? limit,
+    bool regenerate = false,
+  }) async {
+    if (!canContinue(turn, regenerate: regenerate)) return;
     final next = TurnChoices(localContextTokens: connection?.contextTokens)
       ..recentSource = choices.recentSource
+      ..protocol = choices.protocol
+      ..externalLimit = choices.externalLimit
+      ..externalContext = choices.externalContext
+      ..externalFallback = choices.externalFallback
+      ..recentDevice = choices.recentDevice
       ..outputLimit = limit ?? choices.outputLimit
-      ..manual = <int>{};
+      ..manual = regenerate ? turn.usage!.selection.ordinals.toSet() : <int>{};
     final max = next.inputLimit;
     if (max < 320) {
       setState(() => choosing = true);
       return;
     }
-    final prompt = continuationText(turn, maxBytes: max);
+    final prompt = regenerate
+        ? turn.question
+        : continuationText(turn, maxBytes: max.clamp(320, 32768));
     if (blockPrivateTransfer(prompt)) return;
     setState(() {
       draft.text = prompt;
@@ -1958,7 +1982,10 @@ class StudioPanelState extends State<StudioPanel> {
     if (blockPrivateTransfer(before)) return;
     final selectedExternal = external;
     if (usingExternal &&
-        (selectedExternal == null || lookup != null || continuation != null)) {
+        (selectedExternal == null ||
+            lookup != null ||
+            continuation != null &&
+                continuation.recentSource != selectedExternal.id)) {
       return;
     }
     final editorOptions = choices;
@@ -3242,6 +3269,11 @@ class StudioPanelState extends State<StudioPanel> {
                                 size: 20,
                               ),
                               onSelected: (action) async {
+                                if (action == 'regenerate' &&
+                                    c.room?.head == h) {
+                                  await continueReply(t, regenerate: true);
+                                  return;
+                                }
                                 if (action == 'branch' &&
                                     !c.busy &&
                                     await leave() &&
@@ -3253,6 +3285,12 @@ class StudioPanelState extends State<StudioPanel> {
                                 }
                               },
                               itemBuilder: (_) => [
+                                if (index == rows.length - 1 &&
+                                    canContinue(t, regenerate: true))
+                                  const PopupMenuItem(
+                                    value: 'regenerate',
+                                    child: Text('重新生成，保留原回答'),
+                                  ),
                                 PopupMenuItem(
                                   value: 'branch',
                                   enabled: !c.busy,
@@ -3271,7 +3309,7 @@ class StudioPanelState extends State<StudioPanel> {
                         ),
                         if (isPartial(t))
                           Text(
-                            '未完成 · 已达到本轮输出上限',
+                            '未完成 · 可继续生成',
                             style: Theme.of(context).textTheme.labelLarge
                                 ?.copyWith(color: colors.primary),
                           ),
@@ -3290,7 +3328,8 @@ class StudioPanelState extends State<StudioPanel> {
                                 icon: const Icon(Icons.play_arrow_rounded),
                                 label: const Text('继续生成'),
                               ),
-                              if (choices.outputLimit > 0 &&
+                              if (!usingExternal &&
+                                  choices.outputLimit > 0 &&
                                   choices.outputLimit < 2048 &&
                                   choices.supportedLimits.contains(2048))
                                 TextButton(
@@ -3366,10 +3405,27 @@ class StudioPanelState extends State<StudioPanel> {
             enabled: !c.busy && !c.hidden && !_dispatching,
             open: openQueue,
           )
-        else if (h?.unconfirmed == true && !c.sending)
-          TextButton(
-            onPressed: c.busy ? null : () => sessionAction('clear_pending'),
-            child: const Text('上次结果未确认 · 恢复草稿'),
+        else if (h?.unconfirmed == true && !c.sending && !locked)
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 6,
+            children: [
+              if (c.room?.interruptedText != null)
+                FilledButton.tonalIcon(
+                  key: const ValueKey('keep-fragment'),
+                  onPressed: c.busy
+                      ? null
+                      : () => sessionAction('retain_fragment'),
+                  icon: const Icon(Icons.restore),
+                  label: const Text('恢复未完回答'),
+                ),
+              TextButton(
+                onPressed: c.busy ? null : () => sessionAction('clear_pending'),
+                child: Text(
+                  c.room?.interruptedText == null ? '上次结果未确认 · 恢复草稿' : '只保留问题',
+                ),
+              ),
+            ],
           )
         else if (h?.archived == true)
           TextButton(

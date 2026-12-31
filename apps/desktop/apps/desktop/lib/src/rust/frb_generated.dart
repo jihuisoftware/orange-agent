@@ -95,7 +95,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1049161915;
+  int get rustContentHash => -2127357620;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -799,7 +799,7 @@ abstract class RustLibApi extends BaseApi {
     required String digest,
   });
 
-  Future<TextReceipt> crateApiGatewayConfirmExternalWork({
+  Future<TextReceipt> crateApiGatewayConfirmExternalWorkV2({
     required String handle,
     required String origin,
     required String key,
@@ -7493,7 +7493,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<TextReceipt> crateApiGatewayConfirmExternalWork({
+  Future<TextReceipt> crateApiGatewayConfirmExternalWorkV2({
     required String handle,
     required String origin,
     required String key,
@@ -7520,16 +7520,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_text_receipt,
           decodeErrorData: sse_decode_bridge_error,
         ),
-        constMeta: kCrateApiGatewayConfirmExternalWorkConstMeta,
+        constMeta: kCrateApiGatewayConfirmExternalWorkV2ConstMeta,
         argValues: [handle, origin, key, requestId, digest],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiGatewayConfirmExternalWorkConstMeta =>
+  TaskConstMeta get kCrateApiGatewayConfirmExternalWorkV2ConstMeta =>
       const TaskConstMeta(
-        debugName: "confirm_external_work",
+        debugName: "confirm_external_work_v2",
         argNames: ["handle", "origin", "key", "requestId", "digest"],
       );
 
@@ -28266,15 +28266,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   StudioSession dco_decode_studio_session(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6)
-      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
     return StudioSession(
       head: dco_decode_session_head(arr[0]),
       draft: dco_decode_String(arr[1]),
       turns: dco_decode_list_studio_turn(arr[2]),
       modelId: dco_decode_opt_String(arr[3]),
       pendingPeer: dco_decode_opt_String(arr[4]),
-      preferences: dco_decode_opt_box_autoadd_studio_preferences(arr[5]),
+      interruptedText: dco_decode_opt_String(arr[5]),
+      preferences: dco_decode_opt_box_autoadd_studio_preferences(arr[6]),
     );
   }
 
@@ -36897,6 +36898,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_turns = sse_decode_list_studio_turn(deserializer);
     var var_modelId = sse_decode_opt_String(deserializer);
     var var_pendingPeer = sse_decode_opt_String(deserializer);
+    var var_interruptedText = sse_decode_opt_String(deserializer);
     var var_preferences = sse_decode_opt_box_autoadd_studio_preferences(
       deserializer,
     );
@@ -36906,6 +36908,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       turns: var_turns,
       modelId: var_modelId,
       pendingPeer: var_pendingPeer,
+      interruptedText: var_interruptedText,
       preferences: var_preferences,
     );
   }
@@ -43957,6 +43960,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_studio_turn(self.turns, serializer);
     sse_encode_opt_String(self.modelId, serializer);
     sse_encode_opt_String(self.pendingPeer, serializer);
+    sse_encode_opt_String(self.interruptedText, serializer);
     sse_encode_opt_box_autoadd_studio_preferences(self.preferences, serializer);
   }
 

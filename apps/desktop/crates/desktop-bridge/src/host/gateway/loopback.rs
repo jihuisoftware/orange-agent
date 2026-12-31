@@ -232,6 +232,10 @@ pub(super) fn parse_reply(
     if !json["error"].is_null() {
         return Err(protocol_error());
     }
+    verify_model(v, &json)?;
+    parse_text_reply(v, json, started)
+}
+pub(super) fn verify_model(v: &LoopbackReview, json: &Value) -> Result<()> {
     let moyu_flash = v.route.location == "https"
         && v.route.endpoint == "https://www.moyu.cn"
         && v.route.protocol == CHAT
@@ -247,6 +251,9 @@ pub(super) fn parse_reply(
             protocol_error()
         });
     }
+    Ok(())
+}
+fn parse_text_reply(v: &LoopbackReview, json: Value, started: Instant) -> Result<TextReceipt> {
     let (message, text, input, output) = match v.route.protocol.as_str() {
         CHAT => {
             let choice = single(&json["choices"])?;

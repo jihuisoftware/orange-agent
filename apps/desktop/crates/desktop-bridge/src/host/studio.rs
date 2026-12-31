@@ -4,6 +4,7 @@ pub(super) mod codex_turn;
 pub(crate) mod delivery;
 pub(crate) mod device;
 pub(crate) mod editor;
+pub(in crate::host) mod external_stream;
 pub(crate) mod index;
 pub(in crate::host) mod long_context;
 pub(crate) mod lookup;
@@ -52,6 +53,7 @@ pub(super) fn db(root: &Path) -> Result<Connection> {
     sales::receipts::install(&conn)?;
     delivery::install(&conn)?;
     work::install(&conn)?;
+    external_stream::install(&conn)?;
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS studio_diagnosis_v1(
         session TEXT PRIMARY KEY REFERENCES studio_sessions_v1(id) ON DELETE CASCADE,
@@ -277,6 +279,11 @@ fn read(c: &Connection, id: &str) -> Result<StudioSession> {
     Ok(StudioSession {
         preferences: editor::read_defaults(c, id)?,
         pending_peer,
+        interrupted_text: if meta.unconfirmed {
+            external_stream::read_body(c, id)?
+        } else {
+            None
+        },
         head: meta,
         draft,
         model_id,
@@ -488,6 +495,7 @@ pub(crate) async fn change_session(
         queue::before_edit(c,&id,&action)?;
         if action=="archive"{super::collaboration::origin::pause_session(c,&id)?;}
         match action.as_str(){
+            "retain_fragment"=>external_stream::retain(c,&room)?,
             "delete"=>{ensure(c.execute("DELETE FROM studio_sessions_v1 WHERE id=? AND revision=?",params![id,revision]).map_err(storage)?)?;}
             "pin"|"unpin"|"archive"|"restore"|"rename"|"draft"|"clear_pending"=>{
                 let mut meta=room.head.clone();
@@ -656,7 +664,13 @@ fn reserve(
     Ok((next, history))
 }
 fn answer_bytes(usage: &StudioUsage) -> usize {
-    if super::gateway::external_model(&usage.selection.protocol) {
+    if super::gateway::external_model(
+        usage
+            .selection
+            .protocol
+            .strip_prefix("partial:")
+            .unwrap_or(&usage.selection.protocol),
+    ) {
         super::gateway::limits::TEXT_BYTES
     } else {
         32768

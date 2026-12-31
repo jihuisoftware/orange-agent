@@ -118,6 +118,7 @@ pub(crate) struct Signals {
     pub chat: Option<(String, watch::Sender<bool>)>,
     pub mission: Option<MissionFlight>,
     pub live_chat: Option<LiveChat>,
+    pub live_external: Option<LiveChat>,
     pub background: HashMap<String, (watch::Sender<bool>, LiveChat)>,
     pub loopback: Option<(String, watch::Sender<bool>)>,
     pub txt: Option<(String, watch::Sender<bool>)>,
@@ -615,8 +616,11 @@ pub(crate) struct LiveChat {
 
 impl Signals {
     fn visible_chat(&self, request: &str) -> Option<String> {
-        let (id, stop) = self.chat.as_ref()?;
-        let live = self.live_chat.as_ref()?;
+        let ((id, stop), live) = if self.loopback.as_ref().is_some_and(|(id, _)| id == request) {
+            (self.loopback.as_ref()?, self.live_external.as_ref()?)
+        } else {
+            (self.chat.as_ref()?, self.live_chat.as_ref()?)
+        };
         if request != id
             || live.request != request
             || *stop.borrow()

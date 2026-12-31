@@ -248,7 +248,7 @@ class ChatGateway {
   Future<gateway.TextReceipt> submitExternal(
     gateway.LoopbackReview review,
     String key,
-  ) => gateway.confirmExternalWork(
+  ) => gateway.confirmExternalWorkV2(
     handle: handle,
     origin: review.route.endpoint,
     key: key,

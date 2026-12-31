@@ -96,6 +96,67 @@ class StudioMarkdown extends StatelessWidget {
         ),
       );
     }
+    if (tag == 'table' && element != null) {
+      final rows = <List<md.Node>>[
+        for (final section
+            in (element.children ?? const <md.Node>[]).whereType<md.Element>())
+          for (final row
+              in (section.children ?? const <md.Node>[])
+                  .whereType<md.Element>())
+            if (row.tag == 'tr') row.children ?? const <md.Node>[],
+      ];
+      if (rows.isNotEmpty &&
+          rows.first.isNotEmpty &&
+          rows.every((r) => r.length == rows.first.length)) {
+        final plain = rows
+            .map((row) => row.map((cell) => cell.textContent).join('\t'))
+            .join('\n');
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextButton.icon(
+              onPressed: () => copyText(context, plain),
+              icon: const Icon(Icons.copy, size: 16),
+              label: const Text('复制表格'),
+            ),
+            if (rows.length > 300 || rows.first.length > 30)
+              SelectableText(plain)
+            else
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Table(
+                  defaultColumnWidth: const FixedColumnWidth(178),
+                  border: TableBorder.all(color: colors.outlineVariant),
+                  children: [
+                    for (final (i, row) in rows.indexed)
+                      TableRow(
+                        decoration: BoxDecoration(
+                          color: i == 0
+                              ? colors.surfaceContainerHigh
+                              : i.isEven
+                              ? colors.surfaceContainerLow
+                              : colors.surface,
+                        ),
+                        children: [
+                          for (final cell in row)
+                            Padding(
+                              padding: const EdgeInsets.all(10),
+                              child: SelectableText.rich(
+                                inline(cell, colors),
+                                style: i == 0
+                                    ? theme.textTheme.titleSmall
+                                    : theme.textTheme.bodyMedium,
+                              ),
+                            ),
+                        ],
+                      ),
+                  ],
+                ),
+              ),
+          ],
+        );
+      }
+    }
     if (tag == 'hr') return const Divider();
     if (tag == 'ul' || tag == 'ol') {
       return Column(
@@ -182,8 +243,10 @@ class StudioMarkdown extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     try {
-      final nodes = md.Document(encodeHtml: false)
-          .parseLines(source.split('\n'));
+      final nodes = md.Document(
+        encodeHtml: false,
+        extensionSet: md.ExtensionSet.gitHubFlavored,
+      ).parseLines(source.split('\n'));
       if (nodes.isEmpty) return SelectableText(source);
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

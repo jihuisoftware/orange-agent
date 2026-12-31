@@ -1582,6 +1582,7 @@ class StudioSession {
   final List<StudioTurn> turns;
   final String? modelId;
   final String? pendingPeer;
+  final String? interruptedText;
   final StudioPreferences? preferences;
 
   const StudioSession({
@@ -1590,6 +1591,7 @@ class StudioSession {
     required this.turns,
     this.modelId,
     this.pendingPeer,
+    this.interruptedText,
     this.preferences,
   });
 
@@ -1600,6 +1602,7 @@ class StudioSession {
       turns.hashCode ^
       modelId.hashCode ^
       pendingPeer.hashCode ^
+      interruptedText.hashCode ^
       preferences.hashCode;
 
   @override
@@ -1612,6 +1615,7 @@ class StudioSession {
           turns == other.turns &&
           modelId == other.modelId &&
           pendingPeer == other.pendingPeer &&
+          interruptedText == other.interruptedText &&
           preferences == other.preferences;
 }
 
