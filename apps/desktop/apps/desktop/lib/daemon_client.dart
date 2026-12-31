@@ -712,11 +712,14 @@ class _Client extends State<DaemonClient> with WidgetsBindingObserver {
         if (error is BridgeError &&
             {
               'STUDIO_SERVICE_NOT_SENT',
+              'AGENT_TASK_PENDING',
               'STUDIO_SERVICE_PENDING',
             }.contains(error.code)) {
           // Rust only emits these errors before writing to the daemon socket.
           if (cmd['op'] == 'confirm') settle(clearDraft: false);
-          notice = error.code == 'STUDIO_SERVICE_PENDING'
+          notice = error.code == 'AGENT_TASK_PENDING'
+              ? '请先在项目助手核对未完成的步骤。'
+              : error.code == 'STUDIO_SERVICE_PENDING'
               ? '这份草稿已有独立后台任务，请在原会话核对。未重复提交。'
               : '来源、授权或预览已变化，未提交。请返回工作台核对。';
         } else if (cmd['op'] == 'confirm') {

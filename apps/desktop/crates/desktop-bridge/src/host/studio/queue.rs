@@ -227,6 +227,7 @@ fn enqueue_in(
 ) -> Result<String> {
     gateway::budget(selection.output_limit)?;
     service::ensure_free(c, room, &room.draft)?;
+    tasks::before_background(c, room)?;
     let (lane, model, route) = match (device, model) {
         (Some(d), None) if d.state == "ready" => (
             d.device.clone(),

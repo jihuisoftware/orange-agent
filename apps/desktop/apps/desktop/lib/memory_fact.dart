@@ -300,7 +300,14 @@ class FactJournal {
     return resolve(result);
   }
 
-  Future<void> bind(MemoryExcerpt saved, GoalMemoryTarget target) async {
+  Future<void> bind(
+    MemoryExcerpt saved,
+    GoalMemoryTarget target, {
+    int days = 30,
+  }) async {
+    if (!const {7, 30, 90, 365}.contains(days)) {
+      throw StateError('invalid retention');
+    }
     if (target.projectId != scope.projectId ||
         target.projectRevision != scope.projectRevision ||
         target.binding != null ||
@@ -315,6 +322,9 @@ class FactJournal {
       selection: selection,
       excerpt: saved,
       purpose: fact.kind,
+      expiresUnix:
+          (DateTime.now().millisecondsSinceEpoch ~/ 1000 + days * 86400)
+              .toString(),
       confirmed: true,
     );
     await check();

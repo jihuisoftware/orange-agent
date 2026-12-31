@@ -146,6 +146,7 @@ fn inspect(
     {
         return Err(changed());
     }
+    tasks::before_background(c, &room)?;
     let key = input_key(&room, &room.draft);
     if c.query_row(
         "SELECT EXISTS(SELECT 1 FROM studio_service_links_v1 WHERE session=? AND input_key=?)",

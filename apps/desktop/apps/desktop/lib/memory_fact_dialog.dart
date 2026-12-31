@@ -42,6 +42,7 @@ class _FactDialog extends State<MemoryFactDialog> with WidgetsBindingObserver {
       changed = false,
       conflict = false;
   int version = 0;
+  int retentionDays = 30;
   Timer? guard;
   String? message;
 
@@ -92,6 +93,7 @@ class _FactDialog extends State<MemoryFactDialog> with WidgetsBindingObserver {
     review = null;
     saved = null;
     targets = const [];
+    retentionDays = 30;
     target = null;
     message = null;
     bound = uncertain = conflict = false;
@@ -116,10 +118,10 @@ class _FactDialog extends State<MemoryFactDialog> with WidgetsBindingObserver {
       await j.check();
       if (!live()) return;
       if (bind) {
-        await j.bind(saved!, target!.target);
+        await j.bind(saved!, target!.target, days: retentionDays);
         if (live()) {
           bound = true;
-          message = '已关联任务，可从同项目的其他会话查找。';
+          message = '已关联任务，项目引用 $retentionDays 天后到期。';
         }
         return;
       }
@@ -289,6 +291,23 @@ class _FactDialog extends State<MemoryFactDialog> with WidgetsBindingObserver {
                       ? null
                       : (row) => setState(() => target = row),
                 ),
+                if (target != null)
+                  DropdownButton<int>(
+                    key: const ValueKey('fact-retention'),
+                    value: retentionDays,
+                    isExpanded: true,
+                    items: [
+                      for (final days in const [7, 30, 90, 365])
+                        DropdownMenuItem(
+                          value: days,
+                          child: Text('项目引用有效期 · $days 天'),
+                        ),
+                    ],
+                    onChanged: busy
+                        ? null
+                        : (value) => setState(() => retentionDays = value!),
+                  ),
+                if (target != null) const Text('到期后停止项目引用，原记忆仍可在个人空间管理。'),
               ] else if (!bound && message == null)
                 const Text('没有可关联的空闲目标。稍后可在项目摘要中绑定。'),
             ],

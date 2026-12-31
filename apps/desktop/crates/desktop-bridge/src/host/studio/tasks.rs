@@ -106,6 +106,39 @@ pub(crate) async fn list(handle: String, scope: StudioToolScope) -> Result<Vec<A
     .await
 }
 
+/// Keep assistant work inside the same ownership boundary as queued turns
+/// and delegated missions. All three admission checks run in the allocating
+/// transaction. Reading a receipt is always allowed under a live scope.
+fn foreground(c: &Connection, sid: &str) -> Result<()> {
+    let room = read(c, sid)?;
+    if orange_agent_host::journal::active(c, sid)
+        .map_err(storage)?
+        .is_some()
+    {
+        return Err(failure("STUDIO_JOB_BUSY"));
+    }
+    service::ensure_free(c, &room, &room.draft)
+}
+
+pub(super) fn before_background(c: &Connection, room: &StudioSession) -> Result<()> {
+    let objective = room.draft.trim();
+    let mut seen = false;
+    for item in runs_for(c, &room.head.id)? {
+        if item.objective.trim() != objective {
+            continue;
+        }
+        let pending = item.stages.iter().any(|s| {
+            s.phase == "unknown"
+                || s.phase == "started" && !matches!(s.step.permission.as_str(), "read" | "files")
+        });
+        if pending || (!seen && item.phase == "planning") {
+            return Err(failure("AGENT_TASK_PENDING"));
+        }
+        seen = true;
+    }
+    Ok(())
+}
+
 fn begin(
     c: &Connection,
     sid: &str,
@@ -121,6 +154,7 @@ fn begin(
     {
         return Err(invalid());
     }
+    foreground(c, sid)?;
     let existing = runs_for(c, sid)?;
     if existing.first().map(|r| r.revision.as_str()) != expected {
         return Err(conflict());
@@ -202,8 +236,13 @@ fn adopt(
     proposal: &str,
     workspace: bool,
 ) -> Result<AssistantRun> {
+    foreground(c, sid)?;
     let r = read_run(c, sid, id)?;
-    if r.phase != "planning" {
+    if r.phase != "planning"
+        || runs_for(c, sid)?
+            .iter()
+            .any(|later| later.version > r.version && later.objective.trim() == r.objective.trim())
+    {
         return Err(conflict());
     }
     advance(c, sid, id, rev)?;
@@ -308,6 +347,9 @@ fn transition(
     command: &str,
     proof: Option<&str>,
 ) -> Result<AssistantRun> {
+    if command == "claim" {
+        foreground(c, sid)?;
+    }
     let run = read_run(c, sid, id)?;
     if run.revision != revision || run.phase != "planned" {
         return Err(conflict());
@@ -598,6 +640,46 @@ mod tests {
             0
         );
     }
+    #[test]
+    fn assistant_and_delegation_exclude_duplicate_submissions() {
+        let (_dir, c, sid) = setup();
+        let room = read(&c, &sid).unwrap();
+        let r = begin(&c, &sid, None, "local", &"a".repeat(64), 512).unwrap();
+        assert!(before_background(&c, &room).is_err());
+        let next = begin(&c, &sid, Some(&r.revision), "local", &"a".repeat(64), 512).unwrap();
+        let payload = r#"{"steps":[{"tool":"write"}]}"#;
+        assert!(adopt(&c, &sid, &r.id, &r.revision, payload, false).is_err());
+        let next = adopt(&c, &sid, &next.id, &next.revision, payload, false).unwrap();
+        assert!(before_background(&c, &room).is_ok());
+        let fingerprint = orange_agent_host::journal::fingerprint(&[
+            "studio-service-turn-v1",
+            &sid,
+            "0",
+            room.draft.trim(),
+        ]);
+        c.execute("INSERT INTO studio_service_links_v1 VALUES('job','scope',?,?,'mission:uncertain',0,0,256)",params![sid,fingerprint]).unwrap();
+        let claim = || transition(&c, &sid, &next.id, &next.revision, 0, "claim", None);
+        assert!(claim().is_err());
+        assert!(
+            begin(
+                &c,
+                &sid,
+                Some(&next.revision),
+                "local",
+                &"a".repeat(64),
+                512
+            )
+            .is_err()
+        );
+        c.execute(
+            "UPDATE studio_service_links_v1 SET phase='mission:cancelled'",
+            [],
+        )
+        .unwrap();
+        assert!(claim().is_ok());
+        assert!(before_background(&c, &room).is_err());
+    }
+
     #[test]
     fn only_the_matching_research_intent_can_resolve() {
         let (_dir, c, sid) = setup();

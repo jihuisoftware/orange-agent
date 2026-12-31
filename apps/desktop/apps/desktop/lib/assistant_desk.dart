@@ -162,6 +162,8 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
         answer = null;
         error = switch (e) {
           BridgeError(code: 'AGENT_TASK_CHANGED') => '任务已更新，请重新打开。',
+          BridgeError(code: 'STUDIO_SERVICE_PENDING' || 'STUDIO_JOB_BUSY') =>
+            '已在后台处理，请回原会话查看。',
           BridgeError(code: 'AGENT_TASK_PENDING') => '上次结果待核对，未重复执行。',
           BridgeError(code: 'AGENT_TASK_LIMIT') => '当前会话版本已满，请新建会话。',
           BridgeError(code: 'AGENT_FOLDER_REQUIRED') => '请先打开授权的项目文件夹。',

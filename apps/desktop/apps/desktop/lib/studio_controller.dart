@@ -108,6 +108,7 @@ class StudioController extends ChangeNotifier {
     BridgeError(code: 'STUDIO_MODEL_MISSING') => '该模型不可用，未发送。请重新选择模型。',
     BridgeError(code: 'RESOURCE_DISK_LOW') => '磁盘空间不足，尚未开始执行。请在“存储与备份”中核对可用空间。',
     BridgeError(code: 'RESOURCE_STORAGE') => '无法核对本机存储，已停止本次操作。',
+    BridgeError(code: 'AGENT_TASK_PENDING') => '项目助手还有未确认的步骤，请先在原任务中核对。',
     BridgeError(code: 'STUDIO_JOB_BUSY') => '此会话仍有后台任务，请先在后台任务中核对。',
     BridgeError(code: 'STUDIO_SERVICE_PENDING') =>
       '独立后台已接收或正在核对这份输入，请打开原后台任务查看。未重复发送。',

@@ -327,7 +327,23 @@ void main() {
         goalId: firstGoal.id,
         goalRevision: firstGoal.revision,
       );
+      await expectLater(
+        journal.bind(savedFact, firstTarget, days: 0),
+        throwsStateError,
+      );
+      final at = DateTime.now().millisecondsSinceEpoch ~/ 1000;
       await journal.bind(savedFact, firstTarget);
+      final linked = (await listGoalMemoryCardsV3(
+        handle: h,
+        projectId: owner.id,
+        projectRevision: owner.revision,
+        includeUnbound: false,
+      )).singleWhere((v) => v.target.goalId == firstTarget.goalId);
+      expect(
+        int.parse(linked.expiresUnix!),
+        inInclusiveRange(at + 30 * 86400, at + 30 * 86400 + 15),
+      );
+      expect(linked.expired, isFalse);
       debugPrint(
         'DECLARATION unapproved=hidden duplicate=read_only link=explicit',
       );
