@@ -206,6 +206,7 @@ void main() {
       expect(find.textContaining('已复算 18.00 美元'), findsOneWidget);
       expect(reads, 1);
       expect(sales, findsNothing);
+      expect(find.byKey(const ValueKey('resume-sales')),findsOneWidget);
       await t.runAsync(
         () => changeStudioSession(
           handle: data.$1,

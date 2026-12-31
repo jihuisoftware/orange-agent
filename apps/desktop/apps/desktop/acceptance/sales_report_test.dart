@@ -134,6 +134,17 @@ void main() {
         return {'revision': '', 'preferred': '', 'providers': []};
       }
       calls.add(call.method);
+      if (call.method == 'selectResearchDocument') {
+        expect(revise, isTrue);
+        final i = calls.where((s) => s == 'selectResearchDocument').length;
+        final file = File('$root/market-$i.md');
+        return {
+          'name': 'market-$i.md',
+          'text': file.readAsStringSync(),
+          'extension': 'md',
+          'sha256': sha256.convert(file.readAsBytesSync()).toString(),
+        };
+      }
       if (call.method == 'selectSalesFiles') {
         if (selectionExit) return Completer<Object?>().future;
         return {'token': 'test-sources', 'tables': sheet};
@@ -160,7 +171,15 @@ void main() {
         expect(result['totals']['net'], revise ? '2200.00' : '2225.000001');
         expect(result['months'][1]['rate'], revise ? '20.00%' : '22.50%');
         expect(result['groups'][0]['label'], '茶 & 果 <A>');
-        expect(calls, ['selectSalesFiles', 'chooseSalesDestination']);
+        expect(calls, [
+          'selectSalesFiles',
+          if (revise) ...['selectResearchDocument', 'selectResearchDocument'],
+          'chooseSalesDestination',
+        ]);
+        if (revise) {
+          expect(text, contains('同名指标数值有分歧'));
+          expect(text, contains('不能据此判断销售变化的原因'));
+        }
         File('$root/review.json').writeAsBytesSync(body);
         final prepared = Process.runSync('$root/check-sales', [
           root,
@@ -278,6 +297,17 @@ void main() {
           return;
         }
         expect(calls, ['selectSalesFiles']);
+        for (final i in [1, 2]) {
+          await tap('sales-market');
+          await tap('market-paragraph-0');
+          await wait(
+            () =>
+                find.text('market-$i.md · 第 1 段').evaluate().isNotEmpty &&
+                key('sales-export').evaluate().isNotEmpty,
+            'evidence $i',
+          );
+        }
+        expect(find.textContaining('同名指标数值有分歧'), findsWidgets);
         await tap('sales-export');
         await wait(
           () => key('sales-saved').evaluate().isNotEmpty,
@@ -287,6 +317,10 @@ void main() {
         await wait(
           () => key('review-sales').evaluate().isNotEmpty,
           'revision saved',
+        );
+        expect(
+          find.textContaining('净额 USD 2200.00 · Excel、Word 已保存并核验'),
+          findsOneWidget,
         );
         final c = studio.currentState!.c;
         final runs = (await t.runAsync(
@@ -485,6 +519,9 @@ void main() {
           () => find.textContaining(status).evaluate().isNotEmpty,
           'observed delivery',
         );
+        if (!lost) {
+          expect(find.textContaining('净额 USD 2225.000001'), findsOneWidget);
+        }
         expect(key('execute-sales'), findsNothing);
         expect(planner.calls, 1);
         await t.tap(find.text('关闭').last);

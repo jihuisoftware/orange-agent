@@ -3772,10 +3772,12 @@ class StudioPanelState extends State<StudioPanel> {
         if (before.any((e) => matches(e) && e.state == 'unknown')) {
           return const AssistantOutcome('已有待确认记录，请查看原任务');
         }
+        AssistantOutcome? summary;
         if (tool == 'sales') {
           await extra(
             'sales',
             salesRequest: text,
+            observed: (result) => summary = result,
             assistantStep: step,
             assistantAttempt: attempt,
           );
@@ -3792,6 +3794,12 @@ class StudioPanelState extends State<StudioPanel> {
         }
         if (newRows.isNotEmpty &&
             newRows.every((e) => e.state == 'completed')) {
+          final verified = summary;
+          if (tool == 'sales' &&
+              verified != null &&
+              newRows.any((row) => row.id == verified.proof)) {
+            return verified;
+          }
           return AssistantOutcome(
             tool == 'sales' ? 'Excel、Word 已保存并核验' : '工具调用完成',
             proof: AssistantJournal.digest(newRows.map((e) => e.id).toList()),
@@ -4003,6 +4011,12 @@ class StudioPanelState extends State<StudioPanel> {
             current: live,
             historyOnly: action == 'sales-history',
             reportOnly: assistantReport,
+            onVerified: (digest, net) => observed?.call(
+              AssistantOutcome(
+                '净额 USD $net · Excel、Word 已保存并核验',
+                proof: digest,
+              ),
+            ),
             assistantAttempt: assistantAttempt,
             selectOnOpen: assistantStep?.tool == 'sales',
             request: salesRequest ?? '',

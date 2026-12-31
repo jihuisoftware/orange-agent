@@ -10,6 +10,7 @@ import '../src/rust/api/host.dart' show BridgeError;
 import '../src/rust/api/studio.dart';
 import '../studio_tools.dart' show toolScope;
 import 'sales_brief.dart';
+import 'reader.dart';
 import 'sales_audit.dart';
 import 'sales_table.dart';
 
@@ -147,7 +148,100 @@ class SalesWorkflow extends ChangeNotifier {
     }
   }
 
+  ReadingPage? candidate;
+  final _notes = <Map<String, Object>>[];
+  Iterable<String> get cited =>
+      _notes.map((n) => '${n["name"]} · 第 ${n["paragraph"]} 段');
+  Future<void> chooseNote() async {
+    if (readOnly ||
+        finished ||
+        busy ||
+        tables.isEmpty ||
+        _notes.length >= 2 ||
+        !current() ||
+        _disposed ||
+        _source == null) {
+      return;
+    }
+    final n = ++_epoch;
+    final previous = phase;
+    _state(SalesPhase.selecting);
+    try {
+      await validateStudioToolScope(handle: handle, scope: scope);
+      if (!_live(n)) return;
+      final data = await channel.invokeMapMethod<String, dynamic>(
+        'selectResearchDocument',
+        ['pdf', 'docx', 'md', 'txt'],
+      );
+      if (!_live(n)) return;
+      if (data == null) {
+        _state(previous);
+        return;
+      }
+      final doc = ReadingPage.snapshot(
+        name: data['name'] as String,
+        text: data['text'] as String,
+        digest: data['sha256'] as String,
+      );
+      if (_notes.any((v) => v['digest'] == doc.digest) ||
+          tables.any((t) => t.meta['digest'] == doc.digest)) {
+        throw const FormatException('这份资料已经选过。');
+      }
+      await validateStudioToolScope(handle: handle, scope: scope);
+      if (!_live(n)) return;
+      candidate = doc;
+      _state(previous);
+    } catch (e) {
+      if (!_live(n)) return;
+      if (e is BridgeError) {
+        revoke();
+        return;
+      }
+      _state(previous, _issue(e));
+    }
+  }
+
+  void dismissNote() {
+    if (busy || finished || _disposed) return;
+    candidate = null;
+    _state(phase);
+  }
+
+  Future<void> cite(ReadingPage doc, int index) async {
+    if (!identical(candidate, doc) ||
+        busy ||
+        finished ||
+        !current() ||
+        _disposed ||
+        _notes.length >= 2) {
+      return;
+    }
+    final quote = doc.blocks[index];
+    if (utf8.encode(quote).length > 384) {
+      _state(phase, '请选择较短的资料段落。');
+      return;
+    }
+    change(() {
+      _notes.add({
+        'name': doc.name,
+        'digest': doc.digest,
+        'paragraph': index + 1,
+        'quote': quote,
+      });
+      candidate = null;
+    });
+    await calculate();
+  }
+
+  Future<void> removeNote(int index) async {
+    if (busy || finished || !current() || _disposed || readOnly) return;
+    change(() => _notes.removeAt(index));
+    await calculate();
+  }
+
   void _release() {
+    candidate = null;
+    _notes.clear();
     _expiry?.cancel();
     final token = _source;
     _source = null;
@@ -192,6 +286,8 @@ class SalesWorkflow extends ChangeNotifier {
       'STUDIO_CHANGED' ||
       'STUDIO_LOCKED' ||
       'STALE_HOST_HANDLE' => '来源会话、项目或权限已变化，请重新打开。',
+      'SALES_MARKET' => '资料名称或选段过长、重复或含无效字符。请更换资料。',
+      'SALES_MARKET_MISSING' => '原报告含市场资料，请重新选择相同数量的资料段落。',
       'SALES_AMBIGUOUS' => '存在同名表，无法确认对应关系。请改用新任务。',
       'SALES_BASE_MISSING' => '请选择原报告的全部文件和新增表。替换的表需保留原文件名和工作表名。',
       'SALES_UNCHANGED' => '资料未变化，可直接查看原报告。',
@@ -289,7 +385,10 @@ class SalesWorkflow extends ChangeNotifier {
         throw FormatException('${source.title} 需要日期列才能计算月度趋势，请指定日期列或调整需求。');
       }
     }
-    final payload = jsonEncode(sources.map((s) => s.project()).toList());
+    final data = sources.map((s) => s.project()).toList();
+    final payload = jsonEncode(
+      _notes.isEmpty ? data : {'tables': data, 'market': _notes},
+    );
     final result = assistantAttempt != null
         ? await analyzeAssistantSales(
             handle: handle,
@@ -467,7 +566,7 @@ class SalesWorkflow extends ChangeNotifier {
   }
 
   Future<void> save() async {
-    if (readOnly || brief.previewOnly) return;
+    if (readOnly || brief.previewOnly || candidate != null) return;
     final source = _source, approved = preview;
     if (phase != SalesPhase.review ||
         _disposed ||

@@ -6,12 +6,15 @@ pub(super) struct Basis {
     origin: String,
     projection: String,
     net: i128,
+    #[serde(default)]
+    pub(super) notes: Vec<String>,
 }
 pub(super) fn basis(t: &Source, input: &str, net: i128) -> Result<Basis> {
     Ok(Basis {
         origin: work::digest(serde_json::to_vec(&(&t.name, &t.sheet)).map_err(storage)?),
         projection: input.into(),
         net,
+        notes: vec![],
     })
 }
 pub(super) fn parent(
@@ -80,6 +83,14 @@ pub(super) fn explain(parent: &str, previous: &[Basis], next: &[Basis]) -> Resul
     if !old.is_empty() {
         return Err(failure("SALES_BASE_MISSING"));
     }
+    let old_refs = &previous.first().ok_or_else(changed)?.notes;
+    let new_refs = &next.first().ok_or_else(changed)?.notes;
+    if old_refs.len() > new_refs.len() {
+        return Err(failure("SALES_MARKET_MISSING"));
+    }
+    if old_refs != new_refs {
+        notes.push("市场资料已更新，未计入销售额".into());
+    }
     if notes.is_empty() {
         return Err(failure("SALES_UNCHANGED"));
     }
@@ -105,6 +116,7 @@ mod tests {
             origin: "month".into(),
             projection: "before".into(),
             net: 10_000_000,
+            notes: vec![],
         };
         let changed = Basis {
             projection: "after".into(),
@@ -115,6 +127,7 @@ mod tests {
             origin: "refund".into(),
             projection: "refund".into(),
             net: -1_000_001,
+            notes: vec![],
         };
         let old = std::slice::from_ref(&base);
         assert!(explain("id", old, old).is_err());

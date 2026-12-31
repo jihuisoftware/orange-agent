@@ -285,6 +285,12 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
         if (journal.stages[stage.slot].report == null) {
           throw const FormatException('任务已变化，请重新打开。');
         }
+        final current = journal.stages[stage.slot];
+        if (step.tool == 'sales' &&
+            current.phase == 'verified' &&
+            current.report == result.proof) {
+          observations[step] = result.label;
+        }
         return;
       }
     }
@@ -437,7 +443,7 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           Text(
-            verified ? 'Excel、Word 已保存并核验' : '结果待确认，请查询原记录',
+            verified ? note ?? 'Excel、Word 已保存并核验' : '结果待确认，请查询原记录',
             key: const ValueKey('observation-sales'),
           ),
           TextButton(
@@ -467,7 +473,23 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
       );
     }
     if (note != null) {
-      return Text('${s.title} · $note', key: ValueKey('observation-${s.tool}'));
+      return Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text('${s.title} · $note', key: ValueKey('observation-${s.tool}')),
+          if (stage.phase == 'waiting' && canSelect && original)
+            TextButton(
+              key: ValueKey('resume-${s.tool}'),
+              onPressed: busy
+                  ? null
+                  : () {
+                      observations.remove(s);
+                      unawaited(invoke(stage));
+                    },
+              child: const Text('继续选择文件'),
+            ),
+        ],
+      );
     }
     if (s.permission == 'read') {
       return TextButton.icon(
@@ -608,7 +630,7 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
               Text(
                 question.text != widget.goal
                     ? '规划使用原会话中的需求。'
-                    : '${widget.model.title} · 只用本次需求制定计划，资料留在本机。${widget.model.provider == null ? "" : "模型调用可能计费。"}',
+                    : '${widget.model.title} · ${remote ? "仅发送需求" : "本机处理"}${widget.model.provider == null ? "" : "，服务商可能收费"}',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ],

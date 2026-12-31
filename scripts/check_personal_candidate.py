@@ -10,6 +10,7 @@ import re
 import subprocess as sp
 import sys
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 DESK = ROOT / 'apps/desktop'
@@ -20,7 +21,9 @@ from personal_version import desktop_version
 VERSION = desktop_version()
 SERIES = 'v' + VERSION.split('+')[0]
 EVIDENCE = ROOT / 'services_plan/execution/evidence' / (SERIES + '-personal')
-NODE = '8b0f73b61e5260db80b075a5037c2646d77c88b3906fbe88cf0c6d7b7888837f'
+NODE = '0c16ca381ee381cb7e9df1d0750bd0bf8f3d9241e887a668bb11548212edead4'
+COORDINATOR = '3582f945f389bcc9e2a80ac6df97e850617231c9e7687b4768d4d9d5e800404e'
+LIVE = ('repair','digests','network')
 MODEL = '02d45dc1cf451ba2475ac33b301c2dd8f985abe4c182ce04a1f2f5bf0260278d'
 
 
@@ -109,17 +112,43 @@ def inspect(meta,image):
 def verify_case(case, paths, claim, log):
     cmd=[sys.executable,'-B']
     expected=[]
-    if case=='sales':
-        cmd+=['scripts/check-sales.py','--lose-reply','--bridge',paths['bridge']]
+    cwd=DESK
+    if case=='research':
+        cwd=DESK/'apps/desktop'
+        cmd=['flutter','--no-version-check','--suppress-analytics','test','--no-pub','--concurrency=1',
+             '--reporter','expanded','acceptance/session_delivery_test.dart','test/research_comparison_test.dart']
+        expected=['DELIVERY reserved_before_write=true lost=true writes=1 restart=true mismatch=denied cross_session=denied revoked=true',
+                  'All tests passed!']
+    elif case=='continuity':
+        cmd+=['scripts/check-delegated-missions.py','--daemon',paths['daemon'],'--desktop','--continuity']
+        expected=['PASS continuity steps=6 desktop_exit=true replay=0 memory_in_ipc=false stale=denied fresh=accepted model=fixture',
+                  'PASS interrupted attempts=1 restart=true end=cancelled receipt=uncertain replay=0',
+                  'attempts=1/2/1 conflicts=preserved budget=80/1024 model=fixture']
+    elif case=='sales':
+        cmd+=['scripts/check-sales.py','--assistant','--revise','--lose-reply','--bridge',paths['bridge']]
         expected=['SALES_INDEX recovery=true write_controls=0','SALES_RESUME read_only=true no_rewrite=true confirmed=true',
+                  'SALES_INTERRUPTED picker=true writes=0','SALES_INTERRUPTED preview=true writes=0',
+                  'SALES_MARKET sources=2 mismatch=visible evidence=exact unselected=absent',
+                  'SALES_REVISION_OFFICE original=unchanged files=4 versions=2 delta=-25.000001',
                   'SALES_OFFICE real_files=2 sheets=4 word_tables=2 net=2225.000001 rate=22.50%']
     else:
-        node=ROOT/'server/.local/g7-personal/node9/orange-personal-node'
+        node=ROOT/'server/.local/v070/orange-personal-node'
         require(sha(node)==NODE,'Unverified 9B isolation fixture')
         host=os.environ.get('ORANGE_ADAPTER_TEST_HOST','')
         require(re.fullmatch(r'[a-z0-9_-]+@[A-Za-z0-9.-]+',host),'Configure the authorized Ubuntu 9B test host')
         socket=sp.check_output([ROOT/'server/.local/ubuntu-ssh','open'],cwd=ROOT,text=True,timeout=25).strip()
-        if case=='repair':
+        if case=='network':
+            lab=ROOT/'server/.local/g7-personal/controller9/network-coordinator'
+            require(sha(lab)==COORDINATOR,'Unverified network lab')
+            cmd+=['scripts/check-ubuntu-relay.py','--bridge',paths['bridge'],'--coordinator',lab,
+                  '--simulate-wan',COORDINATOR,'--adaptive']
+            expected=['NETWORK_ADAPTIVE selected=relay paired=true','NETWORK_COMPOSER stale=denied reservations=0 unchanged=true',
+                      'NETWORK_BACKUP answer=true independent=true pending=false draft=false',
+                      'NETWORK_WAN_RECOVERY original=true studio_turns=1','NETWORK_ADAPTIVE restored=relay original_binding=true',
+                      'All tests passed!']
+            with claim.open('x') as marker:
+                json.dump(dict(bridge=sha(paths['bridge']),node=NODE,model=MODEL,coordinator=COORDINATOR),marker)
+        elif case=='repair':
             cmd+=['scripts/check-ubuntu-queue.py','--source-repair','--orange-bridge',paths['bridge'],
                   '--orange-runner',paths['runner']]
             expected=['SOURCE_DEVICE confirmed=1 stale=denied duplicate=denied writes=0',
@@ -132,16 +161,33 @@ def verify_case(case, paths, claim, log):
                       'DIGEST_DRIFT changed_after_approval=blocked reserved=0',
                       'DIGEST_RECOVERY instances=3 produced=2 reserved=512 replay=0 local_delete=true originals=retained',
                       'DAEMON digests=2 deleted=true revoked=true']
-        count=1 if case=='repair' else 2
-        expected.append(f'GPU_QUEUE 9B=true tasks={count} slot=idle grant=released peers=unchanged scratch=removed')
-        cmd+=['--host',host,'--socket',socket,'--node',node,'--node-sha256',NODE,'--claim',claim]
+        cmd+=['--host',host,'--socket',socket,'--node',node,'--node-sha256',NODE]
+        if case!='network':
+            count=1 if case=='repair' else 2
+            expected.append(f'GPU_QUEUE 9B=true tasks={count} slot=idle grant=released peers=unchanged scratch=removed')
+            cmd+=['--claim',claim]
     env={k:v for k,v in os.environ.items() if not k.startswith(('ORANGE_', 'OA_', 'CODEX_'))}
     env.update(PUB_OFFLINE='true',CARGO_NET_OFFLINE='true',FLUTTER_SUPPRESS_ANALYTICS='true')
+    if case in ('research','continuity'):
+        env['ORANGE_GOAL_BRIDGE']=str(paths['bridge'])
     with log.open('x') as out:
-        sp.run(cmd,cwd=DESK,check=True,env=env,stdout=out,stderr=sp.STDOUT)
+        sp.run(cmd,cwd=cwd,check=True,env=env,stdout=out,stderr=sp.STDOUT)
     text=log.read_text()
     require(all(item in text for item in expected),'Missing verification markers')
-    if case!='sales':
+    if case=='network':
+        def event(label):
+            row,=[line for line in text.splitlines() if line.startswith(label+' ')]
+            return json.loads(row[len(label)+1:])
+        lab=event('NETWORK_UBUNTU_LAB')
+        device=event('NETWORK_UBUNTU_DESKTOP')
+        require(lab['revoked'] and lab['permits']==0 and lab['interrupted']==1 and lab['coordinator']==COORDINATOR and
+                device['marker_verified'] and device['originalPeersPreserved'] and device['paths']['adaptive_submit']==1 and
+                device['gpu']=='released' and device['retained']==0 and device['node']==NODE,'Unexpected relay recovery')
+        ms,=re.findall(r'NETWORK_WAN_RECOVERY original=true studio_turns=1 resume_ms=(\d+)',text)
+        usage,=[row for row in text.splitlines() if row.startswith('NETWORK_USAGE ')]
+        expected.append(usage)
+        expected.append(f"simulated outage_ms={lab['outage_ms']} resume_ms={ms} submissions=1 revoked=true")
+    elif case in ('repair','digests'):
         sent=json.loads(claim.read_bytes())
         name='runner' if case=='repair' else 'daemon'
         require(sent['bridge']==sha(paths['bridge']) and sent[name]==sha(paths[name]) and
@@ -152,11 +198,11 @@ def verify_case(case, paths, claim, log):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--receipt-sha256',required=True)
-    parser.add_argument('--case',choices=('inspect','sales','repair','digests'),required=True)
+    parser.add_argument('--case',choices=('inspect','sales','research','continuity',*LIVE),required=True)
     parser.add_argument('--live-9b',action='store_true')
     args=parser.parse_args()
     require(__debug__ and sys.version_info[:2]==(3,12),'Requires assertions and Python 3.12')
-    require(args.live_9b==(args.case in ('repair','digests')),'Only independent 9B trials require --live-9b')
+    require(args.live_9b==(args.case in LIVE),'Only independent 9B trials require --live-9b')
     os.umask(0o077)
     meta,image=authorise(args.receipt_sha256)
     name='candidate-'+meta['commit'][:8]+'-'+args.case
@@ -172,7 +218,9 @@ def main():
                   receipt=args.receipt_sha256,case=args.case,components={k:sha(v) for k,v in paths.items()},
                   codex=meta['engine']['sha256'],tools=meta['tools'])
         if args.case!='inspect':
+            started=time.monotonic()
             info['verified']=verify_case(args.case,paths,claim,log)
+            info['elapsed_ms']=round((time.monotonic()-started)*1000)
             info['log_sha256']=sha(log)
             if args.live_9b:
                 info['claim_sha256']=sha(claim)

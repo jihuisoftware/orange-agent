@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
@@ -17,6 +18,7 @@ class SalesDesk extends StatefulWidget {
     required this.current,
     this.reportOnly,
     this.assistantAttempt,
+    this.onVerified,
     this.historyOnly = false,
     this.request = '',
     this.selectOnOpen = false,
@@ -27,6 +29,7 @@ class SalesDesk extends StatefulWidget {
   final bool Function() current;
   final String? reportOnly, assistantAttempt;
   final bool historyOnly;
+  final void Function(String digest, String net)? onVerified;
   final String request;
   final bool selectOnOpen;
 
@@ -500,6 +503,51 @@ class _SalesDesk extends State<SalesDesk> with WidgetsBindingObserver {
                     ],
                   ),
                 for (final (i, t) in flow.tables.indexed) source(t, i),
+                if (flow.tables.isNotEmpty &&
+                    !flow.readOnly &&
+                    !flow.finished) ...[
+                  for (final (i, name) in flow.cited.indexed)
+                    ListTile(
+                      title: Text(name),
+                      trailing: IconButton(
+                        tooltip: '移除引用',
+                        onPressed: flow.busy ? null : () => flow.removeNote(i),
+                        icon: const Icon(Icons.close),
+                      ),
+                    ),
+                  if (flow.candidate case final doc?) ...[
+                    Text('${doc.name} · 选一段附在报告中，仅保留本次快照。'),
+                    SizedBox(
+                      height: 176,
+                      child: ListView.builder(
+                        itemCount: doc.blocks.length,
+                        itemBuilder: (_, i) {
+                          final text = doc.blocks[i];
+                          final allowed = utf8.encode(text).length <= 384;
+                          return ListTile(
+                            key: ValueKey('market-paragraph-$i'),
+                            title: Text(text),
+                            subtitle: Text(
+                              '第 ${i + 1} 段${allowed ? "" : " · 内容太长，请选较短的段落"}',
+                            ),
+                            enabled: allowed && !flow.busy,
+                            onTap: () => flow.cite(doc, i),
+                          );
+                        },
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: flow.busy ? null : flow.dismissNote,
+                      child: const Text('取消选段'),
+                    ),
+                  ] else if (flow.cited.length < 2)
+                    TextButton.icon(
+                      key: const ValueKey('sales-market'),
+                      icon: const Icon(Icons.add_link),
+                      onPressed: flow.busy ? null : flow.chooseNote,
+                      label: Text(flow.cited.isEmpty ? '引用市场资料' : '再选一份资料对照'),
+                    ),
+                ],
                 if (flow.busy) ...[
                   const SizedBox(height: 15),
                   const LinearProgressIndicator(),
@@ -553,7 +601,19 @@ class _SalesDesk extends State<SalesDesk> with WidgetsBindingObserver {
                     flow.phase == SalesPhase.unknown))
               FilledButton(
                 key: const ValueKey('sales-return'),
-                onPressed: () => Navigator.pop(ctx, true),
+                onPressed: () {
+                  final result = flow.preview;
+                  if (widget.current() &&
+                      flow.phase == SalesPhase.saved &&
+                      result != null &&
+                      flow.receipt?['report'] == result.digest) {
+                    widget.onVerified?.call(
+                      result.digest,
+                      result.totals['net'] as String,
+                    );
+                  }
+                  Navigator.pop(ctx, true);
+                },
                 child: const Text('返回原会话查看交付'),
               ),
             if (!flow.finished && !flow.readOnly) ...[
@@ -575,7 +635,9 @@ class _SalesDesk extends State<SalesDesk> with WidgetsBindingObserver {
                   !flow.brief.previewOnly)
                 FilledButton.icon(
                   key: const ValueKey('sales-export'),
-                  onPressed: flow.busy ? null : flow.save,
+                  onPressed: flow.busy || flow.candidate != null
+                      ? null
+                      : flow.save,
                   icon: const Icon(Icons.save_alt_outlined),
                   label: const Text('保存 Excel 和 Word'),
                 ),

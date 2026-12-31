@@ -13,6 +13,7 @@ import 'package:orange_desktop/studio_controller.dart';
 import 'package:orange_desktop/src/rust/api/host.dart' as host;
 import 'package:orange_desktop/src/rust/api/owned_node.dart' as node;
 import 'package:orange_desktop/src/rust/api/studio.dart' as studio;
+import 'package:orange_desktop/src/rust/api/resources.dart' as resources;
 import 'package:orange_desktop/src/rust/frb_generated.dart';
 
 void main() {
@@ -347,6 +348,52 @@ void main() {
           final turn = controller.room!.turns.single;
           expect(turn.question, question);
           expect(turn.answer, contains('ORANGE_DESK_518'));
+          final head = controller.room!.head;
+          final id = await resources.backupSession(
+            handle: h,
+            session: head.id,
+            revision: head.revision,
+          );
+          final snap = (await resources.inspectSessionBackups(
+            handle: h,
+            session: head.id,
+          )).single;
+          expect(snap.valid, isTrue);
+          expect(snap.id, id);
+          final branch = await resources.restoreSessionBackup(
+            handle: h,
+            id: id,
+            revision: snap.revision,
+            sessionRevision: snap.sessionRevision,
+          );
+          final restored = await studio.openStudioSession(
+            handle: h,
+            id: branch,
+          );
+          expect(branch, isNot(head.id));
+          expect(restored.head.projectId, head.projectId);
+          expect(restored.turns.single.question, question);
+          expect(restored.turns.single.answer, turn.answer);
+          expect(
+            restored.turns.single.usage?.outputTokens,
+            turn.usage?.outputTokens,
+          );
+          expect(restored.draft, isEmpty);
+          expect(restored.pendingPeer, isNull);
+          expect(restored.head.unconfirmed, isFalse);
+          expect(
+            (await studio.openStudioSession(
+              handle: h,
+              id: head.id,
+            )).turns.single.answer,
+            turn.answer,
+          );
+          debugPrint(
+            'NETWORK_BACKUP answer=true independent=true pending=false draft=false',
+          );
+          debugPrint(
+            'NETWORK_USAGE input=${turn.usage?.inputTokens} output=${turn.usage?.outputTokens} cap=${review.outputLimit}',
+          );
           debugPrint(
             'NETWORK_WAN_RECOVERY original=true studio_turns=1 resume_ms=${recovery.elapsedMilliseconds}',
           );

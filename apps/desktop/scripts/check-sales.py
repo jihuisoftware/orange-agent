@@ -130,6 +130,8 @@ def main():
             (root/'returns.csv').write_text(
                 '产品,日期,销售金额,币种\n橘子,2026-01-14,-25.000001,USD\n',encoding='utf-8-sig')
             run([binary,root,'scan'],timeout=20,check=True)
+            for index,rate in enumerate([10,12],1):
+                (root/f'market-{index}.md').write_text(f'市场需求增长：{rate}%\nPRIVATE_UNSELECTED',encoding='utf-8')
             for phase in ['interrupt-select','interrupt-preview','revise']:
                 env.update(SALES_PHASE=phase)
                 run([tools['flutter'],'--no-version-check','--suppress-analytics','test','--no-pub',
@@ -152,6 +154,13 @@ def main():
             for value in [original['report'], '净额变化 -25.000001 美元', '新增表3']:
                 assert value in text and value in cells, value
             assert '2200.00' in text and '20.00%' in text
+            for content in [text,cells]:
+                assert '同名指标数值有分歧' in content and '不能据此判断销售变化的原因' in content
+                assert 'PRIVATE_' not in content
+                for index,rate in enumerate([10,12],1):
+                    assert digest(root/f'market-{index}.md') in content
+                    assert f'第 1 段「市场需求增长：{rate}%」' in content
+            print('SALES_MARKET sources=2 mismatch=visible evidence=exact unselected=absent')
             print('SALES_REVISION_OFFICE original=unchanged files=4 versions=2 delta=-25.000001')
         if args.sample_dir is not None:
             args.sample_dir.mkdir(mode=0o700)

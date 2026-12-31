@@ -1,6 +1,7 @@
 //! Pure local aggregation of reviewed spreadsheet columns. This tool cannot
 //! open paths, write files, make model requests or touch the wallet.
 use super::*;
+mod market;
 pub(crate) mod receipts;
 mod revisions;
 use serde::{Deserialize, Serialize};
@@ -671,9 +672,8 @@ pub(crate) async fn analyze(
         Ok((auth, parent))
     })
     .await?;
-    let (tables, inputs) = tokio::task::spawn_blocking(move || {
-        let tables =
-            serde_json::from_str::<Vec<Table>>(&json).map_err(|_| failure("SALES_INPUT"))?;
+    let (tables, inputs, notes) = tokio::task::spawn_blocking(move || {
+        let (tables, notes) = market::parse(&json)?;
         if !(1..=8).contains(&tables.len())
             || tables.iter().map(|t| t.rows.len()).sum::<usize>() > 16_000
         {
@@ -683,7 +683,7 @@ pub(crate) async fn analyze(
             .iter()
             .map(|t| serde_json::to_vec(t).map(work::digest).map_err(storage))
             .collect::<Result<Vec<_>>>()?;
-        Ok((tables, inputs))
+        Ok((tables, inputs, notes))
     })
     .await
     .map_err(storage)??;
@@ -694,7 +694,11 @@ pub(crate) async fn analyze(
     {
         return Ok(problem(Problem("duplicate", Some(i), None), 0));
     }
-    let aggregate = work::digest(inputs.join(""));
+    let note_keys = notes
+        .iter()
+        .map(|n| serde_json::to_vec(n).map(work::digest).map_err(storage))
+        .collect::<Result<Vec<_>>>()?;
+    let aggregate = work::digest(serde_json::to_vec(&(&inputs, &note_keys)).map_err(storage)?);
     let batch = std::sync::Arc::new(work::Batch::new(work::Tool::Table, inputs.clone())?);
     let mut reused = None;
     let mut attempts = 0;
@@ -779,17 +783,19 @@ pub(crate) async fn analyze(
                 return Err(failure("SALES_MISMATCH"));
             }
         }
-        let baseline = report
+        let mut baseline = report
             .sources
             .iter()
             .zip(inputs)
             .map(|(s, input)| revisions::basis(s, &input, s.net_micros))
             .collect::<Result<Vec<_>>>()?;
+        baseline[0].notes = note_keys;
         if let Some((id, old)) = parent {
             report
                 .findings
                 .insert(0, revisions::explain(&id, &old, &baseline)?);
         }
+        market::append(&notes, &mut report)?;
         let data = serde_json::to_string(&report).map_err(storage)?;
         if data.len() > 2 * 1024 * 1024 {
             return Err(failure("SALES_LIMIT"));
