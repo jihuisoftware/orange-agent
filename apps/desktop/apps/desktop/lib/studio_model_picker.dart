@@ -414,7 +414,7 @@ class _PickerState extends State<StudioModelPicker> {
                     ListTile(
                       title: Text(m.label),
                       subtitle: Text(
-                        '${m.provider.origin} · 常规 ${m.initialLimit} / 上限 ${m.maxOutput} tokens',
+                        '${m.provider.origin} · 默认上限 ${m.maxOutput} tokens',
                       ),
                       leading: Icon(
                         m.id == widget.providers?.preferred

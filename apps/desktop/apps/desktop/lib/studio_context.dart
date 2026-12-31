@@ -84,7 +84,7 @@ class TurnChoices {
 
   int limitFor(String text) {
     if (outputLimit != 0) return outputLimit;
-    if (externalLimit case final n?) return StudioBudget.automaticHttps(n);
+    if (externalLimit case final n?) return n;
     final target =
         RegExp(
           r'简短|一句话|简答|简要|简洁|\bbrief(ly)?\b',
@@ -419,6 +419,7 @@ class ContextPicker extends StatelessWidget {
         RouteControls(
           protocol: remote ? null : options.protocol,
           limit: options.outputLimit,
+          autoLabel: options.externalLimit == null ? '自动分配' : '使用模型上限',
           chatLimits: {
             ...options.supportedLimits,
             if (options.outputLimit > 0) options.outputLimit,

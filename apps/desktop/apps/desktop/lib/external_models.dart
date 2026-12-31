@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'chat_gateway.dart';
-import 'studio_budget.dart';
 import 'src/rust/api/gateway.dart';
 import 'src/rust/api/studio.dart' show StudioContext;
 import 'src/rust/api/host.dart' show BridgeError;
@@ -68,9 +67,7 @@ class SavedModel {
   int get ceiling => provider.outputCaps[route] ?? preset;
   int get maxOutput =>
       provider.policy == 0 ? ceiling : provider.policy.clamp(64, ceiling);
-  int get initialLimit =>
-      provider.policy == 0 ? StudioBudget.automaticHttps(maxOutput) : maxOutput;
-  int get goalLimit => initialLimit.clamp(64, 8192);
+  int get goalLimit => maxOutput.clamp(64, 8192);
   String get label => '${provider.name} · $name';
   bool matches(TextRoute r) =>
       r.id == route &&

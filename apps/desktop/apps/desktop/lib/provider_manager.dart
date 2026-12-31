@@ -90,7 +90,7 @@ class _Manager extends State<ProviderManager> {
               children: [
                 Expanded(
                   child: Text(
-                    '${p.name}\n${p.origin} · ${p.policy == 0 ? "按模型分配" : "最多 ${p.policy} tokens"}',
+                    '${p.name}\n${p.origin} · ${p.policy == 0 ? "使用模型上限" : "最多 ${p.policy} tokens"}',
                     style: Theme.of(context).textTheme.titleSmall,
                   ),
                 ),
@@ -110,9 +110,7 @@ class _Manager extends State<ProviderManager> {
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 title: Text(m.name),
-                subtitle: Text(
-                  '常规 ${m.initialLimit} · 可选至 ${m.maxOutput} tokens',
-                ),
+                subtitle: Text('默认上限 ${m.maxOutput} tokens'),
                 enabled: !busy && (widget.only == null || m.id == widget.only),
                 onTap: () => Navigator.pop(context, m),
                 trailing: IconButton(
@@ -351,7 +349,7 @@ class _Editor extends State<ProviderEditor> with WidgetsBindingObserver {
               value: limit,
               isExpanded: true,
               items: [
-                const DropdownMenuItem(value: 0, child: Text('按模型分配（推荐）')),
+                const DropdownMenuItem(value: 0, child: Text('使用各模型上限（默认）')),
                 for (final n in StudioBudget.httpsLimits)
                   DropdownMenuItem(value: n, child: Text('单次最多 $n 输出 tokens')),
               ],
@@ -389,7 +387,7 @@ class _Editor extends State<ProviderEditor> with WidgetsBindingObserver {
                       value: has,
                       title: Text(r.model),
                       subtitle: Text(
-                        '可选至 ${r.maxOutput} tokens · ${limit == 0 ? "常规 ${StudioBudget.automaticHttps(r.maxOutput)}" : "本次配置 ${limit.clamp(64, r.maxOutput)}"}',
+                        '默认上限 ${limit == 0 ? r.maxOutput : limit.clamp(64, r.maxOutput)} tokens',
                       ),
                       onChanged: busy || !has && selected.length >= 32
                           ? null

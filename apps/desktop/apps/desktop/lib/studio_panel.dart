@@ -943,7 +943,7 @@ class StudioPanelState extends State<StudioPanel> {
       ..recentSource = _preferredLocal
       ..externalLimit = max
       ..outputLimit = choices.outputLimit == 0
-          ? m?.initialLimit ?? max
+          ? max
           : choices.outputLimit.clamp(64, max)
       ..useRecentDevice(recent);
   }

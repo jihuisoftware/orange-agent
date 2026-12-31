@@ -62,7 +62,7 @@ void main() {
     () {
       final old = ProviderInfo({...provider(), 'limit': 512});
       final flash = SavedModel(old, 'https-test')..preset = 393216;
-      expect(flash.initialLimit, 16384);
+      expect(flash.provider.legacyMax, isTrue);
       expect(flash.maxOutput, 393216);
       expect(flash.goalLimit, 8192);
       final a = ProviderInfo({
@@ -71,8 +71,20 @@ void main() {
         'models': {'a': 'fast', 'b': 'long'},
         'outputCaps': {'a': 1024, 'b': 65536},
       });
-      expect(SavedModel(a, 'a').initialLimit, 1024);
-      expect(SavedModel(a, 'b').initialLimit, 8192);
+      for (final (route, cap) in [('a', 1024), ('b', 65536)]) {
+        final model = SavedModel(a, route);
+        final choices = TurnChoices()
+          ..externalLimit = model.maxOutput
+          ..recentSource = model.id;
+        expect(
+          choices.plan([], 'example', remote: true).selection.outputLimit,
+          cap,
+        );
+        choices.outputLimit = 256;
+        expect(choices.limitFor('example'), 256);
+        choices.outputLimit = 0;
+        expect(choices.limitFor('example'), cap);
+      }
       final b = ProviderInfo({
         ...provider(),
         'limit': 512,
@@ -84,7 +96,7 @@ void main() {
         ..recentSource = flash.id;
       expect(
         opts.plan([], 'example', remote: true).selection.outputLimit,
-        16384,
+        393216,
       );
       opts.outputLimit = 393216;
       expect(opts.plan([], 'example', remote: true).valid, isTrue);

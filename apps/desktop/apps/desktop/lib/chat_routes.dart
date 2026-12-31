@@ -27,6 +27,7 @@ class RouteControls extends StatelessWidget {
     this.external = false,
     this.chatLimits,
     this.allowAuto = true,
+    this.autoLabel = '自动分配',
   });
   final String? protocol;
   final int limit;
@@ -35,6 +36,7 @@ class RouteControls extends StatelessWidget {
   final bool external;
   final List<int>? chatLimits;
   final bool allowAuto;
+  final String autoLabel;
   @override
   Widget build(BuildContext context) => Wrap(
     crossAxisAlignment: WrapCrossAlignment.center,
@@ -66,7 +68,7 @@ class RouteControls extends StatelessWidget {
           value: limit,
           items: [
             if (chatLimits != null && allowAuto)
-              const DropdownMenuItem(value: 0, child: Text('自动分配')),
+              DropdownMenuItem(value: 0, child: Text(autoLabel)),
             for (final n in chatLimits ?? const [64, 128, 256, 512])
               DropdownMenuItem(
                 value: n,
@@ -244,7 +246,7 @@ class _LocalServiceState extends State<LocalServiceDialog>
         routes = items;
         selected = items.singleOrNull;
         if (widget.https) {
-          limit = StudioBudget.automaticHttps(selected?.maxOutput ?? 4096);
+          limit = selected?.maxOutput ?? 4096;
         }
       });
     } catch (e) {
@@ -443,7 +445,7 @@ class _LocalServiceState extends State<LocalServiceDialog>
                         question.clear();
                         selected = r;
                         if (widget.https && r != null) {
-                          limit = StudioBudget.automaticHttps(r.maxOutput);
+                          limit = r.maxOutput;
                         }
                       }
                     }),

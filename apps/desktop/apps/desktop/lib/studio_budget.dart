@@ -17,13 +17,6 @@ abstract final class StudioBudget {
   static List<int> httpsChoices(int cap) =>
       {...httpsLimits.where((n) => n <= cap), cap}.toList();
 
-  // An advertised ceiling is not a sensible spend target for every turn.
-  static int automaticHttps(int cap) {
-    if (cap >= 131072) return 16384;
-    if (cap >= 16384) return 8192;
-    return cap.clamp(64, 4096);
-  }
-
   static int privateContext(int limit) => switch (limit) {
     <= 512 => 4096,
     <= 2048 => 6144,

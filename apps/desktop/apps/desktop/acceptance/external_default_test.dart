@@ -9,6 +9,7 @@ import 'package:orange_desktop/chat_gateway.dart';
 import 'package:orange_desktop/src/rust/api/host.dart' as host;
 import 'package:orange_desktop/src/rust/frb_generated.dart';
 import 'package:orange_desktop/studio_panel.dart';
+import 'package:orange_desktop/studio_context.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -115,7 +116,12 @@ void main() {
       final moyu = panel.providers!.models
           .where((m) => m.provider.name == 'Moyu')
           .toList();
-      expect(moyu.map((m) => m.initialLimit), [16384, 16384]);
+      expect(
+        moyu.map(
+          (m) => (TurnChoices()..externalLimit = m.maxOutput).limitFor('hello'),
+        ),
+        [393216, 393216],
+      );
       expect(moyu.map((m) => m.maxOutput), [393216, 393216]);
       expect(panel.canSend, isTrue);
       await t.tap(find.byKey(const ValueKey('studio-new')));
