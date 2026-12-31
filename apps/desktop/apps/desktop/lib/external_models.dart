@@ -18,7 +18,9 @@ String httpsOrigin(String input) =>
 String providerError(Object error) => switch (error) {
   PlatformException(code: 'PROVIDER_CHANGED') => '提供商已变化，请重新打开模型列表。',
   PlatformException(code: 'PROVIDER_UNLOCK') =>
-    '本机配置未解锁，请允许 Orange Agent 访问钥匙串。',
+    '旧配置未解锁，原数据已保留。请在管理常用外部模型中重试迁移。',
+  PlatformException(code: 'PROVIDER_LOCAL_KEY') =>
+    '本机加密密钥缺失或文件权限异常，已停止读取，原配置不会被覆盖。',
   PlatformException() || MissingPluginException() => '无法读写外部模型数据库，请检查本机存储。',
   BridgeError(code: 'ROUTE_MODEL_MISMATCH') => '响应模型与选中模型不一致，未接收回答。',
   BridgeError(code: 'ROUTE_PARAMETERS') => '服务拒绝请求参数，请核对模型、输出上限和协议。',
@@ -85,7 +87,8 @@ class SavedModel {
 /// No API key is included in this snapshot, the task or the session.
 class ProviderBook {
   ProviderBook(this.scope, Map data, {this.handle})
-    : revision = data['revision'] as String,
+    : needsMigration = data['needsMigration'] == true,
+      revision = data['revision'] as String,
       preferred = data['preferred'] as String,
       providers = (data['providers'] as List)
           .cast<Map>()
@@ -93,6 +96,7 @@ class ProviderBook {
           .toList();
   static const _channel = MethodChannel('orange_agent/platform');
   final String scope, revision, preferred;
+  final bool needsMigration;
   final String? handle;
   final List<ProviderInfo> providers;
   late final List<SavedModel> models = _models().toList();
@@ -113,7 +117,17 @@ class ProviderBook {
         ? current.scope
         : await externalProfileScope(handle: handle);
     _current = (handle: handle, scope: scope);
-    return _read({'op': 'list', 'scope': scope}, handle);
+    try {
+      return await _read({'op': 'list', 'scope': scope}, handle);
+    } on PlatformException catch (e) {
+      if (e.code != 'PROVIDER_UNLOCK') rethrow;
+      return ProviderBook(scope, const {
+        'revision': '',
+        'preferred': '',
+        'providers': [],
+        'needsMigration': true,
+      }, handle: handle);
+    }
   }
 
   static Future<ProviderBook> _read(

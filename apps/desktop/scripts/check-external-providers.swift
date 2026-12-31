@@ -2,6 +2,7 @@
 // with ExternalProviderStore.swift and the FlutterMacOS framework.
 // Uses only a disposable directory and randomly scoped synthetic test items.
 import Security
+import CryptoKit
 import SQLite3
 extension ExternalProviders {
   static func verifyStorage() throws {
@@ -35,7 +36,9 @@ extension ExternalProviders {
       args["op"] = op
       return try perform(args,directory:dir)
     }
-    let listing = try call("list") as! [String:Any]
+    let empty = try call("list") as! [String:Any]
+    precondition((empty["providers"] as! [Any]).isEmpty)
+    let listing = try call("migrate") as! [String:Any]
     let providers = listing["providers"] as! [[String:Any]]
     precondition(providers[0]["token"] == nil && listing["preferred"] as? String == legacy.preferred)
     precondition(SecItemCopyMatching(query(old) as CFDictionary,nil)==errSecItemNotFound)
@@ -46,6 +49,80 @@ extension ExternalProviders {
       for text in [secret,origin,model] { precondition(bytes.range(of:Data(text.utf8)) == nil) }
     }
     try checkEncrypted()
+    let folder = dir.appendingPathComponent(".provider-keys")
+    func localFile(_ id:String) -> URL { folder.appendingPathComponent(id+".key") }
+    func permissions(_ path:URL) throws -> Int {
+      try fm.attributesOfItem(atPath:path.path)[.posixPermissions] as! Int
+    }
+    let directoryMode = try permissions(folder)
+    let fileMode = try permissions(localFile(scope))
+    precondition(directoryMode == 0o700 && fileMode == 0o600)
+    precondition(SecItemCopyMatching(query(key) as CFDictionary,nil)==errSecItemNotFound)
+
+    // Seed the previous encrypted-SQLite format. All credentials are random
+    // and all test rows use this throwaway directory.
+    func migrateDatabase(cancel:Bool) throws {
+      let profile = UUID()
+      let legacyKey = SymmetricKey(size:.bits256)
+      let clear = try JSONEncoder().encode(legacy)
+      let oldBytes = try AES.GCM.seal(clear,using:legacyKey,
+          authenticating:Data("orange.providers.v1/\(profile.uuidString)".utf8)).combined!
+      let oldKey = legacyKey.withUnsafeBytes { Data($0) }
+      var existing = query(key)
+      existing[kSecAttrAccount as String] = profile.uuidString
+      defer { SecItemDelete(existing as CFDictionary) }
+      var db:OpaquePointer?
+      precondition(sqlite3_open(file.path,&db)==SQLITE_OK)
+      let hex = oldBytes.map { String(format:"%02x",$0) }.joined()
+      let sql = "INSERT INTO external_providers_v1(scope,sealed_book) VALUES('\(profile.uuidString)',X'\(hex)')"
+      precondition(sqlite3_exec(db,sql,nil,nil,nil)==SQLITE_OK)
+      sqlite3_close(db)
+      func load(_ retry:Bool = false) throws -> Data? {
+        let store = try ExternalProviderStore(profile,directory:dir)
+        return try store.load(retryMigration:retry) { _ = try JSONDecoder().decode(Book.self,from:$0) }
+      }
+      if cancel {
+        do { _ = try load(); fatalError("missing old key") }
+        catch ExternalProviderStore.Failure.keychain {}
+        precondition(!fm.fileExists(atPath:localFile(profile.uuidString).path))
+      }
+      var entry=existing
+      entry[kSecValueData as String]=oldKey
+      precondition(SecItemAdd(entry as CFDictionary,nil)==errSecSuccess)
+      if cancel {
+        // Even though a credential now exists, a restart must not retry.
+        do { _ = try load(); fatalError("automatic retry") }
+        catch ExternalProviderStore.Failure.keychain {}
+      }
+      let migrated = try load(cancel)
+      precondition(migrated == clear)
+      let keyPath=localFile(profile.uuidString)
+      let fresh=try Data(contentsOf:keyPath)
+      precondition(fresh.count==32 && fresh != oldKey)
+      precondition(SecItemDelete(existing as CFDictionary)==errSecSuccess)
+      let restarted=try load()
+      precondition(restarted==clear)
+      let backup=keyPath.appendingPathExtension("old")
+      try fm.moveItem(at:keyPath,to:backup)
+      do { _ = try load(); fatalError("missing local key silently replaced") }
+      catch ExternalProviderStore.Failure.localKey {}
+      precondition(!fm.fileExists(atPath:keyPath.path))
+      try fm.createSymbolicLink(at:keyPath,withDestinationURL:backup)
+      do { _ = try load(); fatalError("symbolic key accepted") }
+      catch ExternalProviderStore.Failure.localKey {}
+      try fm.removeItem(at:keyPath)
+      try fm.moveItem(at:backup,to:keyPath)
+      try fm.setAttributes([.posixPermissions:0o644],ofItemAtPath:keyPath.path)
+      do { _ = try load(); fatalError("unsafe permissions accepted") }
+      catch ExternalProviderStore.Failure.localKey {}
+      try fm.setAttributes([.posixPermissions:0o600],ofItemAtPath:keyPath.path)
+      let recovered=try load()
+      precondition(recovered==clear)
+    }
+    try migrateDatabase(cancel:false)
+    try migrateDatabase(cancel:true)
+    try checkEncrypted()
+    print("PASS database rotation, pending retry, no Keychain on restart, local permissions and recovery")
     let snapshot:[String:Any] = ["maxOutput":8192,"identity":String(repeating:"b",count:64)]
     args["snapshot"]=snapshot
     _ = try call("cache")

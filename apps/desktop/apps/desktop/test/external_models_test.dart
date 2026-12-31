@@ -37,6 +37,43 @@ class SavedFixture extends ExternalFixture {
 }
 
 void main() {
+  testWidgets(
+    'migration retry is explicit and cannot overwrite locked settings',
+    (t) async {
+      final channel = const MethodChannel('orange_agent/platform');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final ops = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        final args = call.arguments as Map;
+        ops.add(args['op'] as String);
+        if (ops.length == 1) throw PlatformException(code: 'PROVIDER_UNLOCK');
+        return {'revision': 'migrated', 'preferred': '', 'providers': []};
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final locked = ProviderBook('fixture', {
+        'needsMigration': true,
+        'revision': '',
+        'preferred': '',
+        'providers': [],
+      });
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: ProviderManager(ExternalFixture(), locked)),
+        ),
+      );
+      expect(ops, isEmpty);
+      expect(find.text('添加提供商'), findsNothing);
+      await t.tap(find.text('重试迁移'));
+      await t.pumpAndSettle();
+      expect(ops, ['migrate']);
+      expect(find.text('添加提供商'), findsNothing);
+      await t.tap(find.text('重试迁移'));
+      await t.pumpAndSettle();
+      expect(ops, ['migrate', 'migrate']);
+      expect(find.text('添加提供商'), findsOneWidget);
+    },
+  );
   const channel = MethodChannel('orange_agent/platform');
   const scope = 'fixture-profile';
   Map<String, Object> provider() => {

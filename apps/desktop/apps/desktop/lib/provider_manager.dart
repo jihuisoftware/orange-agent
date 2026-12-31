@@ -26,6 +26,9 @@ class _Manager extends State<ProviderManager> {
     });
     try {
       book = await book.change(op, fields);
+      if (op == 'migrate' && book.providers.isEmpty) {
+        error = '未找到旧版配置。';
+      }
     } catch (e) {
       error = providerError(e);
     } finally {
@@ -126,13 +129,22 @@ class _Manager extends State<ProviderManager> {
                 ),
               ),
           ],
-          OutlinedButton.icon(
-            onPressed: busy || book.providers.length >= 16
-                ? null
-                : () => edit(),
-            icon: const Icon(Icons.add),
-            label: const Text('添加提供商'),
-          ),
+          if (book.needsMigration)
+            const Text('旧配置需要一次系统授权。迁移后由本机管理，日常启动无需再访问钥匙串。'),
+          if (book.providers.isEmpty && book.revision.isEmpty)
+            TextButton.icon(
+              onPressed: busy ? null : () => change('migrate', const {}),
+              icon: const Icon(Icons.lock_open_outlined),
+              label: Text(book.needsMigration ? '重试迁移' : '导入旧版钥匙串配置'),
+            ),
+          if (!book.needsMigration)
+            OutlinedButton.icon(
+              onPressed: busy || book.providers.length >= 16
+                  ? null
+                  : () => edit(),
+              icon: const Icon(Icons.add),
+              label: const Text('添加提供商'),
+            ),
         ],
       ),
     ),

@@ -58,6 +58,7 @@ enum ExternalProviders {
       let reply: Any
       do { reply = try perform(args) }
       catch ExternalProviderStore.Failure.keychain { reply = FlutterError(code: "PROVIDER_UNLOCK", message:nil, details:nil) }
+      catch ExternalProviderStore.Failure.localKey { reply = FlutterError(code: "PROVIDER_LOCAL_KEY", message:nil, details:nil) }
       catch ExternalProviderStore.Failure.changed { reply = FlutterError(code: "PROVIDER_CHANGED", message:nil, details:nil) }
       catch Problem.changed { reply = FlutterError(code: "PROVIDER_CHANGED", message: nil, details: nil) }
       catch { reply = FlutterError(code: "PROVIDER_STORAGE", message: nil, details: nil) }
@@ -67,10 +68,12 @@ enum ExternalProviders {
   private static func perform(_ args: [String: Any], directory: URL? = nil) throws -> Any {
     func text(_ name: String) -> String { args[name] as? String ?? "" }
     guard let scope = UUID(uuidString: text("scope")) else { throw Problem.invalid }
-    if session?.scope != scope {
+    let op = text("op")
+    let retry = op == "migrate"
+    if session?.scope != scope || (retry && session?.committed == nil) {
       session = nil
       let store = try ExternalProviderStore(scope, directory:directory)
-      let bytes = try store.load { _ = try JSONDecoder().decode(Book.self, from:$0) }
+      let bytes = try store.load(retryMigration:retry) { _ = try JSONDecoder().decode(Book.self, from:$0) }
       let decoded = try bytes.map { try JSONDecoder().decode(Book.self, from:$0) } ?? Book()
       session = Session(scope:scope, book:decoded, committed:bytes)
     }
@@ -86,8 +89,7 @@ enum ExternalProviders {
       }
       session = Session(scope:scope, book:book, committed:data)
     }
-    let op = text("op")
-    if op != "list" {
+    if op != "list" && !retry {
       guard text("revision") == book.revision else { throw Problem.changed }
       let id = text("id")
       let index = book.providers.firstIndex { $0.id == id }
