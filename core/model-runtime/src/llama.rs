@@ -274,6 +274,9 @@ impl LlamaClient {
     fn request(&self, request: &GenerateRequest, stream: bool) -> Result<Value, ModelError> {
         self.require_text()?;
         request.validate()?;
+        self.body(request, stream)
+    }
+    fn body(&self, request: &GenerateRequest, stream: bool) -> Result<Value, ModelError> {
         if request.model_version != self.model {
             return Err(ModelError::Invalid);
         }
@@ -320,13 +323,20 @@ impl LlamaClient {
             .map_err(|failure| failure.cause)
     }
     async fn count_input(&self, request: &GenerateRequest) -> Result<u64, GenerationFailure> {
+        let body = self
+            .request(request, false)
+            .map_err(|e| GenerationFailure::at(GenerationStage::Input, e))?;
+        self.count_body(request, &body).await
+    }
+    async fn count_body(
+        &self,
+        request: &GenerateRequest,
+        body: &Value,
+    ) -> Result<u64, GenerationFailure> {
         let stage = GenerationStage::Input;
         let input = |cause| GenerationFailure::at(stage, cause);
         let response = self
-            .post(
-                &format!("{}/input_tokens", self.protocol.path()),
-                &self.request(request, false).map_err(input)?,
-            )
+            .post(&format!("{}/input_tokens", self.protocol.path()), body)
             .await
             .map_err(input)?;
         let status = response.status();
@@ -448,6 +458,56 @@ impl LlamaClient {
             _=cancellation.changed()=>Err(ModelError::Cancelled),
             result=self.generate_inner(request,preview.filter(|_|request.tools.is_empty()))=>result,
         }
+    }
+    /// Private text-only chat. "length" is a final, explicitly unfinished
+    /// segment. The strict tool/agent generation API remains fail-closed.
+    pub async fn generate_interactive(
+        &self,
+        request: &GenerateRequest,
+        mut cancellation: watch::Receiver<bool>,
+        preview: Option<watch::Sender<String>>,
+    ) -> Result<ResponseCandidate, ModelError> {
+        if *cancellation.borrow() {
+            return Err(ModelError::Cancelled);
+        }
+        self.require_text()?;
+        request.validate_interactive()?;
+        if !matches!(self.protocol, LocalTextProtocol::ChatCompletions)
+            || self.quotation_grammar.is_some()
+        {
+            return Err(ModelError::Invalid);
+        }
+        let send = async {
+            let body = self.body(request, false)?;
+            self.count_body(request, &body).await.map_err(|f| f.cause)?;
+            let response = self
+                .client
+                .post(self.url(self.protocol.path())?)
+                .bearer_auth(&self.key)
+                .json(&self.body(request, true)?)
+                .timeout(Duration::from_secs(if request.max_output_tokens > 2048 {
+                    480
+                } else {
+                    180
+                }))
+                .send()
+                .await
+                .map_err(|_| ModelError::Unavailable)?;
+            check_status(response.status())?;
+            let (stream, _, _) = self
+                .receive_stream(response, preview, Instant::now())
+                .await?;
+            let candidate = stream.finish_interactive()?;
+            if candidate
+                .native_usage
+                .as_ref()
+                .is_some_and(|u| u.output_tokens > u64::from(request.max_output_tokens))
+            {
+                return Err(ModelError::Limit);
+            }
+            Ok(candidate)
+        };
+        tokio::select! {biased; _=cancellation.changed()=>Err(ModelError::Cancelled),result=send=>result}
     }
     async fn generate_inner(
         &self,

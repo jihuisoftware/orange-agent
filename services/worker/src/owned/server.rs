@@ -218,9 +218,12 @@ async fn status(State(shared): State<Shared>, h: HeaderMap) -> Result<Json<Devic
     info.backend = node.config.backend().into();
     Ok(Json(info))
 }
-async fn models(State(shared): State<Shared>, h: HeaderMap) -> Result<Json<Vec<Device>>> {
+async fn models(State(shared): State<Shared>, h: HeaderMap) -> Result<impl IntoResponse> {
     let node = shared.lock()?;
-    node.profiles(&h, true)
+    Ok((
+        [("x-orange-interactive", INTERACTIVE)],
+        node.profiles(&h, true)?,
+    ))
 }
 async fn plan_models(State(shared): State<Shared>, h: HeaderMap) -> Result<Json<Vec<Device>>> {
     let node = shared.lock()?;
@@ -359,7 +362,7 @@ async fn submit_as(
         let node = shared.lock()?;
         let peer = principal.peer(&node)?;
         let q = &req.question;
-        if !q.valid()
+        if !q.valid_submission()
             || q.device != node.store.device
             || q.peer != peer
             || q.approval() != req.approval
@@ -449,6 +452,23 @@ async fn leased(
     (answer, true, failure)
 }
 
+// Context tiers are local to an explicitly selected interactive request.
+fn chat_context(model: &str, free: Option<u32>, tokens: u32) -> Option<u32> {
+    let memory = free.unwrap_or_default();
+    match tokens {
+        1..=512 => Some(4096),
+        513..=2048 => Some(6144),
+        2049..=4096
+            if (model == QWEN35_9B && memory >= 11264)
+                || (model == QWEN3_14B && memory >= 15360) =>
+        {
+            Some(8192)
+        }
+        4097..=8192 if model == QWEN35_9B && memory >= 12288 => Some(12288),
+        _ => None,
+    }
+}
+
 async fn infer(
     config: Config,
     root: PathBuf,
@@ -460,7 +480,14 @@ async fn infer(
     if !config.accepts(&q) || config.validate_model().is_err() {
         return (None, false, None);
     }
-    let profile = config.profile();
+    let interactive = q.purpose == INTERACTIVE;
+    let mut profile = config.profile();
+    if interactive {
+        let Some(context) = chat_context(&q.model_sha256, baseline, q.max_tokens) else {
+            return (None, true, Some(Fault::Invalid));
+        };
+        profile.context_tokens = context;
+    }
     let request = GenerateRequest {
         invocation_id: q.id,
         model_version: profile.model_version.clone(),
@@ -468,7 +495,13 @@ async fn infer(
         tools: vec![],
         max_output_tokens: q.max_tokens,
     };
-    if request.validate().is_err() {
+    if (if interactive {
+        request.validate_interactive()
+    } else {
+        request.validate()
+    })
+    .is_err()
+    {
         return (None, true, Some(Fault::Invalid));
     }
     let launched = match &config.nvidia {
@@ -499,19 +532,43 @@ async fn infer(
     }
     use orange_model_runtime::ModelError;
     let result = if let Ok(client) = engine.client() {
-        match timeout(
-            Duration::from_secs(120),
-            client.generate_observed(&request, rx.clone(), Some(preview)),
-        )
-        .await
-        {
-            Ok(Ok((c, _)))
+        let generate = async {
+            if interactive {
+                client
+                    .generate_interactive(&request, rx.clone(), Some(preview))
+                    .await
+            } else {
+                client
+                    .generate_observed(&request, rx.clone(), Some(preview))
+                    .await
+                    .map(|(c, _)| c)
+            }
+        };
+        let seconds = if !interactive {
+            120
+        } else if request.max_output_tokens > 2048 {
+            490
+        } else {
+            190
+        };
+        match timeout(Duration::from_secs(seconds), generate).await {
+            Ok(Ok(c))
+                if interactive
+                    && c.finish_reason == "length"
+                    && c.tool_calls.is_empty()
+                    && !c.text.trim().is_empty()
+                    && c.text.len() <= 32768
+                    && !c.text.contains('\0') =>
+            {
+                Ok((c.text, Some(Fault::OutputLimit)))
+            }
+            Ok(Ok(c))
                 if c.finish_reason == "stop"
                     && c.tool_calls.is_empty()
                     && !c.text.trim().is_empty()
                     && c.text.len() <= 32768 =>
             {
-                Ok(c.text)
+                Ok((c.text, None))
             }
             Ok(Err(ModelError::OutputTruncated)) => Err(Fault::OutputLimit),
             Ok(Err(ModelError::Incomplete)) => Err(Fault::Incomplete),
@@ -532,7 +589,7 @@ async fn infer(
         return (None, released, None);
     }
     match result {
-        Ok(answer) => (Some(answer), true, None),
+        Ok((answer, fault)) => (Some(answer), true, fault),
         Err(reason) => (None, true, Some(reason)),
     }
 }
@@ -878,4 +935,14 @@ pub async fn serve_with_vm(
         return Err(Error::Busy);
     }
     Ok(())
+}
+
+#[test]
+fn long_output_respects_the_model_and_live_free_memory() {
+    assert_eq!(chat_context(QWEN35_9B, Some(16003), 8192), Some(12288));
+    assert_eq!(chat_context(QWEN35_9B, Some(11000), 8192), None);
+    assert_eq!(chat_context(QWEN3_14B, Some(16003), 8192), None);
+    assert_eq!(chat_context(QWEN3_14B, Some(16003), 4096), Some(8192));
+    assert_eq!(chat_context(MODEL, None, 2048), Some(6144));
+    assert_eq!(chat_context(MODEL, None, 4096), None);
 }

@@ -42,6 +42,13 @@ impl Store {
         )? {
             db.execute("ALTER TABLE tasks ADD COLUMN failure_code TEXT", [])?;
         }
+        if !db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('tasks') WHERE name='partial')",
+            [],
+            |r| r.get::<_, bool>(0),
+        )? {
+            db.execute("ALTER TABLE tasks ADD COLUMN partial TEXT", [])?;
+        }
         // A device identity never changes models. Persist both together before
         // recovering any task or invalidating offers. Old stores were 0.5B.
         let bind = db.unchecked_transaction()?;
@@ -116,7 +123,7 @@ impl Store {
         self.expire_runs(at)?;
         self.sweep_workspaces(at)?;
         self.db.execute(
-            "UPDATE tasks SET answer=NULL,state='expired' WHERE state='completed' AND expires<=?",
+            "UPDATE tasks SET answer=NULL,partial=NULL,state='expired' WHERE (state='completed' OR partial IS NOT NULL) AND expires<=?",
             [at],
         )?;
         self.db
@@ -193,15 +200,15 @@ impl Store {
         links::revoke_peer(&tx, peer)?;
         tx.execute("UPDATE scheduled_runs SET state='deleted',plan=NULL,answer=NULL,lease=NULL WHERE peer=?", [peer])?;
         tx.execute("UPDATE workspaces SET state='deleted',manifest=NULL,output=NULL,sha=NULL,lease=NULL WHERE peer=?", [peer])?;
-        tx.execute("UPDATE tasks SET answer=NULL,state=CASE WHEN state IN ('running','cancelling') THEN 'cancelling' ELSE 'deleted' END WHERE peer=?",[peer])?;
+        tx.execute("UPDATE tasks SET answer=NULL,partial=NULL,state=CASE WHEN state IN ('running','cancelling') THEN 'cancelling' ELSE 'deleted' END WHERE peer=?",[peer])?;
         tx.commit()?;
         Ok(())
     }
     pub fn read(&self, peer: &str, id: &str, at: i64) -> Result<Receipt> {
-        self.db.execute("UPDATE tasks SET answer=NULL,state='expired' WHERE id=? AND peer=? AND expires<=? AND state='completed'",params![id,peer,at])?;
-        let (approval,state,result,expires):(String,String,Option<String>,i64)=self.db.query_row(
-            "SELECT approval,state,answer,expires FROM tasks WHERE id=? AND peer=? AND EXISTS(SELECT 1 FROM peers WHERE id=? AND revoked=0)",
-            params![id,peer,peer],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?.ok_or(Error::Missing)?;
+        self.db.execute("UPDATE tasks SET answer=NULL,partial=NULL,state='expired' WHERE id=? AND peer=? AND expires<=? AND (state='completed' OR partial IS NOT NULL)",params![id,peer,at])?;
+        let (approval,state,result,expires,partial):(String,String,Option<String>,i64,Option<String>)=self.db.query_row(
+            "SELECT approval,state,answer,expires,CASE WHEN state='failed' AND failure_code='output_limit' THEN partial END FROM tasks WHERE id=? AND peer=? AND EXISTS(SELECT 1 FROM peers WHERE id=? AND revoked=0)",
+            params![id,peer,peer],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional()?.ok_or(Error::Missing)?;
         let phase = match state.as_str() {
             "waiting_gpu" => Phase::WaitingGpu,
             "running" => Phase::Running,
@@ -221,6 +228,7 @@ impl Store {
             approval,
             phase,
             result,
+            partial,
             expires,
         })
     }
@@ -261,7 +269,11 @@ impl Store {
         waiting: bool,
     ) -> Result<(Receipt, bool)> {
         let q = &req.question;
-        if !q.valid() || q.peer != peer || q.device != self.device || req.approval != q.approval() {
+        if !q.valid_submission()
+            || q.peer != peer
+            || q.device != self.device
+            || req.approval != q.approval()
+        {
             return Err(Error::Denied);
         }
         self.start(peer, q, &req.approval, at, profile, waiting)
@@ -307,7 +319,11 @@ impl Store {
         Ok((self.read(peer, &q.id, at)?, true))
     }
     pub(super) fn claim_waiter(&self, q: &Question, link: Option<&str>, at: i64) -> Result<bool> {
-        if at >= q.expires || q.expires > at + TTL || q.device != self.device || !q.valid() {
+        if at >= q.expires
+            || q.expires > at + TTL
+            || q.device != self.device
+            || !q.valid_submission()
+        {
             return Ok(false);
         }
         Ok(self.db.execute(
@@ -345,7 +361,7 @@ impl Store {
             return Err(Error::Busy);
         }
         self.db.execute(
-            "UPDATE tasks SET state='deleted',answer=NULL,failure_code=NULL WHERE id=? AND peer=?",
+            "UPDATE tasks SET state='deleted',answer=NULL,partial=NULL,failure_code=NULL WHERE id=? AND peer=?",
             params![id, peer],
         )?;
         self.read(peer, id, at)
@@ -376,17 +392,24 @@ impl Store {
         at: i64,
         fault: Option<super::Fault>,
     ) -> Result<()> {
-        if answer.is_some() && fault.is_some() {
-            return Err(Error::Conflict);
-        }
+        let (answer, partial) = match (answer, fault) {
+            (Some(value), Some(super::Fault::OutputLimit))
+                if !value.trim().is_empty() && !value.contains('\0') && value.len() <= 32768 =>
+            {
+                (None, Some(value))
+            }
+            (Some(_), Some(_)) => return Err(Error::Conflict),
+            _ => (answer, None),
+        };
         if self.db.execute(
             "UPDATE tasks SET
         state=CASE WHEN NOT ?1 THEN 'unknown' WHEN state='cancelling' THEN 'cancelled'
         WHEN expires<=?2 THEN 'expired' WHEN ?3 IS NULL THEN 'failed' ELSE 'completed' END,
         failure_code=CASE WHEN ?1 AND state='running' AND expires>?2 AND ?3 IS NULL THEN ?5 ELSE NULL END,
+        partial=CASE WHEN ?1 AND state='running' AND expires>?2 THEN ?6 ELSE NULL END,
         answer=CASE WHEN ?1 AND state='running' AND expires>?2 THEN ?3 ELSE NULL END
         WHERE id=?4 AND state IN ('running','cancelling')",
-            params![released,at,answer,id,fault.map(super::Fault::code)],
+            params![released,at,answer,id,fault.map(super::Fault::code),partial],
         )? != 1
         {
             return Err(Error::Conflict);
@@ -476,6 +499,59 @@ mod tests {
         )
     }
 
+    #[test]
+    fn interactive_partial_is_not_a_result_and_expires_with_its_grant() {
+        use super::super::Fault;
+        for action in ["forget", "revoke", "expire", "cancel", "quarantine"] {
+            let (_tmp, mut s, mut req) = fixture();
+            req.question.max_tokens = 2048;
+            assert!(!req.question.valid_submission());
+            req.question.purpose = INTERACTIVE.into();
+            assert!(req.question.valid_submission() && !req.question.valid());
+            req.approval = req.question.approval();
+            let q = &req.question;
+            let (receipt, new) = s.admit(&q.peer, &req, 1200).unwrap();
+            assert!(new);
+            if action == "cancel" {
+                s.cancel(&q.peer, &q.id, 1201).unwrap();
+            }
+            s.finish_detail(
+                &q.id,
+                Some("half"),
+                action != "quarantine",
+                1202,
+                Some(Fault::OutputLimit),
+            )
+            .unwrap();
+            let got = s.read(&q.peer, &q.id, 1203).unwrap();
+            assert!(got.result.is_none());
+            if matches!(action, "cancel" | "quarantine") {
+                assert!(got.partial.is_none());
+                continue;
+            }
+            assert_eq!(got.phase, Phase::Failed);
+            assert_eq!(got.partial.as_deref(), Some("half"));
+            assert!(!s.admit(&q.peer, &req, 1204).unwrap().1);
+            match action {
+                "revoke" => s.revoke(&q.peer).unwrap(),
+                "expire" => {
+                    s.sweep(receipt.expires).unwrap();
+                }
+                _ => {
+                    s.forget(&q.peer, &q.id, 1205).unwrap();
+                }
+            }
+            assert_eq!(
+                s.db.query_row(
+                    "SELECT count(*) FROM tasks WHERE partial IS NOT NULL",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )
+                .unwrap(),
+                0
+            );
+        }
+    }
     #[test]
     fn owner_waiter_is_one_use_and_bound_to_live_authority() {
         use super::super::PersonalModel;

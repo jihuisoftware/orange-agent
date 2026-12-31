@@ -209,11 +209,22 @@ impl ChatAssembler {
         Ok(())
     }
     pub fn finish(self) -> Result<ResponseCandidate, ModelError> {
+        self.finish_inner(false)
+    }
+
+    pub(crate) fn finish_interactive(self) -> Result<ResponseCandidate, ModelError> {
+        if !self.tools.is_empty() {
+            return Err(ModelError::Protocol);
+        }
+        self.finish_inner(true)
+    }
+
+    fn finish_inner(self, interactive: bool) -> Result<ResponseCandidate, ModelError> {
         if self.failed || !self.done {
             return Err(ModelError::Incomplete);
         }
         let finish = self.finish.ok_or(ModelError::Incomplete)?;
-        if finish == "length" {
+        if finish == "length" && (!interactive || self.text.trim().is_empty()) {
             return Err(ModelError::OutputTruncated);
         }
         if (finish == "tool_calls") == self.tools.is_empty() {
@@ -296,6 +307,28 @@ mod tests {
             ChatAssembler::default().finish(),
             Err(ModelError::Incomplete)
         ));
+    }
+    #[test]
+    fn interactive_text_requires_a_real_length_terminal_without_tools() {
+        let make = || {
+            let mut a = ChatAssembler::default();
+            a.event(&chunk(json!({"content":"保留这段"}), json!("length")))
+                .unwrap();
+            a
+        };
+        assert!(matches!(
+            make().finish_interactive(),
+            Err(ModelError::Incomplete)
+        ));
+        let mut a = make();
+        a.event("[DONE]").unwrap();
+        let segment = a.finish_interactive().unwrap();
+        assert_eq!(segment.finish_reason, "length");
+        assert_eq!(segment.text, "保留这段");
+        let mut b = ChatAssembler::default();
+        b.event(&chunk(json!({"content":"x","tool_calls":[{"index":0,"id":"call1","type":"function","function":{"name":"read_file","arguments":"{}"}}]}),json!("length"))).unwrap();
+        b.event("[DONE]").unwrap();
+        assert!(b.finish_interactive().is_err());
     }
     #[test]
     fn incomplete_or_truncated_tool_arguments_never_form_candidates() {

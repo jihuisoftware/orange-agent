@@ -24,6 +24,7 @@ pub fn supported_model(backend: &str, sha: &str) -> bool {
 }
 pub const PURPOSE: &str = "answer-text-on-own-device";
 pub const TTL: i64 = 120;
+pub const INTERACTIVE: &str = "private-studio-chat-v1";
 
 pub fn cpu_backend() -> String {
     "cpu-llama.cpp".into()
@@ -100,15 +101,26 @@ pub struct Question {
 }
 impl Question {
     pub fn valid(&self) -> bool {
+        self.purpose == PURPOSE && self.max_tokens <= 512 && self.valid_submission()
+    }
+
+    /// Direct chat only. Pool tickets and schedules still call valid().
+    pub fn valid_submission(&self) -> bool {
+        let limit = match self.purpose.as_str() {
+            PURPOSE => 512,
+            INTERACTIVE if self.model_sha256 == QWEN35_9B => 8192,
+            INTERACTIVE if self.model_sha256 == QWEN3_14B => 4096,
+            INTERACTIVE => 2048,
+            _ => return false,
+        };
         uuid4(&self.id)
             && uuid4(&self.peer)
             && hex64(&self.device)
-            && self.purpose == PURPOSE
             && supported_model(&self.backend, &self.model_sha256)
             && !self.text.trim().is_empty()
             && self.text.len() <= 3000
             && !self.text.contains('\0')
-            && (1..=512).contains(&self.max_tokens)
+            && (1..=limit).contains(&self.max_tokens)
     }
     pub fn approval(&self) -> String {
         // Struct order is part of v1. Bind the operation identity as well as the exact UTF-8 bytes.
@@ -144,5 +156,8 @@ pub struct Receipt {
     pub approval: String,
     pub phase: Phase,
     pub result: Option<String>,
+    /// Present only for a confirmed, text-only length stop. Never a result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub partial: Option<String>,
     pub expires: i64,
 }

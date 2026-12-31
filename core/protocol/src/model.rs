@@ -56,12 +56,29 @@ pub const MAX_TOOL_DEFINITIONS: usize = 80;
 pub const MAX_GENERATED_TOKENS: u32 = 4096;
 impl GenerateRequest {
     pub fn validate(&self) -> Result<(), ModelRequestError> {
+        self.validate_with_limit(MAX_GENERATED_TOKENS)
+    }
+
+    /// Extended budgets belong only to foreground text. Never use this
+    /// for tool calls, background jobs or metered requests.
+    pub fn validate_interactive(&self) -> Result<(), ModelRequestError> {
+        if !self.tools.is_empty()
+            || self.messages.iter().any(|m| {
+                m.role == Role::Tool || !m.tool_calls.is_empty() || m.tool_call_id.is_some()
+            })
+        {
+            return Err(ModelRequestError::Invalid);
+        }
+        self.validate_with_limit(8192)
+    }
+
+    fn validate_with_limit(&self, limit: u32) -> Result<(), ModelRequestError> {
         if !crate::valid_id(&self.invocation_id)
             || !crate::valid_id(&self.model_version)
             || self.messages.is_empty()
             || self.messages.len() > MAX_GENERATION_MESSAGES
             || self.tools.len() > MAX_TOOL_DEFINITIONS
-            || !(1..=MAX_GENERATED_TOKENS).contains(&self.max_output_tokens)
+            || !(1..=limit).contains(&self.max_output_tokens)
         {
             return Err(ModelRequestError::Invalid);
         }
@@ -183,6 +200,18 @@ mod tests {
                 },
             ],
         }
+    }
+    #[test]
+    fn extended_limits_are_only_for_interactive_text() {
+        let mut req = history();
+        assert!(req.validate_interactive().is_err());
+        req.messages = vec![Message::plain(Role::User, "test".into())];
+        req.tools.clear();
+        req.max_output_tokens = 8192;
+        assert!(req.validate_interactive().is_ok());
+        assert!(req.validate().is_err());
+        req.max_output_tokens = 8193;
+        assert!(req.validate_interactive().is_err());
     }
     #[test]
     fn tool_history_requires_complete_unique_pairs() {

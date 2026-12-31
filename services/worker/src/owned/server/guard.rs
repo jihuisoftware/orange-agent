@@ -38,10 +38,16 @@ struct Outcome {
 }
 
 impl Outcome {
+    #[cfg(test)]
     fn accepted(self, id: &str, cancelled: bool) -> Result<Option<String>> {
+        self.checked(id, cancelled, false)
+    }
+    fn checked(self, id: &str, cancelled: bool, interactive: bool) -> Result<Option<String>> {
         if self.id != id
             || !self.stopped
-            || (self.answer.is_some() && self.fault.is_some())
+            || (self.answer.is_some()
+                && self.fault.is_some()
+                && !(interactive && self.fault == Some(Fault::OutputLimit)))
             || self
                 .answer
                 .as_ref()
@@ -184,7 +190,15 @@ impl Engine {
         };
         // Lost or malformed acknowledgements quarantine the grant. Never
         // terminate a guard that may still be finishing a child shutdown.
-        let reply = timeout(Duration::from_secs(270), communication).await;
+        let interactive = job.question.purpose == super::INTERACTIVE;
+        let seconds = if interactive && job.question.max_tokens > 2048 {
+            640
+        } else if interactive {
+            340
+        } else {
+            270
+        };
+        let reply = timeout(Duration::from_secs(seconds), communication).await;
         drop(write);
         let exit = timeout(Duration::from_secs(15), process.wait())
             .await
@@ -195,7 +209,11 @@ impl Engine {
         }
         let cancelled = *rx.borrow();
         let fault = if cancelled { None } else { outcome.fault };
-        Ok((outcome.accepted(&job.question.id, cancelled)?, true, fault))
+        Ok((
+            outcome.checked(&job.question.id, cancelled, interactive)?,
+            true,
+            fault,
+        ))
     }
 }
 
@@ -252,7 +270,7 @@ pub async fn inference_guard() -> Result<()> {
     .map_err(|_| Error::Denied)??;
     validate_owner(&job.engine, &inherited)?;
     job.config.validate_model()?;
-    if !job.question.valid()
+    if !job.question.valid_submission()
         || !job.config.accepts(&job.question)
         || job.baseline.is_some() != job.config.nvidia.is_some()
         || !job.config.executable.is_absolute()
