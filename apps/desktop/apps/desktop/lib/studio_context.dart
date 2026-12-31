@@ -87,8 +87,21 @@ class TurnChoices {
   }
 
   int limitFor(String text) {
+    if (externalLimit case final cap?) {
+      final requested = outputLimit == 0 ? cap : outputLimit;
+      final context = externalContext;
+      if (context != null && requested == cap) {
+        // A model may advertise its entire context window as the output
+        // limit. Reserve room for the actual question before selecting it.
+        final bytes = utf8.encode(text.trim()).length;
+        for (final candidate in supportedLimits.reversed) {
+          final room = allowance(candidate);
+          if (room > 0 && room >= bytes) return candidate;
+        }
+      }
+      return requested;
+    }
     if (outputLimit != 0) return outputLimit;
-    if (externalLimit case final n?) return n;
     final target =
         RegExp(
           r'简短|一句话|简答|简要|简洁|\bbrief(ly)?\b',

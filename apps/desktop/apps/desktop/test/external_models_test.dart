@@ -119,6 +119,21 @@ void main() {
     expect(TurnChoices().plan([], prompt).valid, isFalse);
     expect(opts.plan(history, prompt, background: true).valid, isFalse);
   });
+  test('declared context reserves actual input, explicit smaller caps never increase', () {
+    final options = TurnChoices()
+      ..externalContext = 8192
+      ..externalLimit = 8191
+      ..outputLimit = 8191;
+    final short = options.plan([], 'ok', remote: true);
+    expect(short.valid, isTrue);
+    expect(short.selection.outputLimit, 4096);
+    final long = options.plan([], 'a' * 6000, remote: true);
+    expect(long.valid, isTrue);
+    expect(long.selection.outputLimit, 2048);
+    options.outputLimit = 1024;
+    expect(options.limitFor('hi'), 1024);
+    expect(options.plan([], 'a' * 10000, remote: true).valid, isFalse);
+  });
   test(
     'legacy provider caps, per-model ceilings and selected lower budgets',
     () {

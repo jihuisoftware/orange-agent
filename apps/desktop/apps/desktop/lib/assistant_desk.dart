@@ -249,6 +249,16 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
       proposal: result,
     );
     if (!live) return;
+    if (plan.any(
+      (step) => switch (step.tool) {
+        'sales' || 'write' => !widget.desktop,
+        'code' => !widget.code,
+        'files' => !widget.hasFolder,
+        _ => false,
+      },
+    )) {
+      throw const FormatException('当前项目无法使用所选工具，请调整需求。');
+    }
     steps = plan;
     for (final step in steps.where((s) => s.permission == 'read')) {
       if (!live) return;
