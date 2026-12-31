@@ -170,6 +170,43 @@ Future<void> preview(WidgetTester t, Services api) async {
 }
 
 void main() {
+  testWidgets('HTTPS accepts only the origin and optional v1 base', (t) async {
+    final api = ExternalFixture();
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: LocalServiceDialog(api: api, https: true)),
+      ),
+    );
+    final origin = find.byKey(const ValueKey('https-origin'));
+    final token = find.byKey(const ValueKey('https-key'));
+    Future<void> load(String value) async {
+      await t.enterText(origin, value);
+      await t.enterText(token, 'temporary-token');
+      await tap(t, find.text('授权读取模型列表'));
+    }
+
+    for (final bad in [
+      'http://api.example.org/v1',
+      'https://user@api.example.org/v1',
+      'https://api.example.org:8443/v1',
+      'https://api.example.org/v1/models',
+      'https://api.example.org/v1/v1',
+      'https://api.example.org/v1?key=test',
+      'https://api.example.org/v1#fragment',
+      'https://api.example.org/../v1',
+    ]) {
+      await load(bad);
+      expect(find.textContaining('请填 HTTPS 域名'), findsOneWidget);
+      expect(api.loads, 0);
+    }
+    for (final suffix in ['', '/', '/v1', '/v1/']) {
+      await load(' https://API.example.org$suffix ');
+      expect(find.textContaining('上下文 4096 tokens'), findsOneWidget);
+    }
+    expect(api.loads, 4);
+    expect(api.posts, 0);
+  });
+
   testWidgets(
     'external catalog and single prompt are separate, key is never carried to another host',
     (t) async {
@@ -182,7 +219,7 @@ void main() {
       final origin = find.byKey(const ValueKey('https-origin'));
       final token = find.byKey(const ValueKey('https-key'));
       expect(t.widget<TextField>(token).obscureText, true);
-      await t.enterText(origin, 'https://api.example.org');
+      await t.enterText(origin, 'https://api.example.org/v1');
       await t.enterText(token, 'temporary-token');
       expect(api.loads, 0);
       await tap(t, find.text('授权读取模型列表'));

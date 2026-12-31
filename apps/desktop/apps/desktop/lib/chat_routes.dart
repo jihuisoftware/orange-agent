@@ -104,7 +104,14 @@ class _LocalServiceState extends State<LocalServiceDialog>
     with WidgetsBindingObserver {
   final port = TextEditingController(text: '11434');
   final origin = TextEditingController(), credential = TextEditingController();
-  String get address => origin.text.trim().toLowerCase();
+  // Rust binds credentials to an origin and supplies /v1 for both requests.
+  // Match the entire input before dropping the optional API version.
+  static final _apiBase = RegExp(
+    r'^(https://[a-z0-9.-]+\.[a-z0-9-]+)(?:/v1)?/?$',
+    caseSensitive: false,
+  );
+  String get address =>
+      _apiBase.firstMatch(origin.text.trim())?.group(1)?.toLowerCase() ?? '';
   final question = TextEditingController();
   late String protocol = widget.https ? 'chat_completions' : 'ollama_chat';
   int limit = 256, epoch = 0;
@@ -202,9 +209,8 @@ class _LocalServiceState extends State<LocalServiceDialog>
     if (locked) return;
     final number = widget.https ? 443 : int.tryParse(port.text);
     setState(clear);
-    if (widget.https &&
-        !RegExp(r'^https://[a-z0-9.-]+\.[a-z0-9-]+$').hasMatch(address)) {
-      setState(() => notice = '请只填 HTTPS 域名，不包含路径、端口或密钥。');
+    if (widget.https && address.isEmpty) {
+      setState(() => notice = '请填 HTTPS 域名，可带 /v1。请勿附加端口、其他路径、参数或密钥。');
       return;
     }
     if (number == null || !widget.https && (number < 1024 || number > 65535)) {
@@ -346,7 +352,8 @@ class _LocalServiceState extends State<LocalServiceDialog>
               enableIMEPersonalizedLearning: false,
               decoration: const InputDecoration(
                 labelText: 'HTTPS 服务地址',
-                hintText: 'https://api.example.org',
+                hintText: 'https://api.example.org/v1',
+                helperText: '可省略 /v1。读取列表时自动请求 /v1/models。',
               ),
               onChanged: (_) => setState(() {
                 clear();
