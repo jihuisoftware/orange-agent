@@ -145,7 +145,10 @@ async fn perform(shared: Shared, id: &str, op: Operation, payload: String) -> Re
                     info.backend = n.config.backend().into();
                     encode(&info)?
                 }
-                Operation::Models if payload.is_empty() => encode(&n.profiles_for(&peer, true)?.0)?,
+                Operation::Models if payload.is_empty() => encode(&NetworkModels::Studio {
+                    profiles: n.profiles_for(&peer, true)?.0,
+                    interactive: INTERACTIVE.into(),
+                })?,
                 Operation::Get if uuid4(&payload) => {
                     encode(&n.store.read(&peer, &payload, now()?)?)?
                 }

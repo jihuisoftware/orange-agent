@@ -148,6 +148,12 @@ mod pilot {
                 }
                 _ => return Reply::Unknown,
             }
+            let interactive = op == Operation::Models
+                && response
+                    .headers()
+                    .get("x-orange-interactive")
+                    .and_then(|v| v.to_str().ok())
+                    == Some(wire::INTERACTIVE);
             let mut bytes = Vec::new();
             loop {
                 match response.chunk().await {
@@ -178,6 +184,19 @@ mod pilot {
                 };
             if !valid {
                 return Reply::Unknown;
+            }
+            if interactive {
+                let Ok(profiles) = serde_json::from_slice(&bytes) else {
+                    return Reply::Unknown;
+                };
+                let catalog = wire::NetworkModels::Studio {
+                    profiles,
+                    interactive: wire::INTERACTIVE.into(),
+                };
+                let Ok(payload) = serde_json::to_string(&catalog) else {
+                    return Reply::Unknown;
+                };
+                return Reply::Ok { payload };
             }
             match String::from_utf8(bytes) {
                 Ok(payload) => Reply::Ok { payload },
