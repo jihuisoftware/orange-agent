@@ -152,11 +152,13 @@ pub(super) fn read_defaults(c: &Connection, id: &str) -> Result<Option<StudioPre
 
 fn validate(prefs: &StudioPreferences) -> Result<()> {
     // Zero is the saved automatic preference, never a dispatch limit.
-    if prefs.output_limit != 0 {
+    let external = super::super::gateway::external_model(&prefs.local_profile);
+    if external {
+        super::super::gateway::limits::check(prefs.output_limit)?;
+    } else if prefs.output_limit != 0 {
         super::super::gateway::chat_budget(prefs.output_limit)?;
     }
-    let external = super::super::gateway::external_model(&prefs.local_profile);
-    if external && (prefs.device.is_some() || prefs.output_limit > 512)
+    if external && prefs.device.is_some()
         || !external
             && !matches!(
                 prefs.local_profile.as_str(),

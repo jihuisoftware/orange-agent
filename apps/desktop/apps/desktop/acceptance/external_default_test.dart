@@ -56,6 +56,18 @@ void main() {
           'preferred': tag,
           'providers': [
             {
+              'name': 'Moyu',
+              'origin': 'https://www.moyu.cn',
+              'protocol': 'chat_completions',
+              'id': 'c8efc336-d725-40ac-8833-b2dea2c71fe7',
+              'protected': true,
+              'limit': 512,
+              'models': {
+                'b' * 64: 'DeepSeek-V4.1-Flash-1017',
+                'c' * 64: 'DeepSeek-V4.1-flash',
+              },
+            },
+            {
               'name': 'Sample',
               'origin': 'https://api.example.org',
               'protocol': 'chat_completions',
@@ -100,6 +112,11 @@ void main() {
             panel.c.project != null &&
             !panel.c.busy,
       );
+      final moyu = panel.providers!.models
+          .where((m) => m.provider.name == 'Moyu')
+          .toList();
+      expect(moyu.map((m) => m.initialLimit), [16384, 16384]);
+      expect(moyu.map((m) => m.maxOutput), [393216, 393216]);
       expect(panel.canSend, isTrue);
       await t.tap(find.byKey(const ValueKey('studio-new')));
       await wait(

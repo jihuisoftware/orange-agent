@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -56,6 +57,44 @@ void main() {
       isEmpty,
     );
   });
+  test(
+    'legacy provider caps, per-model ceilings and selected lower budgets',
+    () {
+      final old = ProviderInfo({...provider(), 'limit': 512});
+      final flash = SavedModel(old, 'https-test')..preset = 393216;
+      expect(flash.initialLimit, 16384);
+      expect(flash.maxOutput, 393216);
+      expect(flash.goalLimit, 8192);
+      final a = ProviderInfo({
+        ...provider(),
+        'limit': 0,
+        'models': {'a': 'fast', 'b': 'long'},
+        'outputCaps': {'a': 1024, 'b': 65536},
+      });
+      expect(SavedModel(a, 'a').initialLimit, 1024);
+      expect(SavedModel(a, 'b').initialLimit, 8192);
+      final b = ProviderInfo({
+        ...provider(),
+        'limit': 512,
+        'outputCaps': {'https-test': 393216},
+      });
+      expect(SavedModel(b, 'https-test').maxOutput, 512);
+      final opts = TurnChoices()
+        ..externalLimit = flash.maxOutput
+        ..recentSource = flash.id;
+      expect(
+        opts.plan([], 'example', remote: true).selection.outputLimit,
+        16384,
+      );
+      opts.outputLimit = 393216;
+      expect(opts.plan([], 'example', remote: true).valid, isTrue);
+      expect(
+        opts.plan([], 'example', background: true).selection.outputLimit,
+        512,
+      );
+      expect(TurnChoices().supportedLimits.contains(393216), isFalse);
+    },
+  );
   testWidgets(
     'discovery, save, change default and delete do not generate a reply',
     (t) async {
@@ -74,6 +113,8 @@ void main() {
           expect(args['token'], 'temporary-token');
           expect(args['origin'], 'https://api.example.org');
           expect(args['models'], {'https-test': 'sample'});
+          expect(args['outputCaps'], {'https-test': 256});
+          expect(args['limit'], 0);
         } else {
           expect(args.containsKey('token'), isFalse);
         }

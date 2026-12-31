@@ -454,7 +454,7 @@ class StudioController extends ChangeNotifier {
     final fresh = await openStudioSession(handle: handle, id: original.head.id);
     if (live(n)) {
       room = fresh;
-      if (fresh.head.unconfirmed) notice = '外部请求结果未确认，未自动重发。';
+      if (fresh.head.unconfirmed && notice == null) notice = '外部请求结果未确认，未自动重发。';
     }
   });
 

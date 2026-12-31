@@ -376,7 +376,7 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
           selection: StudioContext(
             ordinals: Uint32List(0),
             protocol: model.provider.protocol,
-            outputLimit: model.provider.limit,
+            outputLimit: model.goalLimit,
           ),
           active: () => valid() && live(),
         );

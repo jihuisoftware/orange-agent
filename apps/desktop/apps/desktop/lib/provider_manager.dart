@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'chat_gateway.dart';
 import 'external_models.dart';
+import 'studio_budget.dart';
 import 'src/rust/api/gateway.dart';
 
 class ProviderManager extends StatefulWidget {
@@ -89,7 +90,7 @@ class _Manager extends State<ProviderManager> {
               children: [
                 Expanded(
                   child: Text(
-                    '${p.name}\n${p.origin} · 上限 ${p.limit}',
+                    '${p.name}\n${p.origin} · ${p.policy == 0 ? "按模型分配" : "最多 ${p.policy} tokens"}',
                     style: Theme.of(context).textTheme.titleSmall,
                   ),
                 ),
@@ -109,6 +110,9 @@ class _Manager extends State<ProviderManager> {
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 title: Text(m.name),
+                subtitle: Text(
+                  '常规 ${m.initialLimit} · 可选至 ${m.maxOutput} tokens',
+                ),
                 enabled: !busy && (widget.only == null || m.id == widget.only),
                 onTap: () => Navigator.pop(context, m),
                 trailing: IconButton(
@@ -158,7 +162,7 @@ class _Editor extends State<ProviderEditor> with WidgetsBindingObserver {
   late final address = TextEditingController(text: old?.origin);
   final token = TextEditingController();
   late String protocol = old?.protocol ?? 'chat_completions';
-  late int limit = old?.limit ?? 256;
+  late int limit = old?.policy ?? 0;
   late bool reuse = old?.protected == true;
   final selected = <String, String>{};
   List<TextRoute> routes = [];
@@ -228,6 +232,10 @@ class _Editor extends State<ProviderEditor> with WidgetsBindingObserver {
           'token': token.text.trim(),
           'reuse': reuse,
           'models': selected,
+          'outputCaps': {
+            for (final r in routes)
+              if (selected.containsKey(r.id)) r.id: r.maxOutput,
+          },
           'limit': limit,
         });
         if (mounted) Navigator.pop(context, next);
@@ -343,12 +351,15 @@ class _Editor extends State<ProviderEditor> with WidgetsBindingObserver {
               value: limit,
               isExpanded: true,
               items: [
-                for (final n in [64, 128, 256, 512])
+                const DropdownMenuItem(value: 0, child: Text('按模型分配（推荐）')),
+                for (final n in StudioBudget.httpsLimits)
                   DropdownMenuItem(value: n, child: Text('单次最多 $n 输出 tokens')),
               ],
               onChanged: busy ? null : (v) => setState(() => limit = v!),
             ),
-            const Text('读取列表将向该域名发送令牌。只使用可信且确认免费的接口。更换凭据或地址后，旧会话需重新选择。'),
+            const Text(
+              '读取列表将向该域名发送令牌。请核对提供商计费。未声明的上限按模型预设估算。更换凭据或地址后，旧会话需重新选择。',
+            ),
             OutlinedButton(
               onPressed: busy ? null : () => act(false),
               child: const Text('授权读取模型列表'),
@@ -368,7 +379,7 @@ class _Editor extends State<ProviderEditor> with WidgetsBindingObserver {
                       setState(() => filter = s.trim().toLowerCase()),
                 ),
               SizedBox(
-                height: matches.length.clamp(1, 4) * 58.0,
+                height: matches.length.clamp(1, 4) * 82.0,
                 child: ListView.builder(
                   itemCount: matches.length,
                   itemBuilder: (_, i) {
@@ -377,9 +388,9 @@ class _Editor extends State<ProviderEditor> with WidgetsBindingObserver {
                     return CheckboxListTile(
                       value: has,
                       title: Text(r.model),
-                      subtitle: r.maxOutput < limit
-                          ? Text('该模型最高 ${r.maxOutput} tokens，请调低上限')
-                          : null,
+                      subtitle: Text(
+                        '可选至 ${r.maxOutput} tokens · ${limit == 0 ? "常规 ${StudioBudget.automaticHttps(r.maxOutput)}" : "本次配置 ${limit.clamp(64, r.maxOutput)}"}',
+                      ),
                       onChanged: busy || !has && selected.length >= 32
                           ? null
                           : (v) => setState(() {
@@ -403,14 +414,7 @@ class _Editor extends State<ProviderEditor> with WidgetsBindingObserver {
           child: const Text('取消'),
         ),
         FilledButton(
-          onPressed:
-              busy ||
-                  selected.isEmpty ||
-                  routes.any(
-                    (r) => selected.containsKey(r.id) && r.maxOutput < limit,
-                  )
-              ? null
-              : () => act(true),
+          onPressed: busy || selected.isEmpty ? null : () => act(true),
           child: const Text('保存常用模型'),
         ),
       ],

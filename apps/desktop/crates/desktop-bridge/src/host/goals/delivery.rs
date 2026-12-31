@@ -149,7 +149,7 @@ pub(super) fn valid(g: &Goal) -> bool {
     }
     if let Some(first) = &d.original {
         if !d.rules.repair_once
-            || !valid_text(first, 16384)
+            || !valid_text(first, super::output_bytes(g))
             || g.steps.is_empty()
             || g.outputs.len() + 1 < g.steps.len()
             || d.original_issues.is_empty()

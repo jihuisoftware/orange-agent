@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::watch;
 use uuid::Uuid;
 mod external;
+pub(crate) mod limits;
 mod loopback;
 type Result<T> = std::result::Result<T, BridgeError>;
 pub(super) const CHAT: &str = "chat_completions";
@@ -242,7 +243,6 @@ pub(crate) async fn discover(
 impl Registry {
     fn preview(&mut self, id: String, question: String, limit: u32) -> Result<LoopbackReview> {
         self.pending = None;
-        budget(limit)?;
         if question.trim().is_empty() || question.len() > 3000 || question.contains('\0') {
             return Err(invalid());
         }
@@ -252,9 +252,7 @@ impl Registry {
             .iter()
             .find(|r| r.route.id == id)
             .ok_or_else(stale)?;
-        if limit > item.route.max_output || item.route.context_tokens.is_some_and(|n| n <= limit) {
-            return Err(failure("ROUTE_BUDGET"));
-        }
+        limits::route(&item.route, limit)?;
         let mut view = LoopbackReview {
             route: item.route.clone(),
             request_id: Uuid::new_v4().to_string(),
@@ -392,7 +390,9 @@ pub(crate) async fn review_work(
     selection: crate::api::studio::StudioContext,
 ) -> Result<LoopbackReview> {
     let model = format!("https:{provider}:{route_id}");
-    if !external_model(&model) || goal && !selection.ordinals.is_empty() {
+    if !external_model(&model)
+        || goal && (!selection.ordinals.is_empty() || selection.output_limit > 8192)
+    {
         return Err(invalid());
     }
     let work = ExternalWork {

@@ -58,15 +58,20 @@ class TurnChoices {
   TurnChoices({this.localContextTokens});
   int? localContextTokens;
   int? externalLimit;
-  int? capacityFor(int tokens) => recentSource == null
+  int? capacityFor(int tokens) => externalLimit != null
+      ? null
+      : recentSource == null
       ? localContextTokens
       : StudioBudget.privateContext(tokens);
   int? get capacity => capacityFor(limitFor(''));
-  int get inputLimit => StudioBudget.input(capacity, limitFor(''));
+  int get inputLimit => allowance(limitFor(''));
+  int allowance(int tokens) => externalLimit != null
+      ? StudioBudget.wireLimit
+      : StudioBudget.input(capacityFor(tokens), tokens);
 
   List<int> get supportedLimits {
     if (externalLimit case final n?) {
-      return StudioBudget.limits.where((v) => v <= n).toList();
+      return StudioBudget.httpsChoices(n);
     }
     final digest = recentSource?.split(':').last;
     final max = recentSource != null
@@ -79,7 +84,7 @@ class TurnChoices {
 
   int limitFor(String text) {
     if (outputLimit != 0) return outputLimit;
-    if (externalLimit case final n?) return n;
+    if (externalLimit case final n?) return StudioBudget.automaticHttps(n);
     final target =
         RegExp(
           r'简短|一句话|简答|简要|简洁|\bbrief(ly)?\b',
@@ -220,10 +225,7 @@ class TurnChoices {
     final outputLimit = background
         ? (this.outputLimit == 0 ? 256 : this.outputLimit.clamp(64, 512))
         : limitFor(text);
-    final inputLimit = StudioBudget.input(
-      capacityFor(outputLimit),
-      outputLimit,
-    );
+    final inputLimit = allowance(outputLimit);
     int used = utf8.encode(text.trim()).length;
     final indices = <int>[];
     final retained = <int>[];
@@ -368,7 +370,7 @@ class ContextPicker extends StatelessWidget {
     final plan = options.plan(turns, draft, remote: remote);
     final picks = plan.selection.ordinals;
     final output = plan.selection.outputLimit;
-    final allowance = StudioBudget.input(options.capacityFor(output), output);
+    final allowance = options.allowance(output);
     final pinned = options.pins;
     final first = options.firstEligible(turns);
     final omitted = omittedHistory(turns.length, picks);
@@ -439,6 +441,8 @@ class ContextPicker extends StatelessWidget {
             color: plan.valid ? null : theme.colorScheme.error,
           ),
         ),
+        if (options.externalLimit case final ceiling?)
+          Text('外部模型 · 本轮最多 $output tokens · 可选至 $ceiling，实际以接口为准'),
         if (options.capacityFor(output) case final capacity?)
           Text('模型上下文 $capacity tokens · 预留输出 $output tokens · 按 UTF-8 保守估算'),
         if (!remote &&

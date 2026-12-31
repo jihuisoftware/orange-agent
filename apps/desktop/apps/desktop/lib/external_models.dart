@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'chat_gateway.dart';
+import 'studio_budget.dart';
 import 'src/rust/api/gateway.dart';
 import 'src/rust/api/studio.dart' show StudioContext;
 import 'src/rust/api/host.dart' show BridgeError;
@@ -18,6 +19,11 @@ String httpsOrigin(String input) =>
 String providerError(Object error) => switch (error) {
   PlatformException(code: 'PROVIDER_CHANGED') => '提供商已变化，请重新打开模型列表。',
   PlatformException() || MissingPluginException() => '无法使用本机钥匙串。请确认已解锁并允许访问。',
+  BridgeError(code: 'ROUTE_MODEL_MISMATCH') => '响应模型与选中模型不一致，未接收回答。',
+  BridgeError(code: 'ROUTE_PARAMETERS') => '服务拒绝请求参数，请核对模型、输出上限和协议。',
+  BridgeError(code: 'ROUTE_NOT_FOUND') => '接口路径或模型不存在，请检查地址并刷新模型列表。',
+  BridgeError(code: 'ROUTE_SERVER') => '模型服务返回服务器错误，未自动重试。',
+  BridgeError(code: 'ROUTE_INCOMPLETE') => '服务未返回完整回答，请核对长度上限和服务用量。未自动重试。',
   BridgeError(code: 'ROUTE_OFFLINE') => '连接失败，请检查网络、HTTPS 域名和证书。',
   BridgeError(code: 'ROUTE_DENIED') => '接口拒绝访问或地址不受支持，请核对域名和令牌。',
   BridgeError(code: 'ROUTE_BUSY') => '服务繁忙，请稍后再试。',
@@ -36,11 +42,19 @@ class ProviderInfo {
       origin = data['origin'] as String,
       protocol = data['protocol'] as String,
       limit = data['limit'] as int,
+      outputCaps = Map<String, int>.from(
+        (data['outputCaps'] as Map?) ?? const {},
+      ),
       protected = data['protected'] as bool,
       models = Map<String, String>.from(data['models'] as Map);
   final String id, name, origin, protocol;
   final bool protected;
   final int limit;
+  final Map<String, int> outputCaps;
+  // The old importer always wrote the former ceiling, including for models
+  // that had no cap in the catalog. Explicitly smaller settings stay in force.
+  bool get legacyMax => limit == 512 && outputCaps.isEmpty;
+  int get policy => legacyMax ? 0 : limit;
   final Map<String, String> models;
 }
 
@@ -50,6 +64,13 @@ class SavedModel {
   final String route;
   String get id => 'https:${provider.id}:$route';
   String get name => provider.models[route]!;
+  int preset = 4096;
+  int get ceiling => provider.outputCaps[route] ?? preset;
+  int get maxOutput =>
+      provider.policy == 0 ? ceiling : provider.policy.clamp(64, ceiling);
+  int get initialLimit =>
+      provider.policy == 0 ? StudioBudget.automaticHttps(maxOutput) : maxOutput;
+  int get goalLimit => initialLimit.clamp(64, 8192);
   String get label => '${provider.name} · $name';
   bool matches(TextRoute r) =>
       r.id == route &&
@@ -73,7 +94,8 @@ class ProviderBook {
   static const _channel = MethodChannel('orange_agent/platform');
   final String scope, revision, preferred;
   final List<ProviderInfo> providers;
-  Iterable<SavedModel> get models sync* {
+  late final List<SavedModel> models = _models().toList();
+  Iterable<SavedModel> _models() sync* {
     for (final p in providers) {
       for (final id in p.models.keys) {
         yield SavedModel(p, id);
@@ -88,11 +110,28 @@ class ProviderBook {
     return _read({'op': 'list', 'scope': scope});
   }
 
-  static Future<ProviderBook> _read(Map<String, Object> data) async =>
-      ProviderBook(
-        data['scope']! as String,
-        (await _channel.invokeMapMethod('personalExternalProviders', data))!,
+  static Future<ProviderBook> _read(Map<String, Object> data) async {
+    final book = ProviderBook(
+      data['scope']! as String,
+      (await _channel.invokeMapMethod('personalExternalProviders', data))!,
+    );
+    final missing = book.models
+        .where(
+          (m) =>
+              m.provider.outputCaps[m.route] == null && m.provider.policy == 0,
+        )
+        .toList();
+    if (missing.isNotEmpty) {
+      final caps = await externalModelPresets(
+        models: [for (final m in missing) m.name],
       );
+      for (final (i, m) in missing.indexed) {
+        m.preset = caps[i];
+      }
+    }
+    return book;
+  }
+
   Future<ProviderBook> change(String op, Map<String, Object> data) =>
       _read({...data, 'scope': scope, 'revision': revision, 'op': op});
   Future<String> credential(ProviderInfo p) async =>
@@ -119,7 +158,7 @@ Future<bool> runExternalWork({
   required bool Function() active,
 }) async {
   final p = model.provider;
-  if (selection.outputLimit > p.limit ||
+  if (selection.outputLimit > model.maxOutput ||
       selection.protocol != p.protocol ||
       book.find(model.id) == null ||
       book.scope != await externalProfileScope(handle: api.handle)) {
@@ -130,8 +169,14 @@ Future<bool> runExternalWork({
   if (!active()) return false;
   final catalog = await api.discoverHttps(p.origin, p.protocol, key);
   if (!active()) return false;
-  if (!catalog.any(model.matches)) {
+  final route = catalog.where(model.matches).firstOrNull;
+  if (route == null) {
     throw const FormatException('原模型已下架或配置已变化，请刷新提供商。');
+  }
+  if (selection.outputLimit > route.maxOutput) {
+    throw FormatException(
+      '当前目录最多允许 ${route.maxOutput} tokens，请刷新提供商或调低本轮输出上限。',
+    );
   }
   final review = await reviewExternalWork(
     handle: api.handle,

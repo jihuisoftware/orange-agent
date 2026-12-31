@@ -83,7 +83,7 @@ fn validate(b: &Body) -> Result<()> {
             t.question.trim().is_empty()
                 || t.question.len() > 3000
                 || t.answer.trim().is_empty()
-                || t.answer.len() > 32768
+                || t.answer.len() > t.usage.as_ref().map_or(32768, answer_bytes)
         })
     {
         return Err(damaged());

@@ -1,0 +1,23 @@
+# 外部模型输出额度
+
+在「项目与会话 → 模型 → 管理常用外部模型」添加或编辑提供商，选择「按模型分配」。重新读取目录并保存后，同一提供商下不同模型可有各自的上限。切换凭据或地址仍会解除旧绑定。
+
+- 已保存的旧版 512 顶格配置自动采用模型预设。更低的旧配置和新版明确设置的限额继续生效。旧会话保留原轮次设置，点输入区「调整上限」可切换为「自动分配」或指定数值。
+- 目录中有 `max_output_tokens` 或 `max_completion_tokens` 时，客户端采用有效声明中的较小值。另有 `context_length` 时输出必须小于上下文。实际可用量还受输入、思考、服务商策略及费用限制。保存后每次批准仍会复查模型和额度，发生变化时请刷新提供商。
+- 以下是没有输出声明时的客户端参考值，1K 按 1024 计算。借用同一模型名的其他服务未必兑现这些数值。表中部分行是保守配置，覆盖范围见 [Rust 预设](../crates/desktop-bridge/src/host/gateway/limits.rs)。客户端只按已知名称匹配，不把未知后缀视为同一版本。
+- 如需限制费用，请另在服务商处配置金额预算。此处只限制单次输出。相同问题再次批准可能产生新费用。
+
+| 模型示例 | 聊天可选参考上限 | 常规请求 | 参考依据 |
+|---|---:|---:|---|
+| DeepSeek V4.1 Flash、V4 Pro | 384K | 16K | [DeepSeek 模型规格](https://api-docs.deepseek.com/quick_start/pricing/)，第三方别名沿用同系列参考值 |
+| GLM-5、GLM-4.7、gpt-oss 20B / 120B | 128K | 16K | [GLM-5](https://docs.z.ai/guides/llm/glm-5)、[GLM-4.7](https://docs.z.ai/guides/llm/glm-4.7)、[gpt-oss](https://platform.openai.com/docs/models/gpt-oss-120b) |
+| GLM-4.5 | 96K | 8K | [GLM-4.5](https://docs.z.ai/guides/llm/glm-4.5) |
+| Qwen3.5 / 3.6 35B-A3B | 64K | 8K | [百炼 3.5](https://help.aliyun.com/zh/model-studio/qwen3-5-35b-a3b)、[百炼 3.6](https://help.aliyun.com/zh/model-studio/qwen3-6-35b-a3b) |
+| MiniMax M2.5、DeepSeek R1、Qwen3 32B | 32K | 8K | [百炼 M2.5](https://help.aliyun.com/zh/model-studio/minimax-m2-5)、[R1 评测长度](https://huggingface.co/deepseek-ai/DeepSeek-R1)、[Qwen 推荐输出](https://huggingface.co/Qwen/Qwen3-32B) |
+| Kimi K2.5、Qwen3 8B / 14B | 16K | 8K | [百炼 Kimi K2.5](https://help.aliyun.com/zh/model-studio/kimi-k2-5)，Qwen 小模型使用应用预设 |
+| Llama 3.1 / 3.3 Instruct、Qwen2.5 Instruct、DeepSeek V3 | 8K | 4K | 应用预设 |
+| 其他未识别模型 | 4K | 4K | 无声明时保守处理 |
+
+高上限需要手动选择并在发送前核对。只对外部 HTTPS 文本问答和已保存的文本目标生效。文本目标单步最多 8192 tokens，最长 32768 字节。会话问题与所选历史合计仍限 3000 UTF-8 字节，单条外部回答最多 2 MiB，响应体最多 8 MiB，单份会话备份仍限 2 MiB。后台、工具和自有设备保留各自的授权与限制。
+
+Moyu 兼容处理只匹配 `https://www.moyu.cn` 的 Chat Completions、目录中的两个 Flash 名称及已核实的返回标识 `deepseek-v4-1-flash-261017`。其他来源、其他模型或版本仍需明确核对。

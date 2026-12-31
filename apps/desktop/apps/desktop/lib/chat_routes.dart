@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'studio_routing.dart';
+import 'studio_budget.dart';
 
 import 'chat_gateway.dart';
 import 'external_models.dart';
@@ -25,6 +26,7 @@ class RouteControls extends StatelessWidget {
     required this.onLimit,
     this.external = false,
     this.chatLimits,
+    this.allowAuto = true,
   });
   final String? protocol;
   final int limit;
@@ -32,6 +34,7 @@ class RouteControls extends StatelessWidget {
   final ValueChanged<int>? onLimit;
   final bool external;
   final List<int>? chatLimits;
+  final bool allowAuto;
   @override
   Widget build(BuildContext context) => Wrap(
     crossAxisAlignment: WrapCrossAlignment.center,
@@ -62,7 +65,7 @@ class RouteControls extends StatelessWidget {
           key: const ValueKey('text-limit'),
           value: limit,
           items: [
-            if (chatLimits != null)
+            if (chatLimits != null && allowAuto)
               const DropdownMenuItem(value: 0, child: Text('自动分配')),
             for (final n in chatLimits ?? const [64, 128, 256, 512])
               DropdownMenuItem(
@@ -187,6 +190,10 @@ class _LocalServiceState extends State<LocalServiceDialog>
         'ROUTE_EMPTY' => '没有找到可用的文本模型。',
         'ROUTE_OFFLINE' =>
           widget.https ? '无法连接，请检查服务地址和证书。' : '无法连接，请检查本机服务和端口。',
+        'ROUTE_MODEL_MISMATCH' ||
+        'ROUTE_PARAMETERS' ||
+        'ROUTE_NOT_FOUND' ||
+        'ROUTE_SERVER' => providerError(error),
         'ROUTE_BUSY' => '服务繁忙，请稍后再试。',
         'ROUTE_DENIED' =>
           widget.https ? '接口拒绝访问或地址不可用。请核对域名与授权。' : '服务要求身份凭据，本窗口不发送密钥。',
@@ -236,6 +243,9 @@ class _LocalServiceState extends State<LocalServiceDialog>
         busy = false;
         routes = items;
         selected = items.singleOrNull;
+        if (widget.https) {
+          limit = StudioBudget.automaticHttps(selected?.maxOutput ?? 4096);
+        }
       });
     } catch (e) {
       fail(n, e);
@@ -337,7 +347,7 @@ class _LocalServiceState extends State<LocalServiceDialog>
         children: [
           if (widget.https) ...[
             const Text(
-              '只使用你信任且已确认免费的接口。读取列表会向所填域名发送可选凭据。批准提问时会再次核对列表，只发送当前文本，不带入会话、记忆或文件。服务可能保存请求。',
+              '只使用你信任的接口，请先核对计费。读取列表会向所填域名发送可选凭据。批准提问时会再次核对列表，只发送当前文本，不带入会话、记忆或文件。服务可能保存请求。',
             ),
             TextField(
               key: const ValueKey('https-origin'),
@@ -380,6 +390,10 @@ class _LocalServiceState extends State<LocalServiceDialog>
             protocol: protocol,
             limit: limit,
             external: !widget.https,
+            allowAuto: false,
+            chatLimits: widget.https
+                ? StudioBudget.httpsChoices(selected?.maxOutput ?? 393216)
+                : null,
             onProtocol: locked
                 ? null
                 : (p) => setState(() {
@@ -428,6 +442,9 @@ class _LocalServiceState extends State<LocalServiceDialog>
                         invalidate();
                         question.clear();
                         selected = r;
+                        if (widget.https && r != null) {
+                          limit = StudioBudget.automaticHttps(r.maxOutput);
+                        }
                       }
                     }),
             ),

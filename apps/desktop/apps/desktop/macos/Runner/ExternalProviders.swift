@@ -9,9 +9,10 @@ enum ExternalProviders {
     var id, name, origin, protocolName, token: String
     var models: [String: String]
     var limit: Int
+    var outputCaps: [String:Int]?
     var publicFields: [String: Any] {
       ["id": id, "name": name, "origin": origin, "protocol": protocolName,
-       "models": models, "limit": limit, "protected": !token.isEmpty]
+       "models": models, "limit": limit, "outputCaps": outputCaps ?? [:], "protected": !token.isEmpty]
     }
   }
   private struct Book: Codable {
@@ -72,7 +73,9 @@ enum ExternalProviders {
         let origin = text("origin"), kind = text("protocol")
         guard let models = args["models"] as? [String:String], (1...32).contains(models.count),
               models.allSatisfy({ $0.key.count == 64 && (1...160).contains($0.value.utf8.count) }),
-              let limit = args["limit"] as? Int, [64,128,256,512].contains(limit),
+              let limit = args["limit"] as? Int, [0,64,128,256,512,1024,2048,4096,8192,16384,32768,65536,98304,131072,262144,393216].contains(limit),
+              let caps = args["outputCaps"] as? [String:Int], Set(caps.keys) == Set(models.keys),
+              caps.values.allSatisfy({ (64...393216).contains($0) }),
               (1...60).contains(text("name").count), origin.hasPrefix("https://"),
               origin.utf8.count <= 261, ["chat_completions","responses"].contains(kind),
               text("token").utf8.count <= 2048 else { throw Problem.invalid }
@@ -85,7 +88,7 @@ enum ExternalProviders {
         let same = index.map { book.providers[$0].origin == origin &&
           book.providers[$0].protocolName == kind && book.providers[$0].token == token } ?? false
         let entry = Provider(id: same ? id : UUID().uuidString.lowercased(), name: text("name"),
-          origin: origin, protocolName: kind, token: token, models: models, limit: limit)
+          origin: origin, protocolName: kind, token: token, models: models, limit: limit, outputCaps: caps)
         if let i = index { book.providers[i] = entry }
         else if book.providers.count < 16 { book.providers.append(entry) }
         else { throw Problem.invalid }

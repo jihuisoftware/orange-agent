@@ -937,13 +937,13 @@ class StudioPanelState extends State<StudioPanel> {
   SavedModel? get external => providers?.find(_preferredLocal);
   void _bindExternal({bool recent = true}) {
     final m = external;
-    final max = m?.provider.limit ?? choices.outputLimit.clamp(64, 512);
+    final max = m?.maxOutput ?? choices.outputLimit.clamp(64, 393216);
     choices = TurnChoices()
       ..protocol = m?.provider.protocol ?? choices.protocol
       ..recentSource = _preferredLocal
       ..externalLimit = max
       ..outputLimit = choices.outputLimit == 0
-          ? max
+          ? m?.initialLimit ?? max
           : choices.outputLimit.clamp(64, max)
       ..useRecentDevice(recent);
   }
@@ -1391,10 +1391,19 @@ class StudioPanelState extends State<StudioPanel> {
     final before = remote, handle = c.handle;
     final activeProject = c.project;
     final compatible = !differentModel && !_wrongProfile;
+    final need = modelNeed(draft.text);
     final choice = await showDialog<Object>(
       context: context,
       builder: (_) => StudioModelPicker(
-        need: modelNeed(draft.text),
+        // A fresh local/device choice starts with its own budget.
+        need: usingExternal
+            ? ModelNeed(
+                task: need.task,
+                localOnly: need.localOnly,
+                bytes: utf8.encode(draft.text.trim()).length,
+                valid: need.valid,
+              )
+            : need,
         purpose: (_selectedIntent ?? TaskIntent.infer(draft.text)).route,
         selected: before,
         providers: providers,
@@ -3391,13 +3400,20 @@ class StudioPanelState extends State<StudioPanel> {
               style: Theme.of(context).textTheme.bodySmall,
             )
           else if (usingExternal)
-            Text(
-              external == null
-                  ? '原外部模型不可用，请重新选择'
-                  : '外部 HTTPS · ${external!.provider.origin} · 仅预览后发送 · 最多 ${choices.limitFor(draft.text)} tokens',
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall,
+            TextButton.icon(
+              icon: const Icon(Icons.tune_rounded, size: 16),
+              onPressed: c.busy || _dispatching
+                  ? null
+                  : external == null
+                  ? chooseModel
+                  : () => setState(() => choosing = !choosing),
+              label: Text(
+                external == null
+                    ? '原外部模型不可用，请重新选择'
+                    : '${external!.provider.origin} · 本轮 ${choices.limitFor(draft.text)} tokens · 调整上限',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
             )
           else if (connection == null &&
               !c.sending &&

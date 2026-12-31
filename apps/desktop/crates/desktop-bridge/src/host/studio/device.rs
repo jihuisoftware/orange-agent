@@ -79,7 +79,7 @@ pub(super) fn queued_text(room: &StudioSession, selection: &StudioContext) -> Re
     let text = room.draft.trim();
     render_history(selected_history(&room.turns, text, selection)?, text)
 }
-fn render_history(history: Vec<String>, question: &str) -> Result<String> {
+pub(super) fn render_history(history: Vec<String>, question: &str) -> Result<String> {
     if history.is_empty() {
         return Ok(question.to_owned());
     }

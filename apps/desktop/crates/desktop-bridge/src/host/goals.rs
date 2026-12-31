@@ -30,6 +30,16 @@ fn key() -> String {
 fn valid_text(s: &str, max: usize) -> bool {
     s.len() <= max && !s.trim().is_empty() && !s.contains('\0')
 }
+fn output_bytes(g: &Goal) -> usize {
+    if g.model_id
+        .as_deref()
+        .is_some_and(super::gateway::external_model)
+    {
+        super::gateway::limits::GOAL_BYTES
+    } else {
+        16384
+    }
+}
 fn validate(g: &Goal) -> Result<()> {
     if !delivery::valid(g)
         || !guide::valid(g)
@@ -40,7 +50,7 @@ fn validate(g: &Goal) -> Result<()> {
         || !valid_text(&g.objective, 600)
         || g.criterion.len() > 120
         || g.criterion.contains('\0')
-        || g.proposal.len() > 16384
+        || g.proposal.len() > output_bytes(g)
         || g.proposal.contains('\0')
         || g.steps.len() > 12
         || g.steps
@@ -48,7 +58,7 @@ fn validate(g: &Goal) -> Result<()> {
             .enumerate()
             .any(|(i, s)| !valid_text(s, 420) || s != s.trim() || g.steps[..i].contains(s))
         || g.outputs.len() > g.steps.len()
-        || g.outputs.iter().any(|s| !valid_text(s, 16384))
+        || g.outputs.iter().any(|s| !valid_text(s, output_bytes(g)))
         || g.model_id.as_ref().is_some_and(|m| {
             !super::gateway::external_model(m)
                 && !m
@@ -401,7 +411,7 @@ fn finish(g: &mut Goal, request: &str, output: String) -> Result<()> {
         return Err(conflict());
     }
     let text = output.trim().to_string();
-    if !valid_text(&text, 16384) {
+    if !valid_text(&text, output_bytes(g)) {
         return Err(invalid());
     }
     if g.steps.is_empty() {

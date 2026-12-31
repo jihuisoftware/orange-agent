@@ -198,6 +198,9 @@ Future<TextReceipt> confirmExternalWork({
   digest: digest,
 );
 
+Future<Uint32List> externalModelPresets({required List<String> models}) =>
+    RustLib.instance.api.crateApiGatewayExternalModelPresets(models: models);
+
 class LoopbackReview {
   final TextRoute route;
   final String requestId;

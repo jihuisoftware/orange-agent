@@ -888,6 +888,7 @@
         "discoverExternalModels",
         "confirmExternalChat",
         "externalProfileScope",
+        "externalModelPresets",
         "reviewExternalWork",
         "confirmExternalWork",
         "reviewLoopbackChat",

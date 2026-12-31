@@ -17,9 +17,16 @@ fn transport() -> Result<Client> {
         .build()
         .map_err(|_| failure("ROUTE_OFFLINE"))
 }
-pub(super) async fn bounded(mut response: Response) -> Result<Value> {
+pub(super) async fn bounded(response: Response) -> Result<Value> {
+    bounded_bytes(response, 256 * 1024).await
+}
+pub(super) async fn bounded_bytes(mut response: Response, cap: usize) -> Result<Value> {
     if !response.status().is_success() {
+        let https = response.url().scheme() == "https";
         return Err(failure(match response.status().as_u16() {
+            400 | 422 if https => "ROUTE_PARAMETERS",
+            404 if https => "ROUTE_NOT_FOUND",
+            500..=599 if https => "ROUTE_SERVER",
             401 | 403 => "ROUTE_DENIED",
             429 => "ROUTE_BUSY",
             _ => "ROUTE_PROTOCOL",
@@ -31,7 +38,7 @@ pub(super) async fn bounded(mut response: Response) -> Result<Value> {
         .await
         .map_err(|_| failure("ROUTE_UNCONFIRMED"))?
     {
-        if bytes.len() + chunk.len() > 256 * 1024 {
+        if bytes.len() + chunk.len() > cap {
             return Err(protocol_error());
         }
         bytes.extend_from_slice(&chunk);
@@ -127,7 +134,10 @@ pub(super) fn catalog_for(
         if out.iter().any(|r: &TextRoute| r.model == name) {
             return Err(protocol_error());
         }
-        out.push(pin(TextRoute {
+        // Retain v1's identity projection so existing Keychain entries and
+        // conversation history survive a client-side budget upgrade. The actual
+        // ceiling remains bound in the review digest and the final catalog check.
+        let mut route = pin(TextRoute {
             id: String::new(),
             location: location.into(),
             protocol: protocol.into(),
@@ -144,7 +154,14 @@ pub(super) fn catalog_for(
             max_output,
             needs_approval: true,
             permits_references: false,
-        })?);
+        })?;
+        if location == "https" {
+            let Some(cap) = limits::ceiling(item, name, context) else {
+                continue;
+            };
+            route.max_output = cap;
+        }
+        out.push(route);
         // Remote providers often aggregate multiple vendors. Keep the byte
         // bound and a separate count cap so discovery remains finite.
         if out.len() > if location == "https" { 1024 } else { 128 } {
@@ -172,7 +189,7 @@ pub(super) async fn models(port: u16, protocol: &str) -> Result<Vec<TextRoute>> 
     parse_list(port, protocol, bounded(response).await?)
 }
 pub(super) fn payload(v: &LoopbackReview) -> Result<(&'static str, Value)> {
-    budget(v.output_limit)?;
+    limits::route(&v.route, v.output_limit)?;
     let msg = json!([{"role":"user","content":v.question}]);
     match v.route.protocol.as_str() {
         CHAT => Ok((
@@ -209,8 +226,23 @@ pub(super) fn parse_reply(
     json: Value,
     started: Instant,
 ) -> Result<TextReceipt> {
-    if json["model"] != v.route.model || !json["error"].is_null() {
+    if !json["error"].is_null() {
         return Err(protocol_error());
+    }
+    let moyu_flash = v.route.location == "https"
+        && v.route.endpoint == "https://www.moyu.cn"
+        && v.route.protocol == CHAT
+        && matches!(
+            v.route.model.as_str(),
+            "DeepSeek-V4.1-Flash-1017" | "DeepSeek-V4.1-flash"
+        )
+        && json["model"] == "deepseek-v4-1-flash-261017";
+    if !moyu_flash && json["model"] != v.route.model {
+        return Err(if v.route.location == "https" {
+            failure("ROUTE_MODEL_MISMATCH")
+        } else {
+            protocol_error()
+        });
     }
     let (message, text, input, output) = match v.route.protocol.as_str() {
         CHAT => {
@@ -266,9 +298,14 @@ pub(super) fn parse_reply(
     {
         return Err(protocol_error());
     }
+    let max_bytes = if v.route.location == "https" {
+        limits::TEXT_BYTES
+    } else {
+        16384
+    };
     let text = text
         .as_str()
-        .filter(|s| !s.trim().is_empty() && s.len() <= 16384 && !s.contains('\0'))
+        .filter(|s| !s.trim().is_empty() && s.len() <= max_bytes && !s.contains('\0'))
         .ok_or_else(protocol_error)?;
     let used = count(output)?;
     if used.is_some_and(|n| n > v.output_limit) {
@@ -411,6 +448,42 @@ mod tests {
         let pending = store.take(&fresh.request_id, &fresh.digest).expect("first");
         assert_eq!(pending.view.output_limit, 256);
         assert!(store.take(&fresh.request_id, &fresh.digest).is_err());
+    }
+    #[test]
+    fn moyu_version_alias_is_scoped_and_checked_on_long_numeric_reply() {
+        // Sanitized fields from one explicitly approved provider diagnostic.
+        let receipt = json!({"model":"deepseek-v4-1-flash-261017","choices":[{"finish_reason":"stop",
+            "message":{"role":"assistant","content":(101..=400).map(|n|n.to_string()).collect::<Vec<_>>().join("\n")}}],
+            "usage":{"completion_tokens":729,"prompt_tokens":69}});
+        let mut r = catalog_for(
+            "https://www.moyu.cn",
+            "https",
+            CHAT,
+            json!({"data":[{"id":"DeepSeek-V4.1-Flash-1017"}]}),
+        )
+        .unwrap()
+        .remove(0);
+        let mut reg = Registry {
+            available: vec![Loopback {
+                route: r.clone(),
+                port: 443,
+            }],
+            ..Default::default()
+        };
+        let mut v = reg.preview(r.id.clone(), "numbers".into(), 1536).unwrap();
+        let reply = parse_reply(&v, receipt.clone(), Instant::now()).unwrap();
+        assert_eq!(reply.output_tokens, Some(729));
+        assert_eq!(reply.text.lines().count(), 300);
+        v.route.model = "DeepSeek-V4.1-flash".into();
+        assert!(parse_reply(&v, receipt.clone(), Instant::now()).is_ok());
+        v.route.model = "DeepSeek-V4-Pro".into();
+        assert!(parse_reply(&v, receipt.clone(), Instant::now()).is_err());
+        r.endpoint = "https://other.example.org".into();
+        v.route = r;
+        assert_eq!(
+            parse_reply(&v, receipt, Instant::now()).unwrap_err().code,
+            "ROUTE_MODEL_MISMATCH"
+        );
     }
     #[test]
     fn wire_limits_identity_and_terminal_states() {

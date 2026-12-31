@@ -537,6 +537,13 @@ fn selected_history(
     selection: &StudioContext,
 ) -> Result<Vec<String>> {
     super::gateway::chat_budget(selection.output_limit)?;
+    collect_history(turns, question, selection)
+}
+fn collect_history(
+    turns: &[StudioTurn],
+    question: &str,
+    selection: &StudioContext,
+) -> Result<Vec<String>> {
     if !matches!(
         selection.protocol.as_str(),
         super::gateway::CHAT | super::gateway::RESPONSES
@@ -602,7 +609,12 @@ fn reserve(
     {
         return Err(invalid());
     }
-    let history = selected_history(&room.turns, question, selection)?;
+    let history = if super::gateway::external_model(model) {
+        super::gateway::limits::check(selection.output_limit)?;
+        collect_history(&room.turns, question, selection)?
+    } else {
+        selected_history(&room.turns, question, selection)?
+    };
     let next = key();
     let title = if room.turns.is_empty() && room.head.title == "新会话" {
         question
@@ -635,6 +647,13 @@ fn reserve(
     touch(c, &room.head.project_id)?;
     Ok((next, history))
 }
+fn answer_bytes(usage: &StudioUsage) -> usize {
+    if super::gateway::external_model(&usage.selection.protocol) {
+        super::gateway::limits::TEXT_BYTES
+    } else {
+        32768
+    }
+}
 fn finish(
     c: &Connection,
     id: &str,
@@ -644,7 +663,7 @@ fn finish(
     answer: &str,
     usage: &StudioUsage,
 ) -> Result<StudioSession> {
-    if answer.trim().is_empty() || answer.len() > 32768 || answer.contains('\0') {
+    if answer.trim().is_empty() || answer.len() > answer_bytes(usage) || answer.contains('\0') {
         return Err(invalid());
     }
     let room = read(c, id)?;
@@ -938,7 +957,9 @@ fn external_text(room: &StudioSession, w: &ExternalWork) -> Result<String> {
             return Err(changed());
         }
     }
-    device::queued_text(room, &w.selection)
+    super::gateway::limits::check(w.selection.output_limit)?;
+    let text = room.draft.trim();
+    device::render_history(collect_history(&room.turns, text, &w.selection)?, text)
 }
 pub(super) async fn external_prompt(handle: String, w: ExternalWork) -> Result<String> {
     local(handle, move |h, c| {

@@ -182,11 +182,18 @@ impl Binding {
         let start = Instant::now();
         let response = client
             .post(format!("{}/{path}", self.origin))
+            .timeout(Duration::from_secs(
+                (90 + u64::from(v.output_limit) / 8).min(7200),
+            ))
             .json(&body)
             .send()
             .await
             .map_err(|_| failure("ROUTE_UNCONFIRMED"))?;
-        let receipt = loopback::parse_reply(v, loopback::bounded(response).await?, start)?;
+        let receipt = loopback::parse_reply(
+            v,
+            loopback::bounded_bytes(response, 8 * 1024 * 1024).await?,
+            start,
+        )?;
         if let Some((work, rev)) = reserved {
             if work.goal {
                 super::super::goals::finish_external(handle.into(), work, rev, receipt.clone())

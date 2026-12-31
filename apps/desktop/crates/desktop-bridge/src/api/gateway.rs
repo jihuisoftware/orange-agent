@@ -204,3 +204,7 @@ pub async fn confirm_external_work(
 ) -> Result<TextReceipt, BridgeError> {
     gateway::submit_review(handle, request_id, digest, Some((origin, key)), true).await
 }
+
+pub async fn external_model_presets(models: Vec<String>) -> Vec<u32> {
+    models.iter().map(|m| gateway::limits::preset(m)).collect()
+}
