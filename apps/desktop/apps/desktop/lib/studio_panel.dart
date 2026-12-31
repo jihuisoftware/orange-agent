@@ -7,6 +7,8 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/services.dart';
 
 import 'chat_gateway.dart';
+import 'assistant_model.dart';
+import 'assistant_desk.dart';
 import 'external_models.dart';
 import 'provider_manager.dart';
 import 'chat_reference.dart';
@@ -3664,6 +3666,93 @@ class StudioPanelState extends State<StudioPanel> {
 
   void _updateTask(VoidCallback update) => setState(update);
 
+  Future<void> projectAssistant() async {
+    if (_composing ||
+        c.busy ||
+        _dispatching ||
+        activeJob != null ||
+        c.project?.locked != false) {
+      return;
+    }
+    final text = draft.text;
+    if (dirty && !await _saveEditor()) return;
+    if (!mounted ||
+        c.busy ||
+        c.hidden ||
+        draft.text != text ||
+        c.project?.locked != false) {
+      return;
+    }
+    final project = c.project!,
+        head = c.room?.head,
+        owner = c.handle,
+        peer = remote;
+    final folder = linkedFolder, selected = external, path = _path;
+    final local =
+        !usingExternal && peer == null && !differentModel && !_wrongProfile
+        ? connection?.modelId
+        : null;
+    final scope = toolScope(project, head);
+    bool current() =>
+        mounted &&
+        !c.hidden &&
+        !c.busy &&
+        c.handle == owner &&
+        project == c.project &&
+        head == c.room?.head &&
+        draft.text == text &&
+        remote == peer &&
+        external?.id == selected?.id &&
+        (local == null || connection?.modelId == local) &&
+        linkedFolder == folder &&
+        activeJob == null;
+    final step = await showDialog<AssistantStep>(
+      context: context,
+      builder: (_) => AssistantDesk(
+        model: AssistantModel(
+          widget.gateway,
+          localId: local,
+          device: peer,
+          path: path,
+          provider: selected,
+          book: providers,
+          title: pickerLabel,
+        ),
+        scope: scope,
+        goal: text,
+        current: current,
+        hasFolder: folder != null,
+        desktop: defaultTargetPlatform == TargetPlatform.macOS,
+        code:
+            folder != null &&
+            widget.onProjectDraft != null &&
+            validProjectInput(text),
+      ),
+    );
+    if (!current() || step == null) return;
+    try {
+      await validateStudioToolScope(handle: owner, scope: scope);
+    } catch (_) {
+      return;
+    }
+    if (!current() || !mounted) return;
+    switch (step.tool) {
+      case 'sales':
+        await extra('sales', salesRequest: text);
+      case 'write' || 'web' || 'document':
+        final source = utf8.encode(text).length <= 600
+            ? workbenchInput(false)
+            : null;
+        await extra('research', readingQuestion: source);
+      case 'code':
+        if (folder != null && validProjectInput(text)) {
+          await enterDesk(folder);
+        }
+      case 'mcp':
+        await projectTools(flow: ToolFlowIntent.suggest(text));
+    }
+  }
+
   Future<void> extra(
     String action, {
     PersonalExcerpt? readingQuestion,
@@ -3672,6 +3761,8 @@ class StudioPanelState extends State<StudioPanel> {
     if (c.busy || c.hidden || !mounted || _dispatching) return;
     final folder = linkedFolder;
     switch (action) {
+      case 'assistant':
+        await projectAssistant();
       case 'local-only':
         if (activeJob != null ||
             c.room?.head.unconfirmed == true ||
@@ -3891,6 +3982,8 @@ class StudioPanelState extends State<StudioPanel> {
         for (final (id, title, icon) in [
           if (draft.text.trim().isNotEmpty && widget.goalSession != null)
             ('goal', '创建任务', Icons.add_task_rounded),
+          if (c.project?.locked == false)
+            ('assistant', '项目助手', Icons.auto_awesome_outlined),
           if (canSend && draft.text.trim().isNotEmpty)
             if (!usingExternal) ('queue', '后台执行这一轮', Icons.playlist_add),
           if (!ModelNeed.marked(draft.text))

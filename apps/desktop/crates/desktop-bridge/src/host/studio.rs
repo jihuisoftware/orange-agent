@@ -1,5 +1,6 @@
 //! The saved session journal is separate from temporary chat, workspace grants
 //! and the remote task ledger. Opening it never starts or retries inference.
+pub(crate) mod assistant;
 pub(super) mod codex_turn;
 pub(crate) mod delivery;
 pub(crate) mod device;

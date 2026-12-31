@@ -12,7 +12,7 @@ import 'owned_node.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<void> validateStudioToolScope({
   required String handle,
@@ -663,6 +663,99 @@ Future<void> controlStudioJob({
 /// Run at most one ready job. The native journal arbitrates concurrent callers.
 Future<bool> advanceStudioQueue({required String handle}) =>
     RustLib.instance.api.crateApiStudioAdvanceStudioQueue(handle: handle);
+
+Future<List<AssistantStep>> planStudioActions({
+  required String handle,
+  required StudioToolScope scope,
+  required String proposal,
+}) => RustLib.instance.api.crateApiStudioPlanStudioActions(
+  handle: handle,
+  scope: scope,
+  proposal: proposal,
+);
+
+Future<List<AssistantSource>> queryStudioSources({
+  required String handle,
+  required StudioToolScope scope,
+  required String kind,
+  required String term,
+}) => RustLib.instance.api.crateApiStudioQueryStudioSources(
+  handle: handle,
+  scope: scope,
+  kind: kind,
+  term: term,
+);
+
+class AssistantSource {
+  final String kind;
+  final String query;
+  final String locator;
+  final String title;
+  final String body;
+  final String digest;
+  final bool localOnly;
+
+  const AssistantSource({
+    required this.kind,
+    required this.query,
+    required this.locator,
+    required this.title,
+    required this.body,
+    required this.digest,
+    required this.localOnly,
+  });
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^
+      query.hashCode ^
+      locator.hashCode ^
+      title.hashCode ^
+      body.hashCode ^
+      digest.hashCode ^
+      localOnly.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AssistantSource &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          query == other.query &&
+          locator == other.locator &&
+          title == other.title &&
+          body == other.body &&
+          digest == other.digest &&
+          localOnly == other.localOnly;
+}
+
+class AssistantStep {
+  final String tool;
+  final String query;
+  final String title;
+  final String permission;
+
+  const AssistantStep({
+    required this.tool,
+    required this.query,
+    required this.title,
+    required this.permission,
+  });
+
+  @override
+  int get hashCode =>
+      tool.hashCode ^ query.hashCode ^ title.hashCode ^ permission.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AssistantStep &&
+          runtimeType == other.runtimeType &&
+          tool == other.tool &&
+          query == other.query &&
+          title == other.title &&
+          permission == other.permission;
+}
 
 /// Volatile preview of an expired, never-dispatched queue entry.
 class QueueRenewal {

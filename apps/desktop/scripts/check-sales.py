@@ -81,6 +81,9 @@ def validate(root):
     report=docx.Document(files['docx'])
     text='\n'.join(p.text for p in report.paragraphs)
     assert '销售分析报告' in text and '2225.000001' in text and '22.50%' in text
+    overview='\\n'.join(str(cell.value) for row in workbook["概览"] for cell in row)
+    for evidence in ("下降最多的是「橘子」","增长最多的是「茶 & 果 <A>」","表1第2行","表2第2行"):
+        assert evidence in overview and evidence in text, evidence
     assert receipt['report'] in text and digest(root/'orders.csv') in text
     assert len(report.tables)==2 and report.tables[1].rows[1].cells[0].text=='茶 & 果 <A>'
     assert report.tables[0].rows[2].cells[2].text=='1225.000001'

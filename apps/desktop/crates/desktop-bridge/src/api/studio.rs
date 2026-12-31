@@ -899,3 +899,38 @@ pub async fn advance_studio_queue(handle: String) -> Result<bool, BridgeError> {
     }
     Ok(advanced)
 }
+
+#[derive(Clone, Debug)]
+pub struct AssistantStep {
+    pub tool: String,
+    pub query: String,
+    pub title: String,
+    pub permission: String,
+}
+#[derive(Clone, Debug)]
+pub struct AssistantSource {
+    pub kind: String,
+    pub query: String,
+    pub locator: String,
+    pub title: String,
+    pub body: String,
+    pub digest: String,
+    pub local_only: bool,
+}
+
+pub async fn plan_studio_actions(
+    handle: String,
+    scope: StudioToolScope,
+    proposal: String,
+) -> Result<Vec<AssistantStep>, BridgeError> {
+    studio::assistant::plan(handle, scope, proposal).await
+}
+
+pub async fn query_studio_sources(
+    handle: String,
+    scope: StudioToolScope,
+    kind: String,
+    term: String,
+) -> Result<Vec<AssistantSource>, BridgeError> {
+    studio::assistant::query(handle, scope, kind, term).await
+}

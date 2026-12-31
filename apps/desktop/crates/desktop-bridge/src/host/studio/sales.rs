@@ -373,6 +373,70 @@ fn verified<'a>(rows: impl Iterator<Item = &'a Total>, total: &Total) -> bool {
     }) == *total
 }
 
+// A contribution is a difference between the visible rows of adjacent
+// periods. It explains the arithmetic, not a causal market claim.
+#[derive(Default)]
+struct Contribution {
+    net: i128,
+    first_rows: BTreeMap<usize, u32>,
+}
+
+fn explain_change(
+    months: &BTreeMap<u32, BTreeMap<String, Contribution>>,
+    m: u32,
+    expected: i128,
+) -> Outcome<Vec<String>> {
+    let (Some(now), Some(prior)) = (months.get(&m), months.get(&(m - 1))) else {
+        return Ok(vec![]);
+    };
+    let mut changes = BTreeMap::new();
+    for label in now.keys().chain(prior.keys()) {
+        let net = |b: &BTreeMap<String, Contribution>| b.get(label).map_or(0, |p| p.net);
+        changes.insert(label.as_str(), net(now) - net(prior));
+    }
+    if changes.values().sum::<i128>() != expected {
+        return Err(Problem("mismatch", None, None));
+    }
+    let mut findings = Vec::new();
+    let locate = |key: &str, values: &BTreeMap<String, Contribution>| {
+        values.get(key).map_or_else(
+            || "无记录".to_owned(),
+            |v| {
+                v.first_rows
+                    .iter()
+                    .map(|(source, row)| format!("表{source}第{row}行"))
+                    .collect::<Vec<_>>()
+                    .join("、")
+            },
+        )
+    };
+    for (label, value, kind) in [
+        changes
+            .iter()
+            .min_by_key(|pair| *pair.1)
+            .filter(|(_, n)| **n < 0)
+            .map(|(g, n)| (*g, *n, "下降")),
+        changes
+            .iter()
+            .max_by_key(|pair| *pair.1)
+            .filter(|(_, n)| **n > 0)
+            .map(|(g, n)| (*g, *n, "增长")),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        findings.push(format!(
+            "{}比{}，净额{kind}最多的是「{label}」，{kind} {} 美元。来源示例：上月{}；本月{}。",
+            period(m),
+            period(m - 1),
+            money(value.abs()),
+            locate(label, prior),
+            locate(label, now)
+        ));
+    }
+    Ok(findings)
+}
+
 fn calculate(tables: Vec<Table>) -> Outcome<Report> {
     if tables.is_empty()
         || tables.len() > 8
@@ -383,6 +447,7 @@ fn calculate(tables: Vec<Table>) -> Outcome<Report> {
     let dated = tables[0].mapping.date.is_some();
     let mut processed = HashSet::new();
     let mut dates = BTreeMap::<u32, Total>::new();
+    let mut contributions = BTreeMap::<u32, BTreeMap<String, Contribution>>::new();
     let mut buckets = BTreeMap::<String, Total>::new();
     let mut all = Total::default();
     let mut subtotals = Vec::new();
@@ -452,6 +517,13 @@ fn calculate(tables: Vec<Table>) -> Outcome<Report> {
             if let Some(date) = &r.date {
                 let m = month(date, &t.calendar).ok_or_else(|| issue("date"))?;
                 dates.entry(m).or_default().add(delta);
+                let part = contributions
+                    .entry(m)
+                    .or_default()
+                    .entry(group.into())
+                    .or_default();
+                part.net += delta;
+                part.first_rows.entry(index + 1).or_insert(r.row);
             }
             all.add(delta);
             subtotal.add(delta);
@@ -495,6 +567,7 @@ fn calculate(tables: Vec<Table>) -> Outcome<Report> {
     if let Some((current, latest)) = dates.last_key_value() {
         if let Some(last) = dates.get(&(current - 1)) {
             let diff = latest.net() - last.net();
+            let details = explain_change(&contributions, *current, diff)?;
             let change = if diff > 0 {
                 "增加"
             } else if diff < 0 {
@@ -517,6 +590,7 @@ fn calculate(tables: Vec<Table>) -> Outcome<Report> {
                     "上月净额不为正，不计算百分比。".into()
                 }
             ));
+            findings.extend(details);
         } else {
             findings.push("缺少最近月份的上月数据，不计算最新环比。".into());
         }
@@ -759,6 +833,34 @@ mod tests {
         let view = calculate(vec![zero]).unwrap();
         assert_eq!(view.months[1].change.as_deref(), Some("1234.567891"));
         assert!(view.months[1].rate.is_none());
+    }
+    #[test]
+    fn group_changes_are_exact_across_sources_and_gaps() {
+        let mut first = data();
+        let mut second = data();
+        second.digest = "a".repeat(64);
+        first.rows.truncate(2);
+        second.rows.drain(0..2);
+        let report = calculate(vec![first.clone(), second.clone()]).unwrap();
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|v| v.contains("下降最多的是「fruit」")
+                    && v.contains("1000.00")
+                    && v.contains("表1第2行"))
+        );
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|v| v.contains("增长最多的是「tea」")
+                    && v.contains("1234.567891")
+                    && v.contains("表2第4行"))
+        );
+        second.rows[0].date = Some("2026-02-20".into());
+        let gap = calculate(vec![first, second]).unwrap();
+        assert!(!gap.findings.iter().any(|v| v.contains("来源示例")));
     }
     #[test]
     fn mixed_currencies_duplicate_imports_and_malformed_rows_never_produce_totals() {

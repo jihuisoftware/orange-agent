@@ -66,6 +66,15 @@ void main() {
       t.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
         call,
       ) async {
+        // The model picker may load non-secret metadata, never a token,
+        // a model call or a file action while presenting the sales plan.
+        if (call.method == 'personalExternalProviders' &&
+            call.arguments is Map &&
+            (call.arguments as Map).length == 2 &&
+            call.arguments['scope'] is String &&
+            call.arguments['op'] == 'list') {
+          return {'revision':'','preferred':'','providers':[]};
+        }
         calls.add(call.method);
         if (call.method == 'selectSalesFiles') {
           return {'token': 'test-sources', 'tables': sheet};

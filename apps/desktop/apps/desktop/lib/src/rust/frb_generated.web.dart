@@ -71,6 +71,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AgentRunView dco_decode_agent_run_view(dynamic raw);
 
   @protected
+  AssistantSource dco_decode_assistant_source(dynamic raw);
+
+  @protected
+  AssistantStep dco_decode_assistant_step(dynamic raw);
+
+  @protected
   AttachmentDraft dco_decode_attachment_draft(dynamic raw);
 
   @protected
@@ -656,6 +662,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<AgentProgress> dco_decode_list_agent_progress(dynamic raw);
+
+  @protected
+  List<AssistantSource> dco_decode_list_assistant_source(dynamic raw);
+
+  @protected
+  List<AssistantStep> dco_decode_list_assistant_step(dynamic raw);
 
   @protected
   List<AttachmentInfo> dco_decode_list_attachment_info(dynamic raw);
@@ -1823,6 +1835,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AgentRunView sse_decode_agent_run_view(SseDeserializer deserializer);
 
   @protected
+  AssistantSource sse_decode_assistant_source(SseDeserializer deserializer);
+
+  @protected
+  AssistantStep sse_decode_assistant_step(SseDeserializer deserializer);
+
+  @protected
   AttachmentDraft sse_decode_attachment_draft(SseDeserializer deserializer);
 
   @protected
@@ -2576,6 +2594,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<AgentProgress> sse_decode_list_agent_progress(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<AssistantSource> sse_decode_list_assistant_source(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<AssistantStep> sse_decode_list_assistant_step(
     SseDeserializer deserializer,
   );
 
@@ -4079,6 +4107,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_agent_run_view(AgentRunView self, SseSerializer serializer);
 
   @protected
+  void sse_encode_assistant_source(
+    AssistantSource self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_assistant_step(AssistantStep self, SseSerializer serializer);
+
+  @protected
   void sse_encode_attachment_draft(
     AttachmentDraft self,
     SseSerializer serializer,
@@ -5077,6 +5114,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_agent_progress(
     List<AgentProgress> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_assistant_source(
+    List<AssistantSource> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_assistant_step(
+    List<AssistantStep> self,
     SseSerializer serializer,
   );
 
