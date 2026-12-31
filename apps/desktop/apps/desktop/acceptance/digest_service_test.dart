@@ -154,6 +154,7 @@ void main() {
         );
         await t.enterText(key('studio-input'), text);
         await t.pump();
+        await tap('studio-add');
         await tap('studio-preview-task');
         await tap('task-to-digest');
         await wait(

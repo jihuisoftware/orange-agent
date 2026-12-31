@@ -82,7 +82,7 @@ void registerStudio(
         expect(c.project!.workspaceId, w.workspaceId);
         expect(c.sessions, isEmpty);
         await c.compose('private draft 876', send: false);
-        expect(c.notice, startsWith('草稿'));
+        expect(c.notice, isNull);
         expect(c.room!.draft, 'private draft 876');
         expect(c.room!.modelId, (await gateway().localModel()).modelId);
         marker.writeAsStringSync(
@@ -371,7 +371,10 @@ void registerStudio(
       expect(find.textContaining('引用 1 / 8 轮'), findsOneWidget);
       await take('context');
       await tap(find.text('返回对话'));
-      expect(find.textContaining('引用 1 轮 · 本机会话'), findsOneWidget);
+      expect(find.textContaining('引用 1 轮 · 本机会话'), findsNothing);
+      await tap(key('context'));
+      expect(find.textContaining('引用 1 / 8 轮'), findsOneWidget);
+      await tap(find.text('返回对话'));
       await tap(key('activity'));
       expect(find.text('2 轮完整问答'), findsOneWidget);
       expect(key('input'), findsOneWidget);
@@ -396,8 +399,11 @@ void registerStudio(
       await settle();
       await t.enterText(key('input'), '示例草稿');
       await t.pump();
-      await tap(key('save'));
-      await wait(find.text('草稿已保存在本机'));
+      await t.pump(const Duration(milliseconds: 750));
+      await settle();
+      final editor = t.state<StudioPanelState>(find.byType(StudioPanel));
+      expect(editor.c.room?.draft, '示例草稿');
+      expect(find.text('草稿已保存在本机'), findsNothing);
       expect(t.widget<TextField>(key('input')).controller!.text, '示例草稿');
       await tap(key('more'));
       await tap(find.text('重命名会话'));

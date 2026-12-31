@@ -354,6 +354,7 @@ void main() {
         const request = '创建一个工作流，先统计字数，再检查 CSV 表头和空值。';
         await t.enterText(key('studio-input'), request);
         await t.pump();
+        await tap(key('studio-add'));
         await tap(key('studio-preview-task'));
         await wait(key('task-tool-status'));
         expect(t.widget<Text>(key('task-tool-status')).data, contains('2 / 2'));

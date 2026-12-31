@@ -146,6 +146,7 @@ void main() {
         await wait(key('studio-input'), editor: true);
         await t.enterText(key('studio-input'), text);
         await t.pump();
+        await tap(key('studio-add'));
         await tap(key('studio-preview-task'));
         await wait(key('mission-save-studio'));
         expect(find.text('本机最多 2 路并行'), findsOneWidget);
@@ -165,6 +166,7 @@ void main() {
         await tap(key('mission-back-studio'));
         await wait(key('studio-linked-mission'));
         expect(t.widget<TextField>(key('studio-input')).controller!.text, text);
+        await tap(key('studio-add'));
         await tap(key('studio-preview-task'));
         await wait(key('task-to-mission'));
         expect(find.text('打开已关联协作'), findsOneWidget);

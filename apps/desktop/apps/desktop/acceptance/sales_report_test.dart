@@ -212,6 +212,7 @@ void main() {
           expect(key('sales-files'), findsNothing);
           expect(calls, isEmpty);
         } else {
+          await tap('studio-add');
           await tap('studio-preview-task');
           expect(calls, isEmpty);
           await tap('task-to-sales');

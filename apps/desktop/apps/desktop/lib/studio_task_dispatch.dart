@@ -31,31 +31,48 @@ extension _StudioTaskDispatch on StudioPanelState {
     return entry;
   }
 
-  Future<void> _submitDraft(String shown, TaskEntry? entry) async {
-    // Only wait for the foreground editor's own write. Never queue a send
-    // or carry an action across a session switch or a failed checkpoint.
-    if (!mounted || shown != draft.text || _dispatching || _composing) return;
-    if (entry != null && c.savingEditor) {
-      final saving = _savingDraft;
-      if (saving == null || !_canRequestTask || entry != _taskEntry) return;
-      final generation = c.generation,
-          origin = c.projectId,
-          room = c.room?.head.id;
-      final session = widget.goalSession;
-      _updateTask(() => _dispatching = true);
-      try {
-        if (!await saving ||
-            !mounted ||
-            !c.live(generation) ||
-            c.projectId != origin ||
-            session != widget.goalSession ||
-            (room != null && c.room?.head.id != room)) {
-          return;
-        }
-      } finally {
-        if (mounted) _updateTask(() => _dispatching = false);
-      }
+  // Only wait for this editor's in-flight checkpoint. Do not queue an
+  // action across a revision, destination, project, or input change.
+  Future<bool> _finishEditorWrite(String shown) async {
+    final saving = _savingDraft;
+    if (!mounted ||
+        !c.savingEditor ||
+        saving == null ||
+        _dispatching ||
+        _composing ||
+        shown != draft.text) {
+      return false;
     }
+    final generation = c.generation,
+        origin = c.projectId,
+        room = c.room?.head.id;
+    final session = widget.goalSession,
+        model = connection?.modelId,
+        peer = remote;
+    final selected = choices;
+    _updateTask(() => _dispatching = true);
+    try {
+      return await saving &&
+          mounted &&
+          c.live(generation) &&
+          !c.busy &&
+          !_composing &&
+          shown == draft.text &&
+          c.projectId == origin &&
+          session == widget.goalSession &&
+          model == connection?.modelId &&
+          peer == remote &&
+          identical(selected, choices) &&
+          (room == null || c.room?.head.id == room);
+    } finally {
+      if (mounted) _updateTask(() => _dispatching = false);
+    }
+  }
+
+  Future<void> _submitDraft(String shown, TaskEntry? entry) async {
+    if (!mounted || shown != draft.text || _dispatching || _composing) return;
+    if (entry != _taskEntry || (entry != null && !_canRequestTask)) return;
+    if (c.savingEditor && !await _finishEditorWrite(shown)) return;
     if (!mounted ||
         _dispatching ||
         _composing ||

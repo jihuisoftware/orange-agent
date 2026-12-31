@@ -8,52 +8,6 @@ import 'tool_capabilities.dart';
 
 export 'task_plan.dart';
 
-/// Describes the preview only. The workbench still checks the live draft,
-/// project, session and privacy policy when the user requests it.
-class StudioTaskShortcut extends StatelessWidget {
-  const StudioTaskShortcut({
-    super.key,
-    required this.draft,
-    required this.onPreview,
-    required this.enabled,
-    this.selected,
-  });
-
-  final TextEditingController draft;
-  final VoidCallback onPreview;
-  final bool Function() enabled;
-  final TaskIntent? selected;
-
-  @override
-  Widget build(BuildContext context) =>
-      ValueListenableBuilder<TextEditingValue>(
-        valueListenable: draft,
-        builder: (context, value, _) {
-          if (value.text.trim().isEmpty ||
-              value.composing.isValid && !value.composing.isCollapsed) {
-            return const SizedBox.shrink();
-          }
-          final intent = selected ?? TaskIntent.infer(value.text);
-          final label = switch (intent) {
-            TaskIntent.general => '预览任务',
-            TaskIntent.tools when ToolFlowIntent.suggest(value.text) != null =>
-              '预览工作流',
-            _ => '预览${intent.title}',
-          };
-          return TextButton(
-            key: const ValueKey('studio-preview-task'),
-            onPressed: enabled() ? onPreview : null,
-            style: TextButton.styleFrom(
-              minimumSize: const Size(0, 28),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-            ),
-            child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
-          );
-        },
-      );
-}
-
 class TaskPreview extends StatefulWidget {
   const TaskPreview({
     super.key,
@@ -175,13 +129,19 @@ class _TaskPreviewState extends State<TaskPreview> {
                 const Text('此输入包含可保留的要求。若需保存，请先在个人记忆中授权写入。'),
             const Divider(height: 28),
             if (offers.isNotEmpty) ...[
-              Text('本次工具与上限', style: Theme.of(context).textTheme.titleSmall),
-              for (final offer in offers)
-                Text(
-                  offer.description,
-                  key: ValueKey('task-tool-${offer.tool.name}'),
-                ),
-              const Divider(height: 18),
+              ExpansionTile(
+                key: const ValueKey('task-limits'),
+                tilePadding: EdgeInsets.zero,
+                title: const Text('工具与使用限制'),
+                expandedCrossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final offer in offers)
+                    Text(
+                      offer.description,
+                      key: ValueKey('task-tool-${offer.tool.name}'),
+                    ),
+                ],
+              ),
             ],
             if (flow != null || tools) ...[
               Text('本机工作流', style: Theme.of(context).textTheme.titleSmall),
@@ -192,7 +152,7 @@ class _TaskPreviewState extends State<TaskPreview> {
                     final catalog = snapshot.data;
                     if (catalog == null) {
                       return Text(
-                        snapshot.hasError ? '无法核对工具权限，请打开项目工具检查。' : '正在核对本机工具…',
+                        snapshot.hasError ? '无法核对工具权限，请打开项目工具检查。' : '正在加载工具…',
                       );
                     }
                     final requested = flow ?? const ToolFlowIntent([], false);
@@ -209,8 +169,8 @@ class _TaskPreviewState extends State<TaskPreview> {
                       children: [
                         Text(
                           manual
-                              ? '本机有 ${catalog.available.length} 个可选文本插件 · 未发起连接'
-                              : '本机配置匹配 ${plan.steps.length} / ${requested.names.length} · 未发起连接',
+                              ? '本机有 ${catalog.available.length} 个可选文本插件'
+                              : '本机配置匹配 ${plan.steps.length} / ${requested.names.length}',
                           key: const ValueKey('task-tool-status'),
                         ),
                         if (plan.steps.isNotEmpty)
@@ -268,9 +228,9 @@ class _TaskPreviewState extends State<TaskPreview> {
                   ? '打开工具时不带入草稿、会话或文件，也不会自动连接工具服务。'
                   : sales
                   ? '带入当前需求，可修改后再选择文件。只在本机分析，保存报告需另行确认。'
-                  : '仅带入当前输入，原草稿保留。不会附带对话、文件或权限，也不会调用模型。',
+                  : '只使用本次输入，保留原草稿。',
             ),
-            if (project) const Text('本机诊断不会上传源码或自动调用模型。'),
+            if (project) const Text('在本机诊断，源码不上传。'),
             if (reader && plan.documentTask == null)
               Text(
                 size <= 600

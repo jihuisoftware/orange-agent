@@ -142,6 +142,7 @@ void main() {
         const task = '整理销售表的说明';
         await t.enterText(key('studio-input'), task);
         await t.pump();
+        await tap(key('studio-add'));
         await tap(key('studio-preview-task'));
         await tap(key('task-change-intent'));
         await tap(find.text('文档与网页').last);

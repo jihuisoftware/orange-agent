@@ -112,7 +112,7 @@ class _ServiceStrip extends State<StudioServiceStrip>
             onPressed: widget.open == null ? null : () => widget.open!(row),
             icon: const Icon(Icons.dns_outlined, size: 17),
             label: Text(
-              '独立后台 · 上次记录 $status · $label · $next · $detail',
+              '后台任务 · $label · $status',
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),
@@ -122,7 +122,10 @@ class _ServiceStrip extends State<StudioServiceStrip>
         final row = items.flows[index - items.services.length];
         final status = PersonalTask.flowNext(row);
         entry = row.state == 'unknown'
-            ? SelectableText('插件工作流 · $status\n${row.pendingCall ?? row.id}')
+            ? Tooltip(
+                message: row.pendingCall ?? row.id,
+                child: Text('插件工作流 · $status'),
+              )
             : TextButton.icon(
                 key: const ValueKey('studio-flow-link'),
                 style: TextButton.styleFrom(alignment: Alignment.centerLeft),

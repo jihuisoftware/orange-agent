@@ -124,6 +124,24 @@ void main() {
       );
       expect(moyu.map((m) => m.maxOutput), [393216, 393216]);
       expect(panel.canSend, isTrue);
+      void quietComposer() {
+        expect(find.textContaining('https://api.example.org'), findsNothing);
+        expect(find.textContaining('tokens'), findsNothing);
+        expect(find.textContaining('草稿已保存'), findsNothing);
+        expect(find.textContaining('正在保存'), findsNothing);
+        expect(find.textContaining('预览任务'), findsNothing);
+        expect(find.textContaining('未发送，草稿已保留'), findsNothing);
+        expect(find.byKey(const ValueKey('studio-context')), findsOneWidget);
+      }
+
+      quietComposer();
+      await t.tap(find.byKey(const ValueKey('studio-context')));
+      await t.pumpAndSettle();
+      expect(find.text('https://api.example.org'), findsOneWidget);
+      expect(find.textContaining('本轮最多 256 tokens'), findsOneWidget);
+      await t.tap(find.text('返回对话'));
+      await t.pumpAndSettle();
+      quietComposer();
       await t.tap(find.byKey(const ValueKey('studio-new')));
       await wait(
         () => panel.c.room?.preferences?.localProfile == tag && !panel.c.busy,
@@ -131,6 +149,15 @@ void main() {
       final first = panel.c.room!.head.id;
       expect(panel.c.room!.preferences!.outputLimit, 256);
       expect(panel.c.room!.preferences!.recentDevice, isTrue);
+      final field = find.byKey(const ValueKey('studio-input'));
+      final y = t.getTopLeft(field).dy;
+      await t.enterText(field, '你好');
+      await t.pump();
+      quietComposer();
+      await wait(() => panel.c.room?.draft == '你好' && !panel.c.busy);
+      quietComposer();
+      expect(t.getTopLeft(field).dy, y);
+      expect(t.widget<TextField>(field).focusNode!.hasFocus, isTrue);
       await t.enterText(
         find.byKey(const ValueKey('studio-input')),
         '[仅本机] test',

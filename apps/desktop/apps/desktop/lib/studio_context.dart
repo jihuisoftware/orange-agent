@@ -354,12 +354,14 @@ class ContextPicker extends StatelessWidget {
     required this.draft,
     required this.options,
     this.remote = false,
+    this.destination,
     this.onSources,
     required this.onUpdate,
     required this.onClose,
   });
   final TurnChoices options;
   final bool remote;
+  final String? destination;
   final VoidCallback? onSources;
   final List<StudioTurn> turns;
   final String draft;
@@ -385,11 +387,13 @@ class ContextPicker extends StatelessWidget {
             TextButton(onPressed: onClose, child: const Text('返回对话')),
           ],
         ),
-        Text(
-          remote
-              ? '默认只发本条。开启连续对话后，这条会话会引用同一设备、同一模型最近的连续问答。手选历史只对本轮有效。'
-              : '协议和输出上限随会话保存。手选历史只对本轮有效。单独选中的回答可能包含更早的信息。',
-        ),
+        if (destination != null)
+          Text(
+            destination!,
+            key: const ValueKey('studio-approved-path'),
+            style: theme.textTheme.bodySmall,
+          ),
+        if (!remote) const Text('手选历史只对本轮有效，选中的回答可能包含更早的信息。'),
         if (onSources != null)
           Align(
             alignment: Alignment.centerLeft,
@@ -408,7 +412,7 @@ class ContextPicker extends StatelessWidget {
             subtitle: Text(
               options.externalLimit == null
                   ? '仅自动引用这台设备上此模型最近的问答'
-                  : '仅引用同一提供商和模型的最近问答，发送前核对全文',
+                  : '仅引用同一提供商和模型的最近问答',
             ),
             value: options.recentDevice,
             onChanged: (enabled) {

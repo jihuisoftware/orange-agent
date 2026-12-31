@@ -2553,8 +2553,7 @@ class StudioPanelState extends State<StudioPanel> {
         c.hidden ||
         (c.busy &&
             !(event.logicalKey == LogicalKeyboardKey.enter &&
-                c.savingEditor &&
-                _taskEntry != null)) ||
+                c.savingEditor)) ||
         widget.projectDesk != null ||
         _pickingFolder ||
         event is! KeyDownEvent ||
@@ -2566,6 +2565,10 @@ class StudioPanelState extends State<StudioPanel> {
       return false;
     }
     if (_composing) return false;
+    if (event.logicalKey == LogicalKeyboardKey.keyS && editor.hasFocus) {
+      if (dirty && !_dispatching) unawaited(_saveEditor());
+      return true;
+    }
     if (event.logicalKey == LogicalKeyboardKey.keyF) {
       focusSearch();
       return true;
@@ -2827,7 +2830,7 @@ class StudioPanelState extends State<StudioPanel> {
                                       ),
                                       const SizedBox(height: 5),
                                       Text(
-                                        '${date.month}/${date.day}  ·  ${item.turnCount} 轮${item.unconfirmed
+                                        '${date.month}/${date.day}${item.unconfirmed
                                             ? "  ·  待核对"
                                             : item.hasDraft
                                             ? "  ·  草稿"
@@ -3069,7 +3072,7 @@ class StudioPanelState extends State<StudioPanel> {
               );
             },
           ),
-        if (c.busy && !c.savingEditor)
+        if (c.busy && !c.savingEditor && !c.sending)
           const LinearProgressIndicator(minHeight: 2),
         Expanded(
           child: locked
@@ -3085,6 +3088,9 @@ class StudioPanelState extends State<StudioPanel> {
                     draft: draft.text,
                     options: choices,
                     remote: remote != null || usingExternal,
+                    destination: remote != null && _path != null
+                        ? '${_path!.label} · ${remote!.endpoint}'
+                        : external?.provider.origin,
                     onUpdate: _updateChoices,
                     onSources: c.busy ? null : openSources,
                     onClose: () => setState(() => choosing = false),
@@ -3138,16 +3144,12 @@ class StudioPanelState extends State<StudioPanel> {
                                   c.stopping
                                       ? '正在停止…'
                                       : c.reconnectingDevice
-                                      ? '连接中断，正在查询原任务，不会重发…'
+                                      ? '正在重连…'
+                                      : c.waitingForGpu
+                                      ? '设备排队中…'
                                       : c.preview.isEmpty
-                                      ? (c.deviceTurn
-                                            ? (c.waitingForGpu
-                                                  ? '等待显卡释放，最多 30 秒…'
-                                                  : '正在等待设备回答…')
-                                            : c.externalTurn
-                                            ? '正在等待外部模型…'
-                                            : '正在等待本机模型…')
-                                      : '生成中 · 未保存',
+                                      ? '正在回答…'
+                                      : 'Orange',
                                   style: Theme.of(context).textTheme.labelLarge,
                                 ),
                               ),
@@ -3232,22 +3234,38 @@ class StudioPanelState extends State<StudioPanel> {
                               icon: const Icon(Icons.copy_outlined, size: 17),
                               onPressed: () => copyText(context, t.answer),
                             ),
-                            IconButton(
-                              tooltip: '从此处新建分支',
+                            PopupMenuButton<String>(
+                              key: ValueKey('studio-answer-more-$index'),
+                              tooltip: '更多回答操作',
                               icon: const Icon(
-                                Icons.call_split_rounded,
-                                size: 18,
+                                Icons.more_horiz_rounded,
+                                size: 20,
                               ),
-                              onPressed: c.busy
-                                  ? null
-                                  : () async {
-                                      if (await leave() &&
-                                          mounted &&
-                                          !c.hidden) {
-                                        clearSearch();
-                                        await c.branch(index + 1);
-                                      }
-                                    },
+                              onSelected: (action) async {
+                                if (action == 'branch' &&
+                                    !c.busy &&
+                                    await leave() &&
+                                    mounted &&
+                                    !c.hidden &&
+                                    c.room?.head == h) {
+                                  clearSearch();
+                                  await c.branch(index + 1);
+                                }
+                              },
+                              itemBuilder: (_) => [
+                                PopupMenuItem(
+                                  value: 'branch',
+                                  enabled: !c.busy,
+                                  child: const Text('从此处新建分支'),
+                                ),
+                                if (t.usage case final usage?) ...[
+                                  const PopupMenuDivider(),
+                                  PopupMenuItem(
+                                    enabled: false,
+                                    child: TurnUsage(usage),
+                                  ),
+                                ],
+                              ],
                             ),
                           ],
                         ),
@@ -3294,21 +3312,35 @@ class StudioPanelState extends State<StudioPanel> {
                             '续写会将原问题开头和回答末尾发给原模型，另起一轮。',
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
-                        if (t.usage case final usage?) TurnUsage(usage),
                         const SizedBox(height: 18),
                       ],
                     );
                   },
                 ),
         ),
-        if (c.notice != null)
+        if (c.notice case final message?)
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-            child: Text(
-              c.notice!,
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: colors.primary),
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.info_outline_rounded,
+                  size: 17,
+                  color: colors.onSurfaceVariant,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    message,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+                IconButton(
+                  onPressed: c.busy ? null : c.dismissNotice,
+                  tooltip: '关闭提示',
+                  icon: const Icon(Icons.close_rounded, size: 16),
+                ),
+              ],
             ),
           ),
         if (differentModel && !locked)
@@ -3316,7 +3348,7 @@ class StudioPanelState extends State<StudioPanel> {
             key: const ValueKey('studio-new-model-session'),
             onPressed: c.busy ? null : create,
             icon: const Icon(Icons.add_comment_outlined),
-            label: Text('此会话绑定其他模型。用$modelLabel 新建空白会话'),
+            label: Text('用$modelLabel 新建会话'),
           ),
         if (background == null &&
             c.room?.pendingPeer != null &&
@@ -3352,33 +3384,7 @@ class StudioPanelState extends State<StudioPanel> {
               key: const ValueKey('studio-local-only'),
               icon: const Icon(Icons.lock_outline),
               onPressed: c.busy || _dispatching ? null : chooseModel,
-              label: const Text('本轮或引用含本机标记或疑似凭据，选择本机模型'),
-            )
-          else if (entry != null && !c.sending)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 15),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '先核对任务，不会直接发送给模型',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ),
-                  TextButton(
-                    key: const ValueKey('studio-chat-only'),
-                    onPressed: _dispatching || c.busy
-                        ? null
-                        : () {
-                            setState(
-                              () => _selectedIntent = TaskIntent.general,
-                            );
-                            editor.requestFocus();
-                          },
-                    child: const Text('仅聊天'),
-                  ),
-                ],
-              ),
+              label: const Text('含敏感内容，请选择本机模型'),
             )
           else if ((_unavailable || _wrongProfile) && !c.sending)
             TextButton.icon(
@@ -3392,98 +3398,21 @@ class StudioPanelState extends State<StudioPanel> {
             TextButton.icon(
               icon: const Icon(Icons.route_outlined),
               onPressed: _readingPath || c.busy ? null : chooseModel,
-              label: Text(_readingPath ? '正在核对设备路径…' : '设备网络授权待核对，请重新选择模型'),
+              label: Text(_readingPath ? '正在连接设备…' : '重新选择设备'),
             )
-          else if (remote != null && !c.sending)
-            Text(
-              '${choices.plan(turns, draft.text, remote: true).selection.ordinals.isEmpty ? "仅发送本条" : "包含已选历史"} · ${_path!.label} · 配对地址 ${remote!.endpoint}',
-              key: const ValueKey('studio-approved-path'),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall,
-            )
-          else if (usingExternal)
+          else if (usingExternal && external == null && !c.sending)
             TextButton.icon(
-              icon: const Icon(Icons.tune_rounded, size: 16),
-              onPressed: c.busy || _dispatching
-                  ? null
-                  : external == null
-                  ? chooseModel
-                  : () => setState(() => choosing = !choosing),
-              label: Text(
-                external == null
-                    ? '原外部模型不可用，请重新选择'
-                    : '${external!.provider.origin} · 直接发送 · 本轮 ${choices.limitFor(draft.text)} tokens · 调整上限',
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
+              onPressed: c.busy || _dispatching ? null : chooseModel,
+              icon: const Icon(Icons.link_off),
+              label: const Text('模型不可用，重新选择'),
             )
-          else if (connection == null &&
+          else if (remote == null &&
+              !usingExternal &&
+              connection == null &&
               !c.sending &&
-              widget.localModel != null)
+              widget.localModel != null &&
+              entry == null)
             modelPrompt(widget.localModel!),
-          if (!c.sending &&
-              (draft.text.isNotEmpty ||
-                  c.savingEditor ||
-                  (remote == null && turns.isNotEmpty)))
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 2),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      c.savingEditor
-                          ? '正在保存…'
-                          : dirty
-                          ? '草稿未保存'
-                          : draft.text.isNotEmpty
-                          ? '草稿已保存在本机'
-                          : localHistoryLabel(),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ),
-                  if (remote == null &&
-                      draft.text.isNotEmpty &&
-                      turns.isNotEmpty)
-                    Text(
-                      '引用 ${choices.plan(turns, draft.text).selection.ordinals.length} 轮',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  if (choices.pins.isNotEmpty)
-                    Tooltip(
-                      message: '优先引用第 ${choices.pins.join("、")} 轮',
-                      child: const Icon(Icons.push_pin, size: 16),
-                    ),
-                  if (widget.goalSession != null && draft.text.isNotEmpty)
-                    Flexible(
-                      child: StudioTaskShortcut(
-                        draft: draft,
-                        selected: _selectedIntent,
-                        enabled: () => _canPlan,
-                        onPreview: previewTask,
-                      ),
-                    ),
-                  if (dirty && !c.savingEditor)
-                    TextButton(
-                      key: const ValueKey('studio-save'),
-                      onPressed:
-                          _composing ||
-                              c.busy ||
-                              (differentModel && c.room?.modelId == null)
-                          ? null
-                          : () => compose(false),
-                      style: TextButton.styleFrom(
-                        minimumSize: const Size(40, 26),
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                      ),
-                      child: const Text('保存'),
-                    ),
-                ],
-              ),
-            ),
           composer(draft.text, entry),
         ],
       ],
@@ -3622,12 +3551,6 @@ class StudioPanelState extends State<StudioPanel> {
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.headlineSmall
                   ?.copyWith(fontWeight: FontWeight.w600, letterSpacing: -.6),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              linked == null ? '直接提问，或打开文件夹开始项目。' : '可以提问、查看项目文件，或在本机测试修改。',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: colors.onSurfaceVariant),
             ),
             const SizedBox(height: 20),
             Wrap(
@@ -3896,10 +3819,22 @@ class StudioPanelState extends State<StudioPanel> {
       key: const ValueKey('studio-add'),
       tooltip: '文件与更多操作',
       icon: const Icon(Icons.add_rounded),
-      enabled: !c.busy && !_pickingFolder,
-      onSelected: extra,
+      enabled:
+          (!c.busy || c.savingEditor) &&
+          !_pickingFolder &&
+          !_dispatching &&
+          !_composing,
+      onSelected: (action) async {
+        if (c.savingEditor && !await _finishEditorWrite(draft.text)) return;
+        if (!mounted || c.hidden || ModalRoute.of(context)?.isCurrent != true) {
+          return;
+        }
+        await extra(action);
+      },
       itemBuilder: (_) => [
         for (final (id, title, icon) in [
+          if (draft.text.trim().isNotEmpty && widget.goalSession != null)
+            ('goal', '创建任务', Icons.add_task_rounded),
           if (canSend && draft.text.trim().isNotEmpty)
             if (!usingExternal) ('queue', '后台执行这一轮', Icons.playlist_add),
           if (!ModelNeed.marked(draft.text))
@@ -3918,15 +3853,19 @@ class StudioPanelState extends State<StudioPanel> {
             ('sales', '销售分析与报告', Icons.insights_outlined),
           ('sources', '项目摘要与引用', Icons.library_books_outlined),
           ('task', '工作区任务', Icons.task_alt_outlined),
-          (
-            'goal',
-            draft.text.trim().isEmpty ? '规划目标' : '预览任务',
-            Icons.flag_outlined,
-          ),
+          if (draft.text.trim().isEmpty || widget.goalSession == null)
+            ('goal', '规划目标', Icons.flag_outlined),
           ('tools', '工具与扩展', Icons.handyman_outlined),
         ])
           PopupMenuItem(
-            key: ValueKey(id == 'file' ? 'studio-attach' : 'studio-extra-$id'),
+            key: ValueKey(switch (id) {
+              'file' => 'studio-attach',
+              'goal'
+                  when draft.text.trim().isNotEmpty &&
+                      widget.goalSession != null =>
+                'studio-preview-task',
+              _ => 'studio-extra-$id',
+            }),
             value: id,
             child: Row(
               children: [
@@ -3979,13 +3918,8 @@ class StudioPanelState extends State<StudioPanel> {
     ),
   );
 
-  String localHistoryLabel() {
-    final plan = choices.plan(turns, draft.text);
-    return '引用 ${plan.selection.ordinals.length} 轮 · ${plan.retained.isEmpty ? "本机会话" : "含早期要求"}';
-  }
-
   Widget composer(String shown, TaskEntry? entry) => Padding(
-    // Keep the text input connection when the draft status row appears.
+    // Keep the IME connection stable as available actions change.
     key: const ValueKey('studio-composer'),
     padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
     child: DecoratedBox(
@@ -4031,6 +3965,23 @@ class StudioPanelState extends State<StudioPanel> {
                       child: modelPicker(),
                     ),
                   ),
+                  if (entry != null)
+                    TextButton(
+                      key: const ValueKey('studio-chat-only'),
+                      onPressed: _dispatching || c.busy
+                          ? null
+                          : () {
+                              setState(
+                                () => _selectedIntent = TaskIntent.general,
+                              );
+                              editor.requestFocus();
+                            },
+                      style: TextButton.styleFrom(
+                        minimumSize: const Size(0, 40),
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
+                      child: const Text('仅聊天'),
+                    ),
                   if (entry == null && remote != null && linkedFolder != null)
                     Tooltip(
                       message: '预览需求后在本机查找源码',
@@ -4052,7 +4003,7 @@ class StudioPanelState extends State<StudioPanel> {
                     ),
                   IconButton(
                     key: const ValueKey('studio-context'),
-                    tooltip: '本轮上下文与输出上限 · ${choices.limitFor(shown)} tokens',
+                    tooltip: choosing ? '返回对话' : '上下文与输出上限',
                     icon: Icon(
                       choosing ? Icons.chat_outlined : Icons.tune_rounded,
                       size: 19,
@@ -4061,20 +4012,10 @@ class StudioPanelState extends State<StudioPanel> {
                         ? null
                         : () => setState(() => choosing = !choosing),
                   ),
-                ] else
-                  Expanded(
-                    child: Text(
-                      c.reconnectingDevice
-                          ? '正在重连原设备…'
-                          : c.waitingForGpu
-                          ? '等待显卡释放…'
-                          : c.deviceTurn
-                          ? '设备正在回答…'
-                          : c.externalTurn
-                          ? '外部模型正在回答…'
-                          : '本机正在回答…',
-                    ),
-                  ),
+                ] else ...[
+                  const Expanded(child: LinearProgressIndicator(minHeight: 2)),
+                  const SizedBox(width: 12),
+                ],
                 if (c.sending)
                   IconButton.filled(
                     tooltip: '停止回答',
@@ -4101,7 +4042,8 @@ class StudioPanelState extends State<StudioPanel> {
                         ? '发送'
                         : '发送到 $deviceName',
                     onPressed:
-                        c.busy ||
+                        _dispatching ||
+                            (c.busy && !c.savingEditor) ||
                             !canSend ||
                             c.project == null ||
                             draft.text.trim().isEmpty

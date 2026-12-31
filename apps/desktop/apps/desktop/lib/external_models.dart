@@ -264,11 +264,10 @@ Future<bool> runExternalWork({
   );
   bool consumed = false;
   try {
-    if (!active() ||
-        !context.mounted ||
-        !model.matches(review.route) ||
+    if (!active() || !context.mounted) return false;
+    if (!model.matches(review.route) ||
         review.outputLimit != selection.outputLimit) {
-      return false;
+      throw const FormatException('模型或上限已变化，请重新选择。');
     }
     onPrepared?.call(review.requestId);
     final approved =
@@ -306,8 +305,9 @@ Future<bool> runExternalWork({
               ),
             ) ==
             true;
-    if (!approved || !active() || !ChatGateway.validUntil(review.expiresUnix)) {
-      return false;
+    if (!approved || !active()) return false;
+    if (!ChatGateway.validUntil(review.expiresUnix)) {
+      throw const FormatException('请求已过期，请重新发送。');
     }
     final fresh = goal ? await book.credential(p) : key;
     if (!active() || fresh != key) return false;

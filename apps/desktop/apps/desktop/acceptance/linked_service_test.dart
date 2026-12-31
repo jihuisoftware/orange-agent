@@ -143,6 +143,7 @@ void main() {
         if (original) {
           await t.enterText(key('studio-input'), objective);
           await t.pump();
+          await tap(key('studio-add'), 'actions');
           await tap(key('studio-preview-task'), 'plan');
           await tap(
             key('mission-to-daemon'),
@@ -242,6 +243,7 @@ void main() {
       if (original) {
         await t.enterText(key('studio-input'), text);
         await t.pump();
+        await tap(key('studio-add'), 'actions');
         await tap(key('studio-preview-task'), 'plan');
         await tap(key('task-to-service'), 'select service');
         await wait(

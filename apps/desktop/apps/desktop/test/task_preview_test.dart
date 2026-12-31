@@ -185,6 +185,13 @@ void main() {
           ),
         );
         await t.pumpAndSettle();
+        final limits = find.byKey(const ValueKey('task-limits'));
+        if (limits.evaluate().isNotEmpty) {
+          expect(find.byKey(const ValueKey('task-tool-pages')), findsNothing);
+          await t.ensureVisible(limits);
+          await t.tap(limits);
+          await t.pumpAndSettle();
+        }
       }
 
       Finder tool(String name) => find.byKey(ValueKey('task-tool-$name'));

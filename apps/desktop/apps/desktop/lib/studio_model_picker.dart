@@ -63,6 +63,7 @@ class StudioModelPicker extends StatefulWidget {
 
 class _PickerState extends State<StudioModelPicker> {
   late bool owned = !widget.need.localOnly;
+  bool details = false;
   RoutePreference preference = RoutePreference.task;
   late Future<List<StudioModelOption>> request = widget.load(owned);
 
@@ -87,7 +88,7 @@ class _PickerState extends State<StudioModelPicker> {
     return [
       d.backend == "nvidia-llama.cpp" ? "GPU" : "CPU",
       ?option.pathLabel,
-      d.endpoint,
+      details ? d.endpoint : d.device,
     ].join(' · ');
   }
 
@@ -100,9 +101,12 @@ class _PickerState extends State<StudioModelPicker> {
     final enabled = restriction == null;
     final info = [
       if (!nested) place(option),
-      restriction ?? availabilityLabel(option),
-      ?memoryLabel(option, output: widget.need.output),
-      '上下文 ${widget.need.contextFor(option)} tokens',
+      restriction ??
+          (!details && option.availability == 'idle'
+              ? '可用'
+              : availabilityLabel(option)),
+      if (details) ?memoryLabel(option, output: widget.need.output),
+      if (details) '上下文 ${widget.need.contextFor(option)} tokens',
       if (enabled) ?widget.purpose.mismatch(option),
     ].join(' · ');
     final pinned = d != null && d == widget.preferred;
@@ -205,7 +209,7 @@ class _PickerState extends State<StudioModelPicker> {
         ? '未找到原设备或模型'
         : widget.need.restriction(current);
     final status = [
-      '$reason · $idle 个空闲',
+      if (details) '$reason · $idle 个空闲' else reason,
       if (waiting > 0) '$waiting 个可手动等待',
     ].join(' · ');
     final colors = Theme.of(context).colorScheme;
@@ -338,6 +342,12 @@ class _PickerState extends State<StudioModelPicker> {
               ],
             ),
           IconButton(
+            key: const ValueKey('model-details'),
+            tooltip: details ? '隐藏模型详情' : '显示模型详情',
+            icon: Icon(details ? Icons.info : Icons.info_outline),
+            onPressed: () => setState(() => details = !details),
+          ),
+          IconButton(
             tooltip: '刷新可用性',
             onPressed: () => reload(owned),
             icon: const Icon(Icons.refresh),
@@ -362,9 +372,11 @@ class _PickerState extends State<StudioModelPicker> {
                   key: const ValueKey('studio-owned-scope'),
                   contentPadding: EdgeInsets.zero,
                   title: const Text('查看我的其他设备'),
-                  subtitle: Text(
-                    owned ? '查询不发送对话。使用时仅发送本轮内容与所选历史，不计费。' : '当前仅查看本机',
-                  ),
+                  subtitle: !details
+                      ? null
+                      : Text(
+                          owned ? '查询不发送对话。使用时仅发送本轮内容与所选历史，不计费。' : '当前仅查看本机',
+                        ),
                   value: owned,
                   onChanged: reload,
                 ),
@@ -374,7 +386,7 @@ class _PickerState extends State<StudioModelPicker> {
                   title: Text('新会话首选 · ${ownedModelLabel(device.modelSha256)}'),
                   subtitle: Text(
                     device.state == 'ready'
-                        ? '${widget.projectName} · ${device.endpoint}'
+                        ? '${widget.projectName} · ${details ? device.endpoint : device.device}'
                         : '原设备已不可用，请重新选择',
                   ),
                   trailing: TextButton(
@@ -383,7 +395,7 @@ class _PickerState extends State<StudioModelPicker> {
                     child: const Text('取消首选'),
                   ),
                 )
-              else if (widget.projectName != null && owned)
+              else if (widget.projectName != null && owned && details)
                 const Text('点星标可将设备设为本项目新会话首选。'),
               // A key change drops any snapshot from the previous scope immediately.
               FutureBuilder<List<StudioModelOption>>(
@@ -405,7 +417,7 @@ class _PickerState extends State<StudioModelPicker> {
                 ListTile(
                   leading: const Icon(Icons.https_outlined),
                   title: const Text('管理常用外部模型'),
-                  subtitle: const Text('添加提供商、刷新列表、设置默认模型'),
+                  subtitle: details ? const Text('添加提供商、刷新列表、设置默认模型') : null,
                   onTap: () => Navigator.pop(context, ModelSetup.providers),
                 ),
                 if (!widget.need.localOnly)
@@ -414,7 +426,9 @@ class _PickerState extends State<StudioModelPicker> {
                     ListTile(
                       title: Text(m.label),
                       subtitle: Text(
-                        '${m.provider.origin} · 默认上限 ${m.maxOutput} tokens',
+                        details
+                            ? '${m.provider.origin} · 默认上限 ${m.maxOutput} tokens'
+                            : '外部模型 · 由服务商计费',
                       ),
                       leading: Icon(
                         m.id == widget.providers?.preferred

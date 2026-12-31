@@ -437,6 +437,12 @@ class StudioController extends ChangeNotifier {
       room = value;
     }
   });
+  void dismissNotice() {
+    if (busy || notice == null) return;
+    notice = null;
+    notifyListeners();
+  }
+
   Future<void> sendExternal(
     Future<bool> Function(StudioSession, bool Function(), void Function(String))
     submit,
@@ -453,22 +459,20 @@ class StudioController extends ChangeNotifier {
     pendingQuestion = original.draft.trim();
     notifyListeners();
     try {
-      final sent = await submit(
+      await submit(
         original,
         () => live(n) && !stopping && room?.head == original.head,
         (id) {
           if (live(n)) request = id;
         },
       );
-      if (live(n) && !sent) notice = '未发送，草稿已保留。';
     } catch (e) {
-      if (live(n)) notice = stopping ? '已停止等待，未自动重发。' : providerError(e);
+      if (live(n) && !stopping) notice = providerError(e);
     }
     if (!live(n)) return;
     final fresh = await openStudioSession(handle: handle, id: original.head.id);
     if (live(n)) {
       room = fresh;
-      if (fresh.head.unconfirmed && notice == null) notice = '外部请求结果未确认，未自动重发。';
     }
   });
 
@@ -683,7 +687,7 @@ class StudioController extends ChangeNotifier {
         'cancel_pending',
       }.contains(progress.phase)) {
         notice = switch (progress.phase) {
-          'cancelled' => '设备已停止回答，原问题保留为草稿。',
+          'cancelled' => null,
           'failed_output_limit' =>
             room!.turns.isNotEmpty &&
                     room!.turns.last.usage?.selection.protocol.startsWith(
@@ -691,15 +695,15 @@ class StudioController extends ChangeNotifier {
                         ) ==
                         true &&
                     room!.draft.isEmpty
-                ? '回答达到上限，未完部分已保留。'
-                : '回答达到上限，设备没有返回可保留的正文。原问题已保留，可调高本轮上限后重试。',
-          'failed_input_limit' => '输入超过模型限制，原问题已保留。请缩短问题或减少引用。',
-          'failed_timeout' => '设备生成超时，原问题保留为草稿。未自动重试。',
-          'failed_incomplete' => '模型输出中断，未保存不完整的内容。原问题已保留。',
+                ? null
+                : '未收到正文，请调高输出上限后重试。',
+          'failed_input_limit' => '请缩短问题或减少引用。',
+          'failed_timeout' => '设备回答超时，请稍后重试。',
+          'failed_incomplete' => '回答中断，请稍后重试。',
           'failed_startup' => '设备无法启动模型，请在原设备检查权重和推理组件。',
           'failed_backend' => '模型没有返回有效文本，请核对原设备的模型服务。',
-          'failed' => '设备执行失败，原问题保留为草稿。',
-          'expired' => '设备等待超时或结果已过期，原问题保留为草稿。',
+          'failed' => '设备执行失败，请检查设备。',
+          'expired' => '等待超时或回答已过期。',
           'deleted' => '原结果已删除。',
           _ => '结果未确认，请查询原任务，不会自动重发。',
         };
@@ -774,7 +778,6 @@ class StudioController extends ChangeNotifier {
       final saved = await openStudioSession(handle: handle, id: head.id);
       if (live(n)) {
         room = saved;
-        notice = '草稿已保存到本机。';
       }
       return;
     }

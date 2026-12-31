@@ -154,6 +154,7 @@ class Price(unittest.TestCase):
         const text = '检查这个项目为什么测试失败，修好后告诉我改了什么';
         await t.enterText(key('studio-input'), text);
         await t.pump();
+        await tap('studio-add');
         await tap('studio-preview-task');
         await wait(key('task-to-project'));
         expect(find.textContaining('24 次候选试验'), findsOneWidget);

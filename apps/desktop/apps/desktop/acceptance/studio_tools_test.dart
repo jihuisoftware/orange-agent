@@ -257,6 +257,7 @@ void main() {
         const task = '打开 MCP 工具，统计字数。草稿不可发送';
         await t.enterText(key('studio-input'), task);
         await t.pump();
+        await tap(key('studio-add'));
         await tap(key('studio-preview-task'));
         await tap(key('task-to-tools'));
         await tap(key('plugin-text_metrics-$port'));

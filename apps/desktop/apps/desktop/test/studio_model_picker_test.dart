@@ -594,7 +594,12 @@ void main() {
       (include) async => [local, if (include) gpu],
       (v) => result = v,
     );
+    expect(find.textContaining('11500 MiB'), findsNothing);
+    expect(find.textContaining('8192 tokens'), findsNothing);
+    await t.tap(key('model-details'));
+    await t.pumpAndSettle();
     expect(find.textContaining('11500 MiB'), findsOneWidget);
+    expect(find.textContaining('8192 tokens'), findsOneWidget);
     final pin = key('studio-pin-card-$digest');
     await t.ensureVisible(pin);
     await t.pumpAndSettle();

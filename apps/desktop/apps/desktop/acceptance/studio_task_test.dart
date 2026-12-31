@@ -182,7 +182,11 @@ void main() {
       t.testTextInput.enterText('你好');
       await t.pump();
       expect(input('studio-input'), '你好');
-      expect(find.text('预览任务'), findsOneWidget);
+      expect(find.text('预览任务'), findsNothing);
+      expect(key('studio-preview-task'), findsNothing);
+      expect(find.textContaining('草稿已保存'), findsNothing);
+      expect(find.text('草稿未保存'), findsNothing);
+      expect(key('studio-send'), findsOneWidget);
       expect(workbench.currentState!.c.room!.turns, isEmpty);
 
       // An explicit request may open a local workbench without a model.
@@ -209,6 +213,7 @@ void main() {
         isNotNull,
       );
       expect(find.text('查阅资料'), findsOneWidget);
+      expect(find.textContaining('先核对任务'), findsNothing);
       await tap('studio-open-task');
       await wait(() => key('read-file').evaluate().isNotEmpty, 'direct reader');
       expect(find.byType(TaskPreview), findsNothing);
@@ -250,6 +255,7 @@ void main() {
       Future<void> preview(String text) async {
         await t.enterText(key('studio-input'), text);
         await t.pump();
+        await tap('studio-add');
         await tap('studio-preview-task');
       }
 
@@ -262,6 +268,7 @@ void main() {
         () => find.byType(TaskPreview).evaluate().isNotEmpty,
         'occupied',
       );
+      expect(t.widget<TaskPreview>(find.byType(TaskPreview)).text, original);
       expect(key('task-to-goal'), findsNothing);
       expect(session.draft, ('另一份草稿', '不覆盖'));
       await t.pump(const Duration(milliseconds: 400));
@@ -275,6 +282,7 @@ void main() {
       t.testTextInput.enterText(original);
       await t.pump();
       session.remember('', '');
+      await tap('studio-add');
       await tap('studio-preview-task');
       await wait(() => key('task-to-goal').evaluate().isNotEmpty, 'review');
       final stale = workbench.currentState!.c.room!;
@@ -299,14 +307,22 @@ void main() {
       await t.runAsync(() => workbench.currentState!.c.open(stale.head.id));
       await t.pump();
       await preview(revised);
-      expect(find.text('预览销售分析'), findsOneWidget);
+      await wait(
+        () => key('task-change-intent').evaluate().isNotEmpty,
+        'sales plan',
+      );
+      expect(find.text('预览销售分析'), findsNothing);
+      expect(
+        t.widget<DropdownButton<TaskIntent>>(key('task-change-intent')).value,
+        TaskIntent.sales,
+      );
       await tap('task-change-intent');
       await t.tap(find.text('文档与网页').last);
       await t.pumpAndSettle();
       await t.tap(find.text('取消'));
       await t.pumpAndSettle();
       expect(focus.hasPrimaryFocus, isTrue);
-      expect(find.text('预览文档与网页'), findsOneWidget);
+      expect(find.text('预览文档与网页'), findsNothing);
       await tap('studio-model');
       expect(
         t.widget<StudioModelPicker>(find.byType(StudioModelPicker)).purpose,
@@ -314,6 +330,7 @@ void main() {
       );
       Navigator.pop(t.element(find.byType(StudioModelPicker)));
       await t.pumpAndSettle();
+      await tap('studio-add');
       await tap('studio-preview-task');
       await wait(
         () => key('task-change-intent').evaluate().isNotEmpty,
@@ -329,7 +346,7 @@ void main() {
       await t.pumpAndSettle();
       await t.enterText(field, '分析每月销售额');
       await t.pump();
-      expect(find.text('预览销售分析'), findsOneWidget);
+      expect(find.text('预览销售分析'), findsNothing);
       await preview(revised);
       await wait(
         () => key('task-change-intent').evaluate().isNotEmpty,
@@ -401,6 +418,7 @@ void main() {
         () => key('studio-input').evaluate().isNotEmpty,
         'return after progress',
       );
+      await tap('studio-add');
       await tap('studio-preview-task');
       await tap('task-open-linked');
       await wait(
