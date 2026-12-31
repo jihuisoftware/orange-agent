@@ -20,12 +20,21 @@ class AssistantDesk extends StatefulWidget {
     required this.hasFolder,
     required this.desktop,
     required this.code,
+    this.execute,
+    this.quote,
   });
   final AssistantModel model;
   final StudioToolScope scope;
   final String goal;
+  final AssistantSource? quote;
   final bool Function() current;
   final bool hasFolder, desktop, code;
+  final Future<String> Function(
+    AssistantStep,
+    String?,
+    Future<void> Function(),
+  )?
+  execute;
 
   @override
   State<AssistantDesk> createState() => _Desk();
@@ -41,12 +50,16 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
   String? answer, error;
   bool busy = false, closed = false;
   int ticket = 0;
+  final observations = <AssistantStep, String>{};
   late final Timer guard;
   bool get live => mounted && !closed && widget.current();
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (widget.quote case final source?) {
+      picks.add(source);
+    }
     guard = Timer.periodic(const Duration(milliseconds: 500), (_) {
       if (!live) close();
     });
@@ -169,6 +182,47 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
     if (rows.isEmpty) error = '没有匹配的内容，请换个关键词。';
   });
 
+  Future<void> invoke(AssistantStep step) => perform(() async {
+    if (!steps.contains(step) ||
+        observations.containsKey(step) ||
+        question.text != widget.goal) {
+      return;
+    }
+    if (step.tool == 'code') {
+      if (mounted && live) Navigator.of(context).pop(step);
+      return;
+    }
+    final executor = widget.execute;
+    if (executor == null) return;
+    final frozen = List<AssistantSource>.of(picks);
+    await verify(frozen);
+    String? draft;
+    if (step.tool == 'write') {
+      // Do not silently include any excerpts, memory or tool results.
+      draft = await widget.model.ask(
+        '根据以下要求写一份文稿，只返回文稿正文，适合保存为 Word 或 PDF。\n${widget.goal}',
+        live: () => live,
+        check: validate,
+      );
+      await validate();
+      if (draft.trim().isEmpty || utf8.encode(draft).length > 16384) {
+        throw const FormatException('文稿为空或过长，请缩短需求。');
+      }
+    }
+    if (!live) return;
+    observations[step] = '等待确认结果';
+    final result = await executor(step, draft, () => verify(frozen));
+    if (!live) return;
+    await validate();
+    observations[step] = result;
+  });
+  String action(AssistantStep step) => switch (step.tool) {
+    'web' when step.query.isNotEmpty => '搜索「${step.query}」',
+    'document' => '选择并阅读文档',
+    'write' => '生成文稿并打开编辑器',
+    'sales' => '选择销售文件并汇总',
+    _ => step.title,
+  };
   Future<void> propose() => perform(() async {
     final goal = question.text.trim();
     if (goal.isEmpty || utf8.encode(goal).length > 1800) {
@@ -264,7 +318,9 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
     final remote = widget.model.remote;
     final available = widget.model.available;
     final readonly =
-        widget.scope.sessionId == null || widget.goal.trim().isEmpty;
+        widget.quote != null ||
+        widget.scope.sessionId == null ||
+        widget.goal.trim().isEmpty;
     return AlertDialog(
       scrollable: true,
       title: const Text('项目助手'),
@@ -321,21 +377,19 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
                   '${step.title} ${step.query}',
                   style: Theme.of(context).textTheme.bodySmall,
                 )
+              else if (observations[step] case final result?)
+                Text(
+                  '${step.title} · $result',
+                  key: ValueKey('observation-${step.tool}'),
+                )
               else
                 OutlinedButton.icon(
+                  key: ValueKey('execute-${step.tool}'),
                   icon: const Icon(Icons.arrow_forward_rounded),
                   onPressed: busy || readonly || question.text != widget.goal
                       ? null
-                      : () async {
-                          try {
-                            await validate();
-                            if (!context.mounted || !live) return;
-                            Navigator.of(context).pop(step);
-                          } catch (_) {
-                            close();
-                          }
-                        },
-                  label: Text(step.title),
+                      : () => invoke(step),
+                  label: Text(action(step)),
                 ),
             const Divider(height: 24),
             TextField(

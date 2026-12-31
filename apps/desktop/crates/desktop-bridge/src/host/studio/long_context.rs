@@ -33,7 +33,7 @@ fn keywords(question: &str) -> Vec<String> {
 
 /// Keep a leading topic, the passage most related to the new question and
 /// the last conclusion. Ellipses are explicit, never invented text.
-fn extract(text: &str, budget: usize, terms: &[String]) -> String {
+pub(super) fn extract(text: &str, budget: usize, terms: &[String]) -> String {
     if text.len() <= budget {
         return text.to_owned();
     }

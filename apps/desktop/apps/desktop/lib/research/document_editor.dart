@@ -11,10 +11,12 @@ class DocumentEditor extends StatefulWidget {
   const DocumentEditor({
     super.key,
     this.source,
+    this.initialText,
     required this.current,
     required this.verify,
   });
   final ReadingPage? source;
+  final String? initialText;
   final bool Function() current;
   final Future<bool> Function() verify;
   @override
@@ -23,7 +25,7 @@ class DocumentEditor extends StatefulWidget {
 
 class _Editor extends State<DocumentEditor> {
   late final text = TextEditingController(
-    text: widget.source?.blocks.join('\n') ?? '',
+    text: widget.source?.blocks.join('\n') ?? widget.initialText ?? '',
   );
   bool saving = false;
   String? message;

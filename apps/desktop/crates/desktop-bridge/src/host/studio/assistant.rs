@@ -64,7 +64,11 @@ fn decode(raw: &str, workspace: bool) -> Result<Vec<AssistantStep>> {
         if query.len() > 144
             || query.chars().any(char::is_control)
             || (matches!(call.tool.as_str(), "history" | "files") && query.is_empty())
-            || (!matches!(call.tool.as_str(), "history" | "files" | "results") && !query.is_empty())
+            || (!matches!(call.tool.as_str(), "history" | "files" | "results" | "web")
+                && !query.is_empty())
+            || call.tool == "web"
+                && (query.contains(['/', ':', '\\'])
+                    || super::super::gateway::requires_local(query))
             || !seen.insert((call.tool.clone(), query.to_ascii_lowercase()))
         {
             return Err(failure("AGENT_PLAN_INVALID"));
@@ -342,12 +346,56 @@ async fn files(grant: &WorkspaceGrant, query: &str) -> Result<Vec<AssistantSourc
     Ok(out)
 }
 
+fn turn_source(c: &Connection, scope: &StudioToolScope, ordinal: &str) -> Result<AssistantSource> {
+    let sid = scope.session_id.as_deref().ok_or_else(changed)?;
+    let room = read(c, sid)?;
+    if room.head.project_id != scope.project_id
+        || Some(&room.head.revision) != scope.session_revision.as_ref()
+        || room.head.archived
+        || room.head.unconfirmed
+    {
+        return Err(changed());
+    }
+    let n = ordinal.parse::<usize>().map_err(|_| invalid())?;
+    let turn = room
+        .turns
+        .get(n.checked_sub(1).ok_or_else(invalid)?)
+        .ok_or_else(changed)?;
+    let selection = &turn.usage.as_ref().ok_or_else(changed)?.selection;
+    if selection.protocol.starts_with("partial:") {
+        return Err(changed());
+    }
+    let private = device::check_selected(&turn.question, &room.turns, selection).is_err()
+        || super::super::gateway::requires_local(&turn.answer);
+    let answer = long_context::extract(&turn.answer, 1500, &[]);
+    source(
+        "turn",
+        ordinal,
+        format!("{sid}/{n}"),
+        format!("当前会话 · 第 {n} 轮"),
+        answer,
+        &room.head.revision,
+        private,
+    )
+}
+
 pub(crate) async fn query(
     handle: String,
     scope: StudioToolScope,
     kind: String,
     term: String,
 ) -> Result<Vec<AssistantSource>> {
+    if kind == "turn" {
+        // Only the UI's explicit "quote this answer" path. It is absent
+        // from the model's tool vocabulary.
+        return local(handle, move |h, c| {
+            let auth = tools::ToolAuthority::capture(h, c, Some(scope.clone()))?;
+            let row = turn_source(c, &scope, &term)?;
+            auth.check(h, c)?;
+            Ok(vec![row])
+        })
+        .await;
+    }
     if tool(&kind)?.1 != "read" {
         return Err(invalid());
     }
@@ -472,6 +520,23 @@ mod tests {
                 .contains("完整问答 2 轮")
         );
         assert!(results(&c, "personal", "").unwrap().is_empty());
+        let original = hits.iter().find(|e| !e.local_only).unwrap();
+        let sid = original.locator.split('/').next().unwrap();
+        let room = read(&c, sid).unwrap();
+        let mut scope = StudioToolScope {
+            project_id: "personal".into(),
+            project_revision: String::new(),
+            session_id: Some(sid.into()),
+            session_revision: Some(room.head.revision),
+        };
+        assert!(
+            turn_source(&c, &scope, "1")
+                .unwrap()
+                .body
+                .contains("ORANGE73")
+        );
+        scope.project_id = "other".into();
+        assert!(turn_source(&c, &scope, "1").is_err());
         let owner = hits[0].locator.split('/').next().unwrap();
         c.execute("DELETE FROM studio_sessions_v1 WHERE id=?", [owner])
             .unwrap();

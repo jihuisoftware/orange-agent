@@ -18,6 +18,7 @@ class SalesDesk extends StatefulWidget {
     this.reportOnly,
     this.historyOnly = false,
     this.request = '',
+    this.selectOnOpen = false,
   });
   final String handle;
   final StudioProject project;
@@ -26,6 +27,7 @@ class SalesDesk extends StatefulWidget {
   final String? reportOnly;
   final bool historyOnly;
   final String request;
+  final bool selectOnOpen;
 
   @override
   State<SalesDesk> createState() => _SalesDesk();
@@ -55,7 +57,18 @@ class _SalesDesk extends State<SalesDesk> with WidgetsBindingObserver {
     // Load local receipts before the editor becomes interactive. No picker
     // may open until the user explicitly selects a file or a saved report.
     if (widget.current()) {
-      unawaited(flow.open());
+      unawaited(
+        flow.open().then((_) {
+          if (mounted &&
+              widget.current() &&
+              widget.selectOnOpen &&
+              !flow.readOnly &&
+              flow.phase == SalesPhase.empty &&
+              flow.history.every((r) => r.confirmed)) {
+            return flow.select();
+          }
+        }),
+      );
     } else {
       flow.revoke();
     }
@@ -503,6 +516,17 @@ class _SalesDesk extends State<SalesDesk> with WidgetsBindingObserver {
                       issue,
                       key: const ValueKey('sales-issue'),
                       style: TextStyle(color: color.error),
+                    ),
+                  ),
+                if (flow.correction case final fix?)
+                  OutlinedButton.icon(
+                    key: const ValueKey('sales-correction'),
+                    onPressed: flow.busy
+                        ? null
+                        : () => flow.adoptCorrection(fix),
+                    icon: const Icon(Icons.calculate_outlined),
+                    label: Text(
+                      '将 ${fix.table.title} 改用数量 × 单价，报告净额为 ${fix.net} 美元',
                     ),
                   ),
                 if (flow.verification case final notice?)

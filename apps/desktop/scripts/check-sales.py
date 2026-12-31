@@ -94,6 +94,7 @@ def validate(root):
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--bridge',type=Path,default=ROOT/'target/debug/liborange_desktop_bridge.dylib')
+    parser.add_argument('--assistant',action='store_true',help='Use a bounded planner fixture and the project assistant')
     parser.add_argument('--lose-reply',action='store_true',help='Simulate losing the native save acknowledgement')
     parser.add_argument('--sample-dir',type=Path,help='Copy only the two independently verified synthetic reports into a new directory')
     args=parser.parse_args()
@@ -108,7 +109,7 @@ def main():
         binary=root/'check-sales'
         run(['swiftc','-module-cache-path',root/'swift',*files,ROOT/'scripts/check-sales-office.swift','-o',binary],timeout=150,check=True)
         run([binary,root,'scan'],timeout=20,check=True)
-        env.update(ORANGE_SALES_FIXTURE=temporary,ORANGE_GOAL_BRIDGE=str(args.bridge.resolve(strict=True)))
+        env.update(SALES_AGENT='yes' if args.assistant else 'no',ORANGE_SALES_FIXTURE=temporary,ORANGE_GOAL_BRIDGE=str(args.bridge.resolve(strict=True)))
         before=None
         for phase in ['publish','reopen']:
             env.update(SALES_PHASE=phase,SALES_LOST='yes' if args.lose_reply else 'no')

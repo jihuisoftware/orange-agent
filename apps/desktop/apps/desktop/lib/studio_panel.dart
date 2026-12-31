@@ -48,6 +48,7 @@ import 'studio_attachment.dart';
 import 'vision_dialog.dart';
 import 'studio_markdown.dart';
 import 'research/desk.dart';
+import 'research/document_editor.dart';
 import 'research/sales_desk.dart';
 import 'research/sales_history.dart';
 import 'studio_model_picker.dart';
@@ -3271,6 +3272,12 @@ class StudioPanelState extends State<StudioPanel> {
                                 size: 20,
                               ),
                               onSelected: (action) async {
+                                if (action == 'quote' &&
+                                    c.room?.head == h &&
+                                    turns[index] == t) {
+                                  await projectAssistant(quote: index + 1);
+                                  return;
+                                }
                                 if (action == 'regenerate' &&
                                     c.room?.head == h) {
                                   await continueReply(t, regenerate: true);
@@ -3287,6 +3294,14 @@ class StudioPanelState extends State<StudioPanel> {
                                 }
                               },
                               itemBuilder: (_) => [
+                                if (!isPartial(t) &&
+                                    t.usage != null &&
+                                    h?.archived == false &&
+                                    h?.unconfirmed == false)
+                                  const PopupMenuItem(
+                                    value: 'quote',
+                                    child: Text('引用这条回答'),
+                                  ),
                                 if (index == rows.length - 1 &&
                                     canContinue(t, regenerate: true))
                                   const PopupMenuItem(
@@ -3666,7 +3681,7 @@ class StudioPanelState extends State<StudioPanel> {
 
   void _updateTask(VoidCallback update) => setState(update);
 
-  Future<void> projectAssistant() async {
+  Future<void> projectAssistant({int? quote}) async {
     if (_composing ||
         c.busy ||
         _dispatching ||
@@ -3706,6 +3721,100 @@ class StudioPanelState extends State<StudioPanel> {
         (local == null || connection?.modelId == local) &&
         linkedFolder == folder &&
         activeJob == null;
+    Future<String> execute(
+      AssistantStep step,
+      String? proposed,
+      Future<void> Function() check,
+    ) async {
+      Future<void> guard() async {
+        if (!current()) throw const FormatException('原会话已变化。');
+        await check();
+        if (!current()) throw const FormatException('任务已结束。');
+      }
+
+      await guard();
+      final tool = step.tool;
+      if (tool == 'write' && proposed != null) {
+        if (!mounted) return '已停止';
+        final saved = await showDialog<bool>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => DocumentEditor(
+            initialText: proposed,
+            current: current,
+            verify: () async {
+              try {
+                await guard();
+                return true;
+              } catch (_) {
+                return false;
+              }
+            },
+          ),
+        );
+        return saved == true ? '已另存文稿' : '未取得保存回执';
+      }
+      if (tool == 'sales' || tool == 'mcp') {
+        final before = await studioToolHistory(handle: owner, scope: scope);
+        await guard();
+        bool matches(StudioToolEvent event) => tool == 'sales'
+            ? event.kind == 'sales'
+            : {'mcp', 'flow'}.contains(event.kind);
+        if (before.any((e) => matches(e) && e.state == 'unknown')) {
+          return '已有待确认记录，请查看原任务';
+        }
+        if (tool == 'sales') {
+          await extra('sales', salesRequest: text, assistantStep: step);
+        } else {
+          await projectTools(flow: ToolFlowIntent.suggest(text));
+        }
+        await guard();
+        final after = await studioToolHistory(handle: owner, scope: scope);
+        final newRows = after
+            .where((row) => matches(row) && !before.any((s) => s.id == row.id))
+            .toList();
+        if (newRows.any((e) => e.state == 'unknown')) return '结果待确认，请查询原记录';
+        if (newRows.isNotEmpty &&
+            newRows.every((e) => e.state == 'completed')) {
+          return tool == 'sales' ? 'Excel、Word 已保存并核验' : '工具调用完成';
+        }
+        return '未取得新的完成回执';
+      }
+      if (tool == 'web' || tool == 'document') {
+        String? observation;
+        final source = utf8.encode(text).length <= 600
+            ? workbenchInput(false)
+            : null;
+        await extra(
+          'research',
+          readingQuestion: source,
+          assistantStep: step,
+          observed: (s) => observation = s,
+        );
+        await guard();
+        return observation ?? '未读取资料';
+      }
+      throw const FormatException('该工具当前无法使用。');
+    }
+
+    AssistantSource? source;
+    if (quote != null) {
+      try {
+        source = (await queryStudioSources(
+          handle: owner,
+          scope: scope,
+          kind: 'turn',
+          term: quote.toString(),
+        )).single;
+      } catch (_) {
+        if (mounted && current()) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('回答已变化，无法引用。')));
+        }
+        return;
+      }
+    }
+    if (!mounted || !current()) return;
     final step = await showDialog<AssistantStep>(
       context: context,
       builder: (_) => AssistantDesk(
@@ -3719,6 +3828,8 @@ class StudioPanelState extends State<StudioPanel> {
           title: pickerLabel,
         ),
         scope: scope,
+        execute: execute,
+        quote: source,
         goal: text,
         current: current,
         hasFolder: folder != null,
@@ -3736,20 +3847,8 @@ class StudioPanelState extends State<StudioPanel> {
       return;
     }
     if (!current() || !mounted) return;
-    switch (step.tool) {
-      case 'sales':
-        await extra('sales', salesRequest: text);
-      case 'write' || 'web' || 'document':
-        final source = utf8.encode(text).length <= 600
-            ? workbenchInput(false)
-            : null;
-        await extra('research', readingQuestion: source);
-      case 'code':
-        if (folder != null && validProjectInput(text)) {
-          await enterDesk(folder);
-        }
-      case 'mcp':
-        await projectTools(flow: ToolFlowIntent.suggest(text));
+    if (step.tool == 'code' && folder != null && validProjectInput(text)) {
+      await enterDesk(folder);
     }
   }
 
@@ -3757,6 +3856,8 @@ class StudioPanelState extends State<StudioPanel> {
     String action, {
     PersonalExcerpt? readingQuestion,
     String? salesRequest,
+    AssistantStep? assistantStep,
+    ValueChanged<String>? observed,
   }) async {
     if (c.busy || c.hidden || !mounted || _dispatching) return;
     final folder = linkedFolder;
@@ -3833,6 +3934,7 @@ class StudioPanelState extends State<StudioPanel> {
             head: head,
             current: live,
             historyOnly: action == 'sales-history',
+            selectOnOpen: assistantStep?.tool == 'sales',
             request: salesRequest ?? '',
           ),
         );
@@ -3890,6 +3992,8 @@ class StudioPanelState extends State<StudioPanel> {
             model: model,
             device: readingDevice,
             studioQuestion: readingQuestion,
+            assistantStep: assistantStep,
+            observed: observed,
             deliveryScope: toolScope(project, head),
             current: () =>
                 mounted &&

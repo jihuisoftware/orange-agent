@@ -40,6 +40,8 @@ class ResearchDesk extends StatefulWidget {
     required this.model,
     this.device,
     this.studioQuestion,
+    this.assistantStep,
+    this.observed,
     this.deliveryScope,
     required this.current,
     this.client,
@@ -49,6 +51,8 @@ class ResearchDesk extends StatefulWidget {
   final String? model;
   final OwnedDevice? device;
   final PersonalExcerpt? studioQuestion;
+  final studio.AssistantStep? assistantStep;
+  final ValueChanged<String>? observed;
   final studio.StudioToolScope? deliveryScope;
   final bool Function() current;
   final ResearchClient? client;
@@ -201,6 +205,20 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    final step = widget.assistantStep;
+    if (step != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted || !widget.current() || busy) return;
+        if (step.tool == 'document') {
+          await perform(document);
+        } else if (step.tool == 'web' && step.query.isNotEmpty) {
+          // The user clicked this exact search suggestion. The browser
+          // still needs its own explicit destination approval.
+          address.text = step.query;
+          await search();
+        }
+      });
+    }
     poll = Timer.periodic(const Duration(seconds: 2), (_) {
       if (mounted && !widget.current()) {
         setState(clear);
@@ -748,6 +766,7 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
     final hits = await client.search(language, text);
     if (!live(n)) return;
     results = hits;
+    widget.observed?.call('已查到 ${hits.length} 条结果');
     message = null;
     if (hits.isEmpty) message = '没有匹配的公开页面。';
   });
@@ -760,7 +779,10 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
     if (!live(n) || data == null) return;
     final value = await Isolate.run(() => readDocument(data));
     if (widget.studioQuestion != null && !await verifyStudio(n)) return;
-    if (live(n)) showPage(value);
+    if (live(n)) {
+      showPage(value);
+      widget.observed?.call('已读取 ${value.name}');
+    }
   }
 
   Future<void> analyze(int n) async {

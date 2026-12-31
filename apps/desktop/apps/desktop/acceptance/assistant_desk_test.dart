@@ -1,4 +1,9 @@
 import 'dart:io';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter/services.dart' show MethodChannel;
+import 'package:orange_desktop/research/sales_workflow.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
@@ -80,6 +85,37 @@ void main() {
         RustLib.dispose();
         await temp.delete(recursive: true);
       });
+      const channel = MethodChannel('orange_agent/platform');
+      final messenger = t.binding.defaultBinaryMessenger;
+      var reads = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'discardSalesFiles') return null;
+        if (call.method != 'selectSalesFiles') {
+          throw StateError('unexpected effect');
+        }
+        reads++;
+        return {
+          'token': 'fixture',
+          'tables': Uint8List.fromList(
+            utf8.encode(
+              jsonEncode([
+                for (final i in [1, 2])
+                  {
+                    'name': 'table$i.csv',
+                    'sheet': 'CSV',
+                    'calendar': 'csv',
+                    'digest': '$i' * 64,
+                    'hidden_rows': 0,
+                    'hidden_columns': 0,
+                    'csv':
+                        '产品,销售金额,数量,单价,币种\n产品A,${i == 1 ? "10" : "错误"},2,4,USD\n',
+                  },
+              ]),
+            ),
+          ),
+        };
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       final model = _Planner(data.$1);
       await t.pumpWidget(
         MaterialApp(
@@ -87,6 +123,40 @@ void main() {
             body: AssistantDesk(
               model: model,
               scope: data.$2,
+              execute: (step, _, check) async {
+                await check();
+                final p = (await studioProjects(handle: data.$1)).single;
+                final flow = SalesWorkflow(
+                  handle: data.$1,
+                  project: p,
+                  head: data.$3.head,
+                  current: () => true,
+                );
+                try {
+                  await flow.open();
+                  await flow.select();
+                  stdout.writeln(
+                    'CANDIDATE phase=${flow.phase} fix=${flow.correction != null} rows=${flow.tables.length} issue=${flow.problem}',
+                  );
+                  if (flow.correction == null ||
+                      flow.preview != null ||
+                      flow.tables.last.multiplied) {
+                    throw StateError('unsafe automatic substitution');
+                  }
+                  final fix = flow.correction!;
+                  await flow.adoptCorrection(fix);
+                  if (flow.preview?.totals['net'] != '18.00' ||
+                      !flow.tables.last.multiplied ||
+                      flow.preview?.digest != fix.proof ||
+                      flow.preview!.reusedSources < 1) {
+                    throw StateError('correction not verified');
+                  }
+                  await flow.adoptCorrection(fix);
+                  return '已复算 18.00 美元';
+                } finally {
+                  flow.dispose();
+                }
+              },
               goal: question,
               current: () => true,
               hasFolder: false,
@@ -113,7 +183,7 @@ void main() {
       await t.tap(find.byKey(const ValueKey('assistant-plan')));
       await t.pump();
       await wait(find.byType(CheckboxListTile));
-      expect(find.text('汇总销售数据并生成报告'), findsOneWidget);
+      expect(find.text('选择销售文件并汇总'), findsOneWidget);
       expect(model.calls.single, contains(question));
       expect(model.calls.single, isNot(contains('可用会话')));
       await t.tap(find.byType(CheckboxListTile));
@@ -125,6 +195,15 @@ void main() {
       await wait(find.textContaining('有一条会话', findRichText: true));
       expect(model.calls.last, contains('可用会话 1 个'));
       expect(validCitations('invalid [2]', 1), isFalse);
+      final sales = find.byKey(const ValueKey('execute-sales'));
+      expect(reads, 0);
+      await t.ensureVisible(sales);
+      await t.tap(sales);
+      await t.pump();
+      await wait(find.byKey(const ValueKey('observation-sales')));
+      expect(find.textContaining('已复算 18.00 美元'), findsOneWidget);
+      expect(reads, 1);
+      expect(sales, findsNothing);
       await t.runAsync(
         () => changeStudioSession(
           handle: data.$1,

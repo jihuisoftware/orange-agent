@@ -88,6 +88,7 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--host',required=True)
     choice=parser.add_mutually_exclusive_group()
+    choice.add_argument('--assistant',action='store_true',help='One isolated 9B project assistant tool plan')
     choice.add_argument('--long-reply',action='store_true',help='Three approved foreground turns in an isolated 9B chat')
     choice.add_argument('--recall',action='store_true',help='One explicitly reviewed synthetic user declaration, isolated profile')
     choice.add_argument('--mission', action='store_true', help='Three individually authorized 9B text steps on a temporary profile')
@@ -118,6 +119,8 @@ def main():
                 bridge=sha(bridge),driver=sha(APP/'acceptance/linked_service_test.dart'),calls=1)
     if args.long_reply:
         inputs.update(driver=sha(APP/'acceptance/long_reply_test.dart'),calls=3)
+    if args.assistant:
+        inputs.update(driver=sha(APP/'acceptance/assistant_device_test.dart'),calls=1)
     if args.recall:
         inputs.update(driver=sha(APP/'acceptance/device_recall_test.dart'))
     if args.mission:
@@ -145,7 +148,7 @@ def main():
                 (root/'pair.json').write_text(json.dumps(offer))
                 deferred=None
                 with lab['tunnel'](ssh,args.host,'-L',url.port,url.port):
-                    if args.long_reply:
+                    if args.assistant or args.long_reply:
                         ui(root,env,tools,'pair')
                         with args.claim.open('x') as stream:
                             json.dump(inputs,stream)
@@ -153,10 +156,11 @@ def main():
                             os.fsync(stream.fileno())
                         try:
                             result=sp.run([tools['flutter'],'--no-version-check','--suppress-analytics',
-                                'test','--no-pub','--reporter','expanded','acceptance/long_reply_test.dart'],
-                                env=dict(env,OA_LONG_REPLY='approved'),cwd=APP,timeout=340)
+                                'test','--no-pub','--reporter','expanded',
+                                'acceptance/assistant_device_test.dart' if args.assistant else 'acceptance/long_reply_test.dart'],
+                                env=dict(env,**{'OA_ASSISTANT' if args.assistant else 'OA_LONG_REPLY':'approved'}),cwd=APP,timeout=340)
                             if result.returncode:
-                                deferred=RuntimeError('Unconfirmed long chat; do not replay this claim')
+                                deferred=RuntimeError('Unconfirmed foreground trial; do not replay this claim')
                         finally:
                             ui(root,env,tools,'chat-cleanup')
                     elif args.recall:

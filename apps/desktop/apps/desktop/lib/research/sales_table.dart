@@ -173,6 +173,24 @@ class SalesTable {
     }
   }
 
+  /// A single alternative projection, never a substitution in the selected
+  /// files. Only offer it when the existing amount column fails validation.
+  SalesTable? alternative() {
+    if (!selected || multiplied || issue != null) return null;
+    final indices = [
+      columns[SalesColumn.amount],
+      columns[SalesColumn.quantity],
+      columns[SalesColumn.unit],
+    ];
+    if (indices.contains(null) || indices.toSet().length != 3) return null;
+    final candidate = SalesTable._(meta, headers, rows, issue)
+      ..multiplied = true;
+    candidate.columns
+      ..clear()
+      ..addAll(columns);
+    return candidate;
+  }
+
   Map<String, dynamic> project() {
     final chosen = <SalesColumn, int>{};
     for (final k in active) {

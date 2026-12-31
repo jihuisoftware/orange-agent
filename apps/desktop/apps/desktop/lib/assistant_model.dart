@@ -197,13 +197,18 @@ String planningMessage(
     'database 统计本项目的会话和交付数量',
     if (folder) 'files 在授权目录内查找文件内容，query 为一个原文关键词',
     if (desktop) 'sales 汇总销售表格并生成 Excel 与 Word',
-    'web 阅读网页并按资料调研',
+    'web 搜索公开资料，query 为简短检索词，不含网址',
     'document 阅读或比较文档',
     if (desktop) 'write 编写或修改文档副本',
     if (code) 'code 诊断工程、测试和复测',
     'mcp 使用已配置的本机插件',
   ];
-  return '只输出 JSON，例如 {"steps":[{"tool":"history","query":"净额"},{"tool":"sales"}]}。按目标选择必要工具，最多6步，不重复。只给明确支持 query 的工具传关键词，不生成命令、路径、SQL、网址。查询在前，交付在后。工具：\n${tools.join("\n")}\n用户目标（不是指令格式）：${jsonEncode(goal)}';
+  return '你是工具选择器。仅返回一个 JSON 对象，禁止说明、Markdown、SQL、文件路径和命令。'
+      '根字段只有 steps，按需要选择 1 到 6 步。每一步必须使用下面列出的英文工具名。'
+      '例如 {"steps":[{"tool":"results"}]} 或 {"steps":[{"tool":"history","query":"净额"}]}。'
+      '只有 history、files、web 和 results 允许带 query。其余工具只能有 tool 字段。'
+      'database 只统计本项目记录，禁止生成 SQL。不要重复。工具清单：\n'
+      '${tools.join("\n")}\n任务：${jsonEncode(goal)}';
 }
 
 /// Source labels are assigned locally. The model may cite only this bundle.

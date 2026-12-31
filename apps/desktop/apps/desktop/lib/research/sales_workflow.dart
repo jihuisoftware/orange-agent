@@ -13,6 +13,18 @@ import 'sales_brief.dart';
 import 'sales_audit.dart';
 import 'sales_table.dart';
 
+class _AmountIssue implements Exception {
+  const _AmountIssue(this.source, this.message);
+  final int source;
+  final String message;
+}
+
+class SalesCorrection {
+  const SalesCorrection(this.table, this.net, this.proof);
+  final SalesTable table;
+  final String net, proof;
+}
+
 enum SalesPhase {
   empty,
   selecting,
@@ -53,6 +65,7 @@ class SalesWorkflow extends ChangeNotifier {
   SalesReadback? readback;
   List<SalesTable> tables = const [];
   SalesPreview? preview;
+  SalesCorrection? correction;
   Map<String, String>? receipt;
   List<SalesDelivery> history = const [];
   StudioToolScope get scope => toolScope(project, head);
@@ -111,6 +124,7 @@ class SalesWorkflow extends ChangeNotifier {
 
   void _state(SalesPhase value, [String? issue]) {
     phase = value;
+    if (value != SalesPhase.mapping || issue == null) correction = null;
     problem = issue;
     if (value == SalesPhase.checking ||
         value == SalesPhase.revoked ||
@@ -167,6 +181,7 @@ class SalesWorkflow extends ChangeNotifier {
 
   String _issue(Object e) {
     if (e is FormatException) return e.message;
+    if (e is _AmountIssue) return e.message;
     final code = e is PlatformException
         ? e.code
         : e is BridgeError
@@ -256,8 +271,11 @@ class SalesWorkflow extends ChangeNotifier {
     _state(SalesPhase.empty);
   }
 
-  Future<SalesPreview> _analyze({SalesOutput? reserve}) async {
-    final sources = selected;
+  Future<SalesPreview> _analyze({
+    SalesOutput? reserve,
+    List<SalesTable>? trial,
+  }) async {
+    final sources = trial ?? selected;
     if (sources.isEmpty) throw const FormatException('请至少选择一张表。');
     for (final source in sources) {
       if (source.issue != null) {
@@ -278,9 +296,14 @@ class SalesWorkflow extends ChangeNotifier {
       final i = result.source;
       final name = i == null ? '' : sources[i].title;
       final row = result.row == null ? '' : ' 第 ${result.row} 行';
-      throw FormatException(
-        '$name$row  ${describeSalesIssue(result.issue)}'.trim(),
-      );
+      final detail = '$name$row  ${describeSalesIssue(result.issue)}'.trim();
+      if (result.issue == 'amount' &&
+          i != null &&
+          reserve == null &&
+          trial == null) {
+        throw _AmountIssue(i, detail);
+      }
+      throw FormatException(detail);
     }
     final body = result.report!;
     return SalesPreview(
@@ -290,7 +313,19 @@ class SalesWorkflow extends ChangeNotifier {
     );
   }
 
-  Future<void> calculate() async {
+  Future<void> adoptCorrection(SalesCorrection candidate) async {
+    if (!identical(correction, candidate) ||
+        busy ||
+        finished ||
+        !current() ||
+        !selected.contains(candidate.table)) {
+      return;
+    }
+    change(() => candidate.table.multiplied = true);
+    await calculate(expected: candidate.proof);
+  }
+
+  Future<void> calculate({String? expected}) async {
     if (readOnly) return;
     if (busy || finished || _disposed || !current() || _source == null) return;
     final n = ++_epoch;
@@ -300,6 +335,9 @@ class SalesWorkflow extends ChangeNotifier {
       final result = await _analyze();
       if (!_live(n)) return;
       SalesAudit.verify(result, selected);
+      if (expected != null && expected != result.digest) {
+        throw const FormatException('核对时数据已变化，请重新选择资料。');
+      }
       preview = result;
       _state(SalesPhase.review);
     } catch (e) {
@@ -308,7 +346,35 @@ class SalesWorkflow extends ChangeNotifier {
         revoke();
         return;
       }
-      _state(SalesPhase.mapping, _issue(e));
+      if (e is _AmountIssue && expected == null) {
+        final copy = selected;
+        final original = copy[e.source];
+        final alternate = original.alternative();
+        if (alternate != null) {
+          try {
+            copy[e.source] = alternate;
+            final result = await _analyze(trial: copy);
+            if (!_live(n)) return;
+            SalesAudit.verify(result, copy);
+            correction = SalesCorrection(
+              original,
+              result.totals['net'] as String,
+              result.digest,
+            );
+          } on FormatException {
+            // Neither mapping verified. Keep the original issue visible.
+          } catch (problem) {
+            if (!_live(n)) return;
+            if (problem is BridgeError && problem.code.startsWith('STUDIO_')) {
+              revoke();
+              return;
+            }
+            _state(SalesPhase.mapping, _issue(problem));
+            return;
+          }
+        }
+      }
+      if (_live(n)) _state(SalesPhase.mapping, _issue(e));
     }
   }
 

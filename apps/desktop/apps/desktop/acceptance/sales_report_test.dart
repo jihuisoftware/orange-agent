@@ -15,10 +15,61 @@ import 'package:orange_desktop/personal_navigation.dart';
 import 'package:orange_desktop/research/sales_table.dart';
 import 'package:orange_desktop/src/rust/api/host.dart' as host;
 import 'package:orange_desktop/src/rust/api/studio.dart';
+import 'package:orange_desktop/src/rust/api/gateway.dart';
 import 'package:orange_desktop/src/rust/frb_generated.dart';
 import 'package:orange_desktop/studio_panel.dart';
 import 'package:orange_desktop/studio_tools.dart';
 import 'package:orange_desktop/text_goal_session.dart';
+
+// Only model selection is substituted. The platform reader, calculations,
+// receipt handling, report writers and independent readback remain real.
+class _SalesPlanner extends ChatGateway {
+  _SalesPlanner(super.handle);
+  int calls = 0;
+  @override
+  Future<host.ModelConnectionView> localModel() async =>
+      const host.ModelConnectionView(
+        modelId: 'test',
+        displayName: 'fixture',
+        contextTokens: 4096,
+        verification: 'fixture',
+      );
+  @override
+  Future<String> prepareLocal() async => 'plan';
+  @override
+  Future<TextReceipt> localRouted(
+    String id,
+    String model,
+    ChatInput value,
+    String protocol,
+    int limit,
+  ) async {
+    if (++calls != 1 ||
+        !value.wire.contains('请分析销售明细') ||
+        value.history.isNotEmpty ||
+        value.wire.contains('PRIVATE_')) {
+      throw StateError('unexpected planner scope');
+    }
+    return TextReceipt(
+      route: const TextRoute(
+        id: 'fixture',
+        location: 'managed',
+        protocol: 'chat_completions',
+        model: 'test',
+        backend: 'test',
+        endpoint: 'private-ipc',
+        identity: 'test',
+        maxOutput: 512,
+        needsApproval: false,
+        permitsReferences: false,
+      ),
+      requestId: id,
+      text: '{"steps":[{"tool":"sales"}]}',
+      outputLimit: limit,
+      elapsedMs: 1,
+    );
+  }
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -39,320 +90,335 @@ void main() {
     RustLib.dispose();
   });
 
-  testWidgets(
-    'chat to selected CSV and XLSX, reviewed workbook and Word report',
-    (t) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
-      t.view.devicePixelRatio = 1;
-      t.view.physicalSize = const Size(1340, 1080);
-      const channel = MethodChannel('orange_agent/platform');
-      final session = TextGoalSession(h);
-      final studio = GlobalKey<StudioPanelState>();
-      final calls = <String>[];
-      var stage = 'input';
-      final sheet = File('$root/snapshot.json').readAsBytesSync();
-      final sources = SalesTable.parse(sheet);
-      expect(sources, hasLength(2));
-      expect(sources.last.hiddenRows, 1);
-      expect(sources.last.hiddenColumns, 1);
-      expect(utf8.decode(sheet), isNot(contains('PRIVATE_HIDDEN')));
-      expect(utf8.decode(sheet), isNot(contains('SUM(')));
-      final projection = jsonEncode(sources.map((s) => s.project()).toList());
-      expect(projection, isNot(contains('PRIVATE_UNUSED')));
-      final copy = sources.last;
-      copy.columns[SalesColumn.unit] = copy.headers.indexOf('公式备注');
-      expect(copy.project, throwsFormatException);
+  testWidgets('chat to selected CSV and XLSX, reviewed workbook and Word report', (
+    t,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(1340, 1080);
+    const channel = MethodChannel('orange_agent/platform');
+    final session = TextGoalSession(h);
+    final studio = GlobalKey<StudioPanelState>();
+    final planner = env['SALES_AGENT'] == 'yes' && !reopen
+        ? _SalesPlanner(h)
+        : null;
+    final calls = <String>[];
+    var stage = 'input';
+    final sheet = File('$root/snapshot.json').readAsBytesSync();
+    final sources = SalesTable.parse(sheet);
+    expect(sources, hasLength(2));
+    expect(sources.last.hiddenRows, 1);
+    expect(sources.last.hiddenColumns, 1);
+    expect(utf8.decode(sheet), isNot(contains('PRIVATE_HIDDEN')));
+    expect(utf8.decode(sheet), isNot(contains('SUM(')));
+    final projection = jsonEncode(sources.map((s) => s.project()).toList());
+    expect(projection, isNot(contains('PRIVATE_UNUSED')));
+    final copy = sources.last;
+    copy.columns[SalesColumn.unit] = copy.headers.indexOf('公式备注');
+    expect(copy.project, throwsFormatException);
 
-      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
-        call,
-      ) async {
-        // The model picker may load non-secret metadata, never a token,
-        // a model call or a file action while presenting the sales plan.
-        if (call.method == 'personalExternalProviders' &&
-            call.arguments is Map &&
-            (call.arguments as Map).length == 2 &&
-            call.arguments['scope'] is String &&
-            call.arguments['op'] == 'list') {
-          return {'revision':'','preferred':'','providers':[]};
-        }
-        calls.add(call.method);
-        if (call.method == 'selectSalesFiles') {
-          return {'token': 'test-sources', 'tables': sheet};
-        }
-        final args = call.arguments as Map;
-        if (call.method == 'verifySalesBundle') {
-          final proof = Process.runSync('$root/check-sales', [root, 'verify']);
-          expect(proof.exitCode, 0);
-          final result = jsonDecode(proof.stdout as String) as Map;
-          for (final field in ['report', 'xlsx', 'docx']) {
-            expect(args[field], result[field]);
-          }
-          return result;
-        }
-        expect(args['source'], 'test-sources');
-        if (call.method == 'discardSalesFiles') return null;
-        if (call.method == 'chooseSalesDestination') {
-          final body = args['content'] as Uint8List;
-          expect(args['report'], sha256.convert(body).toString());
-          final text = utf8.decode(body);
-          final result = jsonDecode(text) as Map;
-          expect(text, isNot(contains('PRIVATE_')));
-          expect(result['totals']['count'], 6);
-          expect(result['totals']['net'], '2225.000001');
-          expect(result['months'][1]['rate'], '22.50%');
-          expect(result['groups'][0]['label'], '茶 & 果 <A>');
-          expect(calls, ['selectSalesFiles', 'chooseSalesDestination']);
-          File('$root/review.json').writeAsBytesSync(body);
-          final prepared = Process.runSync('$root/check-sales', [
-            root,
-            'prepare',
-          ]);
-          expect(prepared.exitCode, 0);
-          return jsonDecode(prepared.stdout as String);
-        }
-        if (call.method == 'saveSalesBundle') {
-          expect(args['token'], 'destination');
-          final out = Process.runSync('$root/check-sales', [root, 'export']);
-          if (out.exitCode != 0) {
-            debugPrint(
-              'SALES_NATIVE ${out.stderr.toString().split("\n").take(5).join(" ")}',
-            );
-            fail('native report checks failed');
-          }
-          final receipt = jsonDecode(
-            File('$root/receipt.json').readAsStringSync(),
-          );
-          expect(receipt['report'], args['report']);
-          if (lost) throw PlatformException(code: 'SIMULATED_LOST_ACK');
-          return receipt;
-        }
-        throw StateError('unrequested action');
-      });
-      Finder key(String k) => find.byKey(ValueKey(k));
-      Future<void> wait(bool Function() condition, String name) async {
-        stage = name;
-        final start = Stopwatch()..start();
-        while (!condition()) {
-          if (start.elapsed > const Duration(seconds: 15)) {
-            final issue = key('sales-issue').evaluate().isEmpty
-                ? 'none'
-                : t.widget<Text>(key('sales-issue')).data;
-            fail('SALES_WAIT $stage $issue');
-          }
-          await t.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 25)),
-          );
-          await t.pump(const Duration(milliseconds: 40));
-        }
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      // The model picker may load non-secret metadata, never a token,
+      // a model call or a file action while presenting the sales plan.
+      if (call.method == 'personalExternalProviders' &&
+          call.arguments is Map &&
+          (call.arguments as Map).length == 2 &&
+          call.arguments['scope'] is String &&
+          call.arguments['op'] == 'list') {
+        return {'revision': '', 'preferred': '', 'providers': []};
       }
-
-      Future<void> tap(String k) async {
-        await wait(() => key(k).evaluate().isNotEmpty, k);
-        await t.ensureVisible(key(k));
-        await t.pump(const Duration(milliseconds: 360));
-        await t.tap(key(k).hitTestable());
-        await t.pump();
+      calls.add(call.method);
+      if (call.method == 'selectSalesFiles') {
+        return {'token': 'test-sources', 'tables': sheet};
       }
+      final args = call.arguments as Map;
+      if (call.method == 'verifySalesBundle') {
+        final proof = Process.runSync('$root/check-sales', [root, 'verify']);
+        expect(proof.exitCode, 0);
+        final result = jsonDecode(proof.stdout as String) as Map;
+        for (final field in ['report', 'xlsx', 'docx']) {
+          expect(args[field], result[field]);
+        }
+        return result;
+      }
+      expect(args['source'], 'test-sources');
+      if (call.method == 'discardSalesFiles') return null;
+      if (call.method == 'chooseSalesDestination') {
+        final body = args['content'] as Uint8List;
+        expect(args['report'], sha256.convert(body).toString());
+        final text = utf8.decode(body);
+        final result = jsonDecode(text) as Map;
+        expect(text, isNot(contains('PRIVATE_')));
+        expect(result['totals']['count'], 6);
+        expect(result['totals']['net'], '2225.000001');
+        expect(result['months'][1]['rate'], '22.50%');
+        expect(result['groups'][0]['label'], '茶 & 果 <A>');
+        expect(calls, ['selectSalesFiles', 'chooseSalesDestination']);
+        File('$root/review.json').writeAsBytesSync(body);
+        final prepared = Process.runSync('$root/check-sales', [
+          root,
+          'prepare',
+        ]);
+        expect(prepared.exitCode, 0);
+        return jsonDecode(prepared.stdout as String);
+      }
+      if (call.method == 'saveSalesBundle') {
+        expect(args['token'], 'destination');
+        final out = Process.runSync('$root/check-sales', [root, 'export']);
+        if (out.exitCode != 0) {
+          debugPrint(
+            'SALES_NATIVE ${out.stderr.toString().split("\n").take(5).join(" ")}',
+          );
+          fail('native report checks failed');
+        }
+        final receipt = jsonDecode(
+          File('$root/receipt.json').readAsStringSync(),
+        );
+        expect(receipt['report'], args['report']);
+        if (lost) throw PlatformException(code: 'SIMULATED_LOST_ACK');
+        return receipt;
+      }
+      throw StateError('unrequested action');
+    });
+    Finder key(String k) => find.byKey(ValueKey(k));
+    Future<void> wait(bool Function() condition, String name) async {
+      stage = name;
+      final start = Stopwatch()..start();
+      while (!condition()) {
+        if (start.elapsed > const Duration(seconds: 15)) {
+          final issue = key('sales-issue').evaluate().isEmpty
+              ? 'none'
+              : t.widget<Text>(key('sales-issue')).data;
+          fail('SALES_WAIT $stage $issue');
+        }
+        await t.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 25)),
+        );
+        await t.pump(const Duration(milliseconds: 40));
+      }
+    }
 
-      try {
-        await t.pumpWidget(
-          MaterialApp(
-            home: Scaffold(
-              body: PersonalNavigation(
-                showModels: true,
-                workbench: true,
-                startInStudio: true,
-                child: WorkbenchPage(
+    Future<void> tap(String k) async {
+      await wait(() => key(k).evaluate().isNotEmpty, k);
+      await t.ensureVisible(key(k));
+      await t.pump(const Duration(milliseconds: 360));
+      await t.tap(key(k).hitTestable());
+      await t.pump();
+    }
+
+    try {
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: PersonalNavigation(
+              showModels: true,
+              workbench: true,
+              startInStudio: true,
+              child: WorkbenchPage(
+                PersonalSection.studio,
+                child: SectionTarget(
                   PersonalSection.studio,
-                  child: SectionTarget(
-                    PersonalSection.studio,
-                    child: StudioPanel(
-                      key: studio,
-                      gateway: ChatGateway(h),
-                      modelReady: false,
-                      workspaces: const [],
-                      goalSession: session,
-                    ),
+                  child: StudioPanel(
+                    key: studio,
+                    gateway: planner ?? ChatGateway(h),
+                    modelReady: planner != null,
+                    workspaces: const [],
+                    goalSession: session,
                   ),
                 ),
               ),
             ),
           ),
+        ),
+      );
+      await wait(
+        () =>
+            key('studio-input').evaluate().isNotEmpty &&
+            studio.currentState?.c.busy == false,
+        'editor',
+      );
+      const task = '请分析销售明细，生成月度趋势和 Excel 与 Word 报告';
+      if (reopen) {
+        final controller = studio.currentState!.c;
+        await t.runAsync(() => controller.open(controller.sessions.single.id));
+        expect(controller.room!.draft, task);
+      } else {
+        await t.enterText(key('studio-input'), task);
+      }
+      await t.pump();
+      if (reopen && lost) {
+        await tap('studio-activity');
+        await tap('resume-index');
+        final row = find.textContaining('销售报告 ·');
+        await wait(() => row.evaluate().isNotEmpty, 'recovery index');
+        await t.ensureVisible(row);
+        await t.pump(const Duration(milliseconds: 360));
+        await t.tap(row.hitTestable());
+        await t.pump();
+        await wait(
+          () => find.textContaining('仅核对原报告').evaluate().isNotEmpty,
+          'read-only review',
         );
+        expect(key('sales-files'), findsNothing);
+        expect(calls, isEmpty);
+        stdout.writeln('SALES_INDEX recovery=true write_controls=0');
+      } else if (reopen) {
+        await tap('studio-sales-history');
+        await wait(
+          () => find.textContaining('仅核对原报告').evaluate().isNotEmpty,
+          'confirmed report readback',
+        );
+        expect(key('sales-files'), findsNothing);
+        expect(calls, isEmpty);
+      } else if (planner != null) {
+        await tap('studio-add');
+        await tap('studio-extra-assistant');
+        await tap('assistant-plan');
+        await wait(
+          () => key('execute-sales').evaluate().isNotEmpty,
+          'sales selected',
+        );
+        expect(planner.calls, 1);
+        expect(calls, isEmpty);
+        await tap('execute-sales');
+      } else {
+        await tap('studio-add');
+        await tap('studio-preview-task');
+        expect(calls, isEmpty);
+        await tap('task-to-sales');
         await wait(
           () =>
-              key('studio-input').evaluate().isNotEmpty &&
-              studio.currentState?.c.busy == false,
-          'editor',
+              key('sales-request').evaluate().isNotEmpty &&
+              t.widget<TextField>(key('sales-request')).enabled == true,
+          'requirements',
         );
-        const task = '请分析销售明细，生成月度趋势和 Excel 与 Word 报告';
-        if (reopen) {
-          final controller = studio.currentState!.c;
-          await t.runAsync(
-            () => controller.open(controller.sessions.single.id),
-          );
-          expect(controller.room!.draft, task);
-        } else {
-          await t.enterText(key('studio-input'), task);
-        }
+        expect(
+          t.widget<TextField>(key('sales-request')).controller!.text,
+          task,
+        );
+        await t.enterText(key('sales-request'), '按产品分组，$task');
         await t.pump();
-        if (reopen && lost) {
-          await tap('studio-activity');
-          await tap('resume-index');
-          final row = find.textContaining('销售报告 ·');
-          await wait(() => row.evaluate().isNotEmpty, 'recovery index');
-          await t.ensureVisible(row);
-          await t.pump(const Duration(milliseconds: 360));
-          await t.tap(row.hitTestable());
-          await t.pump();
-          await wait(
-            () => find.textContaining('仅核对原报告').evaluate().isNotEmpty,
-            'read-only review',
-          );
-          expect(key('sales-files'), findsNothing);
-          expect(calls, isEmpty);
-          stdout.writeln('SALES_INDEX recovery=true write_controls=0');
-        } else if (reopen) {
-          await tap('studio-sales-history');
-          await wait(
-            () => find.textContaining('仅核对原报告').evaluate().isNotEmpty,
-            'confirmed report readback',
-          );
-          expect(key('sales-files'), findsNothing);
-          expect(calls, isEmpty);
-        } else {
-          await tap('studio-add');
-          await tap('studio-preview-task');
-          expect(calls, isEmpty);
-          await tap('task-to-sales');
-          await wait(
-            () =>
-                key('sales-request').evaluate().isNotEmpty &&
-                t.widget<TextField>(key('sales-request')).enabled == true,
-            'requirements',
-          );
-          expect(
-            t.widget<TextField>(key('sales-request')).controller!.text,
-            task,
-          );
-          await t.enterText(key('sales-request'), '按产品分组，$task');
-          await t.pump();
-          expect(find.textContaining('建议按产品分组 · 需要月度趋势'), findsOneWidget);
-          expect(calls, isEmpty);
-          await tap('sales-files');
-        }
-        Future<SalesDelivery> record() async {
-          final c = studio.currentState!.c;
-          final scope = toolScope(c.project!, c.room!.head);
-          final entry = (await studioSalesDeliveries(
-            handle: h,
-            scope: scope,
-          )).single;
-          final event = (await studioToolHistory(
-            handle: h,
-            scope: scope,
-          )).single;
-          expect(event.id, entry.output.report);
-          expect(event.kind, 'sales');
-          expect(event.state, entry.confirmed ? 'completed' : 'unknown');
-          final saved = (await studioDeliveries(
-            handle: h,
-            scope: scope,
-          )).single;
-          expect(saved.kind, 'sales');
-          expect(saved.id, entry.output.report);
-          expect(saved.state, event.state);
-          final index = await studioTaskRecovery(
-            handle: h,
-            projectId: c.project!.id,
-            revision: c.project!.revision,
-          );
-          if (entry.confirmed) {
-            expect(index.tools, isEmpty);
-          } else {
-            expect(index.tools.single.kind, 'sales');
-            expect(index.tools.single.id, entry.output.report);
-            expect(index.tools.single.head, c.room!.head);
-          }
-          expect(
-            await studioToolHistory(
-              handle: h,
-              scope: toolScope(c.project!, null),
-            ),
-            isEmpty,
-          );
-          return entry;
-        }
-
-        if (reopen) {
-          final entry = (await t.runAsync(record))!;
-          expect(entry.confirmed, !lost);
-          await tap('sales-verify-${entry.output.report}');
-          await wait(
-            () => key('sales-readback-net').evaluate().isNotEmpty,
-            'verify original',
-          );
-          expect(find.text('已确认保存'), findsOneWidget);
-          expect(
-            t.widget<SelectableText>(key('sales-readback-net')).data,
-            '净额 USD 2225.000001 · 6 条',
-          );
-          expect(find.text('2 条 · 净额 USD 1000.00'), findsOneWidget);
-          expect(find.text('4 条 · 净额 USD 1225.000001'), findsOneWidget);
-          expect(find.text('orders.csv · CSV'), findsOneWidget);
-          expect(find.text('prices.xlsx · 订单'), findsOneWidget);
-          expect((await t.runAsync(record))!.confirmed, isTrue);
-          expect(calls, ['verifySalesBundle']);
-          expect(key('sales-export'), findsNothing);
-          debugPrint(
-            'SALES_RESUME read_only=true no_rewrite=true confirmed=true',
-          );
-          return;
-        }
-        await wait(() => key('sales-export').evaluate().isNotEmpty, 'preview');
-        expect(calls, ['selectSalesFiles']);
-        expect(key('sales-audit'), findsOneWidget);
-        expect(find.textContaining('22.50%'), findsWidgets);
-        await tap('sales-source-breakdown');
-        await t.pump(const Duration(milliseconds: 350));
-        for (final (i, amount) in ['1000.00', '1225.000001'].indexed) {
-          final details = t
-              .widget<SelectableText>(key('sales-subtotal-$i'))
-              .data!;
-          expect(details, contains('净额 USD $amount'));
-          expect(details, isNot(contains('PRIVATE_')));
-          expect(details, contains('SHA-256 '));
-        }
-        expect(calls, ['selectSalesFiles']);
-        await tap('sales-export');
-        await wait(
-          () => key(lost ? 'sales-issue' : 'sales-saved').evaluate().isNotEmpty,
-          'files',
-        );
-        expect((await t.runAsync(record))!.confirmed, !lost);
-        expect(calls.where((s) => s == 'saveSalesBundle'), hasLength(1));
-        expect(key('sales-export'), findsNothing);
-        expect(studio.currentState!.c.room!.draft, task);
-        expect(studio.currentState!.c.room!.turns, isEmpty);
-        await tap('sales-return');
-        await wait(
-          () => key('studio-deliveries').evaluate().isNotEmpty,
-          'original session deliveries',
-        );
-        expect(studio.currentState!.c.room!.draft, task);
-        expect(calls.where((s) => s == 'saveSalesBundle'), hasLength(1));
-        debugPrint('SALES_UI verified mapping=2 rows=6 calls=0 returned=true');
-      } finally {
-        await t.pumpWidget(const SizedBox());
-        t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-          channel,
-          null,
-        );
-        session.dispose();
-        t.view.resetPhysicalSize();
-        t.view.resetDevicePixelRatio();
-        debugDefaultTargetPlatformOverride = null;
+        expect(find.textContaining('建议按产品分组 · 需要月度趋势'), findsOneWidget);
+        expect(calls, isEmpty);
+        await tap('sales-files');
       }
-    },
-  );
+      Future<SalesDelivery> record() async {
+        final c = studio.currentState!.c;
+        final scope = toolScope(c.project!, c.room!.head);
+        final entry = (await studioSalesDeliveries(
+          handle: h,
+          scope: scope,
+        )).single;
+        final event = (await studioToolHistory(handle: h, scope: scope)).single;
+        expect(event.id, entry.output.report);
+        expect(event.kind, 'sales');
+        expect(event.state, entry.confirmed ? 'completed' : 'unknown');
+        final saved = (await studioDeliveries(handle: h, scope: scope)).single;
+        expect(saved.kind, 'sales');
+        expect(saved.id, entry.output.report);
+        expect(saved.state, event.state);
+        final index = await studioTaskRecovery(
+          handle: h,
+          projectId: c.project!.id,
+          revision: c.project!.revision,
+        );
+        if (entry.confirmed) {
+          expect(index.tools, isEmpty);
+        } else {
+          expect(index.tools.single.kind, 'sales');
+          expect(index.tools.single.id, entry.output.report);
+          expect(index.tools.single.head, c.room!.head);
+        }
+        expect(
+          await studioToolHistory(
+            handle: h,
+            scope: toolScope(c.project!, null),
+          ),
+          isEmpty,
+        );
+        return entry;
+      }
+
+      if (reopen) {
+        final entry = (await t.runAsync(record))!;
+        expect(entry.confirmed, !lost);
+        await tap('sales-verify-${entry.output.report}');
+        await wait(
+          () => key('sales-readback-net').evaluate().isNotEmpty,
+          'verify original',
+        );
+        expect(find.text('已确认保存'), findsOneWidget);
+        expect(
+          t.widget<SelectableText>(key('sales-readback-net')).data,
+          '净额 USD 2225.000001 · 6 条',
+        );
+        expect(find.text('2 条 · 净额 USD 1000.00'), findsOneWidget);
+        expect(find.text('4 条 · 净额 USD 1225.000001'), findsOneWidget);
+        expect(find.text('orders.csv · CSV'), findsOneWidget);
+        expect(find.text('prices.xlsx · 订单'), findsOneWidget);
+        expect((await t.runAsync(record))!.confirmed, isTrue);
+        expect(calls, ['verifySalesBundle']);
+        expect(key('sales-export'), findsNothing);
+        debugPrint(
+          'SALES_RESUME read_only=true no_rewrite=true confirmed=true',
+        );
+        return;
+      }
+      await wait(() => key('sales-export').evaluate().isNotEmpty, 'preview');
+      expect(calls, ['selectSalesFiles']);
+      expect(key('sales-audit'), findsOneWidget);
+      expect(find.textContaining('22.50%'), findsWidgets);
+      await tap('sales-source-breakdown');
+      await t.pump(const Duration(milliseconds: 350));
+      for (final (i, amount) in ['1000.00', '1225.000001'].indexed) {
+        final details = t
+            .widget<SelectableText>(key('sales-subtotal-$i'))
+            .data!;
+        expect(details, contains('净额 USD $amount'));
+        expect(details, isNot(contains('PRIVATE_')));
+        expect(details, contains('SHA-256 '));
+      }
+      expect(calls, ['selectSalesFiles']);
+      await tap('sales-export');
+      await wait(
+        () => key(lost ? 'sales-issue' : 'sales-saved').evaluate().isNotEmpty,
+        'files',
+      );
+      expect((await t.runAsync(record))!.confirmed, !lost);
+      expect(calls.where((s) => s == 'saveSalesBundle'), hasLength(1));
+      expect(key('sales-export'), findsNothing);
+      expect(studio.currentState!.c.room!.draft, task);
+      expect(studio.currentState!.c.room!.turns, isEmpty);
+      await tap('sales-return');
+      if (planner != null) {
+        final status = lost ? '结果待确认，请查询原记录' : 'Excel、Word 已保存并核验';
+        await wait(
+          () => find.textContaining(status).evaluate().isNotEmpty,
+          'observed delivery',
+        );
+        expect(key('execute-sales'), findsNothing);
+        expect(planner.calls, 1);
+        await t.tap(find.text('关闭').last);
+        await t.pumpAndSettle();
+      }
+      await wait(
+        () => key('studio-deliveries').evaluate().isNotEmpty,
+        'original session deliveries',
+      );
+      expect(studio.currentState!.c.room!.draft, task);
+      expect(calls.where((s) => s == 'saveSalesBundle'), hasLength(1));
+      debugPrint(
+        'SALES_UI verified mapping=2 rows=6 calls=${planner?.calls ?? 0} returned=true',
+      );
+    } finally {
+      await t.pumpWidget(const SizedBox());
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
+      session.dispose();
+      t.view.resetPhysicalSize();
+      t.view.resetDevicePixelRatio();
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
 }
