@@ -385,12 +385,39 @@ pub(crate) async fn plan_models(handle: String, peer: String) -> Result<Vec<Owne
         .await
         .map(|v| v.0)
 }
+
+fn network_models(reply: NetworkModels) -> Result<(Vec<Device>, bool)> {
+    match reply {
+        NetworkModels::Studio {
+            profiles,
+            interactive,
+        } if interactive == INTERACTIVE => Ok((profiles, true)),
+        NetworkModels::Legacy(profiles) => Ok((profiles, false)),
+        NetworkModels::Studio { .. } => Err(failure("STUDIO_NODE_UPGRADE")),
+    }
+}
+
+#[test]
+fn interactive_network_catalog_requires_an_explicit_matching_version() {
+    let parse = |s: &str| network_models(serde_json::from_str(s).unwrap());
+    assert!(!parse("[]").unwrap().1);
+    let valid = serde_json::json!({"profiles":[],"interactive":INTERACTIVE}).to_string();
+    assert!(parse(&valid).unwrap().1);
+    assert!(parse(r#"{"profiles":[],"interactive":"future"}"#).is_err());
+    assert!(
+        serde_json::from_str::<NetworkModels>(
+            r#"{"profiles":[],"interactive":"private-studio-chat-v1","gratis":true}"#
+        )
+        .is_err()
+    );
+}
+
 async fn model_catalog(
     handle: String,
     peer: String,
     route: &'static str,
 ) -> Result<(Vec<OwnedDevice>, bool)> {
-    let mut interactive = false;
+    let interactive;
     let a = local(&handle, move |h| access(&db(h)?, &peer)).await?;
     if a.view.state != "ready" {
         return Err(changed());
@@ -398,7 +425,10 @@ async fn model_catalog(
     let profiles: Vec<Device> = if let Some(link) = &a.network
         && route == "studio-models"
     {
-        link.rpc(&handle, Operation::Models, String::new()).await?
+        let (profiles, chat) =
+            network_models(link.rpc(&handle, Operation::Models, String::new()).await?)?;
+        interactive = chat;
+        profiles
     } else {
         let req = a
             .request(Method::GET, route)?

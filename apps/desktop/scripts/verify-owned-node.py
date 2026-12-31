@@ -9,10 +9,10 @@ WIRE = 'crates/desktop-bridge/src/host/owned_node/wire.rs'
 lock = json.loads((ROOT/'config/owned-node.lock.json').read_bytes())
 source = ROOT/WIRE
 expected = {
-    'producer': '825c97c8c036493bf74a6f00ebf3cd3116fae2b6',
+    'producer': '623885916ada86257365db12cec4b016fcc49e86',
     'source': 'contracts/personal-node/v1.rs',
     'snapshot': WIRE,
-    'sha256': '5ad23dd957b932d4edaac233a5c7e6bc9ec39b68d5690459662c9f3aacc1d6c5',
+    'sha256': '5cabbbddd3094da3d5647ced784c9965febc68446ec2ac9c1e0a20ec73aedf8e',
 }
 if (lock != expected or source.resolve() != source or
         hashlib.sha256(source.read_bytes()).hexdigest() != expected['sha256']):

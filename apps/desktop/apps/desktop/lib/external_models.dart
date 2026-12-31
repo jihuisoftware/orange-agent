@@ -20,7 +20,7 @@ String providerError(Object error) => switch (error) {
   PlatformException(code: 'PROVIDER_UNLOCK') =>
     '旧配置未解锁，原数据已保留。请在管理常用外部模型中重试迁移。',
   PlatformException(code: 'PROVIDER_LOCAL_KEY') =>
-    '本机加密密钥缺失或文件权限异常，已停止读取，原配置不会被覆盖。',
+    '本机密钥缺失或权限异常，原配置已保留。请还原与模型数据库配套的本机密钥，勿覆盖原文件。',
   PlatformException() || MissingPluginException() => '无法读写外部模型数据库，请检查本机存储。',
   BridgeError(code: 'ROUTE_MODEL_MISMATCH') => '响应模型与选中模型不一致，未接收回答。',
   BridgeError(code: 'ROUTE_PARAMETERS') => '服务拒绝请求参数，请核对模型、输出上限和协议。',

@@ -505,7 +505,7 @@ class _ResourcesState extends State<ResourcesPanel>
   }
 
   Widget snapshots() => section(Icons.history_toggle_off, '本机会话备份', [
-    const Text('仅备份已完成的问答和用量。恢复会在原项目中新建副本，不发送消息，不恢复草稿和权限。'),
+    const Text('仅备份已完成的问答和用量。恢复会在原项目中新建副本，不发送消息，不复制任务、文件、授权或密钥。删除原会话会使其备份失效。'),
     const SizedBox(height: 8),
     const Text('加密副本依赖本机个人数据库。原会话或项目删除后密钥随之删除。不能用于整机迁移或个人数据库丢失后的恢复。'),
     if (project == null)

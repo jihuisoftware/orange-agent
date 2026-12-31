@@ -243,7 +243,8 @@ class FirstRunGuideState extends State<FirstRunGuide> {
     final modelText = switch (model) {
       LocalModelState.external => '本次使用独立的本地模型服务。可在会话中连接已启动的服务。',
       LocalModelState.checking => '正在核对本地模型组件。你可以先写下任务。',
-      LocalModelState.missing => '尚未导入模型。有审核过的 GGUF 文件时，选择“配置本地模型” → “导入模型文件”，无需登录或联网。没有文件可确认后下载通用模型。校验完成后，点“启动本地模型” → “返回工作台提问”。',
+      LocalModelState.missing =>
+        '尚未导入模型。可在“配置本地模型”中选择“导入模型文件”，无需登录或联网。也可直接在会话中选择已配置的模型。',
       LocalModelState.installed => '模型文件已校验。打开工作台，点击“启动本地模型”，就绪后手动发送。无需联网或登录。',
       LocalModelState.ready => '本地模型服务已就绪。打开工作台，输入问题后点发送。纯文字对话无需授权工作区。',
       LocalModelState.unavailable => '本地模型状态尚未确认。请在模型面板核对，任务不会自动转到远端。',
@@ -278,11 +279,11 @@ class FirstRunGuideState extends State<FirstRunGuide> {
         ],
       ),
       _Path.owned => (
-        '在另一台电脑打开配对，在“我的设备”里选择附近的设备并确认。回到会话，在输入框下方选择设备模型。普通问题直接发送，项目源码另行预览和批准。设备断开后只查询原任务。',
-        [_action(GuideTarget.devices, '核对自己的设备', primary: true)],
+        '首次使用时，在另一台电脑打开配对，在“我的设备”选择它。配对后可在会话中直接选用设备模型，不收平台费。跨网连接需另行授权，断线后只查询原任务。',
+        [_action(GuideTarget.devices, '打开我的设备', primary: true)],
       ),
       _Path.remote => (
-        '查询远程作业无需安装本地模型或供给组件。登录配对后，可按原作业编号查看执行状态和费用。钱包与预算需各自的只读密钥。\n新建远程订单需独立授权。先确认上传文本，再确认费用和下单。查询不会上传本机文件或再次扣费。测试市场可先查看邀请和可用额度。已结算订单可核对计量并申请复核。',
+        '这里使用测试市场。先确认上传文本，再确认费用和下单。已有订单可直接查询，不会重新提交。',
         [
           _action(GuideTarget.orders, '新建远程文本任务', primary: true),
           _action(GuideTarget.jobs, '恢复远程作业'),
@@ -293,7 +294,7 @@ class FirstRunGuideState extends State<FirstRunGuide> {
         ],
       ),
       _Path.provider => (
-        '供给状态未知。提供算力需要单独登记设备、核对资源并启动 Worker。接单可能占用处理器、内存和网络。\n打开指南不会启用或停止供给。设备面板可离线核验本机程序，也可单独登录查看设备或管理接单。在设备面板单独授权可查看收益与失败任务，也可用收益只读密钥查入账记录。',
+        '供给状态未知。接单会使用本机资源，打开指南不会启用或停止供给。',
         [
           _action(GuideTarget.supply, '查看供给设备', primary: true),
           _action(GuideTarget.earnings, '查看供给收益'),
@@ -349,6 +350,15 @@ class FirstRunGuideState extends State<FirstRunGuide> {
                   ),
                 ),
                 const SizedBox(height: 10),
+                if (selection == null) ...[
+                  const Text('在会话里选模型，直接提问。要处理表格、调研或修复工程，写下需求后点“＋ → 项目助手”。'),
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: _action(GuideTarget.studio, '打开会话', primary: true),
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 if (selection == null)
                   for (final path in _Path.values)
                     Padding(

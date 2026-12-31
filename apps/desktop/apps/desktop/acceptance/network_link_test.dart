@@ -242,7 +242,9 @@ void main() {
         expect(unchanged.head.revision, room.head.revision);
         expect(unchanged.pendingPeer, isNull);
         expect(await node.listOwnedTasks(handle: h, peer: peer), isEmpty);
-        debugPrint('NETWORK_COMPOSER stale=denied reservations=0 unchanged=true');
+        debugPrint(
+          'NETWORK_COMPOSER stale=denied reservations=0 unchanged=true',
+        );
       }
       final review = room == null
           ? await node.reviewOwnedText(handle: h, peer: peer, text: question)
@@ -265,6 +267,11 @@ void main() {
         );
       } else {
         expect(review.question, question);
+        expect(
+          review.outputLimit,
+          TurnChoices().plan(const [], question).selection.outputLimit,
+        );
+        expect(review.outputLimit, greaterThan(512));
         expect(review.peer, peer);
         final submitted = await studio.submitStudioDeviceV2(
           networkReview: items.single.networkReview,

@@ -85,6 +85,17 @@ pub struct Device {
     pub backend: String,
     pub context: u32,
 }
+/// Capability advertised by the paired endpoint, inside the authenticated
+/// model reply. A list alone conveys no interactive chat permission.
+#[derive(Serialize, Deserialize, Debug)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum NetworkModels {
+    Studio {
+        profiles: Vec<Device>,
+        interactive: String,
+    },
+    Legacy(Vec<Device>),
+}
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Question {

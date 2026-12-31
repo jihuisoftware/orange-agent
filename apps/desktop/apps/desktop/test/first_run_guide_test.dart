@@ -148,6 +148,18 @@ void main() {
       expect(store.saves, 1);
     },
   );
+  testWidgets(
+    'first action enters chat without starting a model or provisioning a node',
+    (tester) async {
+      await tester.pumpWidget(guide(store: Preferences()));
+      await tester.pumpAndSettle();
+      expect(paths, isEmpty);
+      expect(find.textContaining('项目助手'), findsOneWidget);
+      await tap(tester, 'guide-studio');
+      expect(paths, [GuideTarget.studio]);
+    },
+  );
+
   testWidgets('explicit reopening wins over a stale preference lookup', (
     tester,
   ) async {
