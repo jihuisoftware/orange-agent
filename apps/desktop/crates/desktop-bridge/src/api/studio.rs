@@ -154,7 +154,7 @@ pub async fn analyze_studio_sales(
     tables_json: String,
     reserve: Option<SalesOutput>,
 ) -> Result<StudioSalesAnalysis, BridgeError> {
-    studio::sales::analyze(handle, scope, tables_json, reserve).await
+    studio::sales::analyze(handle, scope, tables_json, reserve, None).await
 }
 
 pub async fn studio_sales_deliveries(
@@ -933,4 +933,70 @@ pub async fn query_studio_sources(
     term: String,
 ) -> Result<Vec<AssistantSource>, BridgeError> {
     studio::assistant::query(handle, scope, kind, term).await
+}
+
+#[derive(Clone, Debug)]
+pub struct AssistantStage {
+    pub slot: u32,
+    pub step: AssistantStep,
+    pub phase: String,
+    pub proof: Option<String>,
+    pub report: Option<String>,
+}
+#[derive(Clone, Debug)]
+pub struct AssistantRun {
+    pub id: String,
+    pub version: u32,
+    pub revision: String,
+    pub objective: String,
+    pub location: String,
+    pub target: String,
+    pub budget: u32,
+    pub phase: String,
+    pub stages: Vec<AssistantStage>,
+}
+pub async fn studio_assistant_runs(
+    handle: String,
+    scope: StudioToolScope,
+) -> Result<Vec<AssistantRun>, BridgeError> {
+    studio::tasks::list(handle, scope).await
+}
+pub async fn start_studio_assistant(
+    handle: String,
+    scope: StudioToolScope,
+    expected: Option<String>,
+    location: String,
+    target: String,
+    budget: u32,
+) -> Result<AssistantRun, BridgeError> {
+    studio::tasks::start(handle, scope, expected, location, target, budget).await
+}
+pub async fn adopt_studio_assistant(
+    handle: String,
+    scope: StudioToolScope,
+    id: String,
+    revision: String,
+    proposal: String,
+) -> Result<AssistantRun, BridgeError> {
+    studio::tasks::planned(handle, scope, id, revision, proposal).await
+}
+pub async fn update_studio_assistant(
+    handle: String,
+    scope: StudioToolScope,
+    id: String,
+    revision: String,
+    slot: u32,
+    command: String,
+    proof: Option<String>,
+) -> Result<AssistantRun, BridgeError> {
+    studio::tasks::step(handle, scope, id, revision, slot, command, proof).await
+}
+pub async fn analyze_assistant_sales(
+    handle: String,
+    scope: StudioToolScope,
+    tables_json: String,
+    reserve: Option<SalesOutput>,
+    attempt: String,
+) -> Result<StudioSalesAnalysis, BridgeError> {
+    studio::sales::analyze(handle, scope, tables_json, reserve, Some(attempt)).await
 }

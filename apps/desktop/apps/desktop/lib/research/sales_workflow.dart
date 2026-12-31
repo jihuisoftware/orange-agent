@@ -48,6 +48,7 @@ class SalesWorkflow extends ChangeNotifier {
     required this.head,
     required this.current,
     this.reportOnly,
+    this.assistantAttempt,
     this.historyOnly = false,
     this.brief = const SalesBrief(),
     this.channel = const MethodChannel('orange_agent/platform'),
@@ -58,7 +59,7 @@ class SalesWorkflow extends ChangeNotifier {
   final SessionHead? head;
   final bool Function() current;
   final MethodChannel channel;
-  final String? reportOnly;
+  final String? reportOnly, assistantAttempt;
   final bool historyOnly;
   bool get readOnly => historyOnly || reportOnly != null;
   SalesBrief brief;
@@ -191,6 +192,9 @@ class SalesWorkflow extends ChangeNotifier {
       'STUDIO_CHANGED' ||
       'STUDIO_LOCKED' ||
       'STALE_HOST_HANDLE' => '来源会话、项目或权限已变化，请重新打开。',
+      'SALES_AMBIGUOUS' => '存在同名表，无法确认对应关系。请改用新任务。',
+      'SALES_BASE_MISSING' => '请选择原报告的全部文件和新增表。替换的表需保留原文件名和工作表名。',
+      'SALES_UNCHANGED' => '资料未变化，可直接查看原报告。',
       'SALES_LIMIT' => '超过表格或文件大小限制，请减少行数或文件数量。',
       'SALES_STALE' || 'SALES_UNAVAILABLE' => '来源已变化、权限已失效或目标不可用，请重新选择。',
       'PICKER_BUSY' => '已有文件窗口打开，请先处理该窗口。',
@@ -286,12 +290,20 @@ class SalesWorkflow extends ChangeNotifier {
       }
     }
     final payload = jsonEncode(sources.map((s) => s.project()).toList());
-    final result = await analyzeStudioSales(
-      handle: handle,
-      scope: scope,
-      reserve: reserve,
-      tablesJson: payload,
-    );
+    final result = assistantAttempt != null
+        ? await analyzeAssistantSales(
+            handle: handle,
+            scope: scope,
+            reserve: reserve,
+            attempt: assistantAttempt!,
+            tablesJson: payload,
+          )
+        : await analyzeStudioSales(
+            handle: handle,
+            scope: scope,
+            reserve: reserve,
+            tablesJson: payload,
+          );
     if (result.report == null) {
       final i = result.source;
       final name = i == null ? '' : sources[i].title;

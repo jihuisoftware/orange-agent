@@ -2,6 +2,7 @@
 //! open paths, write files, make model requests or touch the wallet.
 use super::*;
 pub(crate) mod receipts;
+mod revisions;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
@@ -100,6 +101,8 @@ struct Source {
     hidden_columns: u32,
     mapping: Mapping,
     totals: Figures,
+    #[serde(skip)]
+    net_micros: i128,
 }
 
 #[derive(Serialize)]
@@ -536,6 +539,7 @@ fn calculate(tables: Vec<Table>) -> Outcome<Report> {
             hidden_rows: t.hidden_rows,
             hidden_columns: t.hidden_columns,
             mapping: t.mapping,
+            net_micros: subtotal.net(),
             totals: subtotal.figures((index + 1).to_string(), None),
         });
         subtotals.push(subtotal);
@@ -650,13 +654,21 @@ pub(crate) async fn analyze(
     scope: StudioToolScope,
     json: String,
     reserve: Option<SalesOutput>,
+    assistant_attempt: Option<String>,
 ) -> Result<StudioSalesAnalysis> {
     if json.len() > 8 * 1024 * 1024 {
         return Err(failure("SALES_LIMIT"));
     }
     let initial = scope.clone();
-    let auth = local(handle.clone(), move |h, c| {
-        tools::ToolAuthority::capture(h, c, Some(initial))
+    let query_attempt = assistant_attempt.clone();
+    let (auth, parent) = local(handle.clone(), move |h, c| {
+        let auth = tools::ToolAuthority::capture(h, c, Some(initial.clone()))?;
+        let parent = if let Some(token) = query_attempt {
+            revisions::parent(c, &initial, &token)?
+        } else {
+            None
+        };
+        Ok((auth, parent))
     })
     .await?;
     let (tables, inputs) = tokio::task::spawn_blocking(move || {
@@ -754,10 +766,10 @@ pub(crate) async fn analyze(
     })
     .await?;
     let reused_sources = reused.unwrap_or_default();
-    let result = tokio::task::spawn_blocking(move || {
-        let report = match calculate(tables) {
+    let (result, baseline) = tokio::task::spawn_blocking(move || {
+        let mut report = match calculate(tables) {
             Ok(r) => r,
-            Err(issue) => return Ok(problem(issue, reused_sources)),
+            Err(issue) => return Ok((problem(issue, reused_sources), vec![])),
         };
         if report.sources.len() != proofs.len() {
             return Err(failure("SALES_MISMATCH"));
@@ -767,17 +779,31 @@ pub(crate) async fn analyze(
                 return Err(failure("SALES_MISMATCH"));
             }
         }
+        let baseline = report
+            .sources
+            .iter()
+            .zip(inputs)
+            .map(|(s, input)| revisions::basis(s, &input, s.net_micros))
+            .collect::<Result<Vec<_>>>()?;
+        if let Some((id, old)) = parent {
+            report
+                .findings
+                .insert(0, revisions::explain(&id, &old, &baseline)?);
+        }
         let data = serde_json::to_string(&report).map_err(storage)?;
         if data.len() > 2 * 1024 * 1024 {
             return Err(failure("SALES_LIMIT"));
         }
-        Ok(StudioSalesAnalysis {
-            report: Some(data),
-            issue: None,
-            source: None,
-            row: None,
-            reused_sources,
-        })
+        Ok((
+            StudioSalesAnalysis {
+                report: Some(data),
+                issue: None,
+                source: None,
+                row: None,
+                reused_sources,
+            },
+            baseline,
+        ))
     })
     .await
     .map_err(storage)??;
@@ -794,6 +820,10 @@ pub(crate) async fn analyze(
         )?;
         if let (Some(pair), Some(summary)) = (reserve, result.report.as_deref()) {
             receipts::reserve(c, &scope, summary, &pair)?;
+            if let Some(attempt) = assistant_attempt {
+                tasks::bind_sales(c, &scope, &attempt, &pair.report)?;
+                revisions::persist(c, &scope, &pair.report, &baseline)?;
+            }
         }
         auth.check(h, c)?;
         Ok(result)

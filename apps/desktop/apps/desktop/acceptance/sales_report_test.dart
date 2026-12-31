@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -76,7 +77,10 @@ void main() {
   final env = Platform.environment;
   final root = env['ORANGE_SALES_FIXTURE']!;
   final reopen = env['SALES_PHASE'] == 'reopen';
-  final lost = env['SALES_LOST'] == 'yes';
+  final selectionExit = env['SALES_PHASE'] == 'interrupt-select';
+  final previewExit = env['SALES_PHASE'] == 'interrupt-preview';
+  final revise = selectionExit || previewExit || env['SALES_PHASE'] == 'revise';
+  final lost = env['SALES_LOST'] == 'yes' && !revise;
   late String h;
   setUpAll(() async {
     expect(root, matches(RegExp(r'^/private/tmp/oa-sales-[a-zA-Z0-9_-]+$')));
@@ -99,21 +103,21 @@ void main() {
     const channel = MethodChannel('orange_agent/platform');
     final session = TextGoalSession(h);
     final studio = GlobalKey<StudioPanelState>();
-    final planner = env['SALES_AGENT'] == 'yes' && !reopen
+    final planner = env['SALES_AGENT'] == 'yes' && !reopen && !revise
         ? _SalesPlanner(h)
         : null;
     final calls = <String>[];
     var stage = 'input';
     final sheet = File('$root/snapshot.json').readAsBytesSync();
     final sources = SalesTable.parse(sheet);
-    expect(sources, hasLength(2));
-    expect(sources.last.hiddenRows, 1);
-    expect(sources.last.hiddenColumns, 1);
+    expect(sources, hasLength(revise ? 3 : 2));
+    expect(sources[1].hiddenRows, 1);
+    expect(sources[1].hiddenColumns, 1);
     expect(utf8.decode(sheet), isNot(contains('PRIVATE_HIDDEN')));
     expect(utf8.decode(sheet), isNot(contains('SUM(')));
     final projection = jsonEncode(sources.map((s) => s.project()).toList());
     expect(projection, isNot(contains('PRIVATE_UNUSED')));
-    final copy = sources.last;
+    final copy = sources[1];
     copy.columns[SalesColumn.unit] = copy.headers.indexOf('公式备注');
     expect(copy.project, throwsFormatException);
 
@@ -131,6 +135,7 @@ void main() {
       }
       calls.add(call.method);
       if (call.method == 'selectSalesFiles') {
+        if (selectionExit) return Completer<Object?>().future;
         return {'token': 'test-sources', 'tables': sheet};
       }
       final args = call.arguments as Map;
@@ -151,9 +156,9 @@ void main() {
         final text = utf8.decode(body);
         final result = jsonDecode(text) as Map;
         expect(text, isNot(contains('PRIVATE_')));
-        expect(result['totals']['count'], 6);
-        expect(result['totals']['net'], '2225.000001');
-        expect(result['months'][1]['rate'], '22.50%');
+        expect(result['totals']['count'], revise ? 7 : 6);
+        expect(result['totals']['net'], revise ? '2200.00' : '2225.000001');
+        expect(result['months'][1]['rate'], revise ? '20.00%' : '22.50%');
         expect(result['groups'][0]['label'], '茶 & 果 <A>');
         expect(calls, ['selectSalesFiles', 'chooseSalesDestination']);
         File('$root/review.json').writeAsBytesSync(body);
@@ -240,7 +245,7 @@ void main() {
         'editor',
       );
       const task = '请分析销售明细，生成月度趋势和 Excel 与 Word 报告';
-      if (reopen) {
+      if (reopen || revise) {
         final controller = studio.currentState!.c;
         await t.runAsync(() => controller.open(controller.sessions.single.id));
         expect(controller.room!.draft, task);
@@ -248,7 +253,73 @@ void main() {
         await t.enterText(key('studio-input'), task);
       }
       await t.pump();
-      if (reopen && lost) {
+      if (revise) {
+        await tap('studio-add');
+        await tap('studio-extra-assistant');
+        await tap(selectionExit ? 'revise-sales' : 'execute-sales');
+        if (selectionExit) {
+          await wait(() => calls.isNotEmpty, 'picker requested');
+          expect(calls, ['selectSalesFiles']);
+          debugPrint('SALES_INTERRUPTED picker=true writes=0');
+          return;
+        }
+        await wait(
+          () => key('sales-export').evaluate().isNotEmpty,
+          'revision preview',
+        );
+        expect(find.textContaining('净额变化 -25.000001 美元'), findsWidgets);
+        expect(
+          find.textContaining(previewExit ? '沿用 2 张' : '沿用 3 张'),
+          findsOneWidget,
+        );
+        if (previewExit) {
+          expect(calls, ['selectSalesFiles']);
+          debugPrint('SALES_INTERRUPTED preview=true writes=0');
+          return;
+        }
+        expect(calls, ['selectSalesFiles']);
+        await tap('sales-export');
+        await wait(
+          () => key('sales-saved').evaluate().isNotEmpty,
+          'revision export',
+        );
+        await tap('sales-return');
+        await wait(
+          () => key('review-sales').evaluate().isNotEmpty,
+          'revision saved',
+        );
+        final c = studio.currentState!.c;
+        final runs = (await t.runAsync(
+          () => studioAssistantRuns(
+            handle: h,
+            scope: toolScope(c.project!, c.room!.head),
+          ),
+        ))!;
+        expect(runs, hasLength(2));
+        final original = runs.last.stages.singleWhere(
+          (s) => s.step.tool == 'sales',
+        );
+        final updated = runs.first.stages.single;
+        expect(original.phase, 'verified');
+        expect(updated.phase, 'verified');
+        expect(updated.report, isNot(original.report));
+        expect(updated.proof, original.report);
+        expect(calls.where((s) => s == 'saveSalesBundle'), hasLength(1));
+        debugPrint(
+          'SALES_REVISION planner=0 resumed=3 added=1 net=2200.00 versions=2',
+        );
+        return;
+      } else if (reopen && env['SALES_AGENT'] == 'yes' && !lost) {
+        await tap('studio-add');
+        await tap('studio-extra-assistant');
+        await tap('review-sales');
+        await wait(
+          () => find.textContaining('仅核对原报告').evaluate().isNotEmpty,
+          'assistant reopened original',
+        );
+        expect(key('sales-files'), findsNothing);
+        expect(calls, isEmpty);
+      } else if (reopen && lost) {
         await tap('studio-activity');
         await tap('resume-index');
         final row = find.textContaining('销售报告 ·');
@@ -275,6 +346,12 @@ void main() {
       } else if (planner != null) {
         await tap('studio-add');
         await tap('studio-extra-assistant');
+        await wait(
+          () =>
+              find.byType(LinearProgressIndicator).evaluate().isEmpty &&
+              key('assistant-plan').evaluate().isNotEmpty,
+          'load tasks',
+        );
         await tap('assistant-plan');
         await wait(
           () => key('execute-sales').evaluate().isNotEmpty,
@@ -314,6 +391,16 @@ void main() {
         final event = (await studioToolHistory(handle: h, scope: scope)).single;
         expect(event.id, entry.output.report);
         expect(event.kind, 'sales');
+        if (env['SALES_AGENT'] == 'yes') {
+          final run = (await studioAssistantRuns(
+            handle: h,
+            scope: scope,
+          )).single;
+          final stage = run.stages.singleWhere((s) => s.step.tool == 'sales');
+          expect(run.objective, task);
+          expect(stage.report, entry.output.report);
+          expect(stage.phase, entry.confirmed ? 'verified' : 'unknown');
+        }
         expect(event.state, entry.confirmed ? 'completed' : 'unknown');
         final saved = (await studioDeliveries(handle: h, scope: scope)).single;
         expect(saved.kind, 'sales');

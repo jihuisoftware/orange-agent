@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import 'assistant_model.dart';
+import 'assistant_run.dart';
 import 'external_models.dart';
 import 'src/rust/api/host.dart' show BridgeError;
 import 'src/rust/api/studio.dart';
@@ -21,18 +22,23 @@ class AssistantDesk extends StatefulWidget {
     required this.desktop,
     required this.code,
     this.execute,
+    this.reviewReport,
+    this.resumeId,
     this.quote,
   });
   final AssistantModel model;
   final StudioToolScope scope;
   final String goal;
+  final String? resumeId;
   final AssistantSource? quote;
   final bool Function() current;
   final bool hasFolder, desktop, code;
+  final Future<void> Function(String)? reviewReport;
   final Future<String> Function(
     AssistantStep,
     String?,
     Future<void> Function(),
+    String,
   )?
   execute;
 
@@ -46,7 +52,31 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
   String get handle => widget.model.api.handle;
   final hits = <AssistantSource>[];
   final picks = <AssistantSource>[];
-  List<AssistantStep> steps = const [];
+  late final journal = AssistantJournal(
+    widget.model,
+    widget.scope,
+    widget.goal,
+  );
+  bool loading = false;
+  bool get original =>
+      question.text == widget.goal &&
+      journal.selected?.objective == widget.goal;
+  Future<void> restore() async {
+    loading = true;
+    try {
+      await journal.load();
+      final exact = journal.versions
+          .where((r) => r.id == widget.resumeId && r.objective == widget.goal)
+          .firstOrNull;
+      if (exact != null) journal.selected = exact;
+    } catch (_) {
+      error = '暂时无法读取任务，请重新打开原会话。';
+      return;
+    } finally {
+      if (live) setState(() => loading = false);
+    }
+  }
+
   String? answer, error;
   bool busy = false, closed = false;
   int ticket = 0;
@@ -59,6 +89,8 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     if (widget.quote case final source?) {
       picks.add(source);
+    } else if (widget.scope.sessionId != null) {
+      unawaited(restore());
     }
     guard = Timer.periodic(const Duration(milliseconds: 500), (_) {
       if (!live) close();
@@ -113,7 +145,7 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
   }
 
   Future<void> perform(Future<void> Function() work) async {
-    if (!live || busy) return;
+    if (!live || busy || loading) return;
     setState(() {
       busy = true;
       error = null;
@@ -129,6 +161,9 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
         picks.clear();
         answer = null;
         error = switch (e) {
+          BridgeError(code: 'AGENT_TASK_CHANGED') => '任务已更新，请重新打开。',
+          BridgeError(code: 'AGENT_TASK_PENDING') => '上次结果待核对，未重复执行。',
+          BridgeError(code: 'AGENT_TASK_LIMIT') => '当前会话版本已满，请新建会话。',
           BridgeError(code: 'AGENT_FOLDER_REQUIRED') => '请先打开授权的项目文件夹。',
           BridgeError(
             code: 'AGENT_PLAN_INVALID' ||
@@ -182,23 +217,49 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
     if (rows.isEmpty) error = '没有匹配的内容，请换个关键词。';
   });
 
-  Future<void> invoke(AssistantStep step) => perform(() async {
-    if (!steps.contains(step) ||
+  Future<void> review(AssistantStage stage) => perform(() async {
+    final report = stage.report;
+    if (report == null || widget.reviewReport == null) return;
+    await widget.reviewReport!(report);
+    if (!live) return;
+    await journal.load();
+    observations.remove(stage.step);
+  });
+
+  Future<void> revise(AssistantStage parent) => perform(() async {
+    if (!original || parent.phase != 'verified') return;
+    await journal.change(parent.slot, 'revise', proof: parent.report);
+    if (!live) return;
+    hits.clear();
+    picks.clear();
+    observations.clear();
+    await executeStage(journal.stages.single);
+  });
+
+  Future<void> invoke(AssistantStage stage) =>
+      perform(() => executeStage(stage));
+  Future<void> executeStage(AssistantStage stage) async {
+    final step = stage.step;
+    if (!original ||
         observations.containsKey(step) ||
-        question.text != widget.goal) {
+        !journal.stages.contains(stage)) {
       return;
     }
     if (step.tool == 'code') {
-      if (mounted && live) Navigator.of(context).pop(step);
+      if (widget.code && mounted && live) Navigator.of(context).pop(step);
       return;
     }
     final executor = widget.execute;
     if (executor == null) return;
     final frozen = List<AssistantSource>.of(picks);
     await verify(frozen);
+    if (step.tool == 'write' && !journal.sameTarget) {
+      throw const FormatException('请选回原模型，或用当前模型重新规划。');
+    }
+    final attempt = await journal.change(stage.slot, 'claim');
+    if (!live) return;
     String? draft;
     if (step.tool == 'write') {
-      // Do not silently include any excerpts, memory or tool results.
       draft = await widget.model.ask(
         '根据以下要求写一份文稿，只返回文稿正文，适合保存为 Word 或 PDF。\n${widget.goal}',
         live: () => live,
@@ -210,12 +271,61 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
       }
     }
     if (!live) return;
-    observations[step] = '等待确认结果';
-    final result = await executor(step, draft, () => verify(frozen));
+    final result = await executor(step, draft, () => verify(frozen), attempt);
     if (!live) return;
     await validate();
+    if (step.tool == 'sales') {
+      await journal.load();
+      if (journal.selected?.revision == attempt) {
+        await journal.change(stage.slot, 'waiting');
+      }
+    } else {
+      final completed = switch (step.tool) {
+        'document' => result.startsWith('已读取 '),
+        'web' => result.startsWith('已查到 '),
+        'write' => result == '已另存文稿',
+        'mcp' => result == '工具调用完成',
+        _ => false,
+      };
+      await journal.change(
+        stage.slot,
+        completed
+            ? 'observed'
+            : step.tool == 'document'
+            ? 'waiting'
+            : 'unknown',
+        proof: completed ? AssistantJournal.digest(result) : null,
+      );
+    }
     observations[step] = result;
-  });
+  }
+
+  Future<void> sources(AssistantStage stage) async {
+    final s = stage.step;
+    final first = stage.phase != 'observed';
+    if (first) await journal.change(stage.slot, 'claim');
+    if (!live) return;
+    final rows = await read(s.tool, s.query);
+    if (!live) return;
+    final digest = AssistantJournal.digest(
+      rows.map((r) => r.digest).toList()..sort(),
+    );
+    if (first) {
+      await journal.change(stage.slot, 'read', proof: digest);
+    } else if (digest != stage.proof) {
+      error = '来源已变化，当前显示最新资料。';
+      picks.clear();
+      hits.clear();
+    }
+    if (!live) return;
+    for (final row in rows) {
+      if (hits.length < 24 && !hits.any((s) => s.digest == row.digest)) {
+        hits.add(row);
+      }
+    }
+    if (!first && rows.isEmpty) error = '当前没有可用的资料。';
+  }
+
   String action(AssistantStep step) => switch (step.tool) {
     'web' when step.query.isNotEmpty => '搜索「${step.query}」',
     'document' => '选择并阅读文档',
@@ -234,46 +344,131 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
       desktop: widget.desktop,
       code: widget.code,
     );
-    steps = [];
+
+    if (journal.selected?.phase == 'planning' &&
+        journal.selected?.objective == widget.goal) {
+      final yes = await inspect<bool>(
+        builder: (ctx) => AlertDialog(
+          title: const Text('重新请求计划？'),
+          content: const Text('上次请求未收到完整结果，重新请求可能再次计费。'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('新建计划'),
+            ),
+          ],
+        ),
+      );
+      if (!live || yes != true) return;
+    }
+    observations.clear();
     hits.clear();
     picks.clear();
+    await journal.start();
+    if (!live) return;
     final result = await widget.model.ask(
       prompt,
       live: () => live,
       check: validate,
     );
     await validate();
-    final plan = await planStudioActions(
-      handle: handle,
-      scope: widget.scope,
-      proposal: result,
-    );
+    await journal.adopt(result);
     if (!live) return;
-    if (plan.any(
-      (step) => switch (step.tool) {
-        'sales' || 'write' => !widget.desktop,
-        'code' => !widget.code,
-        'files' => !widget.hasFolder,
-        _ => false,
-      },
-    )) {
-      throw const FormatException('当前项目无法使用所选工具，请调整需求。');
-    }
-    steps = plan;
-    for (final step in steps.where((s) => s.permission == 'read')) {
+    final stages = journal.stages;
+    for (final s in stages.where((s) => s.step.permission == 'read')) {
       if (!live) return;
-      final rows = await read(step.tool, step.query);
-      if (!live) return;
-      for (final row in rows) {
-        if (hits.length < 24 && !hits.any((s) => s.digest == row.digest)) {
-          hits.add(row);
-        }
-      }
+      await sources(s);
     }
-    if (steps.every((s) => s.permission == 'read') && hits.isEmpty) {
+    if (stages.every((s) => s.step.permission == 'read') && hits.isEmpty) {
       error = '未找到证据，可以调整关键词。';
     }
   });
+
+  Widget stageView(AssistantStage stage) {
+    final s = stage.step;
+    final note = observations[s];
+    final done = stage.phase == 'observed';
+    final paused = stage.phase == 'started' || stage.phase == 'waiting';
+    final canSelect = s.tool == 'sales' || s.tool == 'document';
+    if (stage.report != null) {
+      final verified = stage.phase == 'verified';
+      return Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(
+            verified ? 'Excel、Word 已保存并核验' : '结果待确认，请查询原记录',
+            key: const ValueKey('observation-sales'),
+          ),
+          TextButton(
+            key: const ValueKey('review-sales'),
+            onPressed: busy || widget.reviewReport == null
+                ? null
+                : () => review(stage),
+            child: Text(verified ? '查看交付' : '核对原文件'),
+          ),
+          if (verified &&
+              widget.desktop &&
+              original &&
+              !journal.versions.any(
+                (v) => v.stages.any(
+                  (s) =>
+                      s.step.tool == 'sales' &&
+                      s.proof == stage.report &&
+                      s.phase != 'verified',
+                ),
+              ))
+            TextButton(
+              key: const ValueKey('revise-sales'),
+              onPressed: busy ? null : () => revise(stage),
+              child: const Text('补充或替换表格'),
+            ),
+        ],
+      );
+    }
+    if (note != null) {
+      return Text('${s.title} · $note', key: ValueKey('observation-${s.tool}'));
+    }
+    if (s.permission == 'read') {
+      return TextButton.icon(
+        icon: const Icon(Icons.source_outlined),
+        onPressed: busy || !original
+            ? null
+            : () => perform(() => sources(stage)),
+        label: Text(
+          [
+            if (done) '查看来源',
+            s.title,
+            if (s.query.isNotEmpty) s.query,
+          ].join(' · '),
+        ),
+      );
+    }
+    if (done) return Text('${s.title} · 已完成');
+    if (stage.phase == 'unknown' || paused && !canSelect) {
+      return Text('${s.title} · 请核对原记录');
+    }
+    final allowed = switch (s.tool) {
+      'sales' || 'write' => widget.desktop,
+      'code' => widget.code,
+      _ => true,
+    };
+    return OutlinedButton.icon(
+      key: ValueKey('execute-${s.tool}'),
+      icon: const Icon(Icons.arrow_forward_rounded),
+      onPressed: busy || !original || !allowed ? null : () => invoke(stage),
+      label: Text(
+        s.tool == 'sales' && stage.proof != null
+            ? '选择原表和新增表'
+            : paused
+            ? '重新选择文件继续'
+            : action(s),
+      ),
+    );
+  }
 
   Future<void> ask() => perform(() async {
     final selected = List<AssistantSource>.of(picks);
@@ -351,12 +546,11 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
                 counterText: '',
               ),
               onChanged: (_) => setState(() {
-                steps = [];
                 answer = null;
               }),
             ),
             const SizedBox(height: 8),
-            if (available && !readonly) ...[
+            if (!loading && available && !readonly) ...[
               FilledButton.icon(
                 key: const ValueKey('assistant-plan'),
                 icon: const Icon(Icons.auto_awesome),
@@ -366,7 +560,11 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
                         remote && ModelNeed.requiresLocal(question.text)
                     ? null
                     : propose,
-                label: const Text('规划并查找资料'),
+                label: Text(
+                  journal.selected?.objective == widget.goal
+                      ? '重新规划'
+                      : '规划并查找资料',
+                ),
               ),
               Text(
                 question.text != widget.goal
@@ -375,32 +573,57 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ],
-            if (busy) const LinearProgressIndicator(),
+            if (busy || loading) const LinearProgressIndicator(),
             if (error != null)
               Text(
                 error!,
                 style: TextStyle(color: Theme.of(context).colorScheme.error),
               ),
-            for (final step in steps)
-              if (step.permission == 'read')
-                Text(
-                  '${step.title} ${step.query}',
-                  style: Theme.of(context).textTheme.bodySmall,
-                )
-              else if (observations[step] case final result?)
-                Text(
-                  '${step.title} · $result',
-                  key: ValueKey('observation-${step.tool}'),
-                )
-              else
-                OutlinedButton.icon(
-                  key: ValueKey('execute-${step.tool}'),
-                  icon: const Icon(Icons.arrow_forward_rounded),
-                  onPressed: busy || readonly || question.text != widget.goal
+
+            if (journal.selected case final run?) ...[
+              if (journal.versions.length > 1)
+                DropdownButton<AssistantRun>(
+                  isExpanded: true,
+                  value: run,
+                  items: [
+                    for (final r in journal.versions)
+                      DropdownMenuItem(
+                        value: r,
+                        child: Text(
+                          '第 ${r.version} 版 · ${r.objective}',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  onChanged: busy
                       ? null
-                      : () => invoke(step),
-                  label: Text(action(step)),
+                      : (value) => setState(() {
+                          journal.selected = value;
+                          hits.clear();
+                          picks.clear();
+                          observations.clear();
+                          answer = null;
+                          error = null;
+                        }),
                 ),
+              if (run.objective != widget.goal) ...[
+                SelectableText('原任务 · ${run.objective}'),
+                if (widget.goal.isEmpty)
+                  TextButton.icon(
+                    key: const ValueKey('resume-assistant-task'),
+                    icon: const Icon(Icons.restore),
+                    label: const Text('恢复到原会话继续'),
+                    onPressed: busy
+                        ? null
+                        : () => Navigator.of(context).pop(run),
+                  )
+                else
+                  const Text('草稿已有内容，清空后可恢复原任务。'),
+              ],
+              if (!busy && run.phase == 'planning') const Text('上次规划未收到结果。'),
+              if (!busy && run.phase == 'invalid') const Text('上次计划无效，请调整需求。'),
+              for (final stage in run.stages) stageView(stage),
+            ],
             const Divider(height: 24),
             TextField(
               key: const ValueKey('assistant-term'),

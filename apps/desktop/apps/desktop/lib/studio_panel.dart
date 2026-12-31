@@ -3681,7 +3681,7 @@ class StudioPanelState extends State<StudioPanel> {
 
   void _updateTask(VoidCallback update) => setState(update);
 
-  Future<void> projectAssistant({int? quote}) async {
+  Future<void> projectAssistant({int? quote, String? resumeId}) async {
     if (_composing ||
         c.busy ||
         _dispatching ||
@@ -3725,6 +3725,7 @@ class StudioPanelState extends State<StudioPanel> {
       AssistantStep step,
       String? proposed,
       Future<void> Function() check,
+      String attempt,
     ) async {
       Future<void> guard() async {
         if (!current()) throw const FormatException('原会话已变化。');
@@ -3764,7 +3765,12 @@ class StudioPanelState extends State<StudioPanel> {
           return '已有待确认记录，请查看原任务';
         }
         if (tool == 'sales') {
-          await extra('sales', salesRequest: text, assistantStep: step);
+          await extra(
+            'sales',
+            salesRequest: text,
+            assistantStep: step,
+            assistantAttempt: attempt,
+          );
         } else {
           await projectTools(flow: ToolFlowIntent.suggest(text));
         }
@@ -3815,7 +3821,7 @@ class StudioPanelState extends State<StudioPanel> {
       }
     }
     if (!mounted || !current()) return;
-    final step = await showDialog<AssistantStep>(
+    final step = await showDialog<Object>(
       context: context,
       builder: (_) => AssistantDesk(
         model: AssistantModel(
@@ -3829,6 +3835,9 @@ class StudioPanelState extends State<StudioPanel> {
         ),
         scope: scope,
         execute: execute,
+        resumeId: resumeId,
+        reviewReport: (report) =>
+            extra('sales-history', assistantReport: report),
         quote: source,
         goal: text,
         current: current,
@@ -3847,7 +3856,31 @@ class StudioPanelState extends State<StudioPanel> {
       return;
     }
     if (!current() || !mounted) return;
-    if (step.tool == 'code' && folder != null && validProjectInput(text)) {
+    if (step is AssistantRun &&
+        text.isEmpty &&
+        draft.text.isEmpty &&
+        !_composing) {
+      setState(() {
+        _selectedIntent = null;
+        draft.value = TextEditingValue(
+          text: step.objective,
+          selection: TextSelection.collapsed(offset: step.objective.length),
+        );
+        if (remote == null) editingModel ??= connection?.modelId;
+      });
+      if (await _saveEditor() &&
+          mounted &&
+          !c.hidden &&
+          draft.text == step.objective &&
+          c.room?.head.id == head?.id) {
+        await projectAssistant(resumeId: step.id);
+      }
+      return;
+    }
+    if (step is AssistantStep &&
+        step.tool == 'code' &&
+        folder != null &&
+        validProjectInput(text)) {
       await enterDesk(folder);
     }
   }
@@ -3857,6 +3890,8 @@ class StudioPanelState extends State<StudioPanel> {
     PersonalExcerpt? readingQuestion,
     String? salesRequest,
     AssistantStep? assistantStep,
+    String? assistantAttempt,
+    String? assistantReport,
     ValueChanged<String>? observed,
   }) async {
     if (c.busy || c.hidden || !mounted || _dispatching) return;
@@ -3934,6 +3969,8 @@ class StudioPanelState extends State<StudioPanel> {
             head: head,
             current: live,
             historyOnly: action == 'sales-history',
+            reportOnly: assistantReport,
+            assistantAttempt: assistantAttempt,
             selectOnOpen: assistantStep?.tool == 'sales',
             request: salesRequest ?? '',
           ),

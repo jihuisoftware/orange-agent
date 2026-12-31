@@ -1,0 +1,108 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
+
+import 'assistant_model.dart';
+import 'src/rust/api/studio.dart';
+
+/// Only a projection. Rust owns revisions, permissions and write receipts.
+class AssistantJournal {
+  AssistantJournal(this.model, this.scope, this.goal);
+
+  final AssistantModel model;
+  final StudioToolScope scope;
+  final String goal;
+  String get handle => model.api.handle;
+  final versions = <AssistantRun>[];
+  AssistantRun? selected;
+  String get location => model.provider != null
+      ? 'external'
+      : model.device != null
+      ? 'owned'
+      : 'local';
+  static String digest(Object data) =>
+      sha256.convert(utf8.encode(jsonEncode(data))).toString();
+  String get target => digest([
+    location,
+    model.provider?.id,
+    model.device?.peer,
+    model.device?.modelSha256,
+    model.path?.label,
+    model.path?.review,
+    model.localId,
+  ]);
+  bool get sameTarget =>
+      model.available &&
+      selected?.target == target &&
+      selected?.budget == model.limit;
+  List<AssistantStage> get stages => selected?.stages ?? const [];
+
+  Future<void> load() async {
+    final rows = await studioAssistantRuns(handle: handle, scope: scope);
+    versions
+      ..clear()
+      ..addAll(rows);
+    selected =
+        rows.where((r) => r.id == selected?.id).firstOrNull ??
+        rows.where((r) => r.objective == goal).firstOrNull ??
+        rows.firstOrNull;
+  }
+
+  void _accept(AssistantRun updated) {
+    final index = versions.indexWhere((v) => v.id == updated.id);
+    if (index == -1) {
+      versions.insert(0, updated);
+    } else {
+      versions[index] = updated;
+    }
+    selected = updated;
+  }
+
+  Future<void> start() async {
+    _accept(
+      await startStudioAssistant(
+        handle: handle,
+        scope: scope,
+        expected: versions.firstOrNull?.revision,
+        location: location,
+        target: target,
+        budget: model.limit,
+      ),
+    );
+    if (selected!.objective != goal) {
+      throw const FormatException('会话目标已变化，请重新打开。');
+    }
+  }
+
+  Future<void> adopt(String proposal) async {
+    final item = selected!;
+    _accept(
+      await adoptStudioAssistant(
+        handle: handle,
+        scope: scope,
+        id: item.id,
+        revision: item.revision,
+        proposal: proposal,
+      ),
+    );
+    if (selected!.phase != 'planned') {
+      throw const FormatException('未得到可执行计划，请调整需求。');
+    }
+  }
+
+  Future<String> change(int slot, String command, {String? proof}) async {
+    final item = selected!;
+    _accept(
+      await updateStudioAssistant(
+        handle: handle,
+        scope: scope,
+        id: item.id,
+        revision: item.revision,
+        slot: slot,
+        command: command,
+        proof: proof,
+      ),
+    );
+    return selected!.revision;
+  }
+}

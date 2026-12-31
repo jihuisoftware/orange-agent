@@ -16,6 +16,7 @@ class SalesDesk extends StatefulWidget {
     required this.head,
     required this.current,
     this.reportOnly,
+    this.assistantAttempt,
     this.historyOnly = false,
     this.request = '',
     this.selectOnOpen = false,
@@ -24,7 +25,7 @@ class SalesDesk extends StatefulWidget {
   final StudioProject project;
   final SessionHead? head;
   final bool Function() current;
-  final String? reportOnly;
+  final String? reportOnly, assistantAttempt;
   final bool historyOnly;
   final String request;
   final bool selectOnOpen;
@@ -47,6 +48,7 @@ class _SalesDesk extends State<SalesDesk> with WidgetsBindingObserver {
       project: widget.project,
       head: widget.head,
       reportOnly: widget.reportOnly,
+      assistantAttempt: widget.assistantAttempt,
       historyOnly: widget.historyOnly,
       brief: SalesBrief.fromText(widget.request),
       current: () => mounted && widget.current(),

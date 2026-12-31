@@ -22,7 +22,7 @@ struct Instruction {
     query: String,
 }
 
-fn tool(id: &str) -> Result<(&'static str, &'static str)> {
+pub(super) fn tool(id: &str) -> Result<(&'static str, &'static str)> {
     Ok(match id {
         "history" => ("查找相关问答", "read"),
         "results" => ("查找定稿和交付记录", "read"),
@@ -38,7 +38,7 @@ fn tool(id: &str) -> Result<(&'static str, &'static str)> {
     })
 }
 
-fn decode(raw: &str, workspace: bool) -> Result<Vec<AssistantStep>> {
+pub(super) fn decode(raw: &str, workspace: bool) -> Result<Vec<AssistantStep>> {
     if raw.len() > 4096 {
         return Err(invalid());
     }

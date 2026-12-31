@@ -123,7 +123,7 @@ void main() {
             body: AssistantDesk(
               model: model,
               scope: data.$2,
-              execute: (step, _, check) async {
+              execute: (step, _, check, attempt) async {
                 await check();
                 final p = (await studioProjects(handle: data.$1)).single;
                 final flow = SalesWorkflow(
@@ -180,6 +180,7 @@ void main() {
         fail('missing $f');
       }
 
+      await wait(find.byKey(const ValueKey('assistant-plan')));
       await t.tap(find.byKey(const ValueKey('assistant-plan')));
       await t.pump();
       await wait(find.byType(CheckboxListTile));

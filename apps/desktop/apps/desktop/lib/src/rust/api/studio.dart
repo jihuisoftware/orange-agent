@@ -12,7 +12,7 @@ import 'owned_node.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<void> validateStudioToolScope({
   required String handle,
@@ -686,6 +686,127 @@ Future<List<AssistantSource>> queryStudioSources({
   term: term,
 );
 
+Future<List<AssistantRun>> studioAssistantRuns({
+  required String handle,
+  required StudioToolScope scope,
+}) => RustLib.instance.api.crateApiStudioStudioAssistantRuns(
+  handle: handle,
+  scope: scope,
+);
+
+Future<AssistantRun> startStudioAssistant({
+  required String handle,
+  required StudioToolScope scope,
+  String? expected,
+  required String location,
+  required String target,
+  required int budget,
+}) => RustLib.instance.api.crateApiStudioStartStudioAssistant(
+  handle: handle,
+  scope: scope,
+  expected: expected,
+  location: location,
+  target: target,
+  budget: budget,
+);
+
+Future<AssistantRun> adoptStudioAssistant({
+  required String handle,
+  required StudioToolScope scope,
+  required String id,
+  required String revision,
+  required String proposal,
+}) => RustLib.instance.api.crateApiStudioAdoptStudioAssistant(
+  handle: handle,
+  scope: scope,
+  id: id,
+  revision: revision,
+  proposal: proposal,
+);
+
+Future<AssistantRun> updateStudioAssistant({
+  required String handle,
+  required StudioToolScope scope,
+  required String id,
+  required String revision,
+  required int slot,
+  required String command,
+  String? proof,
+}) => RustLib.instance.api.crateApiStudioUpdateStudioAssistant(
+  handle: handle,
+  scope: scope,
+  id: id,
+  revision: revision,
+  slot: slot,
+  command: command,
+  proof: proof,
+);
+
+Future<StudioSalesAnalysis> analyzeAssistantSales({
+  required String handle,
+  required StudioToolScope scope,
+  required String tablesJson,
+  SalesOutput? reserve,
+  required String attempt,
+}) => RustLib.instance.api.crateApiStudioAnalyzeAssistantSales(
+  handle: handle,
+  scope: scope,
+  tablesJson: tablesJson,
+  reserve: reserve,
+  attempt: attempt,
+);
+
+class AssistantRun {
+  final String id;
+  final int version;
+  final String revision;
+  final String objective;
+  final String location;
+  final String target;
+  final int budget;
+  final String phase;
+  final List<AssistantStage> stages;
+
+  const AssistantRun({
+    required this.id,
+    required this.version,
+    required this.revision,
+    required this.objective,
+    required this.location,
+    required this.target,
+    required this.budget,
+    required this.phase,
+    required this.stages,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      version.hashCode ^
+      revision.hashCode ^
+      objective.hashCode ^
+      location.hashCode ^
+      target.hashCode ^
+      budget.hashCode ^
+      phase.hashCode ^
+      stages.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AssistantRun &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          version == other.version &&
+          revision == other.revision &&
+          objective == other.objective &&
+          location == other.location &&
+          target == other.target &&
+          budget == other.budget &&
+          phase == other.phase &&
+          stages == other.stages;
+}
+
 class AssistantSource {
   final String kind;
   final String query;
@@ -727,6 +848,41 @@ class AssistantSource {
           body == other.body &&
           digest == other.digest &&
           localOnly == other.localOnly;
+}
+
+class AssistantStage {
+  final int slot;
+  final AssistantStep step;
+  final String phase;
+  final String? proof;
+  final String? report;
+
+  const AssistantStage({
+    required this.slot,
+    required this.step,
+    required this.phase,
+    this.proof,
+    this.report,
+  });
+
+  @override
+  int get hashCode =>
+      slot.hashCode ^
+      step.hashCode ^
+      phase.hashCode ^
+      proof.hashCode ^
+      report.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AssistantStage &&
+          runtimeType == other.runtimeType &&
+          slot == other.slot &&
+          step == other.step &&
+          phase == other.phase &&
+          proof == other.proof &&
+          report == other.report;
 }
 
 class AssistantStep {

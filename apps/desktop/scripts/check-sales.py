@@ -95,9 +95,12 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--bridge',type=Path,default=ROOT/'target/debug/liborange_desktop_bridge.dylib')
     parser.add_argument('--assistant',action='store_true',help='Use a bounded planner fixture and the project assistant')
+    parser.add_argument('--revise', action='store_true', help='Reopen the confirmed task and publish a second version with one return')
     parser.add_argument('--lose-reply',action='store_true',help='Simulate losing the native save acknowledgement')
     parser.add_argument('--sample-dir',type=Path,help='Copy only the two independently verified synthetic reports into a new directory')
     args=parser.parse_args()
+    if args.revise and not args.assistant:
+        parser.error('--revise requires --assistant')
     if not __debug__: raise RuntimeError('Assertions required')
     os.umask(0o077)
     env,tools=tool_environment()
@@ -120,11 +123,41 @@ def main():
             if before is not None:assert observed==before
             before=observed
         validate(root)
+        if args.revise:
+            original=json.loads((root/'receipt.json').read_bytes())
+            for name in ['snapshot.json','review.json','receipt.json']:
+                (root/name).rename(root/('original-'+name))
+            (root/'returns.csv').write_text(
+                '产品,日期,销售金额,币种\n橘子,2026-01-14,-25.000001,USD\n',encoding='utf-8-sig')
+            run([binary,root,'scan'],timeout=20,check=True)
+            for phase in ['interrupt-select','interrupt-preview','revise']:
+                env.update(SALES_PHASE=phase)
+                run([tools['flutter'],'--no-version-check','--suppress-analytics','test','--no-pub',
+                     '--reporter','expanded','acceptance/sales_report_test.dart'],env=env,cwd=APP,timeout=270,check=True)
+                if phase!='revise':
+                    assert not (root/'receipt.json').exists() and len(list(root.glob('Orange-Sales-*/*')))==2
+            latest=json.loads((root/'receipt.json').read_bytes())
+            assert latest['report']!=original['report'] and digest(root/'review.json')==latest['report']
+            assert len(list(root.glob('Orange-Sales-*/*')))==4
+            assert before=={p.name:(digest(p),p.stat().st_ino,p.stat().st_mtime_ns)
+                            for p in (root/original['directory']).iterdir()}
+            outputs={p.suffix[1:]:p for p in (root/latest['directory']).iterdir()}
+            assert all(digest(outputs[k])==latest[k] for k in ('xlsx','docx'))
+            sheet=openpyxl.load_workbook(outputs['xlsx'])
+            assert sheet['概览']['B2'].value==2200 and sheet['月度趋势']['F3'].value==200
+            assert sheet['数据来源']['H4'].value==digest(root/'returns.csv')
+            letter=docx.Document(outputs['docx'])
+            text=' '.join(p.text for p in letter.paragraphs)
+            cells=' '.join(str(c.value) for row in sheet['概览'] for c in row)
+            for value in [original['report'], '净额变化 -25.000001 美元', '新增表3']:
+                assert value in text and value in cells, value
+            assert '2200.00' in text and '20.00%' in text
+            print('SALES_REVISION_OFFICE original=unchanged files=4 versions=2 delta=-25.000001')
         if args.sample_dir is not None:
             args.sample_dir.mkdir(mode=0o700)
-            destination=args.sample_dir/json.loads((root/'receipt.json').read_bytes())['directory']
-            destination.mkdir(mode=0o700)
             for source in root.glob('Orange-Sales-*/*'):
+                destination=args.sample_dir/source.parent.name
+                destination.mkdir(mode=0o700,exist_ok=True)
                 with (destination/source.name).open('xb') as output:
                     output.write(source.read_bytes())
                 assert digest(source)==digest(destination/source.name)

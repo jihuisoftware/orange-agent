@@ -69,7 +69,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AgentRunView dco_decode_agent_run_view(dynamic raw);
 
   @protected
+  AssistantRun dco_decode_assistant_run(dynamic raw);
+
+  @protected
   AssistantSource dco_decode_assistant_source(dynamic raw);
+
+  @protected
+  AssistantStage dco_decode_assistant_stage(dynamic raw);
 
   @protected
   AssistantStep dco_decode_assistant_step(dynamic raw);
@@ -662,7 +668,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<AgentProgress> dco_decode_list_agent_progress(dynamic raw);
 
   @protected
+  List<AssistantRun> dco_decode_list_assistant_run(dynamic raw);
+
+  @protected
   List<AssistantSource> dco_decode_list_assistant_source(dynamic raw);
+
+  @protected
+  List<AssistantStage> dco_decode_list_assistant_stage(dynamic raw);
 
   @protected
   List<AssistantStep> dco_decode_list_assistant_step(dynamic raw);
@@ -1833,7 +1845,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AgentRunView sse_decode_agent_run_view(SseDeserializer deserializer);
 
   @protected
+  AssistantRun sse_decode_assistant_run(SseDeserializer deserializer);
+
+  @protected
   AssistantSource sse_decode_assistant_source(SseDeserializer deserializer);
+
+  @protected
+  AssistantStage sse_decode_assistant_stage(SseDeserializer deserializer);
 
   @protected
   AssistantStep sse_decode_assistant_step(SseDeserializer deserializer);
@@ -2596,7 +2614,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<AssistantRun> sse_decode_list_assistant_run(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<AssistantSource> sse_decode_list_assistant_source(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<AssistantStage> sse_decode_list_assistant_stage(
     SseDeserializer deserializer,
   );
 
@@ -4105,8 +4133,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_agent_run_view(AgentRunView self, SseSerializer serializer);
 
   @protected
+  void sse_encode_assistant_run(AssistantRun self, SseSerializer serializer);
+
+  @protected
   void sse_encode_assistant_source(
     AssistantSource self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_assistant_stage(
+    AssistantStage self,
     SseSerializer serializer,
   );
 
@@ -5116,8 +5153,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_assistant_run(
+    List<AssistantRun> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_assistant_source(
     List<AssistantSource> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_assistant_stage(
+    List<AssistantStage> self,
     SseSerializer serializer,
   );
 

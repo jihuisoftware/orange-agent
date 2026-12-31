@@ -1,0 +1,519 @@
+//! Durable foreground assistant tasks. A saved plan grants no access and
+//! loading it never invokes a model, a file picker, or a previously used job.
+use super::super::gateway;
+use super::*;
+use crate::api::studio::{AssistantRun, AssistantStage};
+
+pub(super) fn install(c: &Connection) -> Result<()> {
+    c.execute_batch("
+    CREATE TABLE IF NOT EXISTS assistant_runs_v1(
+      id TEXT PRIMARY KEY,session TEXT NOT NULL REFERENCES studio_sessions_v1(id) ON DELETE CASCADE,
+      version INTEGER NOT NULL CHECK(version>=1),revision TEXT NOT NULL,
+      objective TEXT NOT NULL,location TEXT NOT NULL CHECK(location IN ('local','owned','external')),
+      target TEXT NOT NULL,budget INTEGER NOT NULL CHECK(budget BETWEEN 64 AND 2048),
+      phase TEXT NOT NULL CHECK(phase IN ('planning','planned','invalid')),
+      created INTEGER NOT NULL,UNIQUE(session,version));
+    CREATE TABLE IF NOT EXISTS assistant_stages_v1(
+      run TEXT NOT NULL REFERENCES assistant_runs_v1(id) ON DELETE CASCADE,
+      slot INTEGER NOT NULL CHECK(slot BETWEEN 0 AND 5),tool TEXT NOT NULL,query TEXT NOT NULL,
+      phase TEXT NOT NULL CHECK(phase IN ('ready','started','observed','waiting','unknown','reserved')),
+      attempt TEXT UNIQUE,proof TEXT,report TEXT,
+      PRIMARY KEY(run,slot));
+    CREATE TABLE IF NOT EXISTS assistant_sales_basis_v1(
+      session TEXT NOT NULL REFERENCES studio_sessions_v1(id) ON DELETE CASCADE,
+      report TEXT NOT NULL,sources TEXT NOT NULL,PRIMARY KEY(session,report));
+    CREATE UNIQUE INDEX IF NOT EXISTS assistant_report_v1 ON assistant_stages_v1(run,report) WHERE report IS NOT NULL;
+    ").map_err(storage)
+}
+
+fn session(scope: &StudioToolScope) -> Result<&str> {
+    scope.session_id.as_deref().ok_or_else(changed)
+}
+fn conflict() -> BridgeError {
+    failure("AGENT_TASK_CHANGED")
+}
+fn blocked() -> BridgeError {
+    failure("AGENT_TASK_PENDING")
+}
+
+fn read_run(c: &Connection, sid: &str, id: &str) -> Result<AssistantRun> {
+    let mut run=c.query_row("SELECT id,version,revision,objective,location,target,budget,phase FROM assistant_runs_v1 WHERE session=? AND id=?",
+        params![sid,id],|r| Ok(AssistantRun{id:r.get(0)?,version:r.get(1)?,revision:r.get(2)?,objective:r.get(3)?,
+        location:r.get(4)?,target:r.get(5)?,budget:r.get(6)?,phase:r.get(7)?,stages:vec![]})).optional().map_err(storage)?.ok_or_else(conflict)?;
+    let mut stmt=c.prepare("SELECT a.slot,a.tool,a.query,a.phase,a.proof,a.report,r.confirmed
+        FROM assistant_stages_v1 a LEFT JOIN studio_sales_outputs_v1 r ON r.session=? AND r.report=a.report
+        WHERE a.run=? ORDER BY a.slot").map_err(storage)?;
+    let mut rows = stmt.query(params![sid, id]).map_err(storage)?;
+    while let Some(row) = rows.next().map_err(storage)? {
+        let slot: u32 = row.get(0).map_err(storage)?;
+        let name: String = row.get(1).map_err(storage)?;
+        let (title, permission) = assistant::tool(&name)?;
+        let mut phase: String = row.get(3).map_err(storage)?;
+        if slot as usize != run.stages.len() {
+            return Err(conflict());
+        }
+        if phase == "reserved" {
+            let confirmed: Option<bool> = row.get(6).map_err(storage)?;
+            phase = if confirmed == Some(true) {
+                "verified"
+            } else {
+                "unknown"
+            }
+            .into();
+        }
+        run.stages.push(AssistantStage {
+            slot,
+            step: AssistantStep {
+                tool: name,
+                title: title.into(),
+                permission: permission.into(),
+                query: row.get(2).map_err(storage)?,
+            },
+            phase,
+            proof: row.get(4).map_err(storage)?,
+            report: row.get(5).map_err(storage)?,
+        });
+    }
+    Ok(run)
+}
+
+fn runs_for(c: &Connection, sid: &str) -> Result<Vec<AssistantRun>> {
+    let mut stmt = c
+        .prepare("SELECT id FROM assistant_runs_v1 WHERE session=? ORDER BY version DESC")
+        .map_err(storage)?;
+    let ids = stmt
+        .query_map([sid], |r| r.get::<_, String>(0))
+        .map_err(storage)?;
+    ids.map(|id| read_run(c, sid, &id.map_err(storage)?))
+        .collect()
+}
+
+pub(crate) async fn list(handle: String, scope: StudioToolScope) -> Result<Vec<AssistantRun>> {
+    local(handle, move |h, c| {
+        let auth = tools::ToolAuthority::capture(h, c, Some(scope.clone()))?;
+        let out = runs_for(c, session(&scope)?)?;
+        auth.check(h, c)?;
+        Ok(out)
+    })
+    .await
+}
+
+fn begin(
+    c: &Connection,
+    sid: &str,
+    expected: Option<&str>,
+    location: &str,
+    target: &str,
+    budget: u32,
+) -> Result<AssistantRun> {
+    if !matches!(location, "external" | "owned" | "local")
+        || !orange_protocol::valid_digest(target)
+        || !(64..=2048).contains(&budget)
+        || location != "external" && budget > 512
+    {
+        return Err(invalid());
+    }
+    let existing = runs_for(c, sid)?;
+    if existing.first().map(|r| r.revision.as_str()) != expected {
+        return Err(conflict());
+    }
+    if existing.len() >= 32 {
+        return Err(failure("AGENT_TASK_LIMIT"));
+    }
+    let draft: String = c
+        .query_row(
+            "SELECT draft FROM studio_sessions_v1 WHERE id=? AND archived=0 AND pending IS NULL",
+            [sid],
+            |r| r.get(0),
+        )
+        .map_err(storage)?;
+    if draft.trim().is_empty() || draft.len() > 1800 || draft.contains('\0') {
+        return Err(invalid());
+    }
+    if location != "local" {
+        gateway::allow_outbound(&draft)?;
+    }
+    let id = key();
+    c.execute(
+        "INSERT INTO assistant_runs_v1 VALUES(?,?,?,?,?,?,?,?,'planning',?)",
+        params![
+            id,
+            sid,
+            existing.len() as u32 + 1,
+            key(),
+            draft,
+            location,
+            target,
+            budget,
+            runs::now()?
+        ],
+    )
+    .map_err(storage)?;
+    read_run(c, sid, &id)
+}
+
+pub(crate) async fn start(
+    handle: String,
+    scope: StudioToolScope,
+    expected: Option<String>,
+    location: String,
+    target: String,
+    budget: u32,
+) -> Result<AssistantRun> {
+    local(handle, move |h, c| {
+        verify_scope(h, c, &scope)?;
+        super::super::resources::before_dispatch(c)?;
+        begin(
+            c,
+            session(&scope)?,
+            expected.as_deref(),
+            &location,
+            &target,
+            budget,
+        )
+    })
+    .await
+}
+
+fn advance(c: &Connection, sid: &str, id: &str, rev: &str) -> Result<String> {
+    let next = key();
+    let n=c.execute("UPDATE assistant_runs_v1 SET revision=? WHERE id=? AND session=? AND revision=? AND
+       objective=(SELECT draft FROM studio_sessions_v1 WHERE id=? AND archived=0 AND pending IS NULL)",
+        params![next,id,sid,rev,sid]).map_err(storage)?;
+    if n != 1 {
+        return Err(conflict());
+    }
+    Ok(next)
+}
+
+fn adopt(
+    c: &Connection,
+    sid: &str,
+    id: &str,
+    rev: &str,
+    proposal: &str,
+    workspace: bool,
+) -> Result<AssistantRun> {
+    let r = read_run(c, sid, id)?;
+    if r.phase != "planning" {
+        return Err(conflict());
+    }
+    advance(c, sid, id, rev)?;
+    let steps = match assistant::decode(proposal, workspace) {
+        Ok(plan) => plan,
+        Err(_) => {
+            c.execute(
+                "UPDATE assistant_runs_v1 SET phase='invalid' WHERE id=?",
+                [id],
+            )
+            .map_err(storage)?;
+            return read_run(c, sid, id);
+        }
+    };
+    for (slot, step) in steps.into_iter().enumerate() {
+        c.execute(
+            "INSERT INTO assistant_stages_v1(run,slot,tool,query,phase) VALUES(?,?,?,?,'ready')",
+            params![id, slot as u32, step.tool, step.query],
+        )
+        .map_err(storage)?;
+    }
+    c.execute(
+        "UPDATE assistant_runs_v1 SET phase='planned' WHERE id=?",
+        [id],
+    )
+    .map_err(storage)?;
+    read_run(c, sid, id)
+}
+
+pub(crate) async fn planned(
+    handle: String,
+    scope: StudioToolScope,
+    id: String,
+    revision: String,
+    proposal: String,
+) -> Result<AssistantRun> {
+    local(handle, move |h, c| {
+        let workspace = verify_scope(h, c, &scope)?.is_some();
+        adopt(c, session(&scope)?, &id, &revision, &proposal, workspace)
+    })
+    .await
+}
+
+fn revise(
+    c: &Connection,
+    sid: &str,
+    original: &AssistantRun,
+    stage: &AssistantStage,
+    expected: Option<&str>,
+) -> Result<AssistantRun> {
+    if stage.phase != "verified"
+        || stage.step.tool != "sales"
+        || stage.report.is_none()
+        || stage.report.as_deref() != expected
+    {
+        return Err(blocked());
+    }
+    // Only branch from an actual confirmed receipt in this session. Neither
+    // the model nor a client can supply prior totals or an arbitrary plan.
+    let parent = stage.report.as_deref().ok_or_else(blocked)?;
+    let current = runs_for(c, sid)?;
+    if current.iter().flat_map(|r| &r.stages).any(|s| {
+        s.step.tool == "sales" && s.proof.as_deref() == Some(parent) && s.phase != "verified"
+    }) {
+        return Err(blocked());
+    }
+    let item = begin(
+        c,
+        sid,
+        current.first().map(|r| r.revision.as_str()),
+        &original.location,
+        &original.target,
+        original.budget,
+    )?;
+    if item.objective != original.objective {
+        return Err(conflict());
+    }
+    let run = adopt(
+        c,
+        sid,
+        &item.id,
+        &item.revision,
+        r#"{"steps":[{"tool":"sales"}]}"#,
+        false,
+    )?;
+    ensure(
+        c.execute(
+            "UPDATE assistant_stages_v1 SET proof=? WHERE run=? AND slot=0",
+            params![parent, run.id],
+        )
+        .map_err(storage)?,
+    )?;
+    read_run(c, sid, &run.id)
+}
+
+fn transition(
+    c: &Connection,
+    sid: &str,
+    id: &str,
+    revision: &str,
+    slot: u32,
+    command: &str,
+    proof: Option<&str>,
+) -> Result<AssistantRun> {
+    let run = read_run(c, sid, id)?;
+    if run.revision != revision || run.phase != "planned" {
+        return Err(conflict());
+    }
+    let stage = run.stages.get(slot as usize).ok_or_else(conflict)?;
+    let read = stage.step.permission == "read";
+    let recoverable = read || matches!(stage.step.tool.as_str(), "sales" | "document");
+    if proof.is_some_and(|v| !orange_protocol::valid_digest(v)) {
+        return Err(invalid());
+    }
+    if command == "revise" {
+        return revise(c, sid, &run, stage, proof);
+    }
+    let proof = if stage.step.tool == "sales" {
+        if proof.is_some() {
+            return Err(invalid());
+        }
+        stage.proof.as_deref()
+    } else {
+        proof
+    };
+    let next = match command {
+        "claim"
+            if (proof.is_none() || stage.step.tool == "sales")
+                && (stage.phase == "ready"
+                    || stage.phase == "waiting"
+                    || (recoverable && stage.phase == "started" && stage.report.is_none())) =>
+        {
+            "started"
+        }
+        "read" if read && stage.phase == "started" && proof.is_some() => "observed",
+        "waiting" if recoverable && stage.phase == "started" && stage.report.is_none() => "waiting",
+        "observed"
+            if !read
+                && stage.step.tool != "sales"
+                && stage.phase == "started"
+                && proof.is_some() =>
+        {
+            "observed"
+        }
+        "unknown" if !read && stage.phase == "started" && stage.report.is_none() => "unknown",
+        _ => return Err(blocked()),
+    };
+    let new_rev = advance(c, sid, id, revision)?;
+    let attempt = (next == "started").then_some(new_rev);
+    let n=c.execute("UPDATE assistant_stages_v1 SET phase=?,attempt=?,proof=? WHERE run=? AND slot=? AND report IS NULL",
+        params![next,attempt,proof,id,slot]).map_err(storage)?;
+    if n != 1 {
+        return Err(conflict());
+    }
+    read_run(c, sid, id)
+}
+
+pub(crate) async fn step(
+    handle: String,
+    scope: StudioToolScope,
+    id: String,
+    revision: String,
+    slot: u32,
+    command: String,
+    proof: Option<String>,
+) -> Result<AssistantRun> {
+    local(handle, move |h, c| {
+        verify_scope(h, c, &scope)?;
+        transition(
+            c,
+            session(&scope)?,
+            &id,
+            &revision,
+            slot,
+            &command,
+            proof.as_deref(),
+        )
+    })
+    .await
+}
+
+/// Part of the same transaction as sales::receipts::reserve. A lost
+/// acknowledgement must always resolve to this exact workbook/document pair.
+pub(super) fn bind_sales(
+    c: &Connection,
+    scope: &StudioToolScope,
+    attempt: &str,
+    report: &str,
+) -> Result<()> {
+    let sid = session(scope)?;
+    let id = c
+        .query_row(
+            "SELECT a.run FROM assistant_stages_v1 a JOIN assistant_runs_v1 t ON t.id=a.run
+        WHERE t.session=? AND t.revision=? AND a.attempt=? AND a.tool='sales' AND a.phase='started'
+        AND a.report IS NULL",
+            params![sid, attempt, attempt],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(storage)?
+        .ok_or_else(conflict)?;
+    advance(c, sid, &id, attempt)?;
+    ensure(c.execute("UPDATE assistant_stages_v1 SET report=?,phase='reserved',attempt=NULL WHERE run=? AND attempt=?",
+        params![report,id,attempt]).map_err(storage)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn setup() -> (tempfile::TempDir, Connection, String) {
+        let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+        let c = db(dir.path()).unwrap();
+        let sid = insert(&c, "personal", "报告").unwrap();
+        c.execute(
+            "UPDATE studio_sessions_v1 SET draft='月报' WHERE id=?",
+            [&sid],
+        )
+        .unwrap();
+        (dir, c, sid)
+    }
+    #[test]
+    fn recovery_does_not_replay_or_confuse_another_report() {
+        let (dir, c, sid) = setup();
+        let r = begin(&c, &sid, None, "external", &"1".repeat(64), 2048).unwrap();
+        assert!(begin(&c, &sid, None, "local", &"1".repeat(64), 512).is_err());
+        let r = adopt(
+            &c,
+            &sid,
+            &r.id,
+            &r.revision,
+            r#"{"steps":[{"tool":"sales"}]}"#,
+            false,
+        )
+        .unwrap();
+        let first = transition(&c, &sid, &r.id, &r.revision, 0, "claim", None).unwrap();
+        drop(c);
+        let c = db(dir.path()).unwrap();
+        let r = runs_for(&c, &sid).unwrap().remove(0);
+        assert_eq!(r.revision, first.revision);
+        let now = transition(&c, &sid, &r.id, &r.revision, 0, "claim", None).unwrap();
+        let scope = StudioToolScope {
+            project_id: "personal".into(),
+            project_revision: "v".into(),
+            session_id: Some(sid.clone()),
+            session_revision: None,
+        };
+        let report = "a".repeat(64);
+        assert!(bind_sales(&c, &scope, &first.revision, &report).is_err());
+        c.execute("INSERT INTO studio_sales_outputs_v1 VALUES('personal',?,?,'w','d',1,0),('personal',?,'other','w','d',1,1)",params![sid,report,sid]).unwrap();
+        bind_sales(&c, &scope, &now.revision, &report).unwrap();
+        drop(c);
+        let c = db(dir.path()).unwrap();
+        let unknown = read_run(&c, &sid, &r.id).unwrap();
+        assert_eq!(unknown.stages[0].phase, "unknown");
+        assert!(transition(&c, &sid, &r.id, &unknown.revision, 0, "claim", None).is_err());
+        c.execute(
+            "UPDATE studio_sales_outputs_v1 SET confirmed=1 WHERE report=?",
+            [&report],
+        )
+        .unwrap();
+        assert_eq!(
+            read_run(&c, &sid, &r.id).unwrap().stages[0].phase,
+            "verified"
+        );
+        let fork = || {
+            transition(
+                &c,
+                &sid,
+                &r.id,
+                &unknown.revision,
+                0,
+                "revise",
+                Some(&report),
+            )
+        };
+        let child = fork().unwrap();
+        assert_eq!(child.version, 2);
+        assert!(fork().is_err());
+        let claim = transition(&c, &sid, &child.id, &child.revision, 0, "claim", None).unwrap();
+        assert_eq!(claim.stages[0].proof.as_ref(), Some(&report));
+        assert!(claim.stages[0].report.is_none());
+        assert_eq!(
+            read_run(&c, &sid, &r.id).unwrap().stages[0].phase,
+            "verified"
+        );
+        c.execute("DELETE FROM studio_sessions_v1 WHERE id=?", [&sid])
+            .unwrap();
+        assert!(runs_for(&c, &sid).unwrap().is_empty());
+        assert_eq!(
+            c.query_row("SELECT count(*) FROM assistant_stages_v1", [], |row| row
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+    }
+    #[test]
+    fn stale_draft_and_uncertain_writes_cannot_run() {
+        let (_dir, c, sid) = setup();
+        let r = begin(&c, &sid, None, "local", &"1".repeat(64), 512).unwrap();
+        let r = adopt(
+            &c,
+            &sid,
+            &r.id,
+            &r.revision,
+            r#"{"steps":[{"tool":"write"},{"tool":"database"}]}"#,
+            false,
+        )
+        .unwrap();
+        let r = transition(&c, &sid, &r.id, &r.revision, 0, "claim", None).unwrap();
+        assert!(transition(&c, &sid, &r.id, &r.revision, 0, "claim", None).is_err());
+        let r = transition(&c, &sid, &r.id, &r.revision, 0, "unknown", None).unwrap();
+        assert!(transition(&c, &sid, &r.id, &r.revision, 0, "claim", None).is_err());
+        c.execute(
+            "UPDATE studio_sessions_v1 SET draft='changed' WHERE id=?",
+            [&sid],
+        )
+        .unwrap();
+        assert!(transition(&c, &sid, &r.id, &r.revision, 1, "claim", None).is_err());
+        assert!(read_run(&c, "other", &r.id).is_err());
+    }
+}

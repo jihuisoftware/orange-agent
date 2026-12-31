@@ -16,6 +16,7 @@ pub(crate) mod sales;
 pub(crate) mod service;
 pub(crate) mod snapshots;
 pub(crate) mod source;
+pub(crate) mod tasks;
 pub(crate) mod tools;
 pub(crate) mod work;
 use super::{BridgeError, Host, chat, failure, personal_jobs, runs, selected_workspace_grant};
@@ -54,6 +55,7 @@ pub(super) fn db(root: &Path) -> Result<Connection> {
     sales::receipts::install(&conn)?;
     delivery::install(&conn)?;
     work::install(&conn)?;
+    tasks::install(&conn)?;
     external_stream::install(&conn)?;
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS studio_diagnosis_v1(
