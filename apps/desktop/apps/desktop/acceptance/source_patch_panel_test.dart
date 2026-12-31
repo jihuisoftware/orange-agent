@@ -22,7 +22,7 @@ void main() {
   late StudioProject project;
   late StudioSession chat;
   late StudioToolScope origin;
-  late String handle, secret;
+  late String handle, secret, attempt;
   late Process tool;
   const files = {
     'src/pricing.py': ('units + cents', 'units * cents'),
@@ -97,6 +97,28 @@ void main() {
       sessionId: chat.head.id,
       sessionRevision: chat.head.revision,
     );
+    final plan = await startStudioAssistant(
+      handle: handle,
+      scope: origin,
+      location: 'local',
+      target: 'a' * 64,
+      budget: 512,
+    );
+    final adopted = await adoptStudioAssistant(
+      handle: handle,
+      scope: origin,
+      id: plan.id,
+      revision: plan.revision,
+      proposal: '{"steps":[{"tool":"code"}]}',
+    );
+    attempt = (await updateStudioAssistant(
+      handle: handle,
+      scope: origin,
+      id: plan.id,
+      revision: adopted.revision,
+      slot: 0,
+      command: 'claim',
+    )).revision;
     edit = await authorizeEditingAccess(
       handle: handle,
       workspaceId: w.workspaceId,
@@ -192,6 +214,7 @@ void main() {
                     project: project.id,
                     revision: project.revision,
                     checkpoint: null,
+                    assistantAttempt: resume == null ? attempt : null,
                     repairReview: resume == null
                         ? null
                         : (scope: origin, digest: resume),
@@ -208,6 +231,17 @@ void main() {
         await tap(key('desk-pair'));
       }
 
+      Future<void> checkStage(String state) async {
+        final item = (await t.runAsync(
+          () => studioAssistantRuns(handle: handle, scope: origin),
+        ))!.single.stages.single;
+        final receipt = (await t.runAsync(
+          () => studioDeliveries(handle: handle, scope: origin),
+        ))!.single;
+        expect(item.phase, state);
+        expect(item.report, receipt.digest);
+      }
+
       final original = read();
       try {
         await mount();
@@ -220,6 +254,7 @@ void main() {
                 (await studioDeliveries(handle: handle, scope: origin)).single,
           ))!;
           expect(before.state, 'tests_failed');
+          await checkStage('tests_failed');
           await tap(key('diagnose-project'));
           await wait(find.text('复测通过 · 等待逐文件核对'));
           final after = (await t.runAsync(
@@ -228,6 +263,7 @@ void main() {
           ))!;
           expect(after.id, before.id);
           expect(after.state, 'proposed');
+          await checkStage('proposed');
           expect(read(), original);
           debugPrint('DIAGNOSIS_PANEL preview=true resumed=true original=true');
         } else {
@@ -285,6 +321,7 @@ void main() {
               (await studioDeliveries(handle: handle, scope: origin)).single,
         ))!;
         expect(receipt.state, 'applied');
+        await checkStage('applied');
         await t.pumpWidget(const SizedBox());
         await t.runAsync(() async {
           tool.kill();
@@ -306,6 +343,7 @@ void main() {
         await review();
         await tap(key('desk-confirm'));
         await wait(find.text('已回滚并复测原件'));
+        await checkStage('reverted');
         expect(read(), original);
         debugPrint(
           'PATCH_PANEL files=3 missing=blocked partial=retained cancel=clean explicit=applied rollback=verified',

@@ -51,6 +51,16 @@ class ResearchReport {
   final _items = <ResearchNote>[];
   List<ResearchNote> get items => List.unmodifiable(_items);
 
+  Iterable<ResearchFinding> get findings => _findings(_items).take(12);
+
+  String? resolve(ResearchCitation ref, Iterable<ReadingPage> livePages) {
+    if (!_items.contains(ref.note) ||
+        !ref.note.paragraphs.contains(ref.paragraph)) {
+      return null;
+    }
+    return ref.note.match(livePages)?.blocks[ref.paragraph];
+  }
+
   void addAll(List<ResearchNote> additions) {
     final edit = ResearchReport().._items.addAll(_items);
     for (final note in additions) {
@@ -178,7 +188,7 @@ class ResearchReport {
         out.writeln('\n### 问题\n\n${_literal(n.question!)}');
       }
       if (n.answer != null) {
-        out.writeln('\n### ${n.origin}（待核实）\n\n${_literal(n.answer!)}');
+        out.writeln('\n### ${n.origin}（推断，待核实）\n\n${_literal(n.answer!)}');
       }
       out.writeln('\n### 原文依据\n\n${_literal(n.evidence)}');
     }

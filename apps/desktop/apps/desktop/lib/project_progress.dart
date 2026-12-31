@@ -67,6 +67,7 @@ typedef ProjectDraft = ({
   String revision,
   WorkspaceView workspace,
   QuestionOrigin? origin,
+  String? assistantAttempt,
   ProjectCheckpoint? checkpoint,
   ({StudioToolScope scope, String digest})? repairReview,
   List<String> tests,

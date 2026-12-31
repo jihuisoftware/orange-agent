@@ -32,6 +32,7 @@ pub(crate) async fn reserve(
     handle: String,
     scope: StudioToolScope,
     content: String,
+    attempt: Option<String>,
 ) -> Result<String> {
     let digest = markdown_digest(&content)?;
     local(handle, move |h,c| {
@@ -43,6 +44,7 @@ pub(crate) async fn reserve(
             params![id,scope.project_id,session(&scope)?,digest,runs::now()?],
         ).map_err(storage)?;
         if count != 1 { return Err(failure("REPORT_RECORDED")); }
+        if let Some(attempt)=attempt{tasks::bind_research(c,&scope,&attempt,&id)?;}
         auth.check(h,c)?;
         Ok(id)
     }).await
@@ -147,5 +149,5 @@ pub(in crate::host) fn record_repair(
         ],
     )
     .map_err(storage)?;
-    Ok(())
+    tasks::record_code(c, scope, digest)
 }

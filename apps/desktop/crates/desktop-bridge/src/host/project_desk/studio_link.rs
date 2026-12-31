@@ -9,13 +9,15 @@ pub(crate) async fn bind(
     workspace: HostWorkspaceRef,
     desk: String,
     expected: Option<String>,
+    attempt: Option<String>,
 ) -> Result<()> {
     crate::actor::call(handle.clone(), move |registry, _| {
         let host = registry.current(&handle)?;
         grant(host, &workspace)?;
-        let c = studio::db(&host.root)?;
+        let mut db = studio::db(&host.root)?;
+        let c = db.transaction().map_err(|_| invalid())?;
         repair_scope(host, &c, &scope, &workspace.workspace_id)?;
-        if let Some(digest) = expected {
+        if let Some(digest) = expected.as_deref() {
             let (saved, state) = repair_state(&c, &scope)?.ok_or_else(invalid)?;
             if saved != digest || !matches!(state.as_str(), "proposed" | "applied" | "unknown") {
                 return Err(invalid());
@@ -25,6 +27,8 @@ pub(crate) async fn bind(
         if s.origin.is_some() || s.review.is_some() || s.wire.is_none() {
             return Err(invalid());
         }
+        studio::tasks::attach_code(&c, &scope, attempt.as_deref(), expected.as_deref())?;
+        c.commit().map_err(|_| invalid())?;
         s.origin = Some(scope);
         Ok(())
     })

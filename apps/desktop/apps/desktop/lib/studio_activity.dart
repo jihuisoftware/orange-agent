@@ -161,6 +161,7 @@ class _StudioActivityState extends State<StudioActivity> {
                       text: '',
                       origin: null,
                       checkpoint: null,
+                      assistantAttempt: null,
                       repairReview: null,
                     ));
                   },

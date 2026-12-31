@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1638283667;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -78203226;
 
 // Section: executor
 
@@ -2781,7 +2781,7 @@ fn wire__crate__api__gateway__bind_saved_external_model_impl(
         },
     )
 }
-fn wire__crate__api__studio__bind_studio_repair_impl(
+fn wire__crate__api__studio__bind_studio_repair_v2_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -2789,7 +2789,7 @@ fn wire__crate__api__studio__bind_studio_repair_impl(
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "bind_studio_repair",
+            debug_name: "bind_studio_repair_v2",
             port: Some(port_),
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
@@ -2808,16 +2808,18 @@ fn wire__crate__api__studio__bind_studio_repair_impl(
             let api_workspace = <crate::api::host::HostWorkspaceRef>::sse_decode(&mut deserializer);
             let api_desk = <String>::sse_decode(&mut deserializer);
             let api_expected = <Option<String>>::sse_decode(&mut deserializer);
+            let api_attempt = <Option<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, crate::api::host::BridgeError>(
                     (move || async move {
-                        let output_ok = crate::api::studio::bind_studio_repair(
+                        let output_ok = crate::api::studio::bind_studio_repair_v2(
                             api_handle,
                             api_scope,
                             api_workspace,
                             api_desk,
                             api_expected,
+                            api_attempt,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)
@@ -15576,7 +15578,7 @@ fn wire__crate__api__personal_cancel__request_text_cancellation_impl(
         },
     )
 }
-fn wire__crate__api__studio__reserve_research_report_impl(
+fn wire__crate__api__studio__reserve_research_report_v2_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -15584,7 +15586,7 @@ fn wire__crate__api__studio__reserve_research_report_impl(
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "reserve_research_report",
+            debug_name: "reserve_research_report_v2",
             port: Some(port_),
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
@@ -15601,14 +15603,16 @@ fn wire__crate__api__studio__reserve_research_report_impl(
             let api_handle = <String>::sse_decode(&mut deserializer);
             let api_scope = <crate::api::studio::StudioToolScope>::sse_decode(&mut deserializer);
             let api_content = <String>::sse_decode(&mut deserializer);
+            let api_attempt = <Option<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, crate::api::host::BridgeError>(
                     (move || async move {
-                        let output_ok = crate::api::studio::reserve_research_report(
+                        let output_ok = crate::api::studio::reserve_research_report_v2(
                             api_handle,
                             api_scope,
                             api_content,
+                            api_attempt,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)
@@ -30376,7 +30380,9 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        62 => wire__crate__api__studio__bind_studio_repair_impl(port, ptr, rust_vec_len, data_len),
+        62 => {
+            wire__crate__api__studio__bind_studio_repair_v2_impl(port, ptr, rust_vec_len, data_len)
+        }
         63 => wire__crate__api__personal_order__browse_order_history_impl(
             port,
             ptr,
@@ -31567,7 +31573,7 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        363 => wire__crate__api__studio__reserve_research_report_impl(
+        363 => wire__crate__api__studio__reserve_research_report_v2_impl(
             port,
             ptr,
             rust_vec_len,

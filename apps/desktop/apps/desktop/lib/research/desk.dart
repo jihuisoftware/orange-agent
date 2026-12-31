@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import '../tool_capabilities.dart';
 import '../owned_path.dart';
 import '../chat_gateway.dart';
+import '../assistant_run.dart';
 import '../owned_model.dart';
 import '../personal_identity.dart' show PersonalExcerpt;
 import '../src/rust/api/host.dart' show BridgeError;
@@ -41,6 +42,7 @@ class ResearchDesk extends StatefulWidget {
     this.device,
     this.studioQuestion,
     this.assistantStep,
+    this.assistantAttempt,
     this.observed,
     this.deliveryScope,
     required this.current,
@@ -52,7 +54,8 @@ class ResearchDesk extends StatefulWidget {
   final OwnedDevice? device;
   final PersonalExcerpt? studioQuestion;
   final studio.AssistantStep? assistantStep;
-  final ValueChanged<String>? observed;
+  final String? assistantAttempt;
+  final ValueChanged<AssistantOutcome>? observed;
   final studio.StudioToolScope? deliveryScope;
   final bool Function() current;
   final ResearchClient? client;
@@ -766,7 +769,18 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
     final hits = await client.search(language, text);
     if (!live(n)) return;
     results = hits;
-    widget.observed?.call('已查到 ${hits.length} 条结果');
+    if (widget.assistantStep?.tool == 'web') {
+      widget.observed?.call(
+        AssistantOutcome(
+          '已查到 ${hits.length} 条结果',
+          proof: AssistantJournal.digest([
+            text,
+            language,
+            for (final hit in hits) [hit.label, hit.url.toString()],
+          ]),
+        ),
+      );
+    }
     message = null;
     if (hits.isEmpty) message = '没有匹配的公开页面。';
   });
@@ -781,7 +795,11 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
     if (widget.studioQuestion != null && !await verifyStudio(n)) return;
     if (live(n)) {
       showPage(value);
-      widget.observed?.call('已读取 ${value.name}');
+      if (widget.assistantStep?.tool == 'document') {
+        widget.observed?.call(
+          AssistantOutcome('已读取 ${value.name}', proof: value.digest),
+        );
+      }
     }
   }
 
@@ -1047,6 +1065,46 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
     message = '已整理 ${notes.length} 份网页，核对下方报告后可另存。';
   }
 
+  Future<void> viewCitation(int n, ResearchCitation ref) async {
+    if (!await canExport(n) || !live(n)) return;
+    if (widget.deliveryScope case final scope?) {
+      await studio.validateStudioToolScope(
+        handle: widget.gateway.handle,
+        scope: scope,
+      );
+    }
+    if (!mounted || !live(n)) return;
+    final paragraph = brief.resolve(ref, history);
+    if (paragraph == null) throw const FormatException('原快照已关闭，请重新选择来源。');
+    await reviewDialog(
+      DialogRoute<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(ref.label),
+          scrollable: true,
+          content: SizedBox(
+            width: 480,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(ref.note.name),
+                SelectableText(ref.note.source),
+                const Divider(),
+                SelectableText(paragraph),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('关闭'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> collect(int n) async {
     final doc = page!;
     if (!await canExport(n)) return;
@@ -1134,7 +1192,8 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
         return;
       }
       if (scope != null) {
-        receipt = await studio.reserveResearchReport(
+        receipt = await studio.reserveResearchReportV2(
+          attempt: widget.assistantAttempt,
           handle: widget.gateway.handle,
           scope: scope,
           content: utf8.decode(bytes),
@@ -1454,6 +1513,30 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
                   initiallyExpanded: briefRevision > 0,
                   title: Text('多来源报告 · ${brief.items.length} 条'),
                   children: [
+                    if (brief.items.length > 1) ...[
+                      const Text('核对同名指标 · 来源一致也不能证明因果关系'),
+                      if (brief.findings.isEmpty)
+                        const Text('证据不足，未找到可直接比较的同名指标。'),
+                      for (final finding in brief.findings)
+                        ListTile(
+                          title: Text(finding.title),
+                          subtitle: Wrap(
+                            children: [
+                              for (final ref in finding.citations)
+                                TextButton(
+                                  onPressed:
+                                      locked ||
+                                          brief.resolve(ref, history) == null
+                                      ? null
+                                      : () => perform(
+                                          (n) => viewCitation(n, ref),
+                                        ),
+                                  child: Text(ref.label),
+                                ),
+                            ],
+                          ),
+                        ),
+                    ],
                     for (final (i, note) in brief.items.indexed)
                       ExpansionTile(
                         key: ObjectKey(note),

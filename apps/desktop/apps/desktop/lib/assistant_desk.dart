@@ -33,8 +33,8 @@ class AssistantDesk extends StatefulWidget {
   final AssistantSource? quote;
   final bool Function() current;
   final bool hasFolder, desktop, code;
-  final Future<void> Function(String)? reviewReport;
-  final Future<String> Function(
+  final Future<void> Function(AssistantStage)? reviewReport;
+  final Future<AssistantOutcome> Function(
     AssistantStep,
     String?,
     Future<void> Function(),
@@ -220,7 +220,7 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
   Future<void> review(AssistantStage stage) => perform(() async {
     final report = stage.report;
     if (report == null || widget.reviewReport == null) return;
-    await widget.reviewReport!(report);
+    await widget.reviewReport!(stage);
     if (!live) return;
     await journal.load();
     observations.remove(stage.step);
@@ -246,7 +246,9 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
       return;
     }
     if (step.tool == 'code') {
-      if (widget.code && mounted && live) Navigator.of(context).pop(step);
+      if (!widget.code) return;
+      final attempt = await journal.change(stage.slot, 'claim');
+      if (mounted && live) Navigator.of(context).pop((codeAttempt: attempt));
       return;
     }
     final executor = widget.execute;
@@ -274,30 +276,30 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
     final result = await executor(step, draft, () => verify(frozen), attempt);
     if (!live) return;
     await validate();
-    if (step.tool == 'sales') {
+    if ({'sales', 'web', 'document'}.contains(step.tool)) {
       await journal.load();
-      if (journal.selected?.revision == attempt) {
-        await journal.change(stage.slot, 'waiting');
+      if (!live) return;
+      if (journal.selected?.revision != attempt) {
+        if (journal.stages[stage.slot].report == null) {
+          throw const FormatException('任务已变化，请重新打开。');
+        }
+        return;
       }
+    }
+    if (step.tool == 'sales') {
+      await journal.change(stage.slot, 'waiting');
     } else {
-      final completed = switch (step.tool) {
-        'document' => result.startsWith('已读取 '),
-        'web' => result.startsWith('已查到 '),
-        'write' => result == '已另存文稿',
-        'mcp' => result == '工具调用完成',
-        _ => false,
-      };
       await journal.change(
         stage.slot,
-        completed
+        result.proof != null
             ? 'observed'
             : step.tool == 'document'
             ? 'waiting'
             : 'unknown',
-        proof: completed ? AssistantJournal.digest(result) : null,
+        proof: result.proof,
       );
     }
-    observations[step] = result;
+    observations[step] = result.label;
   }
 
   Future<void> sources(AssistantStage stage) async {
@@ -393,7 +395,40 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
     final note = observations[s];
     final done = stage.phase == 'observed';
     final paused = stage.phase == 'started' || stage.phase == 'waiting';
-    final canSelect = s.tool == 'sales' || s.tool == 'document';
+    final canSelect =
+        s.tool == 'sales' || s.tool == 'document' || s.tool == 'code';
+    if (stage.report != null && s.tool == 'code') {
+      final label = switch (stage.phase) {
+        'proposed' => '查看修复差异',
+        'applied' => '查看已应用的修复',
+        'unknown' => '核对工程原件',
+        'tests_failed' => '测试未通过',
+        'compile_failed' => '编译未通过',
+        'passed' => '工程测试通过',
+        'reverted' => '修复已回滚',
+        'superseded' => '工程已有新记录',
+        'unresolved' => '工程仍有问题',
+        _ => '查看工程检查记录',
+      };
+      if (!{'proposed', 'applied', 'unknown'}.contains(stage.phase)) {
+        return Text(label);
+      }
+      return TextButton(
+        onPressed: busy || widget.reviewReport == null
+            ? null
+            : () => review(stage),
+        child: Text(label),
+      );
+    }
+    if (stage.report != null && s.tool != 'sales') {
+      return TextButton.icon(
+        icon: const Icon(Icons.description_outlined),
+        onPressed: busy || widget.reviewReport == null
+            ? null
+            : () => review(stage),
+        label: Text(stage.phase == 'verified' ? '查看调研报告' : '核对原调研报告'),
+      );
+    }
     if (stage.report != null) {
       final verified = stage.phase == 'verified';
       return Wrap(
@@ -463,6 +498,8 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
       label: Text(
         s.tool == 'sales' && stage.proof != null
             ? '选择原表和新增表'
+            : paused && s.tool == 'code'
+            ? '继续工程检查'
             : paused
             ? '重新选择文件继续'
             : action(s),

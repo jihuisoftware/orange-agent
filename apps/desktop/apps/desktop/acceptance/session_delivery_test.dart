@@ -251,7 +251,7 @@ void main() {
           )).single;
           expect(record.state, 'completed');
           await expectLater(
-            reserveResearchReport(handle: h, scope: scope, content: expected),
+            reserveResearchReportV2(handle: h, scope: scope, content: expected),
             throwsA(
               isA<host.BridgeError>().having(
                 (e) => e.code,
@@ -282,7 +282,7 @@ void main() {
               ),
             ),
           );
-          final second = await reserveResearchReport(
+          final second = await reserveResearchReportV2(
             handle: h,
             scope: otherScope,
             content: expected,

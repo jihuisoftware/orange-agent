@@ -10,6 +10,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show ExternalLibrary;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/assistant_desk.dart';
+import 'package:orange_desktop/assistant_run.dart';
 import 'package:orange_desktop/assistant_model.dart';
 import 'package:orange_desktop/chat_gateway.dart';
 import 'package:orange_desktop/src/rust/api/host.dart';
@@ -152,7 +153,7 @@ void main() {
                     throw StateError('correction not verified');
                   }
                   await flow.adoptCorrection(fix);
-                  return '已复算 18.00 美元';
+                  return const AssistantOutcome('已复算 18.00 美元');
                 } finally {
                   flow.dispose();
                 }

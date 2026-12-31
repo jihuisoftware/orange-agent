@@ -106,3 +106,9 @@ class AssistantJournal {
     return selected!.revision;
   }
 }
+
+class AssistantOutcome {
+  const AssistantOutcome(this.label, {this.proof});
+  final String label;
+  final String? proof;
+}

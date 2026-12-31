@@ -69,7 +69,13 @@ void main() {
       expect(output, isNot(contains('内部')));
       expect(output, isNot(contains('重复')));
     }
+    final references = report.findings.single.citations;
+    expect(report.resolve(references.first, [a, b]), '费用：10 元');
+    expect(report.resolve(references.last, [a, b]), '费用：12 元');
+    expect(report.resolve(references.last, [a]), isNull);
+    expect(report.resolve(references.first, [page('a', '伪造文本')]), isNull);
     report.remove(0);
+    expect(report.resolve(references.first, [a, b]), isNull);
     expect(report.render(), contains('证据不足'));
     expect(report.office(), isNot(contains('10元')));
   });

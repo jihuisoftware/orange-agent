@@ -132,7 +132,7 @@ void main() {
             sessionId: chat.head.id,
             sessionRevision: chat.head.revision,
           );
-          await studio.bindStudioRepair(
+          await studio.bindStudioRepairV2(
             handle: handle,
             scope: origin,
             workspace: scope,

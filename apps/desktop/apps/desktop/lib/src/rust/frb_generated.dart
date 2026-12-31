@@ -95,7 +95,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1638283667;
+  int get rustContentHash => -78203226;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -528,12 +528,13 @@ abstract class RustLibApi extends BaseApi {
     required String key,
   });
 
-  Future<void> crateApiStudioBindStudioRepair({
+  Future<void> crateApiStudioBindStudioRepairV2({
     required String handle,
     required StudioToolScope scope,
     required HostWorkspaceRef workspace,
     required String desk,
     String? expected,
+    String? attempt,
   });
 
   Future<OrderHistoryPage> crateApiPersonalOrderBrowseOrderHistory({
@@ -2368,10 +2369,11 @@ abstract class RustLibApi extends BaseApi {
     required bool confirmed,
   });
 
-  Future<String> crateApiStudioReserveResearchReport({
+  Future<String> crateApiStudioReserveResearchReportV2({
     required String handle,
     required StudioToolScope scope,
     required String content,
+    String? attempt,
   });
 
   Future<String> crateApiStudioReserveResearchStep({
@@ -5837,12 +5839,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateApiStudioBindStudioRepair({
+  Future<void> crateApiStudioBindStudioRepairV2({
     required String handle,
     required StudioToolScope scope,
     required HostWorkspaceRef workspace,
     required String desk,
     String? expected,
+    String? attempt,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -5853,6 +5856,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_box_autoadd_host_workspace_ref(workspace, serializer);
           sse_encode_String(desk, serializer);
           sse_encode_opt_String(expected, serializer);
+          sse_encode_opt_String(attempt, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -5864,17 +5868,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_bridge_error,
         ),
-        constMeta: kCrateApiStudioBindStudioRepairConstMeta,
-        argValues: [handle, scope, workspace, desk, expected],
+        constMeta: kCrateApiStudioBindStudioRepairV2ConstMeta,
+        argValues: [handle, scope, workspace, desk, expected, attempt],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiStudioBindStudioRepairConstMeta =>
+  TaskConstMeta get kCrateApiStudioBindStudioRepairV2ConstMeta =>
       const TaskConstMeta(
-        debugName: "bind_studio_repair",
-        argNames: ["handle", "scope", "workspace", "desk", "expected"],
+        debugName: "bind_studio_repair_v2",
+        argNames: [
+          "handle",
+          "scope",
+          "workspace",
+          "desk",
+          "expected",
+          "attempt",
+        ],
       );
 
   @override
@@ -17255,10 +17266,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<String> crateApiStudioReserveResearchReport({
+  Future<String> crateApiStudioReserveResearchReportV2({
     required String handle,
     required StudioToolScope scope,
     required String content,
+    String? attempt,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -17267,6 +17279,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(handle, serializer);
           sse_encode_box_autoadd_studio_tool_scope(scope, serializer);
           sse_encode_String(content, serializer);
+          sse_encode_opt_String(attempt, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -17278,17 +17291,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_String,
           decodeErrorData: sse_decode_bridge_error,
         ),
-        constMeta: kCrateApiStudioReserveResearchReportConstMeta,
-        argValues: [handle, scope, content],
+        constMeta: kCrateApiStudioReserveResearchReportV2ConstMeta,
+        argValues: [handle, scope, content, attempt],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiStudioReserveResearchReportConstMeta =>
+  TaskConstMeta get kCrateApiStudioReserveResearchReportV2ConstMeta =>
       const TaskConstMeta(
-        debugName: "reserve_research_report",
-        argNames: ["handle", "scope", "content"],
+        debugName: "reserve_research_report_v2",
+        argNames: ["handle", "scope", "content", "attempt"],
       );
 
   @override

@@ -113,12 +113,13 @@ pub async fn observe_research_step(
     studio::work::observe(handle, scope, ticket, target, digest).await
 }
 
-pub async fn reserve_research_report(
+pub async fn reserve_research_report_v2(
     handle: String,
     scope: StudioToolScope,
     content: String,
+    attempt: Option<String>,
 ) -> Result<String, BridgeError> {
-    studio::delivery::reserve(handle, scope, content).await
+    studio::delivery::reserve(handle, scope, content, attempt).await
 }
 
 pub async fn confirm_research_report(
@@ -130,20 +131,22 @@ pub async fn confirm_research_report(
     studio::delivery::confirm(handle, scope, id, content).await
 }
 
-pub async fn bind_studio_repair(
+pub async fn bind_studio_repair_v2(
     handle: String,
     scope: StudioToolScope,
     workspace: HostWorkspaceRef,
     desk: String,
     expected: Option<String>,
+    attempt: Option<String>,
 ) -> Result<(), BridgeError> {
     #[cfg(target_os = "macos")]
     {
-        crate::host::project_desk::bind_studio(handle, scope, workspace, desk, expected).await
+        crate::host::project_desk::bind_studio(handle, scope, workspace, desk, expected, attempt)
+            .await
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (handle, scope, workspace, desk, expected);
+        let _ = (handle, scope, workspace, desk, expected, attempt);
         Err(crate::host::failure("DESK_UNAVAILABLE"))
     }
 }

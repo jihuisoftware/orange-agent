@@ -81,14 +81,16 @@ Future<void> observeResearchStep({
   digest: digest,
 );
 
-Future<String> reserveResearchReport({
+Future<String> reserveResearchReportV2({
   required String handle,
   required StudioToolScope scope,
   required String content,
-}) => RustLib.instance.api.crateApiStudioReserveResearchReport(
+  String? attempt,
+}) => RustLib.instance.api.crateApiStudioReserveResearchReportV2(
   handle: handle,
   scope: scope,
   content: content,
+  attempt: attempt,
 );
 
 Future<void> confirmResearchReport({
@@ -103,18 +105,20 @@ Future<void> confirmResearchReport({
   content: content,
 );
 
-Future<void> bindStudioRepair({
+Future<void> bindStudioRepairV2({
   required String handle,
   required StudioToolScope scope,
   required HostWorkspaceRef workspace,
   required String desk,
   String? expected,
-}) => RustLib.instance.api.crateApiStudioBindStudioRepair(
+  String? attempt,
+}) => RustLib.instance.api.crateApiStudioBindStudioRepairV2(
   handle: handle,
   scope: scope,
   workspace: workspace,
   desk: desk,
   expected: expected,
+  attempt: attempt,
 );
 
 Future<StudioSalesAnalysis> analyzeStudioSales({

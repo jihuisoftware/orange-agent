@@ -19,10 +19,14 @@ pub(super) fn install(c: &Connection) -> Result<()> {
       phase TEXT NOT NULL CHECK(phase IN ('ready','started','observed','waiting','unknown','reserved')),
       attempt TEXT UNIQUE,proof TEXT,report TEXT,
       PRIMARY KEY(run,slot));
+    CREATE TABLE IF NOT EXISTS assistant_code_v1(
+      session TEXT PRIMARY KEY REFERENCES studio_sessions_v1(id) ON DELETE CASCADE,
+      run TEXT NOT NULL,slot INTEGER NOT NULL,scope TEXT NOT NULL,
+      FOREIGN KEY(run,slot) REFERENCES assistant_stages_v1(run,slot) ON DELETE CASCADE);
     CREATE TABLE IF NOT EXISTS assistant_sales_basis_v1(
       session TEXT NOT NULL REFERENCES studio_sessions_v1(id) ON DELETE CASCADE,
       report TEXT NOT NULL,sources TEXT NOT NULL,PRIMARY KEY(session,report));
-    CREATE UNIQUE INDEX IF NOT EXISTS assistant_report_v1 ON assistant_stages_v1(run,report) WHERE report IS NOT NULL;
+    CREATE UNIQUE INDEX IF NOT EXISTS assistant_report_v1 ON assistant_stages_v1(run,report) WHERE report IS NOT NULL AND tool='sales';
     ").map_err(storage)
 }
 
@@ -40,9 +44,12 @@ fn read_run(c: &Connection, sid: &str, id: &str) -> Result<AssistantRun> {
     let mut run=c.query_row("SELECT id,version,revision,objective,location,target,budget,phase FROM assistant_runs_v1 WHERE session=? AND id=?",
         params![sid,id],|r| Ok(AssistantRun{id:r.get(0)?,version:r.get(1)?,revision:r.get(2)?,objective:r.get(3)?,
         location:r.get(4)?,target:r.get(5)?,budget:r.get(6)?,phase:r.get(7)?,stages:vec![]})).optional().map_err(storage)?.ok_or_else(conflict)?;
-    let mut stmt=c.prepare("SELECT a.slot,a.tool,a.query,a.phase,a.proof,a.report,r.confirmed
+    let mut stmt=c.prepare("SELECT a.slot,a.tool,a.query,a.phase,a.proof,a.report,r.confirmed,d.state
         FROM assistant_stages_v1 a LEFT JOIN studio_sales_outputs_v1 r ON r.session=? AND r.report=a.report
-        WHERE a.run=? ORDER BY a.slot").map_err(storage)?;
+        LEFT JOIN studio_deliveries_v1 d ON d.session=?1 AND (
+          (a.tool='code' AND d.kind='repair' AND d.digest=a.report) OR
+          (a.tool IN ('web','document') AND d.kind='markdown' AND d.id=a.report))
+        WHERE a.run=?2 ORDER BY a.slot").map_err(storage)?;
     let mut rows = stmt.query(params![sid, id]).map_err(storage)?;
     while let Some(row) = rows.next().map_err(storage)? {
         let slot: u32 = row.get(0).map_err(storage)?;
@@ -54,12 +61,13 @@ fn read_run(c: &Connection, sid: &str, id: &str) -> Result<AssistantRun> {
         }
         if phase == "reserved" {
             let confirmed: Option<bool> = row.get(6).map_err(storage)?;
-            phase = if confirmed == Some(true) {
-                "verified"
-            } else {
-                "unknown"
-            }
-            .into();
+            let status: Option<String> = row.get(7).map_err(storage)?;
+            phase = match name.as_str() {
+                "code" => status.unwrap_or_else(|| "superseded".into()),
+                "sales" if confirmed == Some(true) => "verified".into(),
+                "web" | "document" if status.as_deref() == Some("completed") => "verified".into(),
+                _ => "unknown".into(),
+            };
         }
         run.stages.push(AssistantStage {
             slot,
@@ -306,7 +314,7 @@ fn transition(
     }
     let stage = run.stages.get(slot as usize).ok_or_else(conflict)?;
     let read = stage.step.permission == "read";
-    let recoverable = read || matches!(stage.step.tool.as_str(), "sales" | "document");
+    let recoverable = read || matches!(stage.step.tool.as_str(), "sales" | "document" | "code");
     if proof.is_some_and(|v| !orange_protocol::valid_digest(v)) {
         return Err(invalid());
     }
@@ -344,6 +352,13 @@ fn transition(
         _ => return Err(blocked()),
     };
     let new_rev = advance(c, sid, id, revision)?;
+    if next == "started" && stage.step.tool == "code" {
+        c.execute(
+            "DELETE FROM assistant_code_v1 WHERE session=? AND run=? AND slot=?",
+            params![sid, id, slot],
+        )
+        .map_err(storage)?;
+    }
     let attempt = (next == "started").then_some(new_rev);
     let n=c.execute("UPDATE assistant_stages_v1 SET phase=?,attempt=?,proof=? WHERE run=? AND slot=? AND report IS NULL",
         params![next,attempt,proof,id,slot]).map_err(storage)?;
@@ -400,6 +415,98 @@ pub(super) fn bind_sales(
     advance(c, sid, &id, attempt)?;
     ensure(c.execute("UPDATE assistant_stages_v1 SET report=?,phase='reserved',attempt=NULL WHERE run=? AND attempt=?",
         params![report,id,attempt]).map_err(storage)?)
+}
+
+/// Attach the Markdown intent before the native writer can receive bytes.
+/// The session receipt (not a model or the UI) resolves the final state.
+pub(super) fn bind_research(
+    c: &Connection,
+    scope: &StudioToolScope,
+    attempt: &str,
+    receipt: &str,
+) -> Result<()> {
+    let sid = session(scope)?;
+    let run=c.query_row("SELECT a.run FROM assistant_stages_v1 a JOIN assistant_runs_v1 t ON t.id=a.run
+        WHERE t.session=? AND t.revision=? AND a.attempt=? AND a.tool IN ('web','document') AND a.phase='started'
+        AND a.report IS NULL",params![sid,attempt,attempt],|r|r.get::<_,String>(0)).optional().map_err(storage)?.ok_or_else(conflict)?;
+    advance(c, sid, &run, attempt)?;
+    ensure(c.execute("UPDATE assistant_stages_v1 SET report=?,phase='reserved',attempt=NULL WHERE run=? AND attempt=?",
+      params![receipt,run,attempt]).map_err(storage)?)
+}
+
+#[cfg(target_os = "macos")]
+pub(in crate::host) fn attach_code(
+    c: &Connection,
+    scope: &StudioToolScope,
+    attempt: Option<&str>,
+    review: Option<&str>,
+) -> Result<()> {
+    let sid = session(scope)?;
+    if let Some(identity) = review {
+        if attempt.is_some() {
+            return Err(conflict());
+        }
+        // Review can continue an existing binding only for that exact diff.
+        c.execute("DELETE FROM assistant_code_v1 WHERE session=? AND NOT EXISTS (
+             SELECT 1 FROM assistant_stages_v1 a WHERE a.run=assistant_code_v1.run AND a.slot=assistant_code_v1.slot AND a.report=?)",params![sid,identity]).map_err(storage)?;
+        return Ok(());
+    }
+    c.execute("DELETE FROM assistant_code_v1 WHERE session=?", [sid])
+        .map_err(storage)?;
+    let Some(token) = attempt else {
+        return Ok(());
+    };
+    let (run, slot) = c
+        .query_row(
+            "SELECT a.run,a.slot FROM assistant_stages_v1 a JOIN assistant_runs_v1 t ON t.id=a.run
+        WHERE t.session=? AND t.revision=? AND a.attempt=? AND a.tool='code' AND a.phase='started'
+        AND a.report IS NULL",
+            params![sid, token, token],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?)),
+        )
+        .optional()
+        .map_err(storage)?
+        .ok_or_else(conflict)?;
+    advance(c, sid, &run, token)?;
+    ensure(
+        c.execute(
+            "INSERT INTO assistant_code_v1(session,run,slot,scope) VALUES(?,?,?,?)",
+            params![
+                sid,
+                run,
+                slot,
+                work::digest(serde_json::to_vec(scope).map_err(storage)?)
+            ],
+        )
+        .map_err(storage)?,
+    )
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn record_code(c: &Connection, scope: &StudioToolScope, digest: &str) -> Result<()> {
+    let sid = session(scope)?;
+    let link = c
+        .query_row(
+            "SELECT run,slot FROM assistant_code_v1 WHERE session=? AND scope=?",
+            params![
+                sid,
+                work::digest(serde_json::to_vec(scope).map_err(storage)?)
+            ],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?)),
+        )
+        .optional()
+        .map_err(storage)?;
+    if let Some((run, slot)) = link {
+        ensure(c.execute("UPDATE assistant_stages_v1 SET phase='reserved',attempt=NULL,report=? WHERE run=? AND slot=? AND tool='code' AND phase IN ('started','reserved')",params![digest,run,slot]).map_err(storage)?)?;
+        ensure(
+            c.execute(
+                "UPDATE assistant_runs_v1 SET revision=? WHERE session=? AND id=?",
+                params![key(), sid, run],
+            )
+            .map_err(storage)?,
+        )?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -490,6 +597,86 @@ mod tests {
                 .unwrap(),
             0
         );
+    }
+    #[test]
+    fn only_the_matching_research_intent_can_resolve() {
+        let (_dir, c, sid) = setup();
+        let r = begin(&c, &sid, None, "local", &"1".repeat(64), 512).unwrap();
+        let r = adopt(
+            &c,
+            &sid,
+            &r.id,
+            &r.revision,
+            r#"{"steps":[{"tool":"document"}]}"#,
+            false,
+        )
+        .unwrap();
+        let r = transition(&c, &sid, &r.id, &r.revision, 0, "claim", None).unwrap();
+        let scope = StudioToolScope {
+            project_id: "personal".into(),
+            project_revision: "v".into(),
+            session_id: Some(sid.clone()),
+            session_revision: None,
+        };
+        c.execute("INSERT INTO studio_deliveries_v1 VALUES('note','personal',?,'markdown','digest','unknown',0)",[&sid]).unwrap();
+        assert!(bind_research(&c, &scope, "old", "note").is_err());
+        bind_research(&c, &scope, &r.revision, "note").unwrap();
+        let item = read_run(&c, &sid, &r.id).unwrap();
+        assert_eq!(item.stages[0].phase, "unknown");
+        assert!(transition(&c, &sid, &r.id, &item.revision, 0, "claim", None).is_err());
+        c.execute(
+            "UPDATE studio_deliveries_v1 SET state='completed' WHERE id='note'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(
+            read_run(&c, &sid, &r.id).unwrap().stages[0].phase,
+            "verified"
+        );
+    }
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_new_desk_cannot_replace_a_previous_assistant_diff() {
+        let (_dir, c, sid) = setup();
+        let r = begin(&c, &sid, None, "local", &"1".repeat(64), 512).unwrap();
+        let r = adopt(
+            &c,
+            &sid,
+            &r.id,
+            &r.revision,
+            r#"{"steps":[{"tool":"code"}]}"#,
+            true,
+        )
+        .unwrap();
+        let r = transition(&c, &sid, &r.id, &r.revision, 0, "claim", None).unwrap();
+        let scope = StudioToolScope {
+            project_id: "personal".into(),
+            project_revision: "v".into(),
+            session_id: Some(sid.clone()),
+            session_revision: None,
+        };
+        assert!(attach_code(&c, &scope, Some("old"), None).is_err());
+        attach_code(&c, &scope, Some(&r.revision), None).unwrap();
+        delivery::record_repair(&c, &scope, "diff", "proposed").unwrap();
+        let item = read_run(&c, &sid, &r.id).unwrap();
+        assert_eq!(item.stages[0].phase, "proposed");
+        assert!(transition(&c, &sid, &r.id, &item.revision, 0, "claim", None).is_err());
+        attach_code(&c, &scope, None, Some("diff")).unwrap();
+        delivery::record_repair(&c, &scope, "diff", "unknown").unwrap();
+        assert_eq!(
+            read_run(&c, &sid, &r.id).unwrap().stages[0].phase,
+            "unknown"
+        );
+        delivery::record_repair(&c, &scope, "result", "applied").unwrap();
+        assert_eq!(
+            read_run(&c, &sid, &r.id).unwrap().stages[0].phase,
+            "applied"
+        );
+        attach_code(&c, &scope, None, None).unwrap();
+        delivery::record_repair(&c, &scope, "new", "proposed").unwrap();
+        let stale = read_run(&c, &sid, &r.id).unwrap();
+        assert_eq!(stale.stages[0].phase, "superseded");
+        assert_eq!(stale.stages[0].report.as_deref(), Some("result"));
     }
     #[test]
     fn stale_draft_and_uncertain_writes_cannot_run() {

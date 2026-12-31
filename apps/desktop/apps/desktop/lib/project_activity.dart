@@ -116,6 +116,7 @@ class _ProjectActivityState extends State<ProjectActivity>
             tests: const [],
             text: '',
             origin: null,
+            assistantAttempt: null,
             repairReview: null,
             checkpoint: row == null
                 ? null
@@ -137,6 +138,7 @@ class _ProjectActivityState extends State<ProjectActivity>
           text: copy.text,
           origin: copy.origin,
           checkpoint: null,
+          assistantAttempt: null,
           repairReview: null,
         ));
       }

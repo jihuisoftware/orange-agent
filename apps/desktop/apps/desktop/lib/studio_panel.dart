@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 
 import 'chat_gateway.dart';
 import 'assistant_model.dart';
+import 'assistant_run.dart';
 import 'assistant_desk.dart';
 import 'external_models.dart';
 import 'provider_manager.dart';
@@ -269,6 +270,7 @@ class StudioPanelState extends State<StudioPanel> {
           tests: const [],
           text: '',
           checkpoint: null,
+          assistantAttempt: null,
           repairReview: (scope: scope, digest: item.digest),
         ));
         return;
@@ -2126,6 +2128,7 @@ class StudioPanelState extends State<StudioPanel> {
           text: input.text,
           origin: input.origin,
           checkpoint: null,
+          assistantAttempt: null,
           repairReview: null,
           tests: tests,
         ));
@@ -3721,7 +3724,7 @@ class StudioPanelState extends State<StudioPanel> {
         (local == null || connection?.modelId == local) &&
         linkedFolder == folder &&
         activeJob == null;
-    Future<String> execute(
+    Future<AssistantOutcome> execute(
       AssistantStep step,
       String? proposed,
       Future<void> Function() check,
@@ -3736,7 +3739,7 @@ class StudioPanelState extends State<StudioPanel> {
       await guard();
       final tool = step.tool;
       if (tool == 'write' && proposed != null) {
-        if (!mounted) return '已停止';
+        if (!mounted) return const AssistantOutcome('已停止');
         final saved = await showDialog<bool>(
           context: context,
           barrierDismissible: false,
@@ -3753,7 +3756,12 @@ class StudioPanelState extends State<StudioPanel> {
             },
           ),
         );
-        return saved == true ? '已另存文稿' : '未取得保存回执';
+        return saved == true
+            ? AssistantOutcome(
+                '已另存文稿',
+                proof: AssistantJournal.digest([attempt, 'saved']),
+              )
+            : const AssistantOutcome('未取得保存回执');
       }
       if (tool == 'sales' || tool == 'mcp') {
         final before = await studioToolHistory(handle: owner, scope: scope);
@@ -3762,7 +3770,7 @@ class StudioPanelState extends State<StudioPanel> {
             ? event.kind == 'sales'
             : {'mcp', 'flow'}.contains(event.kind);
         if (before.any((e) => matches(e) && e.state == 'unknown')) {
-          return '已有待确认记录，请查看原任务';
+          return const AssistantOutcome('已有待确认记录，请查看原任务');
         }
         if (tool == 'sales') {
           await extra(
@@ -3779,15 +3787,20 @@ class StudioPanelState extends State<StudioPanel> {
         final newRows = after
             .where((row) => matches(row) && !before.any((s) => s.id == row.id))
             .toList();
-        if (newRows.any((e) => e.state == 'unknown')) return '结果待确认，请查询原记录';
+        if (newRows.any((e) => e.state == 'unknown')) {
+          return const AssistantOutcome('结果待确认，请查询原记录');
+        }
         if (newRows.isNotEmpty &&
             newRows.every((e) => e.state == 'completed')) {
-          return tool == 'sales' ? 'Excel、Word 已保存并核验' : '工具调用完成';
+          return AssistantOutcome(
+            tool == 'sales' ? 'Excel、Word 已保存并核验' : '工具调用完成',
+            proof: AssistantJournal.digest(newRows.map((e) => e.id).toList()),
+          );
         }
-        return '未取得新的完成回执';
+        return const AssistantOutcome('未取得新的完成回执');
       }
       if (tool == 'web' || tool == 'document') {
-        String? observation;
+        AssistantOutcome? observation;
         final source = utf8.encode(text).length <= 600
             ? workbenchInput(false)
             : null;
@@ -3795,10 +3808,11 @@ class StudioPanelState extends State<StudioPanel> {
           'research',
           readingQuestion: source,
           assistantStep: step,
+          assistantAttempt: attempt,
           observed: (s) => observation = s,
         );
         await guard();
-        return observation ?? '未读取资料';
+        return observation ?? const AssistantOutcome('未读取资料');
       }
       throw const FormatException('该工具当前无法使用。');
     }
@@ -3836,8 +3850,26 @@ class StudioPanelState extends State<StudioPanel> {
         scope: scope,
         execute: execute,
         resumeId: resumeId,
-        reviewReport: (report) =>
-            extra('sales-history', assistantReport: report),
+        reviewReport: (stage) async {
+          if (stage.step.tool == 'sales') {
+            await extra('sales-history', assistantReport: stage.report);
+            return;
+          }
+          final rows = await studioDeliveries(handle: owner, scope: scope);
+          final row = rows
+              .where(
+                (r) => stage.step.tool == 'code'
+                    ? r.kind == 'repair' && r.digest == stage.report
+                    : r.kind == 'markdown' && r.id == stage.report,
+              )
+              .singleOrNull;
+          if (row == null || !current()) throw const FormatException('交付已经变更。');
+          if (row.kind == 'repair') {
+            if (mounted) Navigator.of(context).pop(row);
+          } else {
+            await openDelivery(row);
+          }
+        },
         quote: source,
         goal: text,
         current: current,
@@ -3877,11 +3909,12 @@ class StudioPanelState extends State<StudioPanel> {
       }
       return;
     }
-    if (step is AssistantStep &&
-        step.tool == 'code' &&
-        folder != null &&
-        validProjectInput(text)) {
-      await enterDesk(folder);
+    if (step is StudioDelivery && step.kind == 'repair') {
+      await openDelivery(step);
+    } else if (step case (codeAttempt: final String attempt)) {
+      if (folder != null && validProjectInput(text)) {
+        await enterDesk(folder, assistantAttempt: attempt);
+      }
     }
   }
 
@@ -3892,7 +3925,7 @@ class StudioPanelState extends State<StudioPanel> {
     AssistantStep? assistantStep,
     String? assistantAttempt,
     String? assistantReport,
-    ValueChanged<String>? observed,
+    ValueChanged<AssistantOutcome>? observed,
   }) async {
     if (c.busy || c.hidden || !mounted || _dispatching) return;
     final folder = linkedFolder;
@@ -4030,6 +4063,7 @@ class StudioPanelState extends State<StudioPanel> {
             device: readingDevice,
             studioQuestion: readingQuestion,
             assistantStep: assistantStep,
+            assistantAttempt: assistantAttempt,
             observed: observed,
             deliveryScope: toolScope(project, head),
             current: () =>

@@ -26,7 +26,10 @@ extension StudioProjectHandoff on StudioPanelState {
     );
   }
 
-  Future<void> enterDesk(WorkspaceView folder) async {
+  Future<void> enterDesk(
+    WorkspaceView folder, {
+    String? assistantAttempt,
+  }) async {
     if (c.busy || c.hidden || !scopes.contains(folder)) return;
     final text = draft.text;
     if (text.isNotEmpty &&
@@ -56,6 +59,7 @@ extension StudioProjectHandoff on StudioPanelState {
         origin: null,
         text: text,
         checkpoint: null,
+        assistantAttempt: assistantAttempt,
         repairReview: null,
         tests: const [],
       ));

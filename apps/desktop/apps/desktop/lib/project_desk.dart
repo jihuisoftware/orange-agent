@@ -303,6 +303,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
       text: input.text,
       origin: input.origin,
       checkpoint: null,
+      assistantAttempt: null,
       repairReview: null,
       tests: const [],
     );
@@ -447,7 +448,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
         linkedProject = link.project;
         opening = null;
         if (link.repairReview case final review?) {
-          await studio.bindStudioRepair(
+          await studio.bindStudioRepairV2(
             handle: handle,
             scope: review.scope,
             workspace: scope,
@@ -515,10 +516,11 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
           if (existing == null) {
             final original = widget.savedInput?.call(request);
             if (original != null) {
-              await studio.bindStudioRepair(
+              await studio.bindStudioRepairV2(
                 handle: handle,
                 workspace: scope,
                 desk: connection.id,
+                attempt: request.assistantAttempt,
                 scope: studio.StudioToolScope(
                   projectId: original.project,
                   projectRevision: original.revision,

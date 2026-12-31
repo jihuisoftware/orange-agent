@@ -24,8 +24,21 @@ String _decimal(String raw) {
 
 typedef _Observation = ({String value, String unit, int source, int paragraph});
 
-String _crossCheck(List<ResearchNote> notes) {
-  if (notes.isEmpty) return '';
+class ResearchCitation {
+  const ResearchCitation._(this.note, this.paragraph, this.label);
+  final ResearchNote note;
+  final int paragraph;
+  final String label;
+}
+
+typedef ResearchFinding = ({
+  int priority,
+  String title,
+  List<ResearchCitation> citations,
+  int count,
+});
+
+List<ResearchFinding> _findings(List<ResearchNote> notes) {
   final groups = <String, List<_Observation>>{};
   final seen = <(String, int)>{};
   for (final (i, note) in notes.indexed) {
@@ -46,7 +59,7 @@ String _crossCheck(List<ResearchNote> notes) {
       }
     }
   }
-  final checks = <(int, String)>[];
+  final checks = <ResearchFinding>[];
   for (final entry in groups.entries) {
     final rows = entry.value;
     final docs = rows.map((r) => notes[r.source].digest).toSet();
@@ -68,23 +81,38 @@ String _crossCheck(List<ResearchNote> notes) {
     final refs = rows
         .take(6)
         .map(
-          (r) =>
-              '${r.value}${r.unit} [资料 ${r.source + 1} · 段 ${r.paragraph + 1}]',
+          (r) => ResearchCitation._(
+            notes[r.source],
+            r.paragraph,
+            '${r.value}${r.unit} [资料 ${r.source + 1} · 段 ${r.paragraph + 1}]',
+          ),
         );
     checks.add((
-      priority,
-      '${entry.key} · $status\n${refs.join("  ")}${rows.length > 6 ? " 等 ${rows.length} 处" : ""}',
+      priority: priority,
+      title: '${entry.key} · $status',
+      citations: List<ResearchCitation>.unmodifiable(refs),
+      count: rows.length,
     ));
   }
+  checks.sort(
+    (a, b) => a.priority != b.priority
+        ? a.priority.compareTo(b.priority)
+        : a.title.compareTo(b.title),
+  );
+  return checks;
+}
+
+String _crossCheck(List<ResearchNote> notes) {
+  if (notes.isEmpty) return '';
+  final checks = _findings(notes);
   if (checks.isEmpty) {
     return '证据不足，所选原文中没有可直接核对的带名称数值。';
   }
-  checks.sort(
-    (a, b) => a.$1 != b.$1 ? a.$1.compareTo(b.$1) : a.$2.compareTo(b.$2),
-  );
+
   return [
     '仅比较所选原文的同名指标，未确认各来源独立性、时间和统计口径。',
-    for (final check in checks.take(12)) check.$2,
+    for (final check in checks.take(12))
+      '${check.title}\n${check.citations.map((c) => c.label).join("  ")}${check.count > 6 ? " 等 ${check.count} 处" : ""}',
     if (checks.length > 12) '另有 ${checks.length - 12} 项未列出，请缩小选段范围。',
   ].join('\n');
 }
