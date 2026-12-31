@@ -1,4 +1,7 @@
 import 'dart:typed_data';
+import 'dart:convert';
+
+import 'package:orange_desktop/owned_model.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +9,50 @@ import 'package:orange_desktop/src/rust/api/studio.dart';
 import 'package:orange_desktop/studio_context.dart';
 
 void main() {
+  test('automatic output never increases a queue or tool grant', () {
+    final choices = TurnChoices()
+      ..recentSource = 'owned:peer:${LocalWeights.nine}';
+    expect(choices.plan([], '你好').selection.outputLimit, 2048);
+    expect(choices.plan([], '请给出简短说明').selection.outputLimit, 512);
+    expect(choices.plan([], '详细说明算法').selection.outputLimit, 4096);
+    expect(choices.plan([], '完整教程').selection.outputLimit, 8192);
+    expect(
+      choices.plan([], '完整教程', background: true).selection.outputLimit,
+      256,
+    );
+    choices.outputLimit = 8192;
+    expect(choices.plan([], '你好', background: true).selection.outputLimit, 512);
+    expect(choices.plan([], '你好').valid, isTrue);
+    expect(
+      (TurnChoices(
+        localContextTokens: 4096,
+      )..protocol = 'responses').limitFor('教程'),
+      512,
+    );
+  });
+  test('only explicit continuation uses bounded partial text and never selects it as history', () {
+    final partial = StudioTurn(
+      question: '原问题' * 400,
+      answer: '${"🟠" * 7000}末尾',
+      usage: StudioUsage(
+        selection: StudioContext(
+          ordinals: Uint32List(0),
+          protocol: 'partial:owned:peer:nine',
+          outputLimit: 256,
+        ),
+        elapsedMs: 100,
+      ),
+    );
+    final next = continuationText(partial);
+    expect(utf8.encode(next).length, lessThanOrEqualTo(3000));
+    expect(next, endsWith('末尾'));
+    expect(next, contains('原问题'));
+    expect(next, isNot(contains('�')));
+    final opts = TurnChoices();
+    expect(opts.plan([partial], 'ok').selection.ordinals, isEmpty);
+    opts.manual = {1};
+    expect(opts.plan([partial], 'ok').valid, isFalse);
+  });
   test('leaving a session does not persist implicit defaults or a changed running model', () {
     final choices = TurnChoices();
     StudioPreferences prefs(String local) => StudioPreferences(

@@ -27,6 +27,9 @@ class SessionLesson {
       return null;
     }
     final turn = room.turns[index];
+    if (turn.usage?.selection.protocol.startsWith('partial:') == true) {
+      return null;
+    }
     if (ModelNeed.restrictedHistory(room.turns, [
       index + 1,
     ], requireLocalOrigin: true)) {

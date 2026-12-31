@@ -10,15 +10,100 @@ import 'owned_model.dart';
 import 'src/rust/api/studio.dart';
 import 'studio_budget.dart';
 
+bool isPartial(StudioTurn turn) =>
+    turn.usage?.selection.protocol.startsWith('partial:') == true;
+
+/// Continue from a short, UTF-8 safe suffix. Never include unrelated
+/// turns, credentials, another peer, or an automatically reissued request.
+String continuationText(
+  StudioTurn turn, {
+  int maxBytes = StudioBudget.wireLimit,
+}) {
+  if (!isPartial(turn) || turn.answer.trim().isEmpty) {
+    throw const FormatException('这条回答无需续写。');
+  }
+  String clip(String text, int budget, {bool tail = false}) {
+    final input = text.runes.toList(growable: false);
+    final result = <int>[];
+    for (final rune in tail ? input.reversed : input) {
+      final bytes = rune < 128
+          ? 1
+          : rune < 2048
+          ? 2
+          : rune < 65536
+          ? 3
+          : 4;
+      if (bytes > budget) break;
+      result.add(rune);
+      budget -= bytes;
+    }
+    return String.fromCharCodes(tail ? result.reversed : result);
+  }
+
+  const start = '请从未完成的回答末尾接着写，不要重复已有内容。以下摘录仅作上下文。\n原问题：';
+  const middle = '\n上一段末尾：';
+  final room = maxBytes - utf8.encode(start + middle).length;
+  if (room < 128) throw const FormatException('上下文不足，请降低输出上限。');
+  final question = clip(turn.question, room ~/ 3);
+  final tail = clip(
+    turn.answer,
+    room - utf8.encode(question).length,
+    tail: true,
+  );
+  return '$start$question$middle$tail';
+}
+
 /// Draft-only choices. Rust resolves the ordinal list against the journal revision.
 class TurnChoices {
   TurnChoices({this.localContextTokens});
   int? localContextTokens;
-  int? get capacity =>
-      recentSource == null ? localContextTokens : StudioBudget.pairedContext;
-  int get inputLimit => StudioBudget.input(capacity, outputLimit);
+  int? capacityFor(int tokens) => recentSource == null
+      ? localContextTokens
+      : StudioBudget.privateContext(tokens);
+  int? get capacity => capacityFor(limitFor(''));
+  int get inputLimit => StudioBudget.input(capacity, limitFor(''));
+
+  List<int> get supportedLimits {
+    final digest = recentSource?.split(':').last;
+    final max = recentSource != null
+        ? LocalWeights.chatLimit(digest)
+        : protocol == 'responses'
+        ? 512
+        : (localContextTokens ?? 4096) - StudioBudget.overhead - 1;
+    return StudioBudget.limits.where((n) => n <= max).toList();
+  }
+
+  int limitFor(String text) {
+    if (outputLimit != 0) return outputLimit;
+    final target =
+        RegExp(
+          r'简短|一句话|简答|简要|简洁|\bbrief(ly)?\b',
+          caseSensitive: false,
+        ).hasMatch(text)
+        ? 512
+        : RegExp(
+            r'长篇|长文|万字|完整教程|详尽报告|\blong[- ]form\b',
+            caseSensitive: false,
+          ).hasMatch(text)
+        ? 8192
+        : RegExp(
+            r'详细|完整代码|完整报告|逐步说明|\b(detailed|in depth)\b',
+            caseSensitive: false,
+          ).hasMatch(text)
+        ? 4096
+        : 2048;
+    final bytes = utf8.encode(text.trim()).length;
+    for (final n in supportedLimits.reversed) {
+      if (n <= target && StudioBudget.input(capacityFor(n), n) >= bytes) {
+        return n;
+      }
+    }
+    return 64;
+  }
+
   static const defaultProtocol = 'chat_completions';
-  static const defaultOutputLimit = 256;
+  // Zero is a preference, never a token count on the wire.
+  static const defaultOutputLimit = 0;
   String protocol = defaultProtocol;
   int outputLimit = defaultOutputLimit;
 
@@ -89,6 +174,7 @@ class TurnChoices {
     if (manual != null ||
         n < firstEligible(turns) ||
         n > turns.length ||
+        isPartial(turns[n - 1]) ||
         _pins.length >= StudioBudget.maxTurns) {
       return;
     }
@@ -124,7 +210,15 @@ class TurnChoices {
     List<StudioTurn> turns,
     String text, {
     bool remote = false,
+    bool background = false,
   }) {
+    final outputLimit = background
+        ? (this.outputLimit == 0 ? 256 : this.outputLimit.clamp(64, 512))
+        : limitFor(text);
+    final inputLimit = StudioBudget.input(
+      capacityFor(outputLimit),
+      outputLimit,
+    );
     int used = utf8.encode(text.trim()).length;
     final indices = <int>[];
     final retained = <int>[];
@@ -149,6 +243,7 @@ class TurnChoices {
                 turns[i - 1].usage?.selection.protocol != recentSource)) {
           break;
         }
+        if (isPartial(turns[i - 1])) break;
         if (_pins.containsKey(i)) continue;
         final delta = cost(turns[i - 1]);
         if (used + delta > inputLimit) break;
@@ -168,6 +263,7 @@ class TurnChoices {
         final fixed = {...pins, turns.length, turns.length - 1};
         for (final candidate in HistoryFocus.rank(turns, text, fixed)) {
           if (retained.length >= 2) break;
+          if (isPartial(turns[candidate - 1])) continue;
           if (indices.contains(candidate)) {
             fixed.add(candidate);
             continue;
@@ -220,8 +316,10 @@ class TurnChoices {
       retained: List<int>.unmodifiable(retained),
       bytes: used,
       valid:
+          supportedLimits.contains(outputLimit) &&
           inputLimit > 0 &&
           used <= inputLimit &&
+          indices.every((n) => !isPartial(turns[n - 1])) &&
           indices.length <= StudioBudget.maxTurns,
     );
   }
@@ -264,6 +362,8 @@ class ContextPicker extends StatelessWidget {
   Widget build(BuildContext context) {
     final plan = options.plan(turns, draft, remote: remote);
     final picks = plan.selection.ordinals;
+    final output = plan.selection.outputLimit;
+    final allowance = StudioBudget.input(options.capacityFor(output), output);
     final pinned = options.pins;
     final first = options.firstEligible(turns);
     final omitted = omittedHistory(turns.length, picks);
@@ -308,8 +408,15 @@ class ContextPicker extends StatelessWidget {
         RouteControls(
           protocol: remote ? null : options.protocol,
           limit: options.outputLimit,
+          chatLimits: {
+            ...options.supportedLimits,
+            if (options.outputLimit > 0) options.outputLimit,
+          }.toList(),
           onProtocol: (p) {
             options.protocol = p;
+            if (!options.supportedLimits.contains(options.outputLimit)) {
+              options.outputLimit = 0;
+            }
             onUpdate();
           },
           onLimit: (v) {
@@ -318,15 +425,13 @@ class ContextPicker extends StatelessWidget {
           },
         ),
         Text(
-          '引用 ${picks.length} / ${StudioBudget.maxTurns} 轮 · 问题和历史 ${plan.bytes} / ${options.inputLimit} 字节',
+          '引用 ${picks.length} / ${StudioBudget.maxTurns} 轮 · 问题和历史 ${plan.bytes} / $allowance 字节',
           style: theme.textTheme.labelLarge?.copyWith(
             color: plan.valid ? null : theme.colorScheme.error,
           ),
         ),
-        if (options.capacity case final capacity?)
-          Text(
-            '模型上下文 $capacity tokens · 预留输出 ${options.outputLimit} tokens · 按 UTF-8 保守估算',
-          ),
+        if (options.capacityFor(output) case final capacity?)
+          Text('模型上下文 $capacity tokens · 预留输出 $output tokens · 按 UTF-8 保守估算'),
         if (!remote &&
             (turns.length > StudioBudget.maxTurns ||
                 plan.retained.isNotEmpty) &&
@@ -423,7 +528,9 @@ class ContextPicker extends StatelessWidget {
               contentPadding: EdgeInsets.zero,
               value: picks.contains(n),
               onChanged:
-                  !picks.contains(n) && picks.length >= StudioBudget.maxTurns
+                  isPartial(turns[n - 1]) ||
+                      !picks.contains(n) &&
+                          picks.length >= StudioBudget.maxTurns
                   ? null
                   : (v) {
                       final picked = options.manual ??= picks.toSet();
@@ -446,7 +553,10 @@ class ContextPicker extends StatelessWidget {
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),
-              secondary: options.manual == null && n >= first
+              secondary:
+                  options.manual == null &&
+                      n >= first &&
+                      !isPartial(turns[n - 1])
                   ? IconButton(
                       key: ValueKey('studio-pin-turn-$n'),
                       tooltip: pinned.contains(n) ? '取消固定第 $n 轮' : '优先引用第 $n 轮',
@@ -481,7 +591,8 @@ class TurnUsage extends StatelessWidget {
     final history = s.ordinals.isEmpty
         ? '未引用历史'
         : '引用第 ${s.ordinals.join("、")} 轮';
-    final protocol = s.protocol.startsWith('owned:')
+    final protocol =
+        s.protocol.replaceFirst('partial:', '').startsWith('owned:')
         ? '自有设备 · ${ownedModelLabel(s.protocol.split(":").last)}'
         : s.protocol == 'responses'
         ? 'Responses'

@@ -627,7 +627,12 @@ class StudioPanelState extends State<StudioPanel> {
     final target = remote;
     final local = target == null ? connection?.modelId : null;
     final prefs = _preferences;
-    final plan = choices.plan(turns, text, remote: remote != null);
+    final plan = choices.plan(
+      turns,
+      text,
+      remote: remote != null,
+      background: true,
+    );
     if (!plan.valid) {
       setState(() => choosing = true);
       return;
@@ -1745,7 +1750,57 @@ class StudioPanelState extends State<StudioPanel> {
     await compose(true, lookup: roots);
   }
 
-  Future<void> compose(bool send, {StudioLookupScope? lookup}) async {
+  bool canContinue(StudioTurn turn) {
+    if (!isPartial(turn) ||
+        turns.lastOrNull != turn ||
+        draft.text.isNotEmpty ||
+        dirty ||
+        c.hidden ||
+        c.busy ||
+        _dispatching ||
+        !canSend ||
+        c.room?.head.unconfirmed != false ||
+        c.room?.head.archived != false ||
+        activeJob != null ||
+        c.project?.locked != false) {
+      return false;
+    }
+    final protocol = turn.usage!.selection.protocol;
+    final target = remote;
+    if (target != null) {
+      return protocol == 'partial:owned:${target.peer}:${target.modelSha256}' &&
+          !ModelNeed.requiresLocal(turn.answer) &&
+          !ModelNeed.requiresLocal(turn.question);
+    }
+    return protocol == 'partial:chat_completions' &&
+        connection?.modelId == c.room?.modelId;
+  }
+
+  Future<void> continueReply(StudioTurn turn, {int? limit}) async {
+    if (!canContinue(turn)) return;
+    final next = TurnChoices(localContextTokens: connection?.contextTokens)
+      ..recentSource = choices.recentSource
+      ..outputLimit = limit ?? choices.outputLimit
+      ..manual = <int>{};
+    final max = next.inputLimit;
+    if (max < 320) {
+      setState(() => choosing = true);
+      return;
+    }
+    final prompt = continuationText(turn, maxBytes: max);
+    if (blockPrivateTransfer(prompt)) return;
+    setState(() {
+      draft.text = prompt;
+      _selectedIntent = TaskIntent.general;
+    });
+    await compose(true, continuation: next);
+  }
+
+  Future<void> compose(
+    bool send, {
+    StudioLookupScope? lookup,
+    TurnChoices? continuation,
+  }) async {
     if (activeJob != null) return;
     if (c.busy ||
         c.hidden ||
@@ -1762,15 +1817,16 @@ class StudioPanelState extends State<StudioPanel> {
     }
     if (_dispatching) return;
     if (blockPrivateTransfer(before)) return;
+    final editorOptions = choices;
+    final options = continuation ?? editorOptions;
     if (lookup == null &&
-        !choices.plan(turns, before, remote: remote != null).valid) {
+        !options.plan(turns, before, remote: remote != null).valid) {
       setState(() => choosing = true);
       return;
     }
     final target = remote;
     final selectedPath = _path;
     final localId = connection?.modelId;
-    final options = choices;
     StudioLookupResult? lookupResult;
     bool authorized() =>
         mounted &&
@@ -1798,7 +1854,7 @@ class StudioPanelState extends State<StudioPanel> {
           c.busy ||
           draft.text != before ||
           remote != target ||
-          !identical(choices, options) ||
+          !identical(choices, editorOptions) ||
           !canSend) {
         return;
       }
@@ -3028,7 +3084,49 @@ class StudioPanelState extends State<StudioPanel> {
                             ),
                           ],
                         ),
+                        if (isPartial(t))
+                          Text(
+                            '未完成 · 已达到本轮输出上限',
+                            style: Theme.of(context).textTheme.labelLarge
+                                ?.copyWith(color: colors.primary),
+                          ),
                         StudioMarkdown(t.answer),
+                        if (isPartial(t) &&
+                            index == rows.length - 1 &&
+                            h?.archived == false)
+                          Wrap(
+                            spacing: 8,
+                            children: [
+                              FilledButton.tonalIcon(
+                                key: const ValueKey('studio-continue-reply'),
+                                onPressed: canContinue(t)
+                                    ? () => continueReply(t)
+                                    : null,
+                                icon: const Icon(Icons.play_arrow_rounded),
+                                label: const Text('继续生成'),
+                              ),
+                              if (choices.outputLimit > 0 &&
+                                  choices.outputLimit < 2048 &&
+                                  choices.supportedLimits.contains(2048))
+                                TextButton(
+                                  onPressed: canContinue(t)
+                                      ? () => continueReply(t, limit: 2048)
+                                      : null,
+                                  child: const Text('本次用 2048 tokens 续写'),
+                                ),
+                              TextButton(
+                                onPressed: c.busy
+                                    ? null
+                                    : () => setState(() => choosing = true),
+                                child: const Text('调整输出上限'),
+                              ),
+                            ],
+                          ),
+                        if (isPartial(t) && index == rows.length - 1)
+                          Text(
+                            '续写会将原问题开头和回答末尾发给原模型，另起一轮。',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
                         if (t.usage case final usage?) TurnUsage(usage),
                         const SizedBox(height: 18),
                       ],
@@ -3765,7 +3863,7 @@ class StudioPanelState extends State<StudioPanel> {
                     ),
                   IconButton(
                     key: const ValueKey('studio-context'),
-                    tooltip: '本轮上下文与输出上限',
+                    tooltip: '本轮上下文与输出上限 · ${choices.limitFor(shown)} tokens',
                     icon: Icon(
                       choosing ? Icons.chat_outlined : Icons.tune_rounded,
                       size: 19,

@@ -8,6 +8,7 @@ import 'src/rust/api/personal_order.dart';
 import 'src/rust/api/personal_result.dart';
 import 'src/rust/api/personal_stream.dart';
 import 'src/rust/api/studio.dart';
+import 'studio_budget.dart';
 
 /// One typed operation per authority boundary. The result of a market search
 /// cannot stand in for an upload, spending approval or committed answer.
@@ -33,7 +34,7 @@ class SessionInput {
         session.head.unconfirmed ||
         session.head.archived ||
         selection.ordinals.length > 8 ||
-        !const {64, 128, 256, 512}.contains(selection.outputLimit)) {
+        !StudioBudget.limits.contains(selection.outputLimit)) {
       throw const FormatException('输入或会话状态无效');
     }
     final buffer = StringBuffer();
@@ -44,6 +45,9 @@ class SessionInput {
         throw const FormatException('引用已变化');
       }
       final turn = session.turns[index - 1];
+      if (turn.usage?.selection.protocol.startsWith('partial:') == true) {
+        throw const FormatException('未完成回答不作为历史引用。');
+      }
       used +=
           utf8.encode(turn.question).length +
           utf8.encode(turn.answer).length +
@@ -116,7 +120,9 @@ final class LocalTurn extends InferenceStage<StudioSession> {
         room.turns.last.question != input.question ||
         selection == null ||
         selection.outputLimit != outputLimit ||
-        selection.protocol != input.selection.protocol ||
+        (selection.protocol != input.selection.protocol &&
+            !(input.selection.protocol == 'chat_completions' &&
+                selection.protocol == 'partial:chat_completions')) ||
         !listEquals(selection.ordinals, input.selection.ordinals)) {
       throw StateError('本机回执不匹配');
     }

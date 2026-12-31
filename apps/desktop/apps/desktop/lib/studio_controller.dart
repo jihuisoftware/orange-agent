@@ -87,7 +87,11 @@ class StudioController extends ChangeNotifier {
     BridgeError(code: 'NETWORK_AUTH_CHANGED' || 'NETWORK_LINK_PENDING') =>
       '设备授权已变更或正在撤销。请先核对网络登记。',
     BridgeError(code: 'OWNED_INVALID') => '请检查设备模型、问题长度和上下文。',
-    BridgeError(code: 'STUDIO_GPU_MEMORY') => '设备显存不足，未发送。请释放显存或选择较小的模型。',
+    BridgeError(code: 'STUDIO_NODE_UPGRADE') =>
+      '此连接尚未支持长回答。请更新自有设备节点或在本轮上下文中选择 512 tokens。',
+    BridgeError(code: 'STUDIO_PARTIAL_HISTORY') =>
+      '未完成的回答不能作为普通历史引用，请使用「继续生成」。',
+    BridgeError(code: 'STUDIO_GPU_MEMORY') => '设备显存不足，未发送。请降低输出上限或释放显存。',
     BridgeError(code: 'STUDIO_DEVICE_BUSY') => '设备或显卡正在忙，未发送。请稍后再试。',
     BridgeError(code: 'STUDIO_GPU_PROBE') => '未能核对显卡状态，未发送。请检查 Ubuntu 驱动。',
     BridgeError(code: 'STUDIO_DEVICE_PAUSED') => '设备已暂停接收，未发送。请在 Ubuntu 恢复接收。',
@@ -442,7 +446,10 @@ class StudioController extends ChangeNotifier {
     if (room?.head.unconfirmed == true || room?.head.archived == true) return;
     final plan = lookup == null
         ? choices.plan(room?.turns ?? const [], text, remote: true)
-        : (TurnChoices()..manual = <int>{}).plan(const [], text);
+        : (TurnChoices()
+                ..outputLimit = 256
+                ..manual = <int>{})
+              .plan(const [], text);
     if (lookup != null &&
         (approveLookup == null ||
             onLookup == null ||
@@ -607,7 +614,7 @@ class StudioController extends ChangeNotifier {
         // Retry reads only. Never reissue a submission or a sent cancel.
         if ((e.code != 'OWNED_UNCONFIRMED' && e.code != 'NETWORK_OFFLINE') ||
             ++failures > 2 ||
-            elapsed.elapsed >= const Duration(minutes: 4)) {
+            elapsed.elapsed >= const Duration(minutes: 11)) {
           rethrow;
         }
         reconnectingDevice = true;
@@ -634,7 +641,15 @@ class StudioController extends ChangeNotifier {
       }.contains(progress.phase)) {
         notice = switch (progress.phase) {
           'cancelled' => '设备已停止回答，原问题保留为草稿。',
-          'failed_output_limit' => '回答达到输出上限，未保存不完整的内容。请提高本轮上限或把问题分段。',
+          'failed_output_limit' =>
+            room!.turns.isNotEmpty &&
+                    room!.turns.last.usage?.selection.protocol.startsWith(
+                          'partial:',
+                        ) ==
+                        true &&
+                    room!.draft.isEmpty
+                ? '回答达到上限，未完部分已保留。'
+                : '回答达到上限，设备没有返回可保留的正文。原问题已保留，可调高本轮上限后重试。',
           'failed_input_limit' => '输入超过模型限制，原问题已保留。请缩短问题或减少引用。',
           'failed_timeout' => '设备生成超时，原问题保留为草稿。未自动重试。',
           'failed_incomplete' => '模型输出中断，未保存不完整的内容。原问题已保留。',
@@ -647,7 +662,7 @@ class StudioController extends ChangeNotifier {
         };
         return;
       }
-      if (elapsed.elapsed > const Duration(minutes: 4)) {
+      if (elapsed.elapsed > const Duration(minutes: 11)) {
         notice = '已停止等待。稍后可查询原任务。';
         return;
       }

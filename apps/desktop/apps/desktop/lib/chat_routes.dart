@@ -23,12 +23,14 @@ class RouteControls extends StatelessWidget {
     required this.onProtocol,
     required this.onLimit,
     this.external = false,
+    this.chatLimits,
   });
   final String? protocol;
   final int limit;
   final ValueChanged<String>? onProtocol;
   final ValueChanged<int>? onLimit;
   final bool external;
+  final List<int>? chatLimits;
   @override
   Widget build(BuildContext context) => Wrap(
     crossAxisAlignment: WrapCrossAlignment.center,
@@ -59,7 +61,9 @@ class RouteControls extends StatelessWidget {
           key: const ValueKey('text-limit'),
           value: limit,
           items: [
-            for (final n in [64, 128, 256, 512])
+            if (chatLimits != null)
+              const DropdownMenuItem(value: 0, child: Text('自动分配')),
+            for (final n in chatLimits ?? const [64, 128, 256, 512])
               DropdownMenuItem(
                 value: n,
                 child: Text('最多 $n tokens', overflow: TextOverflow.ellipsis),

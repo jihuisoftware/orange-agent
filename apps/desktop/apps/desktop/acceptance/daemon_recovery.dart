@@ -91,11 +91,15 @@ Future<void> main(List<String> args) async {
       peer.device == data['device'] && peer.modelSha256 == LocalWeights.nine,
       'exact peer',
     );
-    if (mode == 'mission-cleanup' || mode == 'branch-cleanup') {
+    if (mode == 'mission-cleanup' ||
+        mode == 'branch-cleanup' ||
+        mode == 'chat-cleanup') {
       final rows = await listOwnedTasks(handle: handle, peer: peer.peer);
       check(
         jobs.isEmpty &&
-            personal.sessions == 0 &&
+            (mode == 'chat-cleanup'
+                ? personal.sessions <= 1
+                : personal.sessions == 0) &&
             rows.length <= (mode == 'branch-cleanup' ? 6 : 3),
         'isolated mission',
       );

@@ -2,6 +2,14 @@
 /// The studio journal and the personal device wire both cap input at 3000.
 abstract final class StudioBudget {
   static const wireLimit = 3000;
+  static const limits = [64, 128, 256, 512, 1024, 2048, 4096, 8192];
+
+  static int privateContext(int limit) => switch (limit) {
+    <= 512 => 4096,
+    <= 2048 => 6144,
+    <= 4096 => 8192,
+    _ => 12288,
+  };
   static const maxTurns = 8;
   static const pairedContext = 4096;
   // chat::request reserves 256 and frames both system and user messages.
@@ -10,7 +18,7 @@ abstract final class StudioBudget {
   static const overhead = 256 + 2 * 32 + 128;
 
   static int input(int? context, int output) {
-    if (!const {64, 128, 256, 512}.contains(output)) return 0;
+    if (!limits.contains(output)) return 0;
     if (context == null) return wireLimit;
     return (context - overhead - output).clamp(0, wireLimit);
   }

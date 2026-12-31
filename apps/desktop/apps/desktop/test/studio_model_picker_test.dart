@@ -612,6 +612,22 @@ void main() {
     await t.pumpAndSettle();
     expect((result as ProjectModelChoice).device, isNull);
   });
+  test('long chat matches the paired context and VRAM reservation', () {
+    StudioModelOption gpu(int memory, {int context = 4096}) => paired(
+      'gpu',
+      digest: LocalWeights.nine,
+      backend: 'nvidia-llama.cpp',
+      freeMib: memory,
+      context: context,
+    );
+    const need = ModelNeed(bytes: 3000, output: 8192);
+    expect(need.restriction(gpu(12288)), isNull);
+    expect(need.restriction(gpu(12287)), isNotNull);
+    expect(need.restriction(gpu(16000, context: 512)), isNotNull);
+    expect(need.restriction(local), isNotNull);
+    expect(const ModelNeed(bytes: 3000, output: 2048).fits(gpu(10500)), isTrue);
+  });
+
   test('directory selection fails closed for incomplete routes, mismatched backends and short contexts', () {
     const need = ModelNeed(bytes: 200, output: 256);
     final badRoute = paired(

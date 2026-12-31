@@ -93,8 +93,8 @@ class _PickerState extends State<StudioModelPicker> {
     final info = [
       if (!nested) place(option),
       restriction ?? availabilityLabel(option),
-      ?memoryLabel(option),
-      '上下文 ${option.contextTokens} tokens',
+      ?memoryLabel(option, output: widget.need.output),
+      '上下文 ${widget.need.contextFor(option)} tokens',
       if (enabled) ?widget.purpose.mismatch(option),
     ].join(' · ');
     final pinned = d != null && d == widget.preferred;

@@ -2,6 +2,13 @@ import 'src/rust/api/owned_node.dart' show OwnedDevice;
 
 /// Presentation and local recommendations only. The host verifies model identity.
 abstract final class LocalWeights {
+  static int chatLimit(String? digest) => switch (digest) {
+    nine => 8192,
+    large => 4096,
+    small => 2048,
+    _ => 512,
+  };
+
   static const small =
       '74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db';
   static const coder =

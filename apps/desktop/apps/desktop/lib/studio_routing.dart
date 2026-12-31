@@ -53,18 +53,21 @@ enum RoutePurpose {
   }
 }
 
-int? gpuFloor(StudioModelOption option) =>
+int? gpuFloor(StudioModelOption option, {int output = 256}) =>
     option.device?.backend != 'nvidia-llama.cpp'
     ? null
     : switch (option.modelSha256) {
         LocalWeights.small => 1024,
+        LocalWeights.nine when output > 4096 => 12288,
+        LocalWeights.nine when output > 2048 => 11264,
         LocalWeights.nine => 10500,
+        LocalWeights.large when output > 2048 => 15360,
         LocalWeights.large => 13500,
         _ => null,
       };
 
-String? memoryLabel(StudioModelOption option) {
-  final floor = gpuFloor(option);
+String? memoryLabel(StudioModelOption option, {int output = 256}) {
+  final floor = gpuFloor(option, output: output);
   final free = option.freeMib;
   if (floor == null) return null;
   if (free == null) return '至少需 $floor MiB 显存';
@@ -175,11 +178,20 @@ class ModelNeed {
     );
   }
 
-  bool fits(StudioModelOption option) =>
-      valid &&
-      bytes >= 0 &&
-      StudioBudget.input(option.contextTokens, output) > 0 &&
-      bytes <= StudioBudget.input(option.contextTokens, output);
+  // The directory advertises the base context. The host separately checks
+  // extension support and live memory before reserving the requested size.
+  int contextFor(StudioModelOption option) =>
+      option.device != null &&
+          option.contextTokens == StudioBudget.pairedContext &&
+          option.networkReview == null &&
+          output <= LocalWeights.chatLimit(option.modelSha256)
+      ? StudioBudget.privateContext(output)
+      : option.contextTokens;
+
+  bool fits(StudioModelOption option) {
+    final allowance = StudioBudget.input(contextFor(option), output);
+    return valid && bytes >= 0 && allowance > 0 && bytes <= allowance;
+  }
 
   /// Only idle options are recommended. Manual waits are limited to the
   /// existing owner GPU path; an invalid model or network pin is never a wait.
@@ -198,7 +210,7 @@ class ModelNeed {
         return '配对、模型或运行环境不匹配';
       }
       if (OwnedPath.fromOption(entry) == null) return '网络授权待核对';
-      final floor = gpuFloor(entry);
+      final floor = gpuFloor(entry, output: output);
       if (entry.availability == 'idle' && floor != null) {
         if (entry.freeMib == null) return '未取得显存读数，请刷新';
         if (entry.freeMib! < floor) return '可用显存不足';
