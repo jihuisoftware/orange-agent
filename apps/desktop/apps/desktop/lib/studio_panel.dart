@@ -42,7 +42,6 @@ import 'src/rust/api/host.dart';
 import 'src/rust/api/studio.dart';
 import 'studio_controller.dart';
 import 'studio_context.dart';
-import 'studio_budget.dart';
 import 'studio_attachment.dart';
 import 'vision_dialog.dart';
 import 'studio_markdown.dart';
@@ -942,6 +941,8 @@ class StudioPanelState extends State<StudioPanel> {
       ..protocol = m?.provider.protocol ?? choices.protocol
       ..recentSource = _preferredLocal
       ..externalLimit = max
+      ..externalContext = m?.provider.contexts[m.route]
+      ..externalFallback = m?.preset ?? 16384
       ..outputLimit = choices.outputLimit == 0
           ? max
           : choices.outputLimit.clamp(64, max)
@@ -1361,8 +1362,7 @@ class StudioPanelState extends State<StudioPanel> {
         turns,
         plan.selection,
         plan.bytes,
-        plan.bytes <= StudioBudget.wireLimit &&
-            plan.selection.ordinals.length <= StudioBudget.maxTurns,
+        plan.valid,
         selectedTask: (_selectedIntent ?? TaskIntent.infer(text)).modelTask,
       );
     } on FormatException {

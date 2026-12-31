@@ -157,6 +157,12 @@ void main() {
       await wait(() => panel.c.room?.draft == '你好' && !panel.c.busy);
       quietComposer();
       expect(t.getTopLeft(field).dy, y);
+      final longDraft = '提取报告第 2 节的关键数据🟠' * 300;
+      await t.enterText(field, longDraft);
+      await t.pump();
+      await wait(() => panel.c.room?.draft == longDraft && !panel.c.busy);
+      expect(panel.canSend, isTrue);
+      expect(panel.c.notice, isNull);
       expect(t.widget<TextField>(field).focusNode!.hasFocus, isTrue);
       await t.enterText(
         find.byKey(const ValueKey('studio-input')),

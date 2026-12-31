@@ -4,6 +4,14 @@ use super::*;
 
 pub(in crate::host) const MAX_HTTPS: u32 = 384 * 1024;
 pub(in crate::host) const TEXT_BYTES: usize = 2 * 1024 * 1024;
+pub(in crate::host) const CHAT_INPUT: usize = 256 * 1024;
+pub(in crate::host) fn input_allowance(route: &TextRoute, output: u32) -> usize {
+    match route.context_tokens {
+        Some(c) => c.saturating_sub(output).saturating_sub(128) as usize,
+        None => preset(&route.model).max(16 * 1024) as usize,
+    }
+    .min(CHAT_INPUT)
+}
 pub(in crate::host) const GOAL_BYTES: usize = 32768;
 pub(in crate::host) fn check(n: u32) -> Result<()> {
     if (64..=MAX_HTTPS).contains(&n) {

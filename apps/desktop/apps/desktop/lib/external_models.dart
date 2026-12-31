@@ -43,6 +43,7 @@ class ProviderInfo {
       origin = data['origin'] as String,
       protocol = data['protocol'] as String,
       limit = data['limit'] as int,
+      contexts = Map<String, int>.from((data['contexts'] as Map?) ?? const {}),
       outputCaps = Map<String, int>.from(
         (data['outputCaps'] as Map?) ?? const {},
       ),
@@ -51,7 +52,7 @@ class ProviderInfo {
   final String id, name, origin, protocol;
   final bool protected;
   final int limit;
-  final Map<String, int> outputCaps;
+  final Map<String, int> contexts, outputCaps;
   // The old importer always wrote the former ceiling, including for models
   // that had no cap in the catalog. Explicitly smaller settings stay in force.
   bool get legacyMax => limit == 512 && outputCaps.isEmpty;
@@ -127,7 +128,8 @@ class ProviderBook {
     final missing = book.models
         .where(
           (m) =>
-              m.provider.outputCaps[m.route] == null && m.provider.policy == 0,
+              m.provider.contexts[m.route] == null &&
+              (m.provider.policy == 0 || m.provider.outputCaps.isNotEmpty),
         )
         .toList();
     if (missing.isNotEmpty) {

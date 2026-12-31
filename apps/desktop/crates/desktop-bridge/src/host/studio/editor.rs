@@ -184,7 +184,12 @@ pub(super) fn store(
 ) -> Result<()> {
     validate(prefs)?;
     queue::before_edit(c, &room.head.id, "draft")?;
-    if room.head.archived || room.head.unconfirmed || draft.len() > 3000 || draft.contains('\0') {
+    let cap = if super::super::gateway::external_model(&prefs.local_profile) {
+        super::super::gateway::limits::CHAT_INPUT
+    } else {
+        3000
+    };
+    if room.head.archived || room.head.unconfirmed || draft.len() > cap || draft.contains('\0') {
         return Err(invalid());
     }
     let d = prefs.device.as_ref();

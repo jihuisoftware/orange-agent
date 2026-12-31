@@ -57,16 +57,20 @@ String continuationText(
 class TurnChoices {
   TurnChoices({this.localContextTokens});
   int? localContextTokens;
-  int? externalLimit;
+  int? externalLimit, externalContext;
+  int externalFallback = 16384;
+  int get maxHistory => externalLimit == null
+      ? StudioBudget.maxTurns
+      : StudioBudget.maxExternalTurns;
   int? capacityFor(int tokens) => externalLimit != null
-      ? null
+      ? externalContext
       : recentSource == null
       ? localContextTokens
       : StudioBudget.privateContext(tokens);
   int? get capacity => capacityFor(limitFor(''));
   int get inputLimit => allowance(limitFor(''));
   int allowance(int tokens) => externalLimit != null
-      ? StudioBudget.wireLimit
+      ? StudioBudget.externalInput(externalContext, externalFallback, tokens)
       : StudioBudget.input(capacityFor(tokens), tokens);
 
   List<int> get supportedLimits {
@@ -225,7 +229,17 @@ class TurnChoices {
     final outputLimit = background
         ? (this.outputLimit == 0 ? 256 : this.outputLimit.clamp(64, 512))
         : limitFor(text);
-    final inputLimit = allowance(outputLimit);
+    final inputLimit = background
+        ? StudioBudget.input(capacityFor(outputLimit), outputLimit)
+        : allowance(outputLimit);
+    final long = externalLimit != null && !background;
+    final countLimit = long ? maxHistory : StudioBudget.maxTurns;
+    int packedCost(StudioTurn turn) {
+      if (!long) return cost(turn);
+      if (turn.question.length + turn.answer.length >= 448) return 512;
+      return cost(turn).clamp(0, 512);
+    }
+
     int used = utf8.encode(text.trim()).length;
     final indices = <int>[];
     final retained = <int>[];
@@ -233,18 +247,14 @@ class TurnChoices {
       for (final n in picked.toList()..sort()) {
         if (n < 1 || n > turns.length) throw const FormatException('所选历史已经变化。');
         indices.add(n);
-        used += cost(turns[n - 1]);
+        used += packedCost(turns[n - 1]);
       }
     } else if (pinsCurrent(turns)) {
       for (final n in pins) {
         indices.add(n);
-        used += cost(turns[n - 1]);
+        used += packedCost(turns[n - 1]);
       }
-      for (
-        int i = turns.length;
-        i > 0 && indices.length < StudioBudget.maxTurns;
-        i--
-      ) {
+      for (int i = turns.length; i > 0 && indices.length < countLimit; i--) {
         if (recentSource != null &&
             (!recentDevice ||
                 turns[i - 1].usage?.selection.protocol != recentSource)) {
@@ -252,7 +262,7 @@ class TurnChoices {
         }
         if (isPartial(turns[i - 1])) break;
         if (_pins.containsKey(i)) continue;
-        final delta = cost(turns[i - 1]);
+        final delta = packedCost(turns[i - 1]);
         if (used + delta > inputLimit) break;
         indices.add(i);
         used += delta;
@@ -327,7 +337,7 @@ class TurnChoices {
           inputLimit > 0 &&
           used <= inputLimit &&
           indices.every((n) => !isPartial(turns[n - 1])) &&
-          indices.length <= StudioBudget.maxTurns,
+          indices.length <= countLimit,
     );
   }
 }
@@ -373,6 +383,12 @@ class ContextPicker extends StatelessWidget {
     final picks = plan.selection.ordinals;
     final output = plan.selection.outputLimit;
     final allowance = options.allowance(output);
+    final expandedBytes = options.externalLimit == null
+        ? plan.bytes
+        : picks.fold<int>(
+            utf8.encode(draft.trim()).length,
+            (n, i) => n + TurnChoices.cost(turns[i - 1]),
+          );
     final pinned = options.pins;
     final first = options.firstEligible(turns);
     final omitted = omittedHistory(turns.length, picks);
@@ -441,7 +457,7 @@ class ContextPicker extends StatelessWidget {
           },
         ),
         Text(
-          '引用 ${picks.length} / ${StudioBudget.maxTurns} 轮 · 问题和历史 ${plan.bytes} / $allowance 字节',
+          '引用 ${picks.length} / ${options.maxHistory} 轮 · ${expandedBytes > allowance && plan.valid ? "较早的长内容将按问题摘录" : "问题和历史 $expandedBytes / $allowance 字节"}',
           style: theme.textTheme.labelLarge?.copyWith(
             color: plan.valid ? null : theme.colorScheme.error,
           ),
@@ -491,7 +507,13 @@ class ContextPicker extends StatelessWidget {
           ExpansionTile(
             key: const ValueKey('studio-context-preview'),
             tilePadding: EdgeInsets.zero,
-            title: Text(remote ? '核对本轮设备输入' : '核对本轮本机输入'),
+            title: Text(
+              options.externalLimit != null
+                  ? '查看引用来源'
+                  : remote
+                  ? '核对本轮设备输入'
+                  : '核对本轮本机输入',
+            ),
             children: [
               for (final i in picks)
                 ListTile(
@@ -523,7 +545,7 @@ class ContextPicker extends StatelessWidget {
                   selected:
                       options.manual == null &&
                       (!options.focusHistory ||
-                          turns.length <= StudioBudget.maxTurns),
+                          turns.length <= options.maxHistory),
                   onSelected: (_) {
                     options.manual = null;
                     options.focusHistory = false;
@@ -547,8 +569,7 @@ class ContextPicker extends StatelessWidget {
               value: picks.contains(n),
               onChanged:
                   isPartial(turns[n - 1]) ||
-                      !picks.contains(n) &&
-                          picks.length >= StudioBudget.maxTurns
+                      !picks.contains(n) && picks.length >= options.maxHistory
                   ? null
                   : (v) {
                       final picked = options.manual ??= picks.toSet();

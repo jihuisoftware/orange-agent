@@ -81,7 +81,14 @@ fn validate(b: &Body) -> Result<()> {
         || b.model.len() > 256
         || b.turns.iter().any(|t| {
             t.question.trim().is_empty()
-                || t.question.len() > 3000
+                || t.question.len()
+                    > if t.usage.as_ref().is_some_and(|u| {
+                        super::super::gateway::external_model(&u.selection.protocol)
+                    }) {
+                        super::super::gateway::limits::CHAT_INPUT
+                    } else {
+                        3000
+                    }
                 || t.answer.trim().is_empty()
                 || t.answer.len() > t.usage.as_ref().map_or(32768, answer_bytes)
         })

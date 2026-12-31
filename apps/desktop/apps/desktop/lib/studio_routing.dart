@@ -133,7 +133,12 @@ class ModelNeed {
           !const {'chat_completions', 'responses'}.contains(inputs.protocol)) {
         return true;
       }
-      if (inputs.ordinals.length > 8) return true;
+      if (inputs.ordinals.length >
+          (inputs.protocol.startsWith('https:')
+              ? StudioBudget.maxExternalTurns
+              : StudioBudget.maxTurns)) {
+        return true;
+      }
       var previous = 0;
       for (final ref in inputs.ordinals) {
         if (ref <= previous || ref >= n) return true;

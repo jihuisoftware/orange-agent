@@ -46,7 +46,12 @@ pub(super) fn check_selected(
             continue;
         };
         let refs = &usage.selection.ordinals;
-        if refs.len() > 8
+        let limit = if super::super::gateway::external_model(&usage.selection.protocol) {
+            super::long_context::TURNS
+        } else {
+            8
+        };
+        if refs.len() > limit
             || refs.iter().any(|&p| p == 0 || p >= n)
             || refs.windows(2).any(|pair| pair[0] >= pair[1])
         {

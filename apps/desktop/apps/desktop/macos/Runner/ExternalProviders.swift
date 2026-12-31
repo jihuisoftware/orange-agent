@@ -31,7 +31,8 @@ enum ExternalProviders {
     var snapshots: [String:Snapshot]?
     var publicFields: [String: Any] {
       ["id": id, "name": name, "origin": origin, "protocol": protocolName,
-       "models": models, "limit": limit, "outputCaps": outputCaps ?? [:], "protected": !token.isEmpty]
+       "models": models, "limit": limit, "outputCaps": outputCaps ?? [:],
+       "contexts": snapshots?.compactMapValues { $0.context } ?? [:], "protected": !token.isEmpty]
     }
   }
   private struct Book: Codable {

@@ -83,6 +83,42 @@ void main() {
       isEmpty,
     );
   });
+  test('long external prompt and selected history respect the model and retain isolation', () {
+    final model = book().models.single;
+    final opts = TurnChoices()
+      ..externalLimit = 8192
+      ..externalContext = 65536
+      ..recentSource = model.id
+      ..useRecentDevice(true);
+    final history = List.generate(
+      14,
+      (i) => StudioTurn(
+        question: '第$i轮',
+        answer: '报告内容🟠' * 1200,
+        usage: StudioUsage(
+          selection: StudioContext(
+            ordinals: Uint32List(0),
+            protocol: model.id,
+            outputLimit: 512,
+          ),
+          elapsedMs: 3,
+        ),
+      ),
+    );
+    final prompt = '请对照资料' * 400;
+    final planned = opts.plan(history, prompt, remote: true);
+    expect(planned.selection.ordinals, List.generate(14, (i) => i + 1));
+    expect(planned.valid, isTrue);
+    expect(opts.inputLimit, 65536 - 8192 - 128);
+    expect(opts.plan(history, '橙' * 22000, remote: true).valid, isFalse);
+    opts.useRecentDevice(false);
+    expect(
+      opts.plan(history, prompt, remote: true).selection.ordinals,
+      isEmpty,
+    );
+    expect(TurnChoices().plan([], prompt).valid, isFalse);
+    expect(opts.plan(history, prompt, background: true).valid, isFalse);
+  });
   test(
     'legacy provider caps, per-model ceilings and selected lower budgets',
     () {

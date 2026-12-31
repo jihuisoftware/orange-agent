@@ -187,6 +187,7 @@ struct Loopback {
 }
 #[derive(Clone)]
 pub(super) struct ExternalWork {
+    pub input_bytes: usize,
     pub record: String,
     pub revision: String,
     pub goal: bool,
@@ -243,7 +244,17 @@ pub(crate) async fn discover(
 impl Registry {
     fn preview(&mut self, id: String, question: String, limit: u32) -> Result<LoopbackReview> {
         self.pending = None;
-        if question.trim().is_empty() || question.len() > 3000 || question.contains('\0') {
+        self.preview_limited(id, question, limit, 3000)
+    }
+    fn preview_limited(
+        &mut self,
+        id: String,
+        question: String,
+        limit: u32,
+        max_bytes: usize,
+    ) -> Result<LoopbackReview> {
+        self.pending = None;
+        if question.trim().is_empty() || question.len() > max_bytes || question.contains('\0') {
             return Err(invalid());
         }
         allow_outbound(&question)?;
@@ -413,7 +424,28 @@ pub(crate) async fn review_work(
     {
         return Err(invalid());
     }
+    let route_snapshot = if goal {
+        None
+    } else {
+        let selected = route_id.clone();
+        let h = handle.clone();
+        Some(
+            crate::actor::call(handle.clone(), move |r, _| {
+                r.current(&h)?
+                    .routes
+                    .available
+                    .iter()
+                    .find(|e| e.route.id == selected && e.route.location == "https")
+                    .map(|e| e.route.clone())
+                    .ok_or_else(stale)
+            })
+            .await?,
+        )
+    };
     let work = ExternalWork {
+        input_bytes: route_snapshot
+            .as_ref()
+            .map_or(3000, |r| limits::input_allowance(r, selection.output_limit)),
         record,
         revision,
         goal,
@@ -430,7 +462,20 @@ pub(crate) async fn review_work(
         if reg.external.is_none() {
             return Err(stale());
         }
-        let mut view = reg.preview(route_id, text, work.selection.output_limit)?;
+        let mut view = if let Some(expected) = route_snapshot {
+            if !reg.available.iter().any(|e| e.route == expected) {
+                return Err(stale());
+            }
+            // JSON escaping may expand a UTF-8 byte to six wire bytes.
+            reg.preview_limited(
+                route_id,
+                text,
+                work.selection.output_limit,
+                limits::CHAT_INPUT * 6 + 8192,
+            )?
+        } else {
+            reg.preview(route_id, text, work.selection.output_limit)?
+        };
         let p = reg.pending.as_mut().ok_or_else(stale)?;
         if view.route.protocol != work.selection.protocol || view.route.location != "https" {
             reg.pending = None;
@@ -734,6 +779,7 @@ mod saved_provider_tests {
         .await
         .unwrap();
         let mut work = ExternalWork {
+            input_bytes: 16384,
             record: room.head.id,
             revision: room.head.revision,
             goal: false,

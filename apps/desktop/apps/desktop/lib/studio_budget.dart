@@ -1,7 +1,13 @@
 /// Conservative UTF-8 allowance. Rust still checks the actual request.
-/// The studio journal and the personal device wire both cap input at 3000.
+/// Device, queue and short local paths retain their independent wire limits.
 abstract final class StudioBudget {
   static const wireLimit = 3000;
+  static const maxExternalBytes = 256 * 1024;
+  static const maxExternalTurns = 64;
+  static int externalInput(int? context, int fallback, int output) =>
+      context == null
+      ? fallback.clamp(16384, maxExternalBytes)
+      : (context - output - 128).clamp(0, maxExternalBytes);
   static const limits = [64, 128, 256, 512, 1024, 2048, 4096, 8192];
 
   static const httpsLimits = [

@@ -209,7 +209,21 @@ impl Binding {
         {
             return Err(stale());
         }
-        let (path, body) = loopback::payload(v)?;
+        let (path, mut body) = loopback::payload(v)?;
+        if let Some(w) = &p.work
+            && !w.goal
+            && !w.selection.ordinals.is_empty()
+        {
+            let messages = super::super::studio::long_context::messages(
+                &v.question,
+                w.selection.ordinals.len(),
+            )?;
+            body[if v.route.protocol == CHAT {
+                "messages"
+            } else {
+                "input"
+            }] = messages;
+        }
         let reserved = if let Some(work) = &p.work {
             let rev = if work.goal {
                 super::super::goals::reserve_external(handle.into(), work.clone(), v.clone())

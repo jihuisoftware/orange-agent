@@ -169,8 +169,11 @@ class StudioController extends ChangeNotifier {
         project?.locked != false) {
       return false;
     }
-    if (utf8.encode(text).length > 3000 || text.contains('\u0000')) {
-      notice = '草稿未保存。请缩短到 3000 个 UTF-8 字节以内。';
+    final cap = preferences.localProfile.startsWith('https:')
+        ? StudioBudget.maxExternalBytes
+        : StudioBudget.wireLimit;
+    if (utf8.encode(text).length > cap || text.contains('\u0000')) {
+      notice = '草稿未保存。请缩短到 $cap 个 UTF-8 字节以内。';
       notifyListeners();
       return false;
     }

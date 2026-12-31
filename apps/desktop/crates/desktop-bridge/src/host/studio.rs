@@ -5,6 +5,7 @@ pub(crate) mod delivery;
 pub(crate) mod device;
 pub(crate) mod editor;
 pub(crate) mod index;
+pub(in crate::host) mod long_context;
 pub(crate) mod lookup;
 pub(crate) mod queue;
 pub(crate) mod recovery;
@@ -603,7 +604,12 @@ fn reserve(
         return Err(failure("CHAT_MODEL_CHANGED"));
     }
     if question.trim().is_empty()
-        || question.len() > 3000
+        || question.len()
+            > if super::gateway::external_model(model) {
+                super::gateway::limits::CHAT_INPUT
+            } else {
+                3000
+            }
         || question.contains('\0')
         || Uuid::parse_str(request).is_err()
     {
@@ -611,7 +617,9 @@ fn reserve(
     }
     let history = if super::gateway::external_model(model) {
         super::gateway::limits::check(selection.output_limit)?;
-        collect_history(&room.turns, question, selection)?
+        // The exact external prompt was rebuilt against this transaction by
+        // reserve_external. Do not clone or re-apply the device history limit.
+        Vec::new()
     } else {
         selected_history(&room.turns, question, selection)?
     };
@@ -959,7 +967,7 @@ fn external_text(room: &StudioSession, w: &ExternalWork) -> Result<String> {
     }
     super::gateway::limits::check(w.selection.output_limit)?;
     let text = room.draft.trim();
-    device::render_history(collect_history(&room.turns, text, &w.selection)?, text)
+    long_context::pack(&room.turns, text, &w.selection.ordinals, w.input_bytes)
 }
 pub(super) async fn external_prompt(handle: String, w: ExternalWork) -> Result<String> {
     local(handle, move |h, c| {
