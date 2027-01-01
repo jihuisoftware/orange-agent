@@ -31,6 +31,7 @@ class _RepairPanelState extends State<_RepairPanel> {
   @override
   void initState() {
     super.initState();
+    codex = requestsCodexRepair(widget.goal.text);
     loadStatus();
   }
 
@@ -117,6 +118,10 @@ class _RepairPanelState extends State<_RepairPanel> {
     final goal = widget.goal.text.trim();
     if (goal.isEmpty || utf8.encode(goal).length > 800) {
       setState(() => message = '请填写修复需求，最多 800 字节。');
+      return;
+    }
+    if (codex && !const bool.fromEnvironment('ORANGE_CODEX_PREVIEW')) {
+      setState(() => message = '本构建不能使用 Codex。请打开含 Codex 的个人版，或明确改用 Orange。');
       return;
     }
     final handle = widget.handle;
@@ -267,13 +272,24 @@ class _RepairPanelState extends State<_RepairPanel> {
             ),
           if (widget.package &&
               !const bool.fromEnvironment('ORANGE_CODEX_PREVIEW'))
-            const Text('当前构建未启用 Codex。使用 Orange 准备请求，不会自动切换引擎。'),
+            if (codex)
+              TextButton(
+                onPressed: working || pending != null
+                    ? null
+                    : () => setState(() => codex = false),
+                child: const Text('当前构建未启用 Codex · 改用 Orange'),
+              )
+            else
+              const Text('当前构建未启用 Codex。使用 Orange 准备请求，不会自动切换引擎。'),
           TextField(
             key: const ValueKey('repair-goal'),
             controller: widget.goal,
             enabled: !working && pending == null,
-            onChanged: (_) {
+            onChanged: (value) {
               refresh++;
+              if (requestsCodexRepair(value) && !codex) {
+                setState(() => codex = true);
+              }
               if (stored != null || choices.isNotEmpty || message != null) {
                 setState(() {
                   stored = null;

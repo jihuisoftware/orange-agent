@@ -4,6 +4,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 
 import 'src/rust/api/collaboration.dart';
+import 'mission_sources.dart';
 import 'src/rust/api/goals.dart' show GoalCheckpoint;
 
 enum FinalExport {
@@ -30,15 +31,18 @@ enum FinalExport {
     if (text == null || !includeSources) {
       return text;
     }
+    final trail = MissionTrail.fromMission(m);
+    if (trail == null) return null;
     // A model cannot remove a dissenting branch from the reviewed export.
     return [
       text,
       '来源与分歧',
+      trail.summary,
       for (final conflict in m.mergeConflicts) '需核对 · $conflict',
       for (final pick in m.resolution?.picks ?? const <MissionPick>[])
         '${pick.field} ← ${pick.slot} 第 ${pick.line} 行',
-      for (final (i, step) in steps.take(steps.length - 1).indexed)
-        '[${step.slot}]\n${m.progress[i].output}',
+      for (final entry in trail.outputs.entries)
+        '${trail.describe(entry.key)}\n${entry.value}',
     ].join('\n\n');
   }
 

@@ -74,6 +74,17 @@ typedef ProjectDraft = ({
   String text,
 });
 
+/// Only an explicit instruction selects the adapter. A mention of Codex in
+/// the name of a broken component is not a request to change engines.
+bool requestsCodexRepair(String text) {
+  final request = text.trim();
+  return !RegExp(r'[?？]|不用|不要|先别|仅讨论|只解释').hasMatch(request) &&
+      RegExp(
+        r'^(?:(?:请|麻烦|帮我|你|please)\s*)*(?:使用|用|让|通过|调用|use)\s*(?:本机\s*)?codex\s*(?:来|帮我|to\s+)?\s*(?:修复|检查|排查|重构|调试|诊断|fix\b|debug\b|check\b)',
+        caseSensitive: false,
+      ).hasMatch(request);
+}
+
 bool validProjectInput(String text) =>
     text.trim().isNotEmpty &&
     utf8.encode(text).length <= 800 &&

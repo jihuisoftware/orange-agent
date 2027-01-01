@@ -79,6 +79,8 @@ void main() {
     expect(TaskEntry.suggest('搜索新能源汽车'), TaskEntry.search);
     expect(TaskEntry.suggest('核对上次月报差额'), TaskEntry.reviewSales);
     expect(TaskEntry.suggest('查看项目记忆'), TaskEntry.recall);
+    expect(TaskEntry.suggest('请用 Codex 修复本工程测试失败'), TaskEntry.project);
+    expect(TaskEntry.suggest('怎么用 Codex 修复本工程测试失败？'), isNull);
     expect(TaskEntry.suggest('在项目文件中查找「归档」'), TaskEntry.workspaceSearch);
     expect(retryLiteral('files', '「归档」', '查找归档'), '归档');
     expect(retryLiteral('web', '「归档」', '查找归档'), isNull);

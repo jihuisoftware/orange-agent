@@ -2369,7 +2369,12 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
             if (_sourceRepair(result) && linkedProject != null)
               ExpansionTile(
                 key: const ValueKey('desk-source-device'),
-                title: const Text('让自有设备分析并修复'),
+                initiallyExpanded: requestsCodexRepair(deviceGoal.text),
+                title: Text(
+                  requestsCodexRepair(deviceGoal.text)
+                      ? 'Codex 与自有设备修复'
+                      : '让自有设备分析并修复',
+                ),
                 subtitle: const Text('预览选中的表达式或返回类型，批准后用 9B 生成建议并在本机复测。'),
                 expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [

@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 
 import 'daemon_models.dart';
 import 'mission_checklist.dart';
+import 'mission_sources.dart';
+export 'mission_sources.dart' show MissionSources;
 import 'src/rust/api/owned_node.dart' show OwnedDevice;
 import 'src/rust/api/host.dart' show BridgeError;
 import 'src/rust/api/studio.dart' show StudioMissionCheck;
@@ -633,56 +635,4 @@ class _Delegations extends State<DaemonMissions> with WidgetsBindingObserver {
       ],
     ),
   );
-}
-
-/// Derived only from the recorded input edges. A label in model text cannot
-/// invent an input, and absence of a label never rewrites the model's answer.
-class MissionSources extends StatelessWidget {
-  const MissionSources({super.key, required this.steps});
-  final List<Map> steps;
-  @override
-  Widget build(BuildContext context) {
-    if (steps.isEmpty) return const SizedBox.shrink();
-    final available = <String, List<String>>{};
-    for (final step in steps) {
-      final slot = step['slot'], inputs = step['inputs'];
-      if (slot is! String ||
-          inputs is! List ||
-          available.containsKey(slot) ||
-          step['state'] != 'passed' ||
-          step['output'] is! String ||
-          !inputs.every((id) => id is String && available.containsKey(id))) {
-        return const Text('无法核对完整的分支记录，请刷新原任务。');
-      }
-      available[slot] = inputs.cast<String>();
-    }
-    final result = steps.last;
-    final direct = available[result['slot']]!;
-    final all = direct.toSet();
-    for (final step in steps.reversed) {
-      if (all.contains(step['slot'])) all.addAll(available[step['slot']]!);
-    }
-    final missing = direct
-        .where((id) => !(result['output'] as String).contains('[$id]'))
-        .toList();
-    return ExpansionTile(
-      key: const ValueKey('mission-sources'),
-      title: Text('定稿来源 · ${direct.length} 个直接输入'),
-      subtitle: Text(
-        missing.isEmpty
-            ? '分支编号均已标出，仍需核实内容。'
-            : '定稿未明确标注 ${missing.join("、")}，可按执行记录核对。',
-      ),
-      children: [
-        for (final row in steps)
-          if (all.contains(row['slot']))
-            ListTile(
-              title: Text(
-                '[${row["slot"]}] · ${direct.contains(row['slot']) ? '直接输入' : '上游输入'}',
-              ),
-              subtitle: SelectableText(row['output'] as String),
-            ),
-      ],
-    );
-  }
 }

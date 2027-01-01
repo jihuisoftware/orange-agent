@@ -14,6 +14,7 @@ import 'src/rust/api/host.dart' show BridgeError;
 import 'mission_editor.dart';
 import 'mission_export.dart';
 import 'mission_merge.dart';
+import 'mission_sources.dart';
 import 'mission_revision.dart';
 import 'src/rust/api/collaboration.dart';
 import 'src/rust/api/owned_node.dart' as owned;
@@ -1459,7 +1460,11 @@ class _PanelState extends State<MissionPanel> {
         child: Text(p.automatic ? '批准计划并启用自动执行' : '批准计划，手动逐步执行'),
       );
     } else if (m.state == 'review') {
-      yield const Text('所有文字检查已通过。仍请核对事实和最终产出，检查规则不能保证内容正确。');
+      if (MissionTrail.fromMission(m) == null) {
+        yield const Text('分支记录不完整，请重新打开原任务后再验收。');
+        return;
+      }
+      yield MissionSources.local(m, key: ValueKey(m.revision));
       if (m.mergeConflicts.isNotEmpty) {
         yield Text(
           '多个分支的同名字段取值不同，请对照原文和定稿。',
@@ -1513,6 +1518,11 @@ class _PanelState extends State<MissionPanel> {
         );
       }
     } else if (m.state == 'accepted') {
+      if (FinalExport.finalText(m) == null) {
+        yield const Text('缺少定稿依据，请重新核对。');
+        return;
+      }
+      yield MissionSources.local(m, key: ValueKey(m.revision));
       if (m.resolution case final merged?) {
         yield Text('已验收的合并结果', style: Theme.of(context).textTheme.titleMedium);
         for (final pick in merged.picks) {

@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/daemon_missions.dart';
 import 'package:orange_desktop/daemon_models.dart';
 import 'package:orange_desktop/mission_checklist.dart';
+import 'package:orange_desktop/mission_sources.dart' show MissionTrail;
 import 'package:orange_desktop/owned_model.dart';
 import 'package:orange_desktop/src/rust/api/memory.dart';
 import 'package:orange_desktop/src/rust/api/owned_node.dart';
@@ -46,6 +47,51 @@ class _Store implements RustLibApi {
 }
 
 void main() {
+  test(
+    'trace excludes invented and unrelated inputs and rejects malformed graphs',
+    () {
+      Map step(String id, List<String> sources, String content) => {
+        'slot': id,
+        'inputs': sources,
+        'state': 'passed',
+        'output': content,
+      };
+      final inputs = [
+        step('base', [], 'original'),
+        step('unused', [], 'do not export'),
+        step('check', ['base'], 'review'),
+      ];
+      final trace = MissionTrail.parse([
+        ...inputs,
+        step('final', ['check'], 'conclusion [invented]'),
+      ])!;
+      expect(trace.outputs.keys, ['base', 'check']);
+      expect(trace.missing, ['check']);
+      expect(trace.excluded, 1);
+      expect(trace.extraLabels, 1);
+      expect(
+        MissionTrail.parse([
+          ...inputs,
+          step('final', ['check', 'check'], 'summary'),
+        ]),
+        isNull,
+      );
+      expect(
+        MissionTrail.parse([
+          ...inputs,
+          step('final', ['missing'], 'summary'),
+        ]),
+        isNull,
+      );
+      expect(
+        MissionTrail.parse([
+          ...inputs,
+          step('final', ['check'], ''),
+        ]),
+        isNull,
+      );
+    },
+  );
   testWidgets(
     'the original subset is required on reopen and disappears after unlink',
     (t) async {

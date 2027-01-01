@@ -181,6 +181,7 @@ extension _DiagnosisDriver on _DeskState {
     final resume = active && result?.phase == 'checked';
     final held = progress.stage == 'detached' || active && !resume;
     final pending = progress.stage == 'unknown';
+    final wantsCodex = requestsCodexRepair(diagnosisObjective ?? '');
     final frozen = const {'proposed', 'applied'}.contains(result?.phase);
     return Card(
       key: const ValueKey('desk-diagnosis'),
@@ -195,6 +196,8 @@ extension _DiagnosisDriver on _DeskState {
             ),
             if (diagnosisObjective case final objective?)
               Text(objective, maxLines: 3, overflow: TextOverflow.ellipsis),
+            if (wantsCodex)
+              const Text('先在本机定位失败项。支持设备修复时，展开 Codex 预览，批准后才发送编号片段。'),
             if (progress.id.isNotEmpty)
               Text(
                 '${taskLabel(progress.id)} · 已登记 ${progress.steps}/2 步 · ${progress.trials}/${PersonalTool.diagnose.limit} 次候选试验',
@@ -216,7 +219,13 @@ extension _DiagnosisDriver on _DeskState {
                       key: const ValueKey('diagnose-project'),
                       icon: const Icon(Icons.troubleshoot),
                       onPressed: () => diagnose(),
-                      label: Text(resume ? '继续隔离修复' : '诊断并隔离复测'),
+                      label: Text(
+                        wantsCodex
+                            ? '使用 Orange 本机隔离复测'
+                            : resume
+                            ? '继续隔离修复'
+                            : '诊断并隔离复测',
+                      ),
                     ),
                   if (held || resume)
                     TextButton(

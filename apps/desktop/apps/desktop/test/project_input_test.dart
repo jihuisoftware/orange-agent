@@ -90,6 +90,13 @@ class Reader implements RustLibApi {
 }
 
 void main() {
+  test('an adapter must be requested explicitly', () {
+    expect(requestsCodexRepair('请用 Codex 修复这个工程'), isTrue);
+    expect(requestsCodexRepair('use Codex to fix the project tests'), isTrue);
+    expect(requestsCodexRepair('修复 Codex 的配置错误'), isFalse);
+    expect(requestsCodexRepair('为什么用 Codex 修复工程？'), isFalse);
+    expect(requestsCodexRepair('不要用 Codex 修复'), isFalse);
+  });
   test(
     'new draft wins and hidden, unmatched or pending inputs are unavailable',
     () {

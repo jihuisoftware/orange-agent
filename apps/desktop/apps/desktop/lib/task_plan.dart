@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart' show IconData, Icons;
 
 import 'research/sales_brief.dart';
+import 'project_progress.dart' show requestsCodexRepair;
 import 'memory_fact.dart';
 import 'src/rust/api/collaboration.dart' show MissionPlan;
 import 'studio_routing.dart';
@@ -76,6 +77,9 @@ enum TaskIntent {
       _collaboration.hasMatch(text);
 
   static TaskIntent infer(String text) {
+    if (requestsCodexRepair(text) && !_repeat.hasMatch(text)) {
+      return engineering;
+    }
     if (RegExp(
           r'测试(?:不通过|失败|报错)|(?:检查|诊断).{0,12}(?:项目|工程).{0,16}测试|\bfailing tests?\b',
           caseSensitive: false,
@@ -246,6 +250,9 @@ enum TaskEntry {
     }
     final intent = selected ?? TaskIntent.infer(text);
     if (selected == null) {
+      if (intent == TaskIntent.engineering && requestsCodexRepair(text)) {
+        return project;
+      }
       if (RegExp(
         r'^(?:查看|核对|对比|回顾|分析|解释)(?:本会话|上次|上两版|原来|之前|最近)?(?:的)?(?:销售报告|销售月报|月报)(?:的)?(?:修订|版本|差额|变化|净额变化|差异)[。！! ]*$',
       ).hasMatch(request)) {
@@ -282,6 +289,9 @@ enum TaskEntry {
       return records;
     }
     if (selected == null) {
+      if (intent == TaskIntent.engineering && requestsCodexRepair(text)) {
+        return project;
+      }
       if (RegExp(r'^(?:打开|使用|用|调用|运行)(?:本机)?终端(?:文本|统计|处理|过滤|排序|去重|\s|$)')
           .hasMatch(request)) {
         return terminal;
