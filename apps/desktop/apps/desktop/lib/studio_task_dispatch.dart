@@ -252,13 +252,16 @@ extension _StudioTaskDispatch on StudioPanelState {
         _ => null,
       };
       if (checkedMissions &&
-          localAction != null &&
+          (localAction != null || entry == TaskEntry.assistant) &&
           !shown.linked &&
           !shown.missionLinked &&
           !shown.serviceLinked &&
           utf8.encode(text).length <= 1800) {
         _updateTask(() => _dispatching = false);
-        await projectAssistant(command: localAction);
+        await projectAssistant(
+          command: localAction,
+          planOnOpen: entry == TaskEntry.assistant,
+        );
         return;
       }
       final accessAtPreview = widget.memoryAccess?.call();

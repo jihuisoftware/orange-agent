@@ -130,13 +130,16 @@ def validate(root,word_only):
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--bridge',type=Path,default=ROOT/'target/debug/liborange_desktop_bridge.dylib')
+    parser.add_argument('--auto',action='store_true',help='Use the automatic task entry with a local planner fixture')
     parser.add_argument('--word',action='store_true',help='Use direct chat and a single Word file with a verified embedded workbook')
     parser.add_argument('--assistant',action='store_true',help='Use a bounded planner fixture and the project assistant')
     parser.add_argument('--revise', action='store_true', help='Reopen the confirmed task and publish a second version with one return')
     parser.add_argument('--lose-reply',action='store_true',help='Simulate losing the native save acknowledgement')
     parser.add_argument('--sample-dir',type=Path,help='Copy only the two independently verified synthetic reports into a new directory')
     args=parser.parse_args()
-    if args.word:
+    if args.auto and args.word:
+        parser.error('--auto and --word exercise separate chat entry points')
+    if args.word or args.auto:
         args.assistant=True
     count=1 if args.word else 2
     if args.revise and not args.assistant:
@@ -154,7 +157,7 @@ def main():
         binary=root/'check-sales'
         run(['swiftc','-module-cache-path',root/'swift',*files,ROOT/'scripts/check-sales-office.swift','-o',binary],timeout=150,check=True)
         run([binary,root,'scan'],timeout=20,check=True)
-        env.update(SALES_WORD='yes' if args.word else 'no',SALES_AGENT='yes' if args.assistant else 'no',ORANGE_SALES_FIXTURE=temporary,ORANGE_GOAL_BRIDGE=str(args.bridge.resolve(strict=True)))
+        env.update(SALES_PLAN='yes' if args.auto else 'no',SALES_WORD='yes' if args.word else 'no',SALES_AGENT='yes' if args.assistant else 'no',ORANGE_SALES_FIXTURE=temporary,ORANGE_GOAL_BRIDGE=str(args.bridge.resolve(strict=True)))
         before=None
         for phase in ['publish','reopen']:
             env.update(SALES_PHASE=phase,SALES_LOST='yes' if args.lose_reply else 'no')

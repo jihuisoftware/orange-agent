@@ -124,13 +124,21 @@ def verify_case(case, paths, claim, log):
         expected=['PASS continuity steps=6 desktop_exit=true replay=0 memory_in_ipc=false stale=denied fresh=accepted model=fixture',
                   'PASS interrupted attempts=1 restart=true end=cancelled receipt=uncertain replay=0',
                   'attempts=1/2/1 conflicts=preserved budget=80/1024 model=fixture']
-    elif case=='sales':
-        cmd+=['scripts/check-sales.py','--assistant','--revise','--lose-reply','--bridge',paths['bridge']]
+    elif case in ('sales','word'):
+        word=case=='word'
+        count=1 if word else 2
+        cmd+=['scripts/check-sales.py','--word' if word else '--auto','--revise','--lose-reply','--bridge',paths['bridge']]
         expected=['SALES_INDEX recovery=true write_controls=0','SALES_RESUME read_only=true no_rewrite=true confirmed=true',
                   'SALES_INTERRUPTED picker=true writes=0','SALES_INTERRUPTED preview=true writes=0',
                   'SALES_MARKET sources=2 mismatch=visible evidence=exact unselected=absent',
-                  'SALES_REVISION_OFFICE original=unchanged files=4 versions=2 delta=-25.000001',
-                  'SALES_OFFICE real_files=2 sheets=4 word_tables=2 net=2225.000001 rate=22.50%']
+                  'SALES_HISTORY versions=2 difference=verified local_only=true',
+                  f'SALES_CHART native=true workbook_embedded={word} versions=2 values=matched',
+                  f'SALES_REVISION_OFFICE original=unchanged files={count*2} versions=2 delta=-25.000001',
+                  f'SALES_OFFICE real_files={count} sheets=4 word_tables=2 net=2225.000001 rate=22.50%']
+        if not word:
+            expected.append('SALES_PLAN local=1 read=1 handoff=1 unapproved=0')
+        else:
+            expected.append('SALES_UI verified mapping=2 rows=6 calls=0 returned=true')
     else:
         node=ROOT/'server/.local/v070/orange-personal-node'
         require(sha(node)==NODE,'Unverified 9B isolation fixture')
@@ -198,7 +206,7 @@ def verify_case(case, paths, claim, log):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--receipt-sha256',required=True)
-    parser.add_argument('--case',choices=('inspect','sales','research','continuity',*LIVE),required=True)
+    parser.add_argument('--case',choices=('inspect','sales','word','research','continuity',*LIVE),required=True)
     parser.add_argument('--live-9b',action='store_true')
     args=parser.parse_args()
     require(__debug__ and sys.version_info[:2]==(3,12),'Requires assertions and Python 3.12')

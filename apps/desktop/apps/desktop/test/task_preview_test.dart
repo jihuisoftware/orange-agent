@@ -78,6 +78,9 @@ void main() {
     expect(TaskEntry.suggest('调用 MCP 工具统计字数'), TaskEntry.plugin);
     expect(TaskEntry.suggest('搜索新能源汽车'), TaskEntry.search);
     expect(TaskEntry.suggest('核对上次月报差额'), TaskEntry.reviewSales);
+    expect(TaskEntry.suggest('请规划并执行：查项目记录并生成月报'), TaskEntry.assistant);
+    expect(TaskEntry.suggest('如何自动完成这项任务？'), isNull);
+    expect(TaskEntry.suggest('自动完成每周汇总'), TaskEntry.plan);
     expect(TaskEntry.suggest('查看项目记忆'), TaskEntry.recall);
     expect(TaskEntry.suggest('请用 Codex 修复本工程测试失败'), TaskEntry.project);
     expect(TaskEntry.suggest('怎么用 Codex 修复本工程测试失败？'), isNull);

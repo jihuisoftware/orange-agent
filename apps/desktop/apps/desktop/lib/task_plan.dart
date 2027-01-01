@@ -198,10 +198,11 @@ typedef TaskSelection = ({
   TaskIntent intent,
 });
 
-/// A primary action can open a review surface, never run a model, approve
-/// a change or create a background task. Suggestions consume only the draft.
+/// Suggestions consume only the draft. An explicit planning action can
+/// start a local model. It never grants tool access or delegates a job.
 enum TaskEntry {
   records('查项目', null),
+  assistant('让助手规划', null),
   reviewSales('核对差额', null),
   recall('查看记忆', TaskDestinationChoice.recall),
   workspaceSearch('查文件', null),
@@ -250,6 +251,13 @@ enum TaskEntry {
     }
     final intent = selected ?? TaskIntent.infer(text);
     if (selected == null) {
+      if (intent != TaskIntent.recurring &&
+          !TaskIntent.suggestsCollaboration(text) &&
+          RegExp(
+            r'^(?:规划并执行|自主完成|自动完成|分步骤完成|完成以下任务|制定计划并执行|用项目助手)(?:[：:，, ]|.{3,})',
+          ).hasMatch(request)) {
+        return assistant;
+      }
       if (intent == TaskIntent.engineering && requestsCodexRepair(text)) {
         return project;
       }
@@ -289,6 +297,13 @@ enum TaskEntry {
       return records;
     }
     if (selected == null) {
+      if (intent != TaskIntent.recurring &&
+          !TaskIntent.suggestsCollaboration(text) &&
+          RegExp(
+            r'^(?:规划并执行|自主完成|自动完成|分步骤完成|完成以下任务|制定计划并执行|用项目助手)(?:[：:，, ]|.{3,})',
+          ).hasMatch(request)) {
+        return assistant;
+      }
       if (intent == TaskIntent.engineering && requestsCodexRepair(text)) {
         return project;
       }

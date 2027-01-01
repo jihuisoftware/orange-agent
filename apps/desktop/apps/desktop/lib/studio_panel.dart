@@ -3806,6 +3806,7 @@ class StudioPanelState extends State<StudioPanel> {
     int? quote,
     String? resumeId,
     AssistantCommand? command,
+    bool planOnOpen = false,
   }) async {
     if (_composing ||
         c.busy ||
@@ -3899,7 +3900,7 @@ class StudioPanelState extends State<StudioPanel> {
           await extra(
             'sales',
             salesRequest: text,
-            openPicker: command != AssistantCommand.sales,
+            openPicker: command != AssistantCommand.sales && !planOnOpen,
             observed: (result) => summary = result,
             assistantStep: step,
             assistantAttempt: attempt,
@@ -4009,6 +4010,7 @@ class StudioPanelState extends State<StudioPanel> {
         execute: execute,
         resumeId: resumeId,
         command: command,
+        planOnOpen: planOnOpen,
         reviewReport: (stage) async {
           if (stage.step.tool == 'sales') {
             await extra('sales-history', assistantReport: stage.report);

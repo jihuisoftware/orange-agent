@@ -26,6 +26,7 @@ class AssistantDesk extends StatefulWidget {
     this.reviewReport,
     this.resumeId,
     this.command,
+    this.planOnOpen = false,
     this.memory,
     this.quote,
   });
@@ -34,6 +35,7 @@ class AssistantDesk extends StatefulWidget {
   final String goal;
   final String? resumeId;
   final AssistantCommand? command;
+  final bool planOnOpen;
   final WidgetBuilder? memory;
   final AssistantSource? quote;
   final bool Function() current;
@@ -83,10 +85,15 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
     final command = widget.command;
     // On re-entry show the original status only. A stale click must never
     // repeat a file selection, command, external call or model request.
-    if (command == null ||
-        !live ||
+    if (!live ||
         journal.selected?.objective == widget.goal ||
         widget.resumeId != null) {
+      return;
+    }
+    if (command == null) {
+      if (widget.planOnOpen && widget.model.available && !widget.model.remote) {
+        await propose();
+      }
       return;
     }
     await perform(() async {
@@ -512,6 +519,18 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
     await journal.adopt(result);
     if (!live) return;
     await readRemaining();
+    if (!live || !widget.planOnOpen || stopped || error != null || !original) {
+      return;
+    }
+    // The next surface is local. No arbitrary path, destination, model
+    // invocation, shell input or write is approved by a plan.
+    final remaining = journal.stages
+        .where((s) => s.phase != 'observed')
+        .toList();
+    if (remaining.length == 1 &&
+        {'sales', 'terminal', 'mcp'}.contains(remaining.single.step.tool)) {
+      await executeStage(remaining.single);
+    }
   });
 
   Widget stageView(AssistantStage stage) {
@@ -738,6 +757,11 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
               }),
             ),
             const SizedBox(height: 8),
+            if (!loading &&
+                !available &&
+                widget.planOnOpen &&
+                journal.selected?.objective != widget.goal)
+              const Text('先在会话中选择模型即可自动规划。下方仍可直接查找本机资料。'),
             if (!loading && available && !readonly) ...[
               FilledButton.icon(
                 key: const ValueKey('assistant-plan'),

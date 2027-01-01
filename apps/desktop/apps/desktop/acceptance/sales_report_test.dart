@@ -65,7 +65,9 @@ class _SalesPlanner extends ChatGateway {
         permitsReferences: false,
       ),
       requestId: id,
-      text: '{"steps":[{"tool":"sales"}]}',
+      text: Platform.environment['SALES_PLAN'] == 'yes'
+          ? '{"steps":[{"tool":"database"},{"tool":"sales"}]}'
+          : '{"steps":[{"tool":"sales"}]}',
       outputLimit: limit,
       elapsedMs: 1,
     );
@@ -78,6 +80,7 @@ void main() {
   final root = env['ORANGE_SALES_FIXTURE']!;
   final reopen = env['SALES_PHASE'] == 'reopen';
   final word = env['SALES_WORD'] == 'yes';
+  final auto = env['SALES_PLAN'] == 'yes';
   final selectionExit = env['SALES_PHASE'] == 'interrupt-select';
   final previewExit = env['SALES_PHASE'] == 'interrupt-preview';
   final revise = selectionExit || previewExit || env['SALES_PHASE'] == 'revise';
@@ -294,6 +297,8 @@ void main() {
       );
       final task = word
           ? '调研新能源汽车市场，结合我提供的销售表，对比两个市场来源，给我一份带图表的 Word 报告'
+          : auto
+          ? '规划并执行：统计本项目会话数，请分析销售明细，生成月度趋势和 Excel 与 Word 报告'
           : '请分析销售明细，生成月度趋势和 Excel 与 Word 报告';
       if (reopen || revise) {
         final controller = studio.currentState!.c;
@@ -438,6 +443,28 @@ void main() {
         );
         expect(key('sales-files'), findsNothing);
         expect(calls, isEmpty);
+      } else if (auto) {
+        await tap('studio-open-task');
+        await wait(
+          () =>
+              key('sales-request').evaluate().isNotEmpty &&
+              t.widget<TextField>(key('sales-request')).enabled == true,
+          'automatic handoff',
+        );
+        expect(planner!.calls, 1);
+        expect(calls, isEmpty);
+        final c = studio.currentState!.c;
+        final current = (await t.runAsync(
+          () => studioAssistantRuns(
+            handle: h,
+            scope: toolScope(c.project!, c.room!.head),
+          ),
+        ))!.single;
+        expect(current.stages.map((s) => s.step.tool), ['database', 'sales']);
+        expect(current.stages.map((s) => s.phase), ['observed', 'started']);
+        expect(current.stages.first.proof, isNotNull);
+        await tap('sales-files');
+        debugPrint('SALES_PLAN local=1 read=1 handoff=1 unapproved=0');
       } else if (word) {
         await tap('studio-open-task');
         await wait(
