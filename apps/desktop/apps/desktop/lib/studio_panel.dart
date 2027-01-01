@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'chat_gateway.dart';
 import 'assistant_model.dart';
 import 'assistant_run.dart';
+import 'assistant_resume.dart';
 import 'assistant_desk.dart';
 import 'external_models.dart';
 import 'provider_manager.dart';
@@ -222,7 +223,7 @@ class StudioPanelState extends State<StudioPanel> {
     }
   }
 
-  int deliveryRevision = 0;
+  int deliveryRevision = 0, assistantRevision = 0;
   bool openingDelivery = false;
 
   Future<void> openDelivery(StudioDelivery item) async {
@@ -3489,6 +3490,40 @@ class StudioPanelState extends State<StudioPanel> {
               widget.localModel != null &&
               entry == null)
             modelPrompt(widget.localModel!),
+          if (widget.goalSession != null &&
+              h != null &&
+              !locked &&
+              c.project != null &&
+              !h.archived &&
+              !h.unconfirmed &&
+              !dirty &&
+              !c.hidden &&
+              !c.busy &&
+              !_dispatching &&
+              background == null)
+            AssistantResume(
+              key: ValueKey((
+                c.handle,
+                c.project!.revision,
+                h.id,
+                h.revision,
+                assistantRevision,
+                deliveryRevision,
+              )),
+              handle: c.handle,
+              scope: toolScope(c.project!, h),
+              draft: draft.text,
+              onOpen: (run) {
+                if (!mounted ||
+                    dirty ||
+                    c.project?.locked != false ||
+                    c.room?.head != h ||
+                    !_canPlan) {
+                  return;
+                }
+                unawaited(projectAssistant(resumeId: run.id));
+              },
+            ),
           composer(draft.text, entry),
         ],
       ],
@@ -3684,7 +3719,11 @@ class StudioPanelState extends State<StudioPanel> {
 
   void _updateTask(VoidCallback update) => setState(update);
 
-  Future<void> projectAssistant({int? quote, String? resumeId}) async {
+  Future<void> projectAssistant({
+    int? quote,
+    String? resumeId,
+    AssistantCommand? command,
+  }) async {
     if (_composing ||
         c.busy ||
         _dispatching ||
@@ -3777,6 +3816,7 @@ class StudioPanelState extends State<StudioPanel> {
           await extra(
             'sales',
             salesRequest: text,
+            openPicker: command != AssistantCommand.sales,
             observed: (result) => summary = result,
             assistantStep: step,
             assistantAttempt: attempt,
@@ -3815,7 +3855,7 @@ class StudioPanelState extends State<StudioPanel> {
         await extra(
           'research',
           readingQuestion: source,
-          assistantStep: step,
+          assistantStep: command == AssistantCommand.reader ? null : step,
           assistantAttempt: attempt,
           observed: (s) => observation = s,
         );
@@ -3858,6 +3898,7 @@ class StudioPanelState extends State<StudioPanel> {
         scope: scope,
         execute: execute,
         resumeId: resumeId,
+        command: command,
         reviewReport: (stage) async {
           if (stage.step.tool == 'sales') {
             await extra('sales-history', assistantReport: stage.report);
@@ -3889,6 +3930,9 @@ class StudioPanelState extends State<StudioPanel> {
             validProjectInput(text),
       ),
     );
+    if (mounted && current() && quote == null) {
+      setState(() => assistantRevision++);
+    }
     if (!current() || step == null) return;
     try {
       await validateStudioToolScope(handle: owner, scope: scope);
@@ -3933,6 +3977,7 @@ class StudioPanelState extends State<StudioPanel> {
     AssistantStep? assistantStep,
     String? assistantAttempt,
     String? assistantReport,
+    bool openPicker = true,
     ValueChanged<AssistantOutcome>? observed,
   }) async {
     if (c.busy || c.hidden || !mounted || _dispatching) return;
@@ -4018,7 +4063,7 @@ class StudioPanelState extends State<StudioPanel> {
               ),
             ),
             assistantAttempt: assistantAttempt,
-            selectOnOpen: assistantStep?.tool == 'sales',
+            selectOnOpen: openPicker && assistantStep?.tool == 'sales',
             request: salesRequest ?? '',
           ),
         );

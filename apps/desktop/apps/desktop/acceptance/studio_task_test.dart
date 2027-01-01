@@ -8,6 +8,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show ExternalLibrary;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/chat_gateway.dart';
+import 'package:orange_desktop/assistant_desk.dart';
 import 'package:orange_desktop/goal_journal.dart';
 import 'package:orange_desktop/personal_navigation.dart';
 import 'package:orange_desktop/src/rust/api/host.dart' as host;
@@ -220,6 +221,10 @@ void main() {
       expect(workbench.currentState!.c.room!.draft, '$inquiry。');
       expect(workbench.currentState!.c.room!.turns, isEmpty);
       await t.tap(find.text('关闭').last);
+      await wait(
+        () => find.byType(AssistantDesk).evaluate().isEmpty,
+        'reader returned',
+      );
       await t.pumpAndSettle();
       final oldTarget = debugDefaultTargetPlatformOverride;
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
@@ -242,9 +247,45 @@ void main() {
           'direct sales',
         );
         expect(input('sales-request'), sales);
+        final sessionHead = workbench.currentState!.c.room!.head;
+        final owner = workbench.currentState!.c.project!;
+        Future<List<studio.AssistantRun>> ledger() =>
+            studio.studioAssistantRuns(
+              handle: handle,
+              scope: studio.StudioToolScope(
+                projectId: owner.id,
+                projectRevision: owner.revision,
+                sessionId: sessionHead.id,
+                sessionRevision: sessionHead.revision,
+              ),
+            );
+        final started = (await t.runAsync(ledger))!.first;
+        expect(started.stages.single.step.tool, 'sales');
+        expect(started.stages.single.phase, 'started');
         expect(find.byType(TaskPreview), findsNothing);
         expect(workbench.currentState!.c.room!.turns, isEmpty);
         await t.pumpAndSettle();
+        await t.tap(find.text('关闭').last);
+        await wait(
+          () => find.byType(AssistantDesk).evaluate().isEmpty,
+          'sales returned',
+        );
+        await t.pumpAndSettle();
+        await wait(
+          () => key('studio-resume-assistant').evaluate().isNotEmpty,
+          'recover in chat',
+        );
+        expect(
+          (await t.runAsync(ledger))!.first.stages.single.phase,
+          'waiting',
+        );
+        await tap('studio-resume-assistant');
+        await wait(
+          () => key('execute-sales').evaluate().isNotEmpty,
+          'original sales stage',
+        );
+        expect(key('sales-files'), findsNothing);
+        expect((await t.runAsync(ledger))!.first.id, started.id);
         await t.tap(find.text('关闭').last);
         await t.pumpAndSettle();
         expect(input('studio-input'), sales);

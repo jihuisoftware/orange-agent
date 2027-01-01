@@ -52,6 +52,11 @@ void main() {
     for (final request in [
       '你好',
       '怎么分析销售数据',
+      '请先讨论如何修复项目测试',
+      '检查工程应该怎么做',
+      '分析销售数据，只给建议，不要执行',
+      '请解释怎么查看本项目的会话',
+      '怎么在项目里查找文档？',
       '请问怎么修复这个项目',
       '调研资料是什么？',
       '不要分析销售数据',
@@ -63,6 +68,15 @@ void main() {
     }
     expect(TaskEntry.suggest('请记住，以后优先使用 Rust'), TaskEntry.memory);
     expect(TaskEntry.suggest('每天自动汇总销售额'), TaskEntry.plan);
+    expect(TaskEntry.suggest('查看本项目的会话数量'), TaskEntry.records);
+    expect(
+      TaskEntry.suggest('查看本项目的会话数量', selected: TaskIntent.general),
+      isNull,
+    );
+    expect(
+      TaskEntry.suggest('调研新能源汽车市场，结合销售表，对比两份市场资料，生成带图表的 Word 报告'),
+      TaskEntry.sales,
+    );
     expect(
       TaskEntry.project.resolve(
         TaskPlan('修复项目错误', TaskIntent.engineering, const TaskAvailability()),

@@ -24,12 +24,14 @@ class AssistantDesk extends StatefulWidget {
     this.execute,
     this.reviewReport,
     this.resumeId,
+    this.command,
     this.quote,
   });
   final AssistantModel model;
   final StudioToolScope scope;
   final String goal;
   final String? resumeId;
+  final AssistantCommand? command;
   final AssistantSource? quote;
   final bool Function() current;
   final bool hasFolder, desktop, code;
@@ -75,6 +77,35 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
     } finally {
       if (live) setState(() => loading = false);
     }
+    final command = widget.command;
+    // On re-entry show the original status only. A stale click must never
+    // repeat a file selection, command, external call or model request.
+    if (command == null ||
+        !live ||
+        journal.selected?.objective == widget.goal ||
+        widget.resumeId != null) {
+      return;
+    }
+    await perform(() async {
+      await journal.start(command: command);
+      if (!live) return;
+      await journal.adopt(command.proposal(widget.goal));
+      if (!live) return;
+      if (command == AssistantCommand.records) {
+        for (final stage in journal.stages) {
+          if (!live) return;
+          await sources(stage);
+        }
+      } else {
+        await executeStage(journal.stages.single);
+        if (mounted &&
+            live &&
+            journal.stages.single.phase == 'waiting' &&
+            ModalRoute.of(context)?.isCurrent == true) {
+          Navigator.of(context).pop();
+        }
+      }
+    });
   }
 
   String? answer, error;
@@ -634,7 +665,11 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ],
-            if (busy || loading) const LinearProgressIndicator(),
+            if (busy || loading)
+              if (widget.command == null)
+                const LinearProgressIndicator()
+              else
+                const Text('正在处理…'),
             if (error != null)
               Text(
                 error!,

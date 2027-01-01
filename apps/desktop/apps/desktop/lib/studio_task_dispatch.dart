@@ -240,6 +240,16 @@ extension _StudioTaskDispatch on StudioPanelState {
             validProjectInput(text),
       );
       final shown = availability();
+      if (checkedMissions &&
+          entry == TaskEntry.records &&
+          !shown.linked &&
+          !shown.missionLinked &&
+          !shown.serviceLinked &&
+          utf8.encode(text).length <= 1800) {
+        _updateTask(() => _dispatching = false);
+        await projectAssistant(command: AssistantCommand.records);
+        return;
+      }
       final accessAtPreview = widget.memoryAccess?.call();
       bool recallCurrent() =>
           accessAtPreview != null &&
@@ -345,6 +355,20 @@ extension _StudioTaskDispatch on StudioPanelState {
       final livePlan = TaskPlan(text, selection.intent, availability());
       if (!livePlan.permits(selection.destination)) {
         notify('可用工具或目标已变化，请重新预览。没有发起调用。');
+        return;
+      }
+      final command = switch ((entry, selection.destination)) {
+        (TaskEntry.sales, TaskDestinationChoice.sales) =>
+          AssistantCommand.sales,
+        (TaskEntry.project, TaskDestinationChoice.project) =>
+          AssistantCommand.project,
+        (TaskEntry.reader, TaskDestinationChoice.reader) =>
+          AssistantCommand.reader,
+        _ => null,
+      };
+      if (command != null && utf8.encode(text).length <= 1800) {
+        _updateTask(() => _dispatching = false);
+        await projectAssistant(command: command);
         return;
       }
       switch (selection.destination) {

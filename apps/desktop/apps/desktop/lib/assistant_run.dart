@@ -5,6 +5,36 @@ import 'package:crypto/crypto.dart';
 import 'assistant_model.dart';
 import 'src/rust/api/studio.dart';
 
+/// Explicit commands can be resolved locally without a planning request.
+/// Passing a command selects a tool surface, never its grants.
+enum AssistantCommand {
+  sales,
+  records,
+  project,
+  reader,
+  plugin;
+
+  String proposal(String goal) {
+    final tools = switch (this) {
+      sales => ['sales'],
+      project => ['code'],
+      reader => ['document'],
+      plugin => ['mcp'],
+      records => [
+        if (!goal.startsWith('列出') || goal.contains('会话')) 'database',
+        if (RegExp('交付|定稿|成果|报告|已完成的任务').hasMatch(goal) ||
+            goal.startsWith('列出'))
+          'results',
+      ],
+    };
+    return jsonEncode({
+      'steps': [
+        for (final name in tools) {'tool': name},
+      ],
+    });
+  }
+}
+
 /// Only a projection. Rust owns revisions, permissions and write receipts.
 class AssistantJournal {
   AssistantJournal(this.model, this.scope, this.goal);
@@ -58,15 +88,17 @@ class AssistantJournal {
     selected = updated;
   }
 
-  Future<void> start() async {
+  Future<void> start({AssistantCommand? command}) async {
     _accept(
       await startStudioAssistant(
         handle: handle,
         scope: scope,
         expected: versions.firstOrNull?.revision,
-        location: location,
-        target: target,
-        budget: model.limit,
+        location: command == null ? location : 'local',
+        target: command == null
+            ? target
+            : digest(['local-command-v1', command.name]),
+        budget: command == null ? model.limit : 64,
       ),
     );
     if (selected!.objective != goal) {
