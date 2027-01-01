@@ -1003,3 +1003,19 @@ pub async fn analyze_assistant_sales(
 ) -> Result<StudioSalesAnalysis, BridgeError> {
     studio::sales::analyze(handle, scope, tables_json, reserve, Some(attempt)).await
 }
+
+pub async fn studio_assistant_tools(
+    handle: String,
+    scope: StudioToolScope,
+) -> Result<Vec<AssistantStep>, BridgeError> {
+    studio::assistant::catalog(handle, scope).await
+}
+pub async fn run_studio_text_filter(
+    handle: String,
+    scope: StudioToolScope,
+    attempt: String,
+    operation: String,
+    input: String,
+) -> Result<String, BridgeError> {
+    studio::filters::run(handle, scope, attempt, operation, input).await
+}

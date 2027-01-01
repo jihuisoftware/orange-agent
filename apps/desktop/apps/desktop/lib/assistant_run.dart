@@ -12,6 +12,9 @@ enum AssistantCommand {
   records,
   project,
   reader,
+  browser,
+  search,
+  terminal,
   plugin;
 
   String proposal(String goal) {
@@ -20,6 +23,9 @@ enum AssistantCommand {
       project => ['code'],
       reader => ['document'],
       plugin => ['mcp'],
+      terminal => ['terminal'],
+      browser => ['browser'],
+      search => ['web'],
       records => [
         if (!goal.startsWith('列出') || goal.contains('会话')) 'database',
         if (RegExp('交付|定稿|成果|报告|已完成的任务').hasMatch(goal) ||
@@ -29,7 +35,15 @@ enum AssistantCommand {
     };
     return jsonEncode({
       'steps': [
-        for (final name in tools) {'tool': name},
+        for (final name in tools)
+          {
+            'tool': name,
+            if (name == 'web')
+              'query': goal.trim().replaceFirst(
+                RegExp(r'^(?:请|帮我|麻烦|你|\s)*(?:联网)?(?:检索|搜索|搜一下)\s*'),
+                '',
+              ),
+          },
       ],
     });
   }
@@ -140,7 +154,8 @@ class AssistantJournal {
 }
 
 class AssistantOutcome {
-  const AssistantOutcome(this.label, {this.proof});
+  const AssistantOutcome(this.label, {this.proof, this.notSent = false});
+  final bool notSent;
   final String label;
   final String? proof;
 }

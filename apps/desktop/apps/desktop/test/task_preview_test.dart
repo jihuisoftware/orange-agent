@@ -68,6 +68,14 @@ void main() {
     }
     expect(TaskEntry.suggest('请记住，以后优先使用 Rust'), TaskEntry.memory);
     expect(TaskEntry.suggest('每天自动汇总销售额'), TaskEntry.plan);
+    expect(TaskEntry.suggest('打开终端文本工具'), TaskEntry.terminal);
+    expect(TaskEntry.suggest('怎么使用终端统计文本'), isNull);
+    expect(
+      TaskEntry.suggest('打开 https://doc.rust-lang.org/book/'),
+      TaskEntry.browser,
+    );
+    expect(TaskEntry.suggest('调用 MCP 工具统计字数'), TaskEntry.plugin);
+    expect(TaskEntry.suggest('搜索新能源汽车'), TaskEntry.search);
     expect(TaskEntry.suggest('查看本项目的会话数量'), TaskEntry.records);
     expect(
       TaskEntry.suggest('查看本项目的会话数量', selected: TaskIntent.general),

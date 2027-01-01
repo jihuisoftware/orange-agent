@@ -6,6 +6,7 @@ pub(crate) mod delivery;
 pub(crate) mod device;
 pub(crate) mod editor;
 pub(in crate::host) mod external_stream;
+pub(crate) mod filters;
 pub(crate) mod index;
 pub(in crate::host) mod long_context;
 pub(crate) mod lookup;

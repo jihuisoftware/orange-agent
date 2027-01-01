@@ -240,14 +240,22 @@ extension _StudioTaskDispatch on StudioPanelState {
             validProjectInput(text),
       );
       final shown = availability();
+      final localAction = switch (entry) {
+        TaskEntry.records => AssistantCommand.records,
+        TaskEntry.plugin => AssistantCommand.plugin,
+        TaskEntry.terminal => AssistantCommand.terminal,
+        TaskEntry.browser => AssistantCommand.browser,
+        TaskEntry.search => AssistantCommand.search,
+        _ => null,
+      };
       if (checkedMissions &&
-          entry == TaskEntry.records &&
+          localAction != null &&
           !shown.linked &&
           !shown.missionLinked &&
           !shown.serviceLinked &&
           utf8.encode(text).length <= 1800) {
         _updateTask(() => _dispatching = false);
-        await projectAssistant(command: AssistantCommand.records);
+        await projectAssistant(command: localAction);
         return;
       }
       final accessAtPreview = widget.memoryAccess?.call();

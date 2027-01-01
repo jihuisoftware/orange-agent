@@ -198,6 +198,10 @@ typedef TaskSelection = ({
 /// a change or create a background task. Suggestions consume only the draft.
 enum TaskEntry {
   records('查项目', null),
+  terminal('终端处理', null),
+  browser('浏览网页', null),
+  search('搜索网页', null),
+  plugin('打开工具', null),
   project('检查工程', TaskDestinationChoice.project),
   sales('分析销售', TaskDestinationChoice.sales),
   reader('查阅资料', TaskDestinationChoice.reader),
@@ -256,6 +260,30 @@ enum TaskEntry {
         !TaskIntent._codeAction.hasMatch(request) &&
         !TaskIntent._sales.hasMatch(request)) {
       return records;
+    }
+    if (selected == null) {
+      if (RegExp(r'^(?:打开|使用|用|调用|运行)(?:本机)?终端(?:文本|统计|处理|过滤|排序|去重|\s|$)')
+          .hasMatch(request)) {
+        return terminal;
+      }
+      if (RegExp(
+        r'^(?:调用|使用|打开|用)(?:已配置的|本机)?\s*MCP(?:工具|插件|\s|$)',
+        caseSensitive: false,
+      ).hasMatch(request)) {
+        return plugin;
+      }
+      if (RegExp(
+        r'^(?:打开|访问|浏览|查阅)\s*https://',
+        caseSensitive: false,
+      ).hasMatch(request)) {
+        return browser;
+      }
+      if (intent == TaskIntent.research &&
+          RegExp(r'^(?:联网)?(?:搜索|搜一下|检索)[^:/\\\r\n]+$').hasMatch(request) &&
+          !RegExp('项目|会话|文件|本机|工作区|生成|报告|文档对比').hasMatch(request) &&
+          utf8.encode(request).length <= 144) {
+        return search;
+      }
     }
     if (!_action.hasMatch(request)) return null;
     return switch (intent) {

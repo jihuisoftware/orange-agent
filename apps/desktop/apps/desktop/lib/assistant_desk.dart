@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import 'assistant_model.dart';
+import 'assistant_filter.dart';
 import 'assistant_run.dart';
 import 'external_models.dart';
 import 'src/rust/api/host.dart' show BridgeError;
@@ -192,6 +193,9 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
         picks.clear();
         answer = null;
         error = switch (e) {
+          BridgeError(code: 'FILTER_INPUT') => '请提供不超过 32 KiB 的普通文本。',
+          BridgeError(code: 'FILTER_TIMEOUT' || 'FILTER_UNAVAILABLE') =>
+            '本机命令不可用或已超时，请检查系统工具。',
           BridgeError(code: 'AGENT_TASK_CHANGED') => '任务已更新，请重新打开。',
           BridgeError(code: 'STUDIO_SERVICE_PENDING' || 'STUDIO_JOB_BUSY') =>
             '已在后台处理，请回原会话查看。',
@@ -284,6 +288,34 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
       if (mounted && live) Navigator.of(context).pop((codeAttempt: attempt));
       return;
     }
+    if (step.tool == 'terminal') {
+      final data = await inspect<FilterInput>(
+        builder: (_) => AssistantFilter(goal: widget.goal),
+      );
+      if (!live || data == null) return;
+      await validate();
+      final token = await journal.change(stage.slot, 'claim');
+      if (!live) return;
+      String result;
+      try {
+        result = await runStudioTextFilter(
+          handle: handle,
+          scope: widget.scope,
+          attempt: token,
+          operation: data.operation,
+          input: data.input,
+        );
+      } finally {
+        if (live) await journal.load();
+      }
+      if (!live) return;
+      await validate();
+      if (journal.stages[stage.slot].phase != 'observed') {
+        throw const FormatException('执行结果未确认。');
+      }
+      observations[step] = result;
+      return;
+    }
     final executor = widget.execute;
     if (executor == null) return;
     final frozen = List<AssistantSource>.of(picks);
@@ -309,7 +341,7 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
     final result = await executor(step, draft, () => verify(frozen), attempt);
     if (!live) return;
     await validate();
-    if ({'sales', 'web', 'document'}.contains(step.tool)) {
+    if ({'sales', 'web', 'document', 'browser'}.contains(step.tool)) {
       await journal.load();
       if (!live) return;
       if (journal.selected?.revision != attempt) {
@@ -332,7 +364,7 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
         stage.slot,
         result.proof != null
             ? 'observed'
-            : step.tool == 'document'
+            : step.tool == 'document' || result.notSent
             ? 'waiting'
             : 'unknown',
         proof: result.proof,
@@ -379,8 +411,14 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
     if (goal.isEmpty || utf8.encode(goal).length > 1800) {
       throw const FormatException('请输入简短的任务目标。');
     }
+    final catalog = await studioAssistantTools(
+      handle: handle,
+      scope: widget.scope,
+    );
+    if (!live) return;
     final prompt = planningMessage(
       goal,
+      permitted: catalog.map((step) => step.tool).toSet(),
       folder: widget.hasFolder,
       desktop: widget.desktop,
       code: widget.code,
@@ -434,8 +472,14 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
     final note = observations[s];
     final done = stage.phase == 'observed';
     final paused = stage.phase == 'started' || stage.phase == 'waiting';
-    final canSelect =
-        s.tool == 'sales' || s.tool == 'document' || s.tool == 'code';
+    final canSelect = {
+      'sales',
+      'document',
+      'code',
+      'terminal',
+      'web',
+      'browser',
+    }.contains(s.tool);
     if (stage.report != null && s.tool == 'code') {
       final label = switch (stage.phase) {
         'proposed' => '查看修复差异',
@@ -503,6 +547,9 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
         ],
       );
     }
+    if (note != null && s.tool == 'terminal') {
+      return SelectableText(note, key: const ValueKey('filter-result'));
+    }
     if (note != null) {
       return Wrap(
         crossAxisAlignment: WrapCrossAlignment.center,
@@ -517,7 +564,9 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
                       observations.remove(s);
                       unawaited(invoke(stage));
                     },
-              child: const Text('继续选择文件'),
+              child: Text(
+                {'sales', 'document'}.contains(s.tool) ? '继续选择文件' : '继续',
+              ),
             ),
         ],
       );
@@ -555,7 +604,7 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
             ? '选择原表和新增表'
             : paused && s.tool == 'code'
             ? '继续工程检查'
-            : paused
+            : paused && {'document', 'sales'}.contains(s.tool)
             ? '重新选择文件继续'
             : action(s),
       ),

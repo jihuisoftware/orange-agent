@@ -48,7 +48,7 @@ fn read_run(c: &Connection, sid: &str, id: &str) -> Result<AssistantRun> {
         FROM assistant_stages_v1 a LEFT JOIN studio_sales_outputs_v1 r ON r.session=? AND r.report=a.report
         LEFT JOIN studio_deliveries_v1 d ON d.session=?1 AND (
           (a.tool='code' AND d.kind='repair' AND d.digest=a.report) OR
-          (a.tool IN ('web','document') AND d.kind='markdown' AND d.id=a.report))
+          (a.tool IN ('web','document','browser') AND d.kind='markdown' AND d.id=a.report))
         WHERE a.run=?2 ORDER BY a.slot").map_err(storage)?;
     let mut rows = stmt.query(params![sid, id]).map_err(storage)?;
     while let Some(row) = rows.next().map_err(storage)? {
@@ -65,7 +65,9 @@ fn read_run(c: &Connection, sid: &str, id: &str) -> Result<AssistantRun> {
             phase = match name.as_str() {
                 "code" => status.unwrap_or_else(|| "superseded".into()),
                 "sales" if confirmed == Some(true) => "verified".into(),
-                "web" | "document" if status.as_deref() == Some("completed") => "verified".into(),
+                "web" | "document" | "browser" if status.as_deref() == Some("completed") => {
+                    "verified".into()
+                }
                 _ => "unknown".into(),
             };
         }
@@ -356,7 +358,11 @@ fn transition(
     }
     let stage = run.stages.get(slot as usize).ok_or_else(conflict)?;
     let read = stage.step.permission == "read";
-    let recoverable = read || matches!(stage.step.tool.as_str(), "sales" | "document" | "code");
+    let recoverable = read
+        || matches!(
+            stage.step.tool.as_str(),
+            "sales" | "document" | "code" | "terminal"
+        );
     if proof.is_some_and(|v| !orange_protocol::valid_digest(v)) {
         return Err(invalid());
     }
@@ -381,10 +387,16 @@ fn transition(
             "started"
         }
         "read" if read && stage.phase == "started" && proof.is_some() => "observed",
-        "waiting" if recoverable && stage.phase == "started" && stage.report.is_none() => "waiting",
+        "waiting"
+            if (recoverable || matches!(stage.step.tool.as_str(), "web" | "browser"))
+                && stage.phase == "started"
+                && stage.report.is_none() =>
+        {
+            "waiting"
+        }
         "observed"
             if !read
-                && stage.step.tool != "sales"
+                && !matches!(stage.step.tool.as_str(), "sales" | "terminal")
                 && stage.phase == "started"
                 && proof.is_some() =>
         {
@@ -469,7 +481,7 @@ pub(super) fn bind_research(
 ) -> Result<()> {
     let sid = session(scope)?;
     let run=c.query_row("SELECT a.run FROM assistant_stages_v1 a JOIN assistant_runs_v1 t ON t.id=a.run
-        WHERE t.session=? AND t.revision=? AND a.attempt=? AND a.tool IN ('web','document') AND a.phase='started'
+        WHERE t.session=? AND t.revision=? AND a.attempt=? AND a.tool IN ('web','document','browser') AND a.phase='started'
         AND a.report IS NULL",params![sid,attempt,attempt],|r|r.get::<_,String>(0)).optional().map_err(storage)?.ok_or_else(conflict)?;
     advance(c, sid, &run, attempt)?;
     ensure(c.execute("UPDATE assistant_stages_v1 SET report=?,phase='reserved',attempt=NULL WHERE run=? AND attempt=?",
@@ -549,6 +561,42 @@ pub(super) fn record_code(c: &Connection, scope: &StudioToolScope, digest: &str)
         )?;
     }
     Ok(())
+}
+
+pub(super) struct FilterRun {
+    id: String,
+    slot: u32,
+    revision: String,
+}
+pub(super) fn take_filter(
+    c: &Connection,
+    scope: &StudioToolScope,
+    token: &str,
+) -> Result<FilterRun> {
+    let sid = session(scope)?;
+    foreground(c, sid)?;
+    let (id,slot)=c.query_row("SELECT a.run,a.slot FROM assistant_stages_v1 a JOIN assistant_runs_v1 r ON r.id=a.run
+       WHERE r.session=? AND r.revision=? AND a.tool='terminal' AND a.attempt=? AND a.phase='started'",
+       params![sid,token,token],|r|Ok((r.get::<_,String>(0)?,r.get::<_,u32>(1)?))).optional().map_err(storage)?.ok_or_else(conflict)?;
+    let revision = advance(c, sid, &id, token)?;
+    ensure(
+        c.execute(
+            "UPDATE assistant_stages_v1 SET attempt=NULL WHERE run=? AND slot=? AND attempt=?",
+            params![id, slot, token],
+        )
+        .map_err(storage)?,
+    )?;
+    Ok(FilterRun { id, slot, revision })
+}
+pub(super) fn settle_filter(
+    c: &Connection,
+    scope: &StudioToolScope,
+    job: FilterRun,
+    digest: Option<&str>,
+) -> Result<()> {
+    advance(c, session(scope)?, &job.id, &job.revision)?;
+    ensure(c.execute("UPDATE assistant_stages_v1 SET phase=?,proof=? WHERE run=? AND slot=? AND tool='terminal' AND phase='started' AND attempt IS NULL",
+      params![if digest.is_some(){"observed"}else{"waiting"},digest,job.id,job.slot]).map_err(storage)?)
 }
 
 #[cfg(test)]
@@ -759,6 +807,59 @@ mod tests {
         let stale = read_run(&c, &sid, &r.id).unwrap();
         assert_eq!(stale.stages[0].phase, "superseded");
         assert_eq!(stale.stages[0].report.as_deref(), Some("result"));
+    }
+    #[test]
+    fn filters_consume_exactly_one_attempt_and_never_accept_a_ui_receipt() {
+        let (_dir, c, sid) = setup();
+        let scope = StudioToolScope {
+            project_id: "personal".into(),
+            project_revision: "v".into(),
+            session_id: Some(sid.clone()),
+            session_revision: None,
+        };
+        let r = begin(&c, &sid, None, "local", &"a".repeat(64), 64).unwrap();
+        let planned = adopt(
+            &c,
+            &sid,
+            &r.id,
+            &r.revision,
+            r#"{"steps":[{"tool":"terminal"}]}"#,
+            false,
+        )
+        .unwrap();
+        let run = transition(&c, &sid, &r.id, &planned.revision, 0, "claim", None).unwrap();
+        assert!(
+            transition(
+                &c,
+                &sid,
+                &r.id,
+                &run.revision,
+                0,
+                "observed",
+                Some(&"b".repeat(64))
+            )
+            .is_err()
+        );
+        let token = take_filter(&c, &scope, &run.revision).unwrap();
+        assert!(take_filter(&c, &scope, &run.revision).is_err());
+        settle_filter(&c, &scope, token, None).unwrap();
+        let next = read_run(&c, &sid, &r.id).unwrap();
+        assert_eq!(next.stages[0].phase, "waiting");
+        let retry = transition(&c, &sid, &r.id, &next.revision, 0, "claim", None).unwrap();
+        let token = take_filter(&c, &scope, &retry.revision).unwrap();
+        settle_filter(&c, &scope, token, Some(&"c".repeat(64))).unwrap();
+        let receipt = read_run(&c, &sid, &r.id).unwrap();
+        assert_eq!(receipt.stages[0].phase, "observed");
+        assert!(transition(&c, &sid, &r.id, &receipt.revision, 0, "claim", None).is_err());
+        for tool in ["browser", "terminal"] {
+            assert!(
+                assistant::decode(
+                    &format!(r#"{{"steps":[{{"tool":"{tool}","query":"untrusted"}}]}}"#),
+                    true
+                )
+                .is_err()
+            );
+        }
     }
     #[test]
     fn stale_draft_and_uncertain_writes_cannot_run() {

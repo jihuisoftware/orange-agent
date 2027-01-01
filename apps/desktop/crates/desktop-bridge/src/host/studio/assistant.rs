@@ -22,20 +22,69 @@ struct Instruction {
     query: String,
 }
 
+struct Spec {
+    name: &'static str,
+    title: &'static str,
+    permission: &'static str,
+}
+const fn item(name: &'static str, title: &'static str, permission: &'static str) -> Spec {
+    Spec {
+        name,
+        title,
+        permission,
+    }
+}
+
+const TOOLS: &[Spec] = &[
+    item("history", "查找相关问答", "read"),
+    item("results", "查找定稿和交付记录", "read"),
+    item("files", "检索项目文件", "read"),
+    item("database", "统计当前项目记录", "read"),
+    item("sales", "汇总销售数据并生成报告", "files"),
+    item("web", "检索网页与引用", "network"),
+    item("browser", "浏览指定的公开网页", "network"),
+    item("document", "阅读和对比文档", "files"),
+    item("write", "编写并另存文档", "write"),
+    item("code", "检查工程和隔离复测", "sandbox"),
+    item("terminal", "终端处理选定文本", "terminal"),
+    item("mcp", "运行已配置的工具", "plugin"),
+];
+
+impl Spec {
+    fn workspace(&self) -> bool {
+        matches!(self.name, "code" | "files")
+    }
+    fn available(&self) -> bool {
+        self.name != "terminal" || cfg!(any(target_os = "macos", target_os = "linux"))
+    }
+}
+
+fn spec(id: &str) -> Result<&'static Spec> {
+    TOOLS
+        .iter()
+        .find(|t| t.name == id)
+        .ok_or_else(|| failure("AGENT_TOOL_UNKNOWN"))
+}
 pub(super) fn tool(id: &str) -> Result<(&'static str, &'static str)> {
-    Ok(match id {
-        "history" => ("查找相关问答", "read"),
-        "results" => ("查找定稿和交付记录", "read"),
-        "files" => ("检索项目文件", "read"),
-        "database" => ("统计当前项目记录", "read"),
-        "sales" => ("汇总销售数据并生成报告", "files"),
-        "web" => ("检索网页与引用", "network"),
-        "document" => ("阅读和对比文档", "files"),
-        "write" => ("编写并另存文档", "write"),
-        "code" => ("检查工程和隔离复测", "sandbox"),
-        "mcp" => ("运行已配置的工具", "plugin"),
-        _ => return Err(failure("AGENT_TOOL_UNKNOWN")),
+    let t = spec(id)?;
+    Ok((t.title, t.permission))
+}
+
+pub(crate) async fn catalog(handle: String, scope: StudioToolScope) -> Result<Vec<AssistantStep>> {
+    local(handle, move |h, c| {
+        let has_folder = verify_scope(h, c, &scope)?.is_some();
+        Ok(TOOLS
+            .iter()
+            .filter(|t| t.available() && (has_folder || !t.workspace()))
+            .map(|t| AssistantStep {
+                tool: t.name.into(),
+                title: t.title.into(),
+                permission: t.permission.into(),
+                query: String::new(),
+            })
+            .collect())
     })
+    .await
 }
 
 pub(super) fn decode(raw: &str, workspace: bool) -> Result<Vec<AssistantStep>> {
@@ -58,7 +107,11 @@ pub(super) fn decode(raw: &str, workspace: bool) -> Result<Vec<AssistantStep>> {
     for call in plan.steps {
         let (title, permission) = tool(&call.tool)?;
         let query = call.query.trim();
-        if matches!(call.tool.as_str(), "files" | "code") && !workspace {
+        let definition = spec(&call.tool)?;
+        if !definition.available() {
+            return Err(invalid());
+        }
+        if definition.workspace() && !workspace {
             return Err(failure("AGENT_FOLDER_REQUIRED"));
         }
         if query.len() > 144

@@ -760,6 +760,28 @@ Future<StudioSalesAnalysis> analyzeAssistantSales({
   attempt: attempt,
 );
 
+Future<List<AssistantStep>> studioAssistantTools({
+  required String handle,
+  required StudioToolScope scope,
+}) => RustLib.instance.api.crateApiStudioStudioAssistantTools(
+  handle: handle,
+  scope: scope,
+);
+
+Future<String> runStudioTextFilter({
+  required String handle,
+  required StudioToolScope scope,
+  required String attempt,
+  required String operation,
+  required String input,
+}) => RustLib.instance.api.crateApiStudioRunStudioTextFilter(
+  handle: handle,
+  scope: scope,
+  attempt: attempt,
+  operation: operation,
+  input: input,
+);
+
 class AssistantRun {
   final String id;
   final int version;

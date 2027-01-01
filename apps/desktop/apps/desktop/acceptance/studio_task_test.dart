@@ -289,6 +289,41 @@ void main() {
         await t.tap(find.text('关闭').last);
         await t.pumpAndSettle();
         expect(input('studio-input'), sales);
+        await t.enterText(field, '用终端排序去重');
+        await t.pump();
+        await tap('studio-open-task');
+        await wait(
+          () => key('filter-input').evaluate().isNotEmpty,
+          'safe filter',
+        );
+        await t.pump(const Duration(milliseconds: 400));
+        await t.enterText(key('filter-input'), 'b\na\nb\n');
+        await t.pump();
+        await tap('filter-run');
+        await wait(
+          () => key('filter-result').evaluate().isNotEmpty,
+          'terminal output',
+        );
+        expect(t.widget<SelectableText>(key('filter-result')).data, 'a\nb\n');
+        await t.tap(find.text('关闭').last);
+        await t.pumpAndSettle();
+        await t.enterText(field, '打开 https://doc.rust-lang.org/book/');
+        await t.pump();
+        await tap('studio-open-task');
+        await wait(
+          () => find.text('仅允许此次访问').evaluate().isNotEmpty,
+          'browser requests explicit approval',
+        );
+        await t.pump(const Duration(milliseconds: 360));
+        await t.tap(find.text('取消').last);
+        await t.pumpAndSettle();
+        await t.tap(find.text('关闭').last);
+        await wait(
+          () => find.byType(AssistantDesk).evaluate().isEmpty,
+          'browser closed without request',
+        );
+        await t.pumpAndSettle();
+        expect(workbench.currentState!.c.room!.turns, isEmpty);
       } finally {
         debugDefaultTargetPlatformOverride = oldTarget;
       }

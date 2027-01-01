@@ -831,6 +831,8 @@
         "planStudioActions",
         "queryStudioSources",
         "studioAssistantRuns",
+        "studioAssistantTools",
+        "runStudioTextFilter",
         "startStudioAssistant",
         "adoptStudioAssistant",
         "updateStudioAssistant",

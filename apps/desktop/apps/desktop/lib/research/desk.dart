@@ -43,6 +43,8 @@ class ResearchDesk extends StatefulWidget {
     this.studioQuestion,
     this.assistantStep,
     this.assistantAttempt,
+    this.openPicker = true,
+    this.networkStarted,
     this.observed,
     this.deliveryScope,
     required this.current,
@@ -55,6 +57,8 @@ class ResearchDesk extends StatefulWidget {
   final PersonalExcerpt? studioQuestion;
   final studio.AssistantStep? assistantStep;
   final String? assistantAttempt;
+  final bool openPicker;
+  final VoidCallback? networkStarted;
   final ValueChanged<AssistantOutcome>? observed;
   final studio.StudioToolScope? deliveryScope;
   final bool Function() current;
@@ -212,13 +216,28 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
     if (step != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         if (!mounted || !widget.current() || busy) return;
-        if (step.tool == 'document') {
+        if (step.tool == 'document' && widget.openPicker) {
           await perform(document);
         } else if (step.tool == 'web' && step.query.isNotEmpty) {
           // The user clicked this exact search suggestion. The browser
           // still needs its own explicit destination approval.
           address.text = step.query;
           await search();
+        } else if (step.tool == 'browser') {
+          final raw = widget.studioQuestion?.text ?? '';
+          final url = RegExp(r'https://[^\s<>"，。；、]+')
+              .allMatches(raw)
+              .singleOrNull
+              ?.group(0);
+          if (url != null) {
+            address.text = url;
+            final target = Uri.tryParse(url);
+            if (target == null || !permittedPage(target)) {
+              setState(() => message = '仅支持文档站点和百科的公开 HTTPS 页面。本次未联网。');
+              return;
+            }
+            await navigate(target);
+          }
         }
       });
     }
@@ -469,7 +488,18 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
         ],
       ),
     );
-    return reviewDialog(route);
+    if (!await reviewDialog(route) || !mounted || !widget.current()) {
+      return false;
+    }
+    if (widget.deliveryScope case final scope?) {
+      await studio.validateStudioToolScope(
+        handle: widget.gateway.handle,
+        scope: scope,
+      );
+    }
+    if (!mounted || !widget.current()) return false;
+    widget.networkStarted?.call();
+    return true;
   }
 
   Future<bool> reviewDialog(DialogRoute<bool> route) async {
@@ -490,8 +520,23 @@ class _ResearchState extends State<ResearchDesk> with WidgetsBindingObserver {
     final value = await client.open(url);
     if (widget.studioQuestion != null && !await verifyStudio(n)) return;
     if (live(n)) {
+      if (widget.deliveryScope case final scope?) {
+        await studio.validateStudioToolScope(
+          handle: widget.gateway.handle,
+          scope: scope,
+        );
+      }
+      if (!live(n)) return;
       message = null;
       showPage(value);
+      if (widget.assistantStep?.tool == 'browser') {
+        widget.observed?.call(
+          AssistantOutcome(
+            '已读取 ${url.host}',
+            proof: AssistantJournal.digest([url.toString(), value.digest]),
+          ),
+        );
+      }
     }
   });
   bool get keepPage =>

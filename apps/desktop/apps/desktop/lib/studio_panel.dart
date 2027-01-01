@@ -3847,20 +3847,24 @@ class StudioPanelState extends State<StudioPanel> {
         }
         return const AssistantOutcome('未取得新的完成回执');
       }
-      if (tool == 'web' || tool == 'document') {
+      if (tool == 'web' || tool == 'browser' || tool == 'document') {
         AssistantOutcome? observation;
+        var sent = false;
         final source = utf8.encode(text).length <= 600
             ? workbenchInput(false)
             : null;
         await extra(
           'research',
           readingQuestion: source,
-          assistantStep: command == AssistantCommand.reader ? null : step,
+          assistantStep: step,
+          openPicker: command != AssistantCommand.reader,
+          networkStarted: () => sent = true,
           assistantAttempt: attempt,
           observed: (s) => observation = s,
         );
         await guard();
-        return observation ?? const AssistantOutcome('未读取资料');
+        return observation ??
+            AssistantOutcome(sent ? '未取得可核对的资料' : '未读取资料', notSent: !sent);
       }
       throw const FormatException('该工具当前无法使用。');
     }
@@ -3978,6 +3982,7 @@ class StudioPanelState extends State<StudioPanel> {
     String? assistantAttempt,
     String? assistantReport,
     bool openPicker = true,
+    VoidCallback? networkStarted,
     ValueChanged<AssistantOutcome>? observed,
   }) async {
     if (c.busy || c.hidden || !mounted || _dispatching) return;
@@ -4122,6 +4127,8 @@ class StudioPanelState extends State<StudioPanel> {
             device: readingDevice,
             studioQuestion: readingQuestion,
             assistantStep: assistantStep,
+            openPicker: openPicker,
+            networkStarted: networkStarted,
             assistantAttempt: assistantAttempt,
             observed: observed,
             deliveryScope: toolScope(project, head),
