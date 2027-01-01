@@ -29,7 +29,7 @@ class SalesDesk extends StatefulWidget {
   final bool Function() current;
   final String? reportOnly, assistantAttempt;
   final bool historyOnly;
-  final void Function(String digest, String net)? onVerified;
+  final void Function(String digest, String net, bool wordOnly)? onVerified;
   final String request;
   final bool selectOnOpen;
 
@@ -364,15 +364,26 @@ class _SalesDesk extends State<SalesDesk> with WidgetsBindingObserver {
       overview('分组排名', p.groups, false),
       const SizedBox(height: 10),
       if (flow.receipt case final saved?) ...[
-        const Text('已保存并读回两份文件', key: ValueKey('sales-saved')),
+        Text(
+          flow.brief.wordOnly ? '已保存并核对 Word 图表和内嵌数据' : '已保存并读回两份文件',
+          key: const ValueKey('sales-saved'),
+        ),
         SelectableText(saved['directory']!),
-        for (final ext in ['xlsx', 'docx'])
-          SelectableText(
-            '${ext.toUpperCase()}  SHA-256  ${saved[ext]}',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
+        ExpansionTile(
+          title: const Text('文件校验值'),
+          children: [
+            for (final ext in ['xlsx', 'docx'])
+              SelectableText(
+                '${flow.brief.wordOnly && ext == "xlsx" ? "内嵌工作簿" : ext.toUpperCase()}  SHA-256  ${saved[ext]}',
+              ),
+          ],
+        ),
       ] else if (!flow.brief.previewOnly)
-        Text('将在所选位置新建 ${p.directory}。两份报告仅包含汇总、所选字段和来源信息，不附带其他列。'),
+        Text(
+          flow.brief.wordOnly
+              ? '仅保存一份 Word，图表内嵌汇总工作簿。'
+              : '将在所选位置新建 ${p.directory}。报告只含汇总、所选字段和来源。',
+        ),
     ];
   }
 
@@ -423,6 +434,8 @@ class _SalesDesk extends State<SalesDesk> with WidgetsBindingObserver {
                           SalesBrief(
                             group: next.group,
                             monthly: next.monthly,
+                            wordOnly: next.wordOnly,
+                            requiredNotes: next.requiredNotes,
                             previewOnly:
                                 flow.brief.previewOnly || next.previewOnly,
                           ),
@@ -454,17 +467,15 @@ class _SalesDesk extends State<SalesDesk> with WidgetsBindingObserver {
                       contentPadding: EdgeInsets.zero,
                       value: flow.brief.previewOnly,
                       title: const Text('仅预览，不生成文件'),
-                      subtitle: const Text(
-                        '导出时同时生成 Excel 和 Word。只识别分组、月度趋势和预览要求，需求原文不写入报告。',
+                      subtitle: Text(
+                        flow.brief.wordOnly
+                            ? '仅保存 Word，图表数据嵌入文档。'
+                            : '导出 Excel 和 Word。需求原文不写入报告。',
                       ),
                       onChanged: flow.busy || flow.finished
                           ? null
                           : (value) => flow.reviseBrief(
-                              SalesBrief(
-                                group: flow.brief.group,
-                                monthly: flow.brief.monthly,
-                                previewOnly: value == true,
-                              ),
+                              flow.brief.withPreview(value == true),
                             ),
                     )
                   else if (flow.brief.previewOnly)
@@ -479,7 +490,7 @@ class _SalesDesk extends State<SalesDesk> with WidgetsBindingObserver {
                     tilePadding: EdgeInsets.zero,
                     title: Text('报告记录 · ${flow.history.length} 份'),
                     children: [
-                      const Text('核对只读取指定文件夹里的 Excel 和 Word，不会补写文件。'),
+                      const Text('核对只读取指定的原报告，不会补写文件。'),
                       for (final item in flow.history)
                         ListTile(
                           contentPadding: EdgeInsets.zero,
@@ -610,6 +621,7 @@ class _SalesDesk extends State<SalesDesk> with WidgetsBindingObserver {
                     widget.onVerified?.call(
                       result.digest,
                       result.totals['net'] as String,
+                      flow.brief.wordOnly,
                     );
                   }
                   Navigator.pop(ctx, true);
@@ -630,7 +642,13 @@ class _SalesDesk extends State<SalesDesk> with WidgetsBindingObserver {
                   child: const Text('重新计算'),
                 ),
               if (flow.alreadyRecorded) const Text('这份报告已有保存记录，请在上方核对。'),
+              if (flow.preview != null && flow.remainingNotes > 0)
+                Text(
+                  '还需引用 ${flow.remainingNotes} 份市场资料',
+                  key: const ValueKey('market-needed'),
+                ),
               if (flow.preview != null &&
+                  flow.remainingNotes == 0 &&
                   !flow.alreadyRecorded &&
                   !flow.brief.previewOnly)
                 FilledButton.icon(
@@ -639,7 +657,9 @@ class _SalesDesk extends State<SalesDesk> with WidgetsBindingObserver {
                       ? null
                       : flow.save,
                   icon: const Icon(Icons.save_alt_outlined),
-                  label: const Text('保存 Excel 和 Word'),
+                  label: Text(
+                    flow.brief.wordOnly ? '保存 Word 报告' : '保存 Excel 和 Word',
+                  ),
                 ),
             ],
           ],

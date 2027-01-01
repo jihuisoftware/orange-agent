@@ -139,25 +139,28 @@ enum ResearchOffice {
     }.joined()
     return #"<Relationships xmlns="\#(ns)/package/2006/relationships">\#(content)</Relationships>"#
   }
-  static func package(_ root: String, _ types: [String:String], _ parts: [String:String]) throws -> Data {
+  static func package(_ root: String, _ types: [String:String], _ parts: [String:String], workbook:Data? = nil) throws -> Data {
     var files = parts
     files["_rels/.rels"] = links([("officeDocument", root)])
     let overrides = types.keys.sorted().map {
       #"<Override PartName="/\#($0)" ContentType="\#(mime)\#(types[$0]!)+xml"/>"#
     }.joined()
-    files["[Content_Types].xml"] = #"<Types xmlns="\#(ns)/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>\#(overrides)</Types>"#
-    return try archive(files)
+    let embedded = workbook == nil ? "" : #"<Default Extension="xlsx" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"/>"#
+    files["[Content_Types].xml"] = #"<Types xmlns="\#(ns)/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>\#(embedded)\#(overrides)</Types>"#
+    var bytes = files.mapValues { Data($0.utf8) }
+    if let workbook { bytes["word/embeddings/Sales.xlsx"] = workbook }
+    return try archive(bytes)
   }
 
   // Fixed-name, stored ZIP32 records, no directory entries or extra fields.
-  private static func archive(_ files: [String:String]) throws -> Data {
+  private static func archive(_ files: [String:Data]) throws -> Data {
     var bytes = Data(), directory = Data()
     func little<T:FixedWidthInteger>(_ n:T) -> Data { withUnsafeBytes(of:n.littleEndian) { Data($0) } }
     func short(_ n:Int) -> Data { little(UInt16(n)) }
     func word(_ n:Int) -> Data { little(UInt32(n)) }
     for name in files.keys.sorted() {
       let key = Data(name.utf8)
-      let content = Data(files[name]!.utf8)
+      let content = files[name]!
       guard bytes.count + content.count < 8*1024*1024, key.count < 128 else { throw Invalid.oversize }
       let checksum = content.withUnsafeBytes { buf in
         crc32(0,buf.bindMemory(to:UInt8.self).baseAddress,UInt32(buf.count))

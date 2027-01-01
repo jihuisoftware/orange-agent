@@ -229,10 +229,14 @@ final class SalesFolder {
       else { throw Failure.unavailable }
       return data
     }
-    let workbook = try readFile(SalesOffice.excelName)
+    let document = try readFile(SalesOffice.wordName)
+    let word = SalesOffice.hash(document)
+    if let expected, expected["docx"] != word { throw Failure.invalid }
+    let embedded = try OfficeReader.embeddedSales(document)
+    let workbook = try embedded ?? readFile(SalesOffice.excelName)
     let excel = SalesOffice.hash(workbook)
-    let word = SalesOffice.hash(try readFile(SalesOffice.wordName))
     var proof = ["report": report, "directory": url.lastPathComponent, "xlsx": excel, "docx": word]
+    if embedded != nil { proof["format"] = "word" }
     if let expected {
       guard expected["xlsx"] == excel, expected["docx"] == word else { throw Failure.invalid }
       // Parse only the same in-memory bytes that matched this session's receipt.
@@ -292,7 +296,7 @@ final class SalesFolder {
       }
       Darwin.close(dir)
     }
-    try write(bundle.excel, to: SalesOffice.excelName, in: dir)
+    if bundle.report.word_only != true { try write(bundle.excel, to: SalesOffice.excelName, in: dir) }
     try write(bundle.word, to: SalesOffice.wordName, in: dir)
     try sources.verify(bundle)
     try sources.publish {
@@ -304,10 +308,12 @@ final class SalesFolder {
     guard fstatat(parent, bundle.directory, &info, AT_SYMLINK_NOFOLLOW) == 0, same(info, dir) else {
       throw Failure.unavailable
     }
-    return [
+    var proof = [
       "report": bundle.fingerprint, "directory": bundle.directory,
       "xlsx": SalesOffice.hash(bundle.excel), "docx": SalesOffice.hash(bundle.word),
     ]
+    if bundle.report.word_only == true { proof["format"] = "word" }
+    return proof
   }
 }
 
@@ -489,7 +495,7 @@ extension SalesFolder {
         panel.allowsMultipleSelection = false
         panel.resolvesAliases = false
         panel.prompt = "核对文件"
-        panel.message = "请选择 Orange-Sales-" + hash.prefix(12) + "，仅读取其中的两份报告，不会重新生成。"
+        panel.message = "请选择 Orange-Sales-" + hash.prefix(12) + "，仅核对已保存的报告，不会重新生成。"
         panel.beginSheetModal(for: window) { response in
           guard response == .OK, let url = panel.url else {
             result(nil)
@@ -540,8 +546,9 @@ extension SalesFolder {
               panel.canCreateDirectories = true
               panel.resolvesAliases = false
               panel.allowsMultipleSelection = false
-              panel.prompt = "保存两份报告"
-              panel.message = "将创建 " + bundle.directory + "，内含 Excel 工作簿和 Word 报告。不会覆盖同名目录。"
+              let single = bundle.report.word_only == true
+              panel.prompt = single ? "保存 Word 报告" : "保存两份报告"
+              panel.message = "将创建 " + bundle.directory + (single ? "，仅保存一份 Word，图表内含核算工作簿。" : "，内含 Excel 工作簿和 Word 报告。") + "不会覆盖同名目录。"
               panel.beginSheetModal(for: window) { response in
                 guard response == .OK, let url = panel.url else {
                   result(nil)

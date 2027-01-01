@@ -17,16 +17,23 @@ pub(super) struct Note {
 struct WithNotes {
     tables: Vec<Table>,
     market: Vec<Note>,
+    #[serde(default)]
+    word_only: bool,
 }
 
-pub(super) fn parse(input: &str) -> Result<(Vec<Table>, Vec<Note>)> {
+pub(super) fn parse(input: &str) -> Result<(Vec<Table>, Vec<Note>, bool)> {
     let invalid = |_| failure("SALES_INPUT");
     if input.trim_start().starts_with('[') {
-        return Ok((serde_json::from_str(input).map_err(invalid)?, vec![]));
+        return Ok((serde_json::from_str(input).map_err(invalid)?, vec![], false));
     }
-    let WithNotes { tables, market } = serde_json::from_str(input).map_err(invalid)?;
+    let WithNotes {
+        tables,
+        market,
+        word_only,
+    } = serde_json::from_str(input).map_err(invalid)?;
     let mut unique = HashSet::new();
-    if !(1..=2).contains(&market.len())
+    if market.len() > 2
+        || (market.is_empty() && !word_only)
         || market.iter().any(|n| {
             !clean(&n.name, 160)
                 || n.name.contains(['/', '\\'])
@@ -39,7 +46,7 @@ pub(super) fn parse(input: &str) -> Result<(Vec<Table>, Vec<Note>)> {
     {
         return Err(failure("SALES_MARKET"));
     }
-    Ok((tables, market))
+    Ok((tables, market, word_only))
 }
 
 fn measurement(quote: &str) -> Option<(&str, i128, &str)> {

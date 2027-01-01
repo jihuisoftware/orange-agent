@@ -77,6 +77,7 @@ void main() {
   final env = Platform.environment;
   final root = env['ORANGE_SALES_FIXTURE']!;
   final reopen = env['SALES_PHASE'] == 'reopen';
+  final word = env['SALES_WORD'] == 'yes';
   final selectionExit = env['SALES_PHASE'] == 'interrupt-select';
   final previewExit = env['SALES_PHASE'] == 'interrupt-preview';
   final revise = selectionExit || previewExit || env['SALES_PHASE'] == 'revise';
@@ -103,7 +104,7 @@ void main() {
     const channel = MethodChannel('orange_agent/platform');
     final session = TextGoalSession(h);
     final studio = GlobalKey<StudioPanelState>();
-    final planner = env['SALES_AGENT'] == 'yes' && !reopen && !revise
+    final planner = env['SALES_AGENT'] == 'yes' && !word && !reopen && !revise
         ? _SalesPlanner(h)
         : null;
     final calls = <String>[];
@@ -135,7 +136,7 @@ void main() {
       }
       calls.add(call.method);
       if (call.method == 'selectResearchDocument') {
-        expect(revise, isTrue);
+        expect(revise || word, isTrue);
         final i = calls.where((s) => s == 'selectResearchDocument').length;
         final file = File('$root/market-$i.md');
         return {
@@ -173,10 +174,14 @@ void main() {
         expect(result['groups'][0]['label'], '茶 & 果 <A>');
         expect(calls, [
           'selectSalesFiles',
-          if (revise) ...['selectResearchDocument', 'selectResearchDocument'],
+          if (revise || word) ...[
+            'selectResearchDocument',
+            'selectResearchDocument',
+          ],
           'chooseSalesDestination',
         ]);
-        if (revise) {
+        expect(result['word_only'] == true, word);
+        if (revise || word) {
           expect(text, contains('同名指标数值有分歧'));
           expect(text, contains('不能据此判断销售变化的原因'));
         }
@@ -232,6 +237,30 @@ void main() {
       await t.pump();
     }
 
+    Future<void> citeMarket() async {
+      for (final i in [1, 2]) {
+        await wait(
+          () =>
+              key('sales-market').evaluate().isNotEmpty &&
+              t.widget<TextButton>(key('sales-market')).onPressed != null,
+          'ready for market $i',
+        );
+        expect(key('sales-export'), findsNothing);
+        await tap('sales-market');
+        await tap('market-paragraph-0');
+        await wait(
+          () =>
+              find.text('market-$i.md · 第 1 段').evaluate().isNotEmpty &&
+              (i == 1 ? key('sales-market') : key('sales-export'))
+                  .evaluate()
+                  .isNotEmpty,
+          'selected market $i',
+        );
+      }
+      expect(find.textContaining('同名指标数值有分歧'), findsWidgets);
+      expect(find.text('保存 Word 报告'), findsOneWidget);
+    }
+
     try {
       await t.pumpWidget(
         MaterialApp(
@@ -263,7 +292,9 @@ void main() {
             studio.currentState?.c.busy == false,
         'editor',
       );
-      const task = '请分析销售明细，生成月度趋势和 Excel 与 Word 报告';
+      final task = word
+          ? '调研新能源汽车市场，结合我提供的销售表，对比两个市场来源，给我一份带图表的 Word 报告'
+          : '请分析销售明细，生成月度趋势和 Excel 与 Word 报告';
       if (reopen || revise) {
         final controller = studio.currentState!.c;
         await t.runAsync(() => controller.open(controller.sessions.single.id));
@@ -282,32 +313,38 @@ void main() {
           debugPrint('SALES_INTERRUPTED picker=true writes=0');
           return;
         }
+        if (word) await citeMarket();
         await wait(
           () => key('sales-export').evaluate().isNotEmpty,
           'revision preview',
         );
         expect(find.textContaining('净额变化 -25.000001 美元'), findsWidgets);
         expect(
-          find.textContaining(previewExit ? '沿用 2 张' : '沿用 3 张'),
+          find.textContaining(previewExit && !word ? '沿用 2 张' : '沿用 3 张'),
           findsOneWidget,
         );
         if (previewExit) {
-          expect(calls, ['selectSalesFiles']);
+          expect(calls, [
+            'selectSalesFiles',
+            if (word) ...['selectResearchDocument', 'selectResearchDocument'],
+          ]);
           debugPrint('SALES_INTERRUPTED preview=true writes=0');
           return;
         }
-        expect(calls, ['selectSalesFiles']);
-        for (final i in [1, 2]) {
-          await tap('sales-market');
-          await tap('market-paragraph-0');
-          await wait(
-            () =>
-                find.text('market-$i.md · 第 1 段').evaluate().isNotEmpty &&
-                key('sales-export').evaluate().isNotEmpty,
-            'evidence $i',
-          );
+        if (!word) {
+          expect(calls, ['selectSalesFiles']);
+          for (final i in [1, 2]) {
+            await tap('sales-market');
+            await tap('market-paragraph-0');
+            await wait(
+              () =>
+                  find.text('market-$i.md · 第 1 段').evaluate().isNotEmpty &&
+                  key('sales-export').evaluate().isNotEmpty,
+              'evidence $i',
+            );
+          }
+          expect(find.textContaining('同名指标数值有分歧'), findsWidgets);
         }
-        expect(find.textContaining('同名指标数值有分歧'), findsWidgets);
         await tap('sales-export');
         await wait(
           () => key('sales-saved').evaluate().isNotEmpty,
@@ -319,7 +356,11 @@ void main() {
           'revision saved',
         );
         expect(
-          find.textContaining('净额 USD 2200.00 · Excel、Word 已保存并核验'),
+          find.textContaining(
+            word
+                ? '净额 USD 2200.00 · Word 已保存并核验'
+                : '净额 USD 2200.00 · Excel、Word 已保存并核验',
+          ),
           findsOneWidget,
         );
         final c = studio.currentState!.c;
@@ -377,6 +418,21 @@ void main() {
         );
         expect(key('sales-files'), findsNothing);
         expect(calls, isEmpty);
+      } else if (word) {
+        await tap('studio-open-task');
+        await wait(
+          () =>
+              key('sales-request').evaluate().isNotEmpty &&
+              t.widget<TextField>(key('sales-request')).enabled == true,
+          'word task',
+        );
+        expect(calls, isEmpty);
+        await tap('sales-files');
+        await wait(
+          () => key('market-needed').evaluate().isNotEmpty,
+          'market request',
+        );
+        await citeMarket();
       } else if (planner != null) {
         await tap('studio-add');
         await tap('studio-extra-assistant');
@@ -488,7 +544,10 @@ void main() {
         return;
       }
       await wait(() => key('sales-export').evaluate().isNotEmpty, 'preview');
-      expect(calls, ['selectSalesFiles']);
+      expect(calls, [
+        'selectSalesFiles',
+        if (word) ...['selectResearchDocument', 'selectResearchDocument'],
+      ]);
       expect(key('sales-audit'), findsOneWidget);
       expect(find.textContaining('22.50%'), findsWidgets);
       await tap('sales-source-breakdown');
@@ -501,7 +560,10 @@ void main() {
         expect(details, isNot(contains('PRIVATE_')));
         expect(details, contains('SHA-256 '));
       }
-      expect(calls, ['selectSalesFiles']);
+      expect(calls, [
+        'selectSalesFiles',
+        if (word) ...['selectResearchDocument', 'selectResearchDocument'],
+      ]);
       await tap('sales-export');
       await wait(
         () => key(lost ? 'sales-issue' : 'sales-saved').evaluate().isNotEmpty,
@@ -513,8 +575,12 @@ void main() {
       expect(studio.currentState!.c.room!.draft, task);
       expect(studio.currentState!.c.room!.turns, isEmpty);
       await tap('sales-return');
-      if (planner != null) {
-        final status = lost ? '结果待确认，请查询原记录' : 'Excel、Word 已保存并核验';
+      if (planner != null || word) {
+        final status = lost
+            ? '结果待确认，请查询原记录'
+            : word
+            ? 'Word 已保存并核验'
+            : 'Excel、Word 已保存并核验';
         await wait(
           () => find.textContaining(status).evaluate().isNotEmpty,
           'observed delivery',
@@ -523,7 +589,7 @@ void main() {
           expect(find.textContaining('净额 USD 2225.000001'), findsOneWidget);
         }
         expect(key('execute-sales'), findsNothing);
-        expect(planner.calls, 1);
+        expect(planner?.calls ?? 0, word ? 0 : 1);
         await t.tap(find.text('关闭').last);
         await t.pumpAndSettle();
       }

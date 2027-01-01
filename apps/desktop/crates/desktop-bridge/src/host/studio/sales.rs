@@ -109,6 +109,8 @@ struct Source {
 #[derive(Serialize)]
 struct Report {
     version: u32,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    word_only: bool,
     currency: &'static str,
     totals: Figures,
     months: Vec<Figures>,
@@ -611,6 +613,7 @@ fn calculate(tables: Vec<Table>) -> Outcome<Report> {
     }
     let report = Report {
         version: 1,
+        word_only: false,
         currency: "USD",
         totals: all.figures("总计".into(), None),
         months,
@@ -672,8 +675,8 @@ pub(crate) async fn analyze(
         Ok((auth, parent))
     })
     .await?;
-    let (tables, inputs, notes) = tokio::task::spawn_blocking(move || {
-        let (tables, notes) = market::parse(&json)?;
+    let (tables, inputs, notes, word_only) = tokio::task::spawn_blocking(move || {
+        let (tables, notes, word_only) = market::parse(&json)?;
         if !(1..=8).contains(&tables.len())
             || tables.iter().map(|t| t.rows.len()).sum::<usize>() > 16_000
         {
@@ -683,7 +686,7 @@ pub(crate) async fn analyze(
             .iter()
             .map(|t| serde_json::to_vec(t).map(work::digest).map_err(storage))
             .collect::<Result<Vec<_>>>()?;
-        Ok((tables, inputs, notes))
+        Ok((tables, inputs, notes, word_only))
     })
     .await
     .map_err(storage)??;
@@ -698,7 +701,8 @@ pub(crate) async fn analyze(
         .iter()
         .map(|n| serde_json::to_vec(n).map(work::digest).map_err(storage))
         .collect::<Result<Vec<_>>>()?;
-    let aggregate = work::digest(serde_json::to_vec(&(&inputs, &note_keys)).map_err(storage)?);
+    let aggregate =
+        work::digest(serde_json::to_vec(&(&inputs, &note_keys, word_only)).map_err(storage)?);
     let batch = std::sync::Arc::new(work::Batch::new(work::Tool::Table, inputs.clone())?);
     let mut reused = None;
     let mut attempts = 0;
@@ -789,6 +793,7 @@ pub(crate) async fn analyze(
             .zip(inputs)
             .map(|(s, input)| revisions::basis(s, &input, s.net_micros))
             .collect::<Result<Vec<_>>>()?;
+        report.word_only = word_only;
         baseline[0].notes = note_keys;
         if let Some((id, old)) = parent {
             report

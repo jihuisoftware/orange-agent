@@ -13,6 +13,18 @@ void main() {
     expect(SalesBrief.fromText('按渠道分组，按产品排名').group, isNull);
   });
 
+  test('an explicit Word report keeps the workbook inside the document', () {
+    final brief = SalesBrief.fromText(
+      '调研新能源汽车市场，结合销售表，对比两个市场来源，给我一份带图表的 Word 报告',
+    );
+    expect(brief.requiredNotes, 2);
+    expect(brief.previewOnly, isFalse);
+    expect(brief.wordOnly, isTrue);
+    expect(brief.withPreview(true).previewOnly, isTrue);
+    expect(SalesBrief.fromText('生成 Word 报告，不要保存').previewOnly, isTrue);
+    expect(SalesBrief.fromText('生成 Excel 和 Word 报告').wordOnly, isFalse);
+  });
+
   test('a single requested format never opts into exporting two files', () {
     for (final question in [
       '导出为Excel',

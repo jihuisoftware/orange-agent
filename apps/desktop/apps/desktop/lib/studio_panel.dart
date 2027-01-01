@@ -4056,9 +4056,9 @@ class StudioPanelState extends State<StudioPanel> {
             current: live,
             historyOnly: action == 'sales-history',
             reportOnly: assistantReport,
-            onVerified: (digest, net) => observed?.call(
+            onVerified: (digest, net, wordOnly) => observed?.call(
               AssistantOutcome(
-                '净额 USD $net · Excel、Word 已保存并核验',
+                '净额 USD $net · ${wordOnly ? "Word" : "Excel、Word"} 已保存并核验',
                 proof: digest,
               ),
             ),

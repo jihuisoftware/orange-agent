@@ -311,6 +311,14 @@ enum OfficeReader {
 
   /// Preserve cell coordinates. Plain-text snapshots are deliberately never
   /// reparsed as tabular data, even for labels containing separators.
+  // Only for an Orange-generated Word report whose hash is checked first.
+  static func embeddedSales(_ data:Data) throws -> Data? {
+    let package = try Package(data)
+    let key = "word/embeddings/Sales.xlsx"
+    guard package.entries[key] != nil else { return nil }
+    return try package.xml(key)
+  }
+
   static func tables(_ data:Data) throws -> [[String:Any]] {
     let package=try Package(data)
     let workbook=try PartReader(package.xml("xl/workbook.xml"),mode:.sheets)

@@ -80,7 +80,13 @@ enum SalesTrial {
     let listing = try fm.contentsOfDirectory(atPath: root.path)
     precondition(listing.allSatisfy { !$0.hasPrefix(".orange-report-") })
     let names = try fm.contentsOfDirectory(atPath: output.path)
-    precondition(Set(names) == Set([SalesOffice.excelName, SalesOffice.wordName]))
+    if bundle.report.word_only == true {
+      precondition(names == [SalesOffice.wordName])
+      let nested = try OfficeReader.embeddedSales(bundle.word)
+      precondition(nested == bundle.excel)
+    } else {
+      precondition(Set(names) == Set([SalesOffice.excelName, SalesOffice.wordName]))
+    }
     try JSONSerialization.data(withJSONObject: proof).write(
       to: root.appendingPathComponent("receipt.json"), options: .withoutOverwriting)
   }

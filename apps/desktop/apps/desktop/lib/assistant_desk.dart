@@ -474,7 +474,7 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           Text(
-            verified ? note ?? 'Excel、Word 已保存并核验' : '结果待确认，请查询原记录',
+            verified ? note ?? '销售报告已保存并核验' : '结果待确认，请查询原记录',
             key: const ValueKey('observation-sales'),
           ),
           TextButton(

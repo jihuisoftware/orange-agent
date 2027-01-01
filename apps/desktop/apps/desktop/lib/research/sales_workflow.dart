@@ -71,6 +71,7 @@ class SalesWorkflow extends ChangeNotifier {
   Map<String, String>? receipt;
   List<SalesDelivery> history = const [];
   StudioToolScope get scope => toolScope(project, head);
+  int get remainingNotes => (brief.requiredNotes - _notes.length).clamp(0, 2);
   bool get alreadyRecorded =>
       history.any((e) => e.output.report == preview?.digest);
 
@@ -387,7 +388,9 @@ class SalesWorkflow extends ChangeNotifier {
     }
     final data = sources.map((s) => s.project()).toList();
     final payload = jsonEncode(
-      _notes.isEmpty ? data : {'tables': data, 'market': _notes},
+      _notes.isEmpty && !brief.wordOnly
+          ? data
+          : {'tables': data, 'market': _notes, 'word_only': brief.wordOnly},
     );
     final result = assistantAttempt != null
         ? await analyzeAssistantSales(
@@ -417,6 +420,9 @@ class SalesWorkflow extends ChangeNotifier {
       throw FormatException(detail);
     }
     final body = result.report!;
+    if ((jsonDecode(body)['word_only'] == true) != brief.wordOnly) {
+      throw const FormatException('报告格式已变化，请重新核对。');
+    }
     return SalesPreview(
       body,
       sha256.convert(utf8.encode(body)).toString(),
@@ -552,7 +558,9 @@ class SalesWorkflow extends ChangeNotifier {
         _state(SalesPhase.saved);
       } else {
         readback = summary;
-        verification = '已核对原目录里的 Excel 和 Word 文件，未重新生成。';
+        verification = data['format'] == 'word'
+            ? '已核对 Word 和内嵌工作簿。'
+            : '已核对原目录里的 Excel 和 Word 文件，未重新生成。';
         _state(previous);
       }
     } catch (e) {
@@ -561,12 +569,17 @@ class SalesWorkflow extends ChangeNotifier {
         revoke();
         return;
       }
-      _state(previous, '未找到两份完全一致的原文件。未改动现有文件。');
+      _state(previous, '未找到与记录完全匹配的报告。未改动现有文件。');
     }
   }
 
   Future<void> save() async {
-    if (readOnly || brief.previewOnly || candidate != null) return;
+    if (readOnly ||
+        brief.previewOnly ||
+        candidate != null ||
+        remainingNotes > 0) {
+      return;
+    }
     final source = _source, approved = preview;
     if (phase != SalesPhase.review ||
         _disposed ||

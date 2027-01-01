@@ -37,6 +37,7 @@ struct SalesOffice {
     let months, groups: [Figures]
     let sources: [Source]
     let findings: [String]
+    let word_only: Bool?
   }
 
   let report: Report
@@ -140,7 +141,9 @@ struct SalesOffice {
     fingerprint = digest
     let pages = SalesOffice.spreadsheets(r, digest)
     let x = try SalesOffice.workbook(pages)
-    let w = try SalesOffice.document(r, digest)
+    let book = r.word_only == true ? x : nil
+    let w = try SalesOffice.document(r, digest, book)
+    guard try OfficeReader.embeddedSales(w) == book else { throw Invalid.invalid }
     // Re-open the actual archives before making them eligible for a write.
     let opened = try OfficeReader.tables(x)
     guard opened.count == pages.count else { throw Invalid.invalid }
@@ -338,7 +341,60 @@ struct SalesOffice {
     return try Office.package(main, types, files)
   }
 
-  private static func document(_ r: Report, _ digest: String) throws -> Data {
+
+  /// Literal caches are calculated from the same USD values as the table.
+  /// Formula references, when used, are generated exclusively from fixed
+  /// worksheet names and bounded integer row numbers.
+  private static func chart(_ r: Report) -> (inline: String, xml: String) {
+    let monthly = !r.months.isEmpty
+    let rows = monthly ? Array(r.months.suffix(12)) : Array(r.groups.prefix(10))
+    let name = monthly ? "月度趋势" : "分组排名"
+    let start = monthly ? r.months.count - rows.count + 2 : 2
+    let embedded = r.word_only == true
+    let drawing = Office.ns + "/drawingml/2006"
+    let word = Office.ns + "/drawingml/2006/wordprocessingDrawing"
+    let chartNS = drawing + "/chart"
+    let box = #"""
+      <w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:drawing>
+      <wp:inline xmlns:wp="\#(word)" distT="0" distB="0" distL="0" distR="0">
+      <wp:extent cx="5760000" cy="2800000"/><wp:docPr id="1" name="销售净额" descr="\#(name) · 净额（美元），数据见下表"/>
+      <a:graphic xmlns:a="\#(drawing)/main"><a:graphicData uri="\#(chartNS)">
+      <c:chart xmlns:c="\#(chartNS)" xmlns:r="\#(Office.rel)" r:id="rId1"/>
+      </a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>
+      """#
+    func series(_ column: String, _ kind: String, _ values: [String]) -> String {
+      let format = kind == "num" ? "<c:formatCode>#,##0.00####</c:formatCode>" : ""
+      let points = values.enumerated().map { i, v in
+        #"<c:pt idx="\#(i)"><c:v>\#(Office.escape(v))</c:v></c:pt>"#
+      }.joined()
+      let data = format + #"<c:ptCount val="\#(values.count)"/>"# + points
+      if !embedded { return "<c:\(kind)Lit>\(data)</c:\(kind)Lit>" }
+      let range = "'\(name)'!$\(column)$\(start):$\(column)$\(start + rows.count - 1)"
+      return "<c:\(kind)Ref><c:f>\(range)</c:f><c:\(kind)Cache>\(data)</c:\(kind)Cache></c:\(kind)Ref>"
+    }
+    let categories = series("A", "str", rows.map(\.label))
+    let values = series("E", "num", rows.map(\.net))
+    let book = embedded ? #"<c:externalData r:id="rId1"><c:autoUpdate val="0"/></c:externalData>"# : ""
+    let xml = #"""
+      <c:chartSpace xmlns:c="\#(chartNS)" xmlns:r="\#(Office.rel)" xmlns:a="\#(drawing)/main">
+      <c:chart><c:autoTitleDeleted val="1"/><c:plotArea><c:layout/>
+      <c:barChart><c:barDir val="col"/><c:grouping val="clustered"/><c:varyColors val="0"/>
+      <c:ser><c:idx val="0"/><c:order val="0"/><c:tx><c:v>净额（美元）</c:v></c:tx>
+      <c:spPr><a:solidFill><a:srgbClr val="087463"/></a:solidFill></c:spPr><c:invertIfNegative val="0"/>
+      <c:cat>\#(categories)</c:cat><c:val>\#(values)</c:val></c:ser><c:gapWidth val="60"/>
+      <c:axId val="100"/><c:axId val="200"/></c:barChart>
+      <c:catAx><c:axId val="100"/><c:scaling><c:orientation val="minMax"/></c:scaling>
+      <c:delete val="0"/><c:axPos val="b"/><c:tickLblPos val="low"/><c:crossAx val="200"/>
+      <c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/></c:catAx>
+      <c:valAx><c:axId val="200"/><c:scaling><c:orientation val="minMax"/></c:scaling>
+      <c:delete val="0"/><c:axPos val="l"/><c:majorGridlines/><c:numFmt formatCode="#,##0.00####" sourceLinked="0"/>
+      <c:crossAx val="100"/><c:crosses val="autoZero"/><c:crossBetween val="between"/></c:valAx>
+      </c:plotArea><c:plotVisOnly val="1"/></c:chart>\#(book)</c:chartSpace>
+      """#
+    return (box, xml)
+  }
+
+  private static func document(_ r: Report, _ digest: String, _ workbook: Data?) throws -> Data {
     let ns = Office.ns + "/wordprocessingml/2006/main"
     let main = "word/document.xml"
     func paragraph(
@@ -391,6 +447,9 @@ struct SalesOffice {
       "正向销售  $" + r.totals.positive + "     退货及冲减  $" + r.totals.refund, 22, space: 190)
     text += title("主要发现")
     for fact in r.findings { text += paragraph(fact) }
+    let graphic = chart(r)
+    text += title(r.months.isEmpty ? "分组净额 · 美元" : "月度净额 · 美元")
+    text += graphic.inline
     if !r.months.isEmpty {
       text += title(r.months.count > 12 ? "最近 12 个有记录的月份" : "月度趋势")
       let rows = r.months.suffix(12).map {
@@ -403,7 +462,7 @@ struct SalesOffice {
     text += table(
       ["分组", "记录数", "正向销售", "退货及冲减", "净额"], r.groups.prefix(10).map(\.base),
       [2670, 1030, 2060, 2040, 2100])
-    text += paragraph("全部分组和月份见配套 Excel 工作簿。负金额按冲减计，金额保留至微美元。", 18, "546979", space: 160)
+    text += paragraph((workbook == nil ? "全部分组和月份见配套 Excel 工作簿。" : "核算数据已嵌入图表。") + "负金额按冲减计，金额保留至微美元。", 18, "546979", space: 160)
     text += title("数据来源")
     for source in r.sources {
       text += paragraph(
@@ -419,11 +478,16 @@ struct SalesOffice {
     text += paragraph("报告摘要    " + digest, 15, "546979")
     let footer =
       #"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1000" w:right="1000" w:bottom="1000" w:left="1000"/></w:sectPr>"#
-    return try Office.package(
-      main, [main: "wordprocessingml.document.main"],
-      [
-        main:
-          #"<w:document xmlns:w="\#(ns)"><w:body>\#(text)\#(footer)</w:body></w:document>"#
-      ])
+    let chartPath = "word/charts/chart1.xml"
+    var parts = [
+      main: #"<w:document xmlns:w="\#(ns)"><w:body>\#(text)\#(footer)</w:body></w:document>"#,
+      "word/_rels/document.xml.rels": Office.links([("chart", "charts/chart1.xml")]),
+      chartPath: graphic.xml,
+    ]
+    if workbook != nil {
+      parts["word/charts/_rels/chart1.xml.rels"] = Office.links([("package","../embeddings/Sales.xlsx")])
+    }
+    return try Office.package(main, [main: "wordprocessingml.document.main", chartPath: "drawingml.chart"],
+                              parts, workbook: workbook)
   }
 }
