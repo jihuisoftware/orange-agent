@@ -198,6 +198,9 @@ typedef TaskSelection = ({
 /// a change or create a background task. Suggestions consume only the draft.
 enum TaskEntry {
   records('查项目', null),
+  reviewSales('核对差额', null),
+  recall('查看记忆', TaskDestinationChoice.recall),
+  workspaceSearch('查文件', null),
   terminal('终端处理', null),
   browser('浏览网页', null),
   search('搜索网页', null),
@@ -236,11 +239,28 @@ enum TaskEntry {
     final request = text.trim().replaceFirst(_prefix, '');
     if (request.isEmpty ||
         _question.hasMatch(request) ||
-        _discussion.hasMatch(request) ||
+        (_discussion.hasMatch(request) &&
+            !RegExp(r'^解释(?:上次|本会话|最近)?(?:销售报告|销售月报|月报)').hasMatch(request)) ||
         ModelNeed.requiresLocal(text)) {
       return null;
     }
     final intent = selected ?? TaskIntent.infer(text);
+    if (selected == null) {
+      if (RegExp(
+        r'^(?:查看|核对|对比|回顾|分析|解释)(?:本会话|上次|上两版|原来|之前|最近)?(?:的)?(?:销售报告|销售月报|月报)(?:的)?(?:修订|版本|差额|变化|净额变化|差异)[。！! ]*$',
+      ).hasMatch(request)) {
+        return reviewSales;
+      }
+      if (RegExp(r'^(?:查找|查看|查阅|回顾|核对|引用)(?:当前|本|我的|已确认的|之前的|上次的)?(?:项目)?记忆')
+          .hasMatch(request)) {
+        return recall;
+      }
+      if (RegExp(r'^(?:在)?(?:项目|工作区)(?:文件)?(?:中|里)?(?:查找|搜索|检索)\s*[^\n]+$')
+              .hasMatch(request) &&
+          utf8.encode(request).length <= 144) {
+        return workspaceSearch;
+      }
+    }
     if (selected == null &&
         request.startsWith('记住') &&
         MemoryFact.suggest(text).isNotEmpty) {

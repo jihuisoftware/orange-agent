@@ -4,6 +4,7 @@ use super::*;
 mod market;
 pub(crate) mod receipts;
 mod revisions;
+pub(super) use revisions::accounting;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 

@@ -3887,9 +3887,32 @@ class StudioPanelState extends State<StudioPanel> {
       }
     }
     if (!mounted || !current()) return;
+    final access = widget.memoryAccess;
+    final permit = access?.call();
     final step = await showDialog<Object>(
       context: context,
       builder: (_) => AssistantDesk(
+        memory:
+            access == null ||
+                permit == null ||
+                quote != null ||
+                utf8.encode(text).length > 1200 ||
+                ModelNeed.requiresLocal(text)
+            ? null
+            : (_) => ProjectRecallDialog(
+                gateway: widget.gateway,
+                project: project,
+                access: access,
+                initialQuestion: text,
+                current: () => current() && sameMemoryAccess(access(), permit),
+                model: widget.gateway.codexPreview && !widget.coder
+                    ? local
+                    : null,
+                device: peer != null && isOwnedNine(peer) && path != null
+                    ? (device: peer, path: path)
+                    : null,
+                protocol: choices.protocol,
+              ),
         model: AssistantModel(
           widget.gateway,
           localId: local,

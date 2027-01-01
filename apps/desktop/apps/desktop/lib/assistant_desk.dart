@@ -26,6 +26,7 @@ class AssistantDesk extends StatefulWidget {
     this.reviewReport,
     this.resumeId,
     this.command,
+    this.memory,
     this.quote,
   });
   final AssistantModel model;
@@ -33,6 +34,7 @@ class AssistantDesk extends StatefulWidget {
   final String goal;
   final String? resumeId;
   final AssistantCommand? command;
+  final WidgetBuilder? memory;
   final AssistantSource? quote;
   final bool Function() current;
   final bool hasFolder, desktop, code;
@@ -92,11 +94,8 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
       if (!live) return;
       await journal.adopt(command.proposal(widget.goal));
       if (!live) return;
-      if (command == AssistantCommand.records) {
-        for (final stage in journal.stages) {
-          if (!live) return;
-          await sources(stage);
-        }
+      if (journal.stages.every((s) => s.step.permission == 'read')) {
+        await readRemaining();
       } else {
         await executeStage(journal.stages.single);
         if (mounted &&
@@ -242,7 +241,9 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
   }
 
   Future<void> search(String kind) => perform(() async {
-    final key = kind == 'database' ? '' : term.text.trim();
+    final key = {'database', 'sales_review'}.contains(kind)
+        ? ''
+        : term.text.trim();
     if (key.isEmpty && (kind == 'history' || kind == 'files')) {
       throw const FormatException('请输入要查找的关键词。');
     }
@@ -373,13 +374,66 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
     observations[step] = result.label;
   }
 
+  bool stopped = false;
+  bool reading = false;
+  Future<void> readRemaining() async {
+    final pending = journal.stages
+        .where(
+          (s) =>
+              s.step.permission == 'read' &&
+              {'ready', 'waiting', 'started'}.contains(s.phase),
+        )
+        .toList();
+    if (pending.isEmpty) return;
+    setState(() {
+      reading = true;
+      stopped = false;
+    });
+    var failed = 0;
+    try {
+      for (final stage in pending) {
+        if (!live || stopped) break;
+        try {
+          await sources(stage);
+        } on BridgeError catch (e) {
+          if (!{'STUDIO_FILE_SEARCH', 'STUDIO_FILE_CHANGED'}.contains(e.code)) {
+            rethrow;
+          }
+          await validate();
+          if (journal.stages[stage.slot].phase == 'started') {
+            await journal.change(stage.slot, 'waiting');
+          }
+          failed++;
+        }
+      }
+      if (!live) return;
+      if (stopped) {
+        error = '已停止查找，可从未完成的步骤继续。';
+      } else if (failed > 0) {
+        error = '有 $failed 步未完成。请核对文件后继续。';
+      } else if (hits.isEmpty &&
+          journal.stages.every((s) => s.step.permission == 'read')) {
+        error = '没有找到可用的来源，请调整关键词。';
+      }
+    } finally {
+      reading = false;
+    }
+  }
+
   Future<void> sources(AssistantStage stage) async {
     final s = stage.step;
     final first = stage.phase != 'observed';
     if (first) await journal.change(stage.slot, 'claim');
     if (!live) return;
-    final rows = await read(s.tool, s.query);
-    if (!live) return;
+    var rows = await read(s.tool, s.query);
+    if (!live || reading && stopped) return;
+    final retry = retryLiteral(s.tool, s.query, widget.goal);
+    if (rows.isEmpty && retry != null) {
+      await validate();
+      rows = await read(s.tool, retry);
+    }
+    if (!live || reading && stopped) return;
+    await validate();
     final digest = AssistantJournal.digest(
       rows.map((r) => r.digest).toList()..sort(),
     );
@@ -457,14 +511,7 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
     await validate();
     await journal.adopt(result);
     if (!live) return;
-    final stages = journal.stages;
-    for (final s in stages.where((s) => s.step.permission == 'read')) {
-      if (!live) return;
-      await sources(s);
-    }
-    if (stages.every((s) => s.step.permission == 'read') && hits.isEmpty) {
-      error = '未找到证据，可以调整关键词。';
-    }
+    await readRemaining();
   });
 
   Widget stageView(AssistantStage stage) {
@@ -767,6 +814,23 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
               ],
               if (!busy && run.phase == 'planning') const Text('上次规划未收到结果。'),
               if (!busy && run.phase == 'invalid') const Text('上次计划无效，请调整需求。'),
+              if (reading)
+                TextButton(
+                  onPressed: stopped
+                      ? null
+                      : () => setState(() => stopped = true),
+                  child: const Text('停止查找'),
+                )
+              else if (original &&
+                  run.stages.any(
+                    (s) => s.step.permission == 'read' && s.phase != 'observed',
+                  ))
+                TextButton.icon(
+                  key: const ValueKey('resume-reads'),
+                  onPressed: busy ? null : () => perform(readRemaining),
+                  icon: const Icon(Icons.play_arrow),
+                  label: const Text('继续未完成的查找'),
+                ),
               for (final stage in run.stages) stageView(stage),
             ],
             const Divider(height: 24),
@@ -787,6 +851,7 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
                   ('results', '已交付成果'),
                   if (widget.hasFolder) ('files', '项目文件'),
                   ('database', '项目统计'),
+                  if (widget.scope.sessionId != null) ('sales_review', '月报差额'),
                 ])
                   TextButton(
                     key: ValueKey('search-$kind'),
@@ -795,6 +860,18 @@ class _Desk extends State<AssistantDesk> with WidgetsBindingObserver {
                   ),
               ],
             ),
+            if (widget.memory case final panel?)
+              TextButton.icon(
+                key: const ValueKey('assistant-memory'),
+                onPressed: busy
+                    ? null
+                    : () => perform(() async {
+                        await inspect<void>(builder: panel);
+                        if (live) await validate();
+                      }),
+                icon: const Icon(Icons.bookmark_outline),
+                label: const Text('核对项目记忆'),
+              ),
             for (final item in {...picks, ...hits})
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,

@@ -40,6 +40,7 @@ const TOOLS: &[Spec] = &[
     item("results", "查找定稿和交付记录", "read"),
     item("files", "检索项目文件", "read"),
     item("database", "统计当前项目记录", "read"),
+    item("sales_review", "核对本会话销售报告与修订差额", "read"),
     item("sales", "汇总销售数据并生成报告", "files"),
     item("web", "检索网页与引用", "network"),
     item("browser", "浏览指定的公开网页", "network"),
@@ -463,6 +464,20 @@ pub(crate) async fn query(
             "history" => history(&c, &scope.project_id, &call.query)?,
             "results" => results(&c, &scope.project_id, &call.query)?,
             "database" => stats(&c, &scope.project_id)?,
+            "sales_review" => sales::accounting(&c, &scope)?
+                .into_iter()
+                .map(|(id, v, text)| {
+                    source(
+                        "sales_review",
+                        "",
+                        format!("sales/{id}"),
+                        format!("销售报告 · 第 {v} 版 · {}", &id[..12]),
+                        text,
+                        &id,
+                        true,
+                    )
+                })
+                .collect::<Result<Vec<_>>>()?,
             "files" => {
                 return Ok((
                     vec![],

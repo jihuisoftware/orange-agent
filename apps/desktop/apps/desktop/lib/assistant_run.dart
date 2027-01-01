@@ -10,6 +10,8 @@ import 'src/rust/api/studio.dart';
 enum AssistantCommand {
   sales,
   records,
+  reviewSales,
+  workspaceSearch,
   project,
   reader,
   browser,
@@ -20,6 +22,8 @@ enum AssistantCommand {
   String proposal(String goal) {
     final tools = switch (this) {
       sales => ['sales'],
+      reviewSales => ['sales_review'],
+      workspaceSearch => ['files'],
       project => ['code'],
       reader => ['document'],
       plugin => ['mcp'],
@@ -38,6 +42,13 @@ enum AssistantCommand {
         for (final name in tools)
           {
             'tool': name,
+            if (name == 'files')
+              'query': goal.trim().replaceFirst(
+                RegExp(
+                  r'^(?:请|帮我|麻烦|你|\s)*(?:在)?(?:项目|工作区)(?:文件)?(?:中|里)?(?:查找|搜索|检索)\s*',
+                ),
+                '',
+              ),
             if (name == 'web')
               'query': goal.trim().replaceFirst(
                 RegExp(r'^(?:请|帮我|麻烦|你|\s)*(?:联网)?(?:检索|搜索|搜一下)\s*'),
@@ -158,4 +169,19 @@ class AssistantOutcome {
   final bool notSent;
   final String label;
   final String? proof;
+}
+
+/// Only remove a matching outer quote pair. This is a single, local
+/// re-query of a literal already present in the user's request.
+String? retryLiteral(String kind, String query, String objective) {
+  if (!const {'files', 'history', 'results'}.contains(kind) ||
+      query.length < 3) {
+    return null;
+  }
+  const pairs = {'“': '”', '「': '」', '"': '"', '‘': '’'};
+  if (pairs[query[0]] != query[query.length - 1]) return null;
+  final value = query.substring(1, query.length - 1).trim();
+  return value.isNotEmpty && objective.contains(value) && !value.contains('\n')
+      ? value
+      : null;
 }

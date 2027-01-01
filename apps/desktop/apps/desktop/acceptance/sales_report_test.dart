@@ -379,6 +379,26 @@ void main() {
         expect(updated.phase, 'verified');
         expect(updated.report, isNot(original.report));
         expect(updated.proof, original.report);
+        final evidence = (await t.runAsync(
+          () => queryStudioSources(
+            handle: h,
+            scope: toolScope(c.project!, c.room!.head),
+            kind: 'sales_review',
+            term: '',
+          ),
+        ))!;
+        expect(evidence, hasLength(2));
+        expect(evidence.every((s) => s.localOnly), isTrue);
+        expect(evidence.first.body, contains('净额 2200.00 美元'));
+        expect(evidence.first.body, contains('净额变化 -25.000001 美元'));
+        expect(
+          evidence.first.body,
+          contains(original.report!.substring(0, 12)),
+        );
+        expect(evidence.first.body, isNot(contains('PRIVATE_')));
+        debugPrint(
+          'SALES_HISTORY versions=2 difference=verified local_only=true',
+        );
         expect(calls.where((s) => s == 'saveSalesBundle'), hasLength(1));
         debugPrint(
           'SALES_REVISION planner=0 resumed=3 added=1 net=2200.00 versions=2',

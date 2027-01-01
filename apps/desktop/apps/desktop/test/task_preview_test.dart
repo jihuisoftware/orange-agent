@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/task_preview.dart';
+import 'package:orange_desktop/assistant_run.dart';
 import 'package:orange_desktop/studio_routing.dart';
 
 void main() {
@@ -76,6 +77,12 @@ void main() {
     );
     expect(TaskEntry.suggest('调用 MCP 工具统计字数'), TaskEntry.plugin);
     expect(TaskEntry.suggest('搜索新能源汽车'), TaskEntry.search);
+    expect(TaskEntry.suggest('核对上次月报差额'), TaskEntry.reviewSales);
+    expect(TaskEntry.suggest('查看项目记忆'), TaskEntry.recall);
+    expect(TaskEntry.suggest('在项目文件中查找「归档」'), TaskEntry.workspaceSearch);
+    expect(retryLiteral('files', '「归档」', '查找归档'), '归档');
+    expect(retryLiteral('web', '「归档」', '查找归档'), isNull);
+    expect(retryLiteral('files', '「外部词」', '查找归档'), isNull);
     expect(TaskEntry.suggest('查看本项目的会话数量'), TaskEntry.records);
     expect(
       TaskEntry.suggest('查看本项目的会话数量', selected: TaskIntent.general),

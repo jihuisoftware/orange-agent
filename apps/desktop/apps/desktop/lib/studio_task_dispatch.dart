@@ -242,6 +242,9 @@ extension _StudioTaskDispatch on StudioPanelState {
       final shown = availability();
       final localAction = switch (entry) {
         TaskEntry.records => AssistantCommand.records,
+        TaskEntry.reviewSales => AssistantCommand.reviewSales,
+        TaskEntry.workspaceSearch when folder != null =>
+          AssistantCommand.workspaceSearch,
         TaskEntry.plugin => AssistantCommand.plugin,
         TaskEntry.terminal => AssistantCommand.terminal,
         TaskEntry.browser => AssistantCommand.browser,

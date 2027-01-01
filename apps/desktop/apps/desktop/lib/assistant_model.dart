@@ -196,6 +196,7 @@ String planningMessage(
     'history 找本项目已完成的问答，query 为一个原文关键词',
     'results 查已验收定稿与交付记录，可选 query',
     'database 统计本项目的会话和交付数量',
+    'sales_review 本机核对原会话销售报告和差额，不外发',
     if (folder) 'files 在授权目录内查找文件内容，query 为一个原文关键词',
     if (desktop) 'sales 汇总销售表格并生成 Excel 与 Word',
     'web 搜索公开资料，query 为简短检索词，不含网址',

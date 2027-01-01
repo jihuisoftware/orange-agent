@@ -29,6 +29,13 @@ pub(super) fn parent(
     let Some(id) = parent else {
         return Ok(None);
     };
+    let rows = confirmed(c, sid, &id)?;
+    Ok(Some((id, rows)))
+}
+fn confirmed(c: &Connection, sid: &str, id: &str) -> Result<Vec<Basis>> {
+    if !orange_protocol::valid_digest(id) {
+        return Err(changed());
+    }
     let json=c.query_row("SELECT b.sources FROM assistant_sales_basis_v1 b JOIN studio_sales_outputs_v1 o
         ON b.session=o.session AND b.report=o.report WHERE b.session=? AND b.report=? AND o.confirmed=1",
         params![sid,id],|r|r.get::<_,String>(0)).optional().map_err(storage)?.ok_or_else(changed)?;
@@ -40,7 +47,45 @@ pub(super) fn parent(
     {
         return Err(changed());
     }
-    Ok(Some((id, rows)))
+    Ok(rows)
+}
+
+/// Queries may inspect a confirmed local receipt, but never recover a file
+/// grant, spreadsheet contents or unconfirmed calculation from an old run.
+pub(in crate::host::studio) fn accounting(
+    c: &Connection,
+    scope: &StudioToolScope,
+) -> Result<Vec<(String, u32, String)>> {
+    let sid = scope.session_id.as_deref().ok_or_else(changed)?;
+    let mut stmt=c.prepare("SELECT a.report,t.version,a.proof FROM assistant_runs_v1 t
+        JOIN assistant_stages_v1 a ON a.run=t.id JOIN studio_sales_outputs_v1 r ON r.session=t.session AND a.report=r.report
+        WHERE t.session=? AND r.project=? AND r.confirmed=1 AND a.tool='sales' AND a.phase='reserved'
+        ORDER BY t.version DESC LIMIT 4").map_err(storage)?;
+    let mut out = Vec::new();
+    let rows = stmt
+        .query_map(params![sid, scope.project_id], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, u32>(1)?,
+                r.get::<_, Option<String>>(2)?,
+            ))
+        })
+        .map_err(storage)?;
+    for row in rows {
+        let (id, version, prior) = row.map_err(storage)?;
+        let amounts = confirmed(c, sid, &id)?;
+        let mut detail = format!(
+            "已核对 {} 张表，净额 {} 美元。",
+            amounts.len(),
+            money(amounts.iter().map(|b| b.net).sum())
+        );
+        if let Some(parent) = prior {
+            let base = confirmed(c, sid, &parent)?;
+            detail.push_str(&explain(&parent[..12], &base, &amounts)?);
+        }
+        out.push((id, version, detail));
+    }
+    Ok(out)
 }
 pub(super) fn persist(
     c: &Connection,
