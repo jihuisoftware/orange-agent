@@ -13,6 +13,7 @@ pub(crate) mod lookup;
 pub(crate) mod queue;
 pub(crate) mod recovery;
 pub(crate) mod references;
+pub(crate) mod routing;
 pub(crate) mod sales;
 pub(crate) mod service;
 pub(crate) mod snapshots;
@@ -57,6 +58,7 @@ pub(super) fn db(root: &Path) -> Result<Connection> {
     delivery::install(&conn)?;
     work::install(&conn)?;
     tasks::install(&conn)?;
+    routing::install(&conn)?;
     external_stream::install(&conn)?;
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS studio_diagnosis_v1(

@@ -1019,3 +1019,14 @@ pub async fn run_studio_text_filter(
 ) -> Result<String, BridgeError> {
     studio::filters::run(handle, scope, attempt, operation, input).await
 }
+
+pub async fn studio_task_route(
+    handle: String,
+    scope: StudioToolScope,
+    purpose: String,
+    action: String,
+    expected: Option<String>,
+    identity: Option<String>,
+) -> Result<Option<String>, BridgeError> {
+    studio::routing::rule(handle, scope, purpose, action, expected, identity).await
+}

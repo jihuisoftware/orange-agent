@@ -1,3 +1,7 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
+
 import 'owned_model.dart';
 import 'studio_budget.dart';
 import 'owned_path.dart';
@@ -17,6 +21,46 @@ enum RoutePreference {
 }
 
 enum TextTask { simple, coding, reasoning }
+
+/// Distinguish a renewed network grant even when it points to the same GPU.
+/// Never store addresses, credentials, user text or discovery metadata.
+String routeIdentity(StudioModelOption option) {
+  final d = option.device;
+  return sha256
+      .convert(
+        utf8.encode(
+          jsonEncode([
+            'task-model-v1',
+            option.modelSha256,
+            d == null ? 'local' : 'owned',
+            if (d != null) ...[
+              d.device,
+              d.peer,
+              d.backend,
+              d.endpoint,
+              option.pathLabel,
+              option.networkReview,
+            ],
+          ]),
+        ),
+      )
+      .toString();
+}
+
+String routeCategory(RoutePurpose purpose, TextTask task) =>
+    purpose == RoutePurpose.chat ? task.name : purpose.name;
+
+String routeCategoryName(String category) => switch (category) {
+  'simple' => '日常问答',
+  'coding' => '代码问答',
+  'reasoning' => '分析写作',
+  'project' => '工程开发',
+  'reading' => '资料阅读',
+  'collaboration' => '协作',
+  'tools' => '工具摘要',
+  'sales' => '销售问答',
+  _ => '此类任务',
+};
 
 /// Task entry points have narrower capabilities than ordinary chat. A
 /// suggestion never grants a tool permission or changes the active device.
@@ -240,6 +284,7 @@ class ModelNeed {
     RoutePreference preference,
     OwnedDevice? preferred, {
     RoutePurpose purpose = RoutePurpose.chat,
+    String? pinnedIdentity,
   }) {
     final usable = options
         .where(
@@ -250,6 +295,11 @@ class ModelNeed {
         )
         .toList();
     if (usable.isEmpty) return null;
+    if (preference == RoutePreference.task && pinnedIdentity != null) {
+      return usable
+          .where((v) => routeIdentity(v) == pinnedIdentity)
+          .firstOrNull;
+    }
     if (preference == RoutePreference.task && preferred != null && !localOnly) {
       final pinned = usable.where((v) => v.device == preferred).firstOrNull;
       if (pinned != null) return pinned;

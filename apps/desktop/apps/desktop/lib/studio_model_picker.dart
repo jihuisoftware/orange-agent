@@ -23,6 +23,11 @@ enum ModelSetup {
   providers,
 }
 
+class TaskRouteChoice {
+  const TaskRouteChoice(this.option);
+  final StudioModelOption? option;
+}
+
 class ProjectModelChoice {
   const ProjectModelChoice(this.device, [this.path]);
   final OwnedDevice? device;
@@ -44,6 +49,8 @@ class StudioModelPicker extends StatefulWidget {
     this.purpose = RoutePurpose.chat,
     this.projectName,
     this.preferred,
+    this.taskPin,
+    this.allowTaskPin = false,
     super.key,
   });
   final ProviderBook? providers;
@@ -54,6 +61,8 @@ class StudioModelPicker extends StatefulWidget {
   final OwnedDevice? selected;
   final String? projectName;
   final OwnedDevice? preferred;
+  final String? taskPin;
+  final bool allowTaskPin;
   final String localName;
   final bool localConnected, localSettings, localCompatible, sharedTasks;
 
@@ -64,6 +73,8 @@ class StudioModelPicker extends StatefulWidget {
 class _PickerState extends State<StudioModelPicker> {
   late bool owned = !widget.need.localOnly;
   bool details = false;
+  String get category =>
+      routeCategoryName(routeCategory(widget.purpose, widget.need.task));
   RoutePreference preference = RoutePreference.task;
   late Future<List<StudioModelOption>> request = widget.load(owned);
 
@@ -124,6 +135,21 @@ class _PickerState extends State<StudioModelPicker> {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (selected) const Icon(Icons.check_circle_outline, size: 19),
+          if (widget.allowTaskPin &&
+              details &&
+              enabled &&
+              option.availability == 'idle' &&
+              widget.purpose.mismatch(option) == null)
+            IconButton(
+              key: ValueKey('pin-route-${routeIdentity(option)}'),
+              tooltip: '选用并固定为本项目的$category首选',
+              onPressed: () => Navigator.pop(context, TaskRouteChoice(option)),
+              icon: Icon(
+                widget.taskPin == routeIdentity(option)
+                    ? Icons.bookmark
+                    : Icons.bookmark_add_outlined,
+              ),
+            ),
           if (d != null && widget.projectName != null)
             IconButton(
               key: ValueKey('studio-pin-${d.peer}-${d.modelSha256}'),
@@ -157,7 +183,9 @@ class _PickerState extends State<StudioModelPicker> {
       preference,
       widget.preferred,
       purpose: widget.purpose,
+      pinnedIdentity: widget.taskPin,
     );
+    final exact = widget.taskPin != null && preference == RoutePreference.task;
     final matching = visible.where((v) => widget.purpose.mismatch(v) == null);
     final waiting = matching
         .where(
@@ -173,6 +201,7 @@ class _PickerState extends State<StudioModelPicker> {
         .length;
     final preferred = widget.preferred;
     final skipped =
+        !exact &&
         owned &&
         !localOnly &&
         preferred != null &&
@@ -236,8 +265,14 @@ class _PickerState extends State<StudioModelPicker> {
             leading: const Icon(Icons.auto_awesome_outlined),
             title: Text(
               best == null
-                  ? '暂无可推荐的模型'
-                  : '${pinned ? "项目首选" : "推荐"} · ${name(best)}',
+                  ? exact
+                        ? '此类任务的首选模型暂不可用'
+                        : '暂无可推荐的模型'
+                  : '${exact
+                        ? "$category首选"
+                        : pinned
+                        ? "项目首选"
+                        : "推荐"} · ${name(best)}',
             ),
             subtitle: Text(
               best == null
@@ -254,6 +289,15 @@ class _PickerState extends State<StudioModelPicker> {
             onTap: best == null ? null : () => Navigator.pop(context, best),
           ),
         ),
+        if (widget.allowTaskPin && widget.taskPin != null)
+          TextButton(
+            key: const ValueKey('clear-task-pin'),
+            onPressed: () =>
+                Navigator.pop(context, const TaskRouteChoice(null)),
+            child: Text('取消$category首选，当前会话保持不变'),
+          ),
+        if (widget.allowTaskPin && details)
+          Text('点书签可固定本项目的$category首选。切换模型仍由你决定。'),
         if (skipped)
           Padding(
             padding: const EdgeInsets.only(top: 8),

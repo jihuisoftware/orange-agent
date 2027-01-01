@@ -58,6 +58,8 @@ Future<void> open(
   StudioDirectoryLoader load,
   ValueChanged<Object?> capture, {
   bool waitForCatalog = true,
+  String? taskPin,
+  bool allowTaskPin = false,
   ModelNeed need = const ModelNeed(),
   RoutePurpose purpose = RoutePurpose.chat,
   OwnedDevice? preferred,
@@ -73,6 +75,8 @@ Future<void> open(
                 context: context,
                 builder: (_) => StudioModelPicker(
                   need: need,
+                  taskPin: taskPin,
+                  allowTaskPin: allowTaskPin,
                   purpose: purpose,
                   localName: '通用 0.5B',
                   selected: selected,
@@ -102,6 +106,60 @@ Future<void> open(
 }
 
 void main() {
+  testWidgets(
+    'task model binding is an explicit choice and cannot silently fall back',
+    (t) async {
+      final peer = paired('phone'), alternative = paired('other');
+      const need = ModelNeed();
+      final pin = routeIdentity(peer);
+      expect(
+        need.suggest(
+          [alternative],
+          RoutePreference.task,
+          null,
+          pinnedIdentity: pin,
+        ),
+        isNull,
+      );
+      expect(
+        need.suggest(
+          [peer, alternative],
+          RoutePreference.task,
+          alternative.device,
+          pinnedIdentity: pin,
+        ),
+        peer,
+      );
+      expect(
+        need.suggest(
+          [paired('phone', state: 'offline')],
+          RoutePreference.task,
+          null,
+          pinnedIdentity: pin,
+        ),
+        isNull,
+      );
+      expect(
+        routeIdentity(paired('phone', networkReview: 'b' * 64)),
+        isNot(pin),
+      );
+      expect(
+        routeCategory(RoutePurpose.chat, TextTask.coding),
+        isNot(routeCategory(RoutePurpose.chat, TextTask.simple)),
+      );
+      Object? pick;
+      await open(t, (_) async => [local], (v) => pick = v, allowTaskPin: true);
+      await t.tap(key('model-details'));
+      await t.pumpAndSettle();
+      final button = key('pin-route-${routeIdentity(local)}');
+      await t.ensureVisible(button);
+      await t.pumpAndSettle();
+      expect(pick, isNull);
+      await t.tap(button);
+      await t.pumpAndSettle();
+      expect((pick as TaskRouteChoice).option, local);
+    },
+  );
   StudioModelOption card(
     String id,
     int? free, {

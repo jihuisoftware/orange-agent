@@ -1398,6 +1398,47 @@ class StudioPanelState extends State<StudioPanel> {
     final activeProject = c.project;
     final compatible = !differentModel && !_wrongProfile;
     final need = modelNeed(draft.text);
+    final initialText = draft.text;
+    final purpose = (_selectedIntent ?? TaskIntent.infer(initialText)).route;
+    final category = routeCategory(purpose, need.task);
+    final pinScope =
+        activeProject != null &&
+            !activeProject.locked &&
+            !need.localOnly &&
+            widget.goalSession != null
+        ? toolScope(activeProject, origin)
+        : null;
+    String? taskPin;
+    bool pinAvailable = false;
+    bool currentRoute() =>
+        mounted &&
+        !c.hidden &&
+        !c.busy &&
+        c.project == activeProject &&
+        c.room?.head == origin &&
+        c.handle == handle &&
+        draft.text == initialText &&
+        remote == before;
+    if (pinScope != null) {
+      try {
+        taskPin = await studioTaskRoute(
+          handle: handle,
+          scope: pinScope,
+          purpose: category,
+          action: 'read',
+        );
+        pinAvailable = true;
+      } on BridgeError {
+        if (!mounted || !currentRoute()) return;
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('暂时无法查看任务首选，请手动选择模型。')));
+      }
+      if (!currentRoute() ||
+          !mounted ||
+          ModalRoute.of(context)?.isCurrent != true) {
+        return;
+      }
+    }
     final choice = await showDialog<Object>(
       context: context,
       builder: (_) => StudioModelPicker(
@@ -1410,7 +1451,9 @@ class StudioPanelState extends State<StudioPanel> {
                 valid: need.valid,
               )
             : need,
-        purpose: (_selectedIntent ?? TaskIntent.infer(draft.text)).route,
+        purpose: purpose,
+        taskPin: taskPin,
+        allowTaskPin: pinAvailable,
         selected: before,
         providers: providers,
         externalId: usingExternal ? _preferredLocal : null,
@@ -1438,6 +1481,46 @@ class StudioPanelState extends State<StudioPanel> {
         c.room?.head != origin ||
         c.projectId != project ||
         remote != before) {
+      return;
+    }
+    if (choice is TaskRouteChoice) {
+      if (!currentRoute() || pinScope == null || !pinAvailable) return;
+      final value = choice.option;
+      if (value != null &&
+          (value.availability != 'idle' ||
+              purpose.mismatch(value) != null ||
+              (value.device == null &&
+                  (connection != local ||
+                      local == null ||
+                      value.localModelId != local.modelId)))) {
+        return;
+      }
+      try {
+        await studioTaskRoute(
+          handle: handle,
+          scope: pinScope,
+          purpose: category,
+          action: value == null ? 'clear' : 'pin',
+          expected: taskPin,
+          identity: value == null ? null : routeIdentity(value),
+        );
+        if (!mounted || !currentRoute()) return;
+        if (value != null) {
+          selectDevice(value.device, path: OwnedPath.fromOption(value));
+        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              '${routeCategoryName(category)}首选已${value == null ? "取消" : "保存"}',
+            ),
+          ),
+        );
+      } on BridgeError {
+        if (mounted && currentRoute()) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('模型或授权已变化，请重新选择。')));
+        }
+      }
       return;
     }
     if (choice is SavedModel || choice == ModelSetup.providers) {

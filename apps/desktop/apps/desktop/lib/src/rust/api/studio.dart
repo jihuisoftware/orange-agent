@@ -782,6 +782,22 @@ Future<String> runStudioTextFilter({
   input: input,
 );
 
+Future<String?> studioTaskRoute({
+  required String handle,
+  required StudioToolScope scope,
+  required String purpose,
+  required String action,
+  String? expected,
+  String? identity,
+}) => RustLib.instance.api.crateApiStudioStudioTaskRoute(
+  handle: handle,
+  scope: scope,
+  purpose: purpose,
+  action: action,
+  expected: expected,
+  identity: identity,
+);
+
 class AssistantRun {
   final String id;
   final int version;

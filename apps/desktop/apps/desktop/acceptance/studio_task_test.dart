@@ -400,6 +400,10 @@ void main() {
       expect(focus.hasPrimaryFocus, isTrue);
       expect(find.text('预览文档与网页'), findsNothing);
       await tap('studio-model');
+      await wait(
+        () => find.byType(StudioModelPicker).evaluate().isNotEmpty,
+        'task model preference',
+      );
       expect(
         t.widget<StudioModelPicker>(find.byType(StudioModelPicker)).purpose,
         RoutePurpose.reading,
